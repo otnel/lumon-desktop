@@ -19,9 +19,9 @@ use rune::{
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    ARROW_RIGHT_ICON, BAG_ICON, COMMAND_ICON, COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON,
-    MAP_PIN_ICON, MOON_ICON, ORDERS_ICON, PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON,
-    STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
+    ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON, COMPASS_ICON,
+    HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON, ORDERS_ICON, PALETTE_ICON,
+    PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::{Flow, ProductView};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
@@ -298,6 +298,36 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Ubicación",
                 t,
                 |state: &mut State| state.location_modal = true,
+            );
+        }
+        if "siguiente destacado hero carrusel".contains(&query) && query.len() >= 4 {
+            push_action(
+                &mut cursor,
+                &mut primary,
+                &mut action_rows,
+                &CHEVRON_RIGHT_ICON,
+                "Siguiente destacado",
+                &format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
+                t,
+                |state: &mut State| {
+                    state.selected = 0;
+                    state.hero_slide = (state.hero_slide + 1) % 3;
+                },
+            );
+        }
+        if "anterior destacado hero carrusel".contains(&query) && query.len() >= 4 {
+            push_action(
+                &mut cursor,
+                &mut primary,
+                &mut action_rows,
+                &CHEVRON_LEFT_ICON,
+                "Anterior destacado",
+                &format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
+                t,
+                |state: &mut State| {
+                    state.selected = 0;
+                    state.hero_slide = (state.hero_slide + 2) % 3;
+                },
             );
         }
     }

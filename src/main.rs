@@ -637,6 +637,27 @@ mod tests {
     }
 
     #[test]
+    fn palette_carousel_action_advances_hero_slide() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 2,
+                command_open: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("siguiente destacado");
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some(), "carousel action row rendered");
+        press(&mut rt, "cmd-0");
+        assert_eq!(rt.state.hero_slide, 1);
+        assert_eq!(rt.state.selected, 0);
+        assert!(!rt.state.command_open);
+    }
+
+    #[test]
     fn settings_panel_has_theme_and_appearance_pills() {
         let mut rt = Runtime::new(
             State {
