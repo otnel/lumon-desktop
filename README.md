@@ -1,33 +1,38 @@
 # Lumon Desktop
 
-Native **Rust** desktop app for LUMON, built with [Rune](https://github.com/anomalyco/rune) —
-a GPU-rendered Rust UI framework with no webview and no JavaScript runtime.
+Native **Rust** desktop app for LUMON — a neighborhood marketplace — built with
+[Rune](https://github.com/anomalyco/rune), a GPU-rendered Rust UI framework
+with no webview and no JavaScript runtime.
 
-Standalone repo: `github.com/otnel/lumon-desktop`.
+Open-source repository: `github.com/otnel/lumon-desktop`.
 
-## What it does
+## Features
 
-- **Three separate profiles** (`Cliente`, `Courier admin`, `Negocio`) with their own
-  navigation, home and content — never mixed.
-- **Cliente marketplace home** with real catalog data exported from Cloudflare D1
-  (`pymhubdb`): 25 product categories, 68 products, 6 businesses in Limón with real
-  photos, descriptions and coordinates.
-- **Product virtual window**: photo, description, real D1 option groups, quantity,
-  favorites, add to cart.
-- **Full order flow**: cart → pickup or express delivery (OpenStreetMap map of Limón
-  with business pins and zone picker) → payment (SINPE Móvil, Efectivo; Tarjeta
-  shown but disabled) → review → confirmation. Confirmed orders appear in Pedidos
-  and open the temporary customer↔courier chat.
-- **Location selection** on the OpenStreetMap map; businesses sort by real distance
-  from the selected zone.
-- Dark + light themes with LUMON Electric Ultramarine accents, tonal elevation
-  (zero drop shadows), 60 Hz SNAPPY micro-interactions and a shader-like animated
-  hero light.
+- **Three separate profiles** (`Cliente`, `Courier admin`, `Negocio`), each
+  with its own navigation, home and content — never mixed.
+- **Cliente marketplace home**: animated accent hero, search, OpenStreetMap
+  location picker, categories derived from the catalog (only non-empty ones),
+  sort controls, product grid with favorites and quick-add, distance-sorted
+  businesses, Favoritos panel.
+- **Product virtual window**: bundled photo, description, real option groups
+  (required/optional, price deltas), quantity, favorites, add to cart.
+- **Order flow**: cart → pickup or express delivery (OpenStreetMap map of
+  Limón with business pins and zone picker) → payment via SINPE Móvil or cash
+  (card visible but disabled as "Próximamente") → review → confirmation.
+  Confirmed orders appear in Pedidos with a status timeline and reorder, and
+  open the temporary customer↔courier chat.
+- **Negocio panel**: business selector, real KPIs, catalog and session orders.
+- **Courier admin panel**: express deliveries, KPIs and courier-group state.
+- **Command palette** (Ctrl/Cmd+K), **toasts**, **Ajustes** with theme style
+  (Monocromo default / Color) and appearance (Sistema / Claro / Oscuro).
+- Dark + light themes, tonal elevation, 60 Hz SNAPPY micro-interactions, and
+  an animated conic light in the hero. See `DESIGN.md`.
 
 ## Requirements
 
-- Rust toolchain `1.99.1` (pinned in `rust-toolchain.toml`)
-- Visual Studio C++ build tools (MSVC linker + Windows SDK `rc.exe` for the icon)
+- Rust `1.99.1` (pinned in `rust-toolchain.toml`)
+- Visual Studio C++ build tools (MSVC linker + Windows SDK `rc.exe` for the
+  embedded icon)
 - Optional: Rune CLI (`cargo install --git https://github.com/anomalyco/rune --rev 705c95710c6ed650dcb5888081542f3efbd27a1e rune-cli`)
 
 Rune is pinned to `705c95710c6ed650dcb5888081542f3efbd27a1e` in `Cargo.toml`.
@@ -36,20 +41,23 @@ Rune is pinned to `705c95710c6ed650dcb5888081542f3efbd27a1e` in `Cargo.toml`.
 
 ```sh
 cargo run --release          # smooth 60 Hz production build (recommended)
-cargo run                    # dev build (optimized profile)
+cargo run                    # optimized dev profile
 ```
 
 ## Verify
 
 ```sh
 cargo test
-cargo run -- --snap target/lumon.png --theme dark
-cargo run -- --snap target/lumon-light.png --theme light
+cargo run -- --snap target/home.png --theme dark
+cargo run -- --snap target/home-light.png --theme light
+cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
+cargo run -- --snap target/product.png --scene product
 ```
 
-Debug builds include Rune's headless tooling: `--snap <png>`, `--scene <name>`
-(`chat`, `courier`, `merchant`, `location`, `product`, `cart`, `payment`),
-`--script`, `--tree`.
+Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
+`--script`, `--theme dark|light`, and scenes `chat`, `courier`, `merchant`,
+`location`, `product`, `cart`, `payment`, `palette`, `color-dark`,
+`color-light`, `mono-light`, `favorites`.
 
 ## Package
 
@@ -57,20 +65,38 @@ Debug builds include Rune's headless tooling: `--snap <png>`, `--scene <name>`
 rune bundle
 ```
 
+Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
+
+## Catalog and map
+
+- `src/catalog.rs` is a generated snapshot of the LUMON catalog (25 product
+  categories, 68 products, 6 businesses, option groups, descriptions) with
+  photos bundled in `assets/photos/`. Regenerate from JSON exports with
+  `scripts/gen_catalog.py`; do not hand-edit it.
+- The location picker and delivery step use OpenStreetMap raster tiles for
+  Limón stitched into `assets/photos/map-limon.webp` (attribution
+  "© OpenStreetMap contributors" is shown in the UI).
+- Cart, orders, favorites and addresses are session-local; there is no
+  backend connection in this repository.
+
 ## Layout
 
 ```
-src/main.rs       Role, State, scenes, app icon, setup
-src/view.rs       Titlebar, sidebar, panels, modal mounting
+src/main.rs       Role, State, scenes, app icon, setup, poll
+src/view.rs       Titlebar, sidebar, panels, modal mounting, toasts
 src/home.rs       Cliente home, categories, products, businesses, favorites
 src/shop.rs       Product window, cart, checkout, orders
 src/location.rs   OSM map panel, zones, distance, location modal
-src/catalog.rs    D1 catalog snapshot (generated; do not hand-edit)
+src/palette.rs    Command palette
+src/roles.rs      Negocio and Courier admin panels
+src/settings.rs   Ajustes (theme, appearance, profile, session, shortcuts)
+src/toasts.rs     Toast queue
+src/catalog.rs    Catalog snapshot (generated; do not hand-edit)
 src/photos.rs     ImageCache loading + settle_ready
-src/theme.rs      LUMON dark/light tokens + type scale
+src/theme.rs      Theme styles, appearance, tokens, type scale
 src/icons.rs      Lucide-geometry stroke icons + B3 Beacon
 assets/           icons, photos (products, businesses, categories), OSM map
-design/           web + mobile DESIGN.md references
+DESIGN.md         canonical design direction
 ```
 
 ## License

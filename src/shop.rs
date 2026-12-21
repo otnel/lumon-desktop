@@ -11,10 +11,11 @@ use rune::{
 use crate::catalog::{self, OptionGroup, Product};
 use crate::home::format_price;
 use crate::icons::{
-    BAG_ICON, CHECK_ICON, HEART_ICON, MINUS_ICON, PLUS_ICON, X_ICON,
+    BAG_ICON, CHECK_ICON, HEART_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON, X_ICON,
 };
 use crate::location;
 use crate::theme::{self, Tokens};
+use crate::toasts;
 use crate::view::{interactive, panel_shell};
 use crate::State;
 
@@ -179,6 +180,7 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
         row().key("cart-button")
             .role("button")
             .label(label)
+            .help("Ver carrito")
             .focusable(true)
             .no_window_drag()
             .h(30.0)
@@ -369,7 +371,7 @@ fn option_pill(
     )
 }
 
-/// Virtual window showing a product: photo, description, real D1 options,
+/// Virtual window showing a product: photo, description, bundled options,
 /// quantity and add-to-cart.
 pub fn product_modal(s: &State, t: &Tokens) -> El {
     let Some(view) = s.product_view.as_ref() else {
@@ -398,6 +400,37 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             text(format!("{} · {}", product.business, "Limón"))
                 .font(theme::CAPTION)
                 .color(t.text_secondary),
+        )
+        .child(
+            row().w_full().flex_wrap().gap(6.0).center_y()
+                .child(
+                    row().h(22.0).px(8.0).radius(11.0).center_y()
+                        .fill(t.accent_soft)
+                        .child(
+                            text(product.category.to_string())
+                                .font(theme::CHIP_SUB)
+                                .color(t.accent_text),
+                        ),
+                )
+                .child(
+                    row().h(22.0).px(8.0).radius(11.0).center_y()
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(
+                            text(format!(
+                                "{} opciones · {} min",
+                                product.options.iter().map(|g| g.choices.len()).sum::<usize>(),
+                                catalog::BUSINESSES
+                                    .iter()
+                                    .find(|b| b.name == product.business)
+                                    .map(|b| b.prep_minutes)
+                                    .unwrap_or(25)
+                            ))
+                            .font(theme::CHIP_SUB)
+                            .color(t.text_secondary),
+                        ),
+                ),
         );
     if !product.description.is_empty() {
         info = info.child(
@@ -501,6 +534,24 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
     );
 
     let total = unit * view.qty as i64;
+    let options_delta: i64 = view
+        .choices(product)
+        .iter()
+        .map(|(_, delta)| *delta)
+        .filter(|delta| *delta > 0)
+        .sum();
+    let mut total_col = col()
+        .gap(0.0)
+        .child(text("Total").font(theme::CAPTION).color(t.text_secondary))
+        .child(text(format_price(total)).font(theme::PRICE_LG).color(t.text));
+    if options_delta > 0 {
+        total_col = total_col.child(
+            text(format!("Incluye opciones +{}", format_price(options_delta)))
+                .key("options-delta")
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        );
+    }
     let footer = row()
         .key("product-footer")
         .w_full()
@@ -510,14 +561,10 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .gap(12.0)
         .center_y()
         .justify_between()
-        .child(
-            col().gap(0.0)
-                .child(text("Total").font(theme::CAPTION).color(t.text_secondary))
-                .child(text(format_price(total)).font(theme::PRICE_LG).color(t.text)),
-        );
+        .child(total_col);
     let footer = if valid {
         footer.child(primary_button("Agregar al carrito", t).key("add-to-cart").on_press(
-            |state: &mut State| {
+            |state: &mut State, tx: &mut rune::Tx| {
                 if let Some(view) = state.product_view.take() {
                     let product = &catalog::PRODUCTS[view.idx];
                     let choices = view.choices(product);
@@ -528,6 +575,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                         choices,
                         unit_price: unit,
                     });
+                    toasts::push(state, tx, "Agregado al carrito", toasts::ToastKind::Success);
                 }
             },
         ))
@@ -570,13 +618,15 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| {
+            .on_press(|state: &mut State, tx: &mut rune::Tx| {
                 let Some(view) = state.product_view.as_ref() else { return };
                 let idx = view.idx;
                 if let Some(pos) = state.favorites.iter().position(|f| *f == idx) {
                     state.favorites.remove(pos);
+                    toasts::push(state, tx, "Quitado de favoritos", toasts::ToastKind::Info);
                 } else {
                     state.favorites.push(idx);
+                    toasts::push(state, tx, "Guardado en favoritos", toasts::ToastKind::Success);
                 }
             })
             .child(icon(&HEART_ICON, 15.0).color(if is_fav { t.danger } else { t.text_secondary })),
@@ -588,6 +638,8 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
 
     let dialog = row()
         .key("product-dialog")
+        .role("dialog")
+        .label("Ventana de producto")
         .w(760.0)
         .h(520.0)
         .radius(20.0)
@@ -595,6 +647,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(20.0)
+        .modal_tx(true, |state: &mut State, _tx| state.product_view = None)
         .child(
             el().key("product-photo")
                 .w_frac(0.42)
@@ -644,8 +697,6 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .h_full()
         .center()
         .fill(t.scrim)
-        .on_background_press(|state: &mut State| state.product_view = None)
-        .on_escape(|state: &mut State, _tx| state.product_view = None)
         .child(dialog)
 }
 
@@ -666,6 +717,13 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         return el().key("checkout-modal-none");
     };
     let (eyebrow, title) = step_title(flow);
+    let current = match flow.step {
+        Step::Cart => 0usize,
+        Step::Fulfillment => 1,
+        Step::Payment => 2,
+        Step::Review => 3,
+        Step::Done => 4,
+    };
 
     let header = row()
         .key("flow-header")
@@ -683,6 +741,22 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
             state.flow = None;
         }));
 
+    let mut progress = row()
+        .key("flow-progress")
+        .w_full()
+        .px(18.0)
+        .pb(6.0)
+        .gap(4.0);
+    for i in 0..4 {
+        progress = progress.child(
+            el().key(format!("step-{i}"))
+                .grow(1.0)
+                .h(4.0)
+                .radius(2.0)
+                .fill(if i <= current { t.accent } else { t.control_strong }),
+        );
+    }
+
     let (body, footer) = match flow.step {
         Step::Cart => cart_step(s, t),
         Step::Fulfillment => fulfillment_step(s, flow, t),
@@ -693,6 +767,8 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
 
     let dialog = col()
         .key("flow-dialog")
+        .role("dialog")
+        .label(title)
         .w(640.0)
         .h(560.0)
         .radius(20.0)
@@ -700,7 +776,9 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(20.0)
+        .modal_tx(true, |state: &mut State, _tx| state.flow = None)
         .child(header)
+        .child(progress)
         .child(
             col().key("flow-body-wrap").grow(1.0).min_h(0.0).w_full().px(18.0).child(body),
         )
@@ -713,8 +791,6 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .h_full()
         .center()
         .fill(t.scrim)
-        .on_background_press(|state: &mut State| state.flow = None)
-        .on_escape(|state: &mut State, _tx| state.flow = None)
         .child(dialog)
 }
 
@@ -805,9 +881,10 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                     .border_layout()
                     .hover(t.hover)
                     .press(t.press)
-                    .on_press(move |state: &mut State| {
+                    .on_press(move |state: &mut State, tx: &mut rune::Tx| {
                         if idx < state.cart.len() {
                             state.cart.remove(idx);
+                            toasts::push(state, tx, "Producto quitado", toasts::ToastKind::Info);
                         }
                     })
                     .child(text("Quitar").font(theme::CHIP_SUB).color(t.text_secondary)),
@@ -1397,6 +1474,15 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         body = body.child(location::map_panel(s, t, true));
     }
 
+    body = body.child(
+        text("Te avisaremos cuando el negocio acepte el pedido.")
+            .key("done-caption")
+            .font(theme::CAPTION)
+            .color(t.text_secondary)
+            .align(Align::Center)
+            .wrap(),
+    );
+
     let footer = row()
         .key("done-footer")
         .w_full()
@@ -1409,6 +1495,47 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
             },
         ));
     (body, footer)
+}
+
+fn order_timeline(number: &str, t: &Tokens) -> El {
+    const STAGES: [&str; 4] = ["Confirmado", "Preparando", "En camino", "Entregado"];
+    let mut steps = row()
+        .key(format!("order-timeline-{number}"))
+        .w_full()
+        .gap(6.0);
+    for (idx, label) in STAGES.iter().enumerate() {
+        let current = idx == 0;
+        steps = steps.child(
+            col()
+                .key(format!("order-timeline-step-{number}-{idx}"))
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(
+                    el().key(format!("order-timeline-bar-{number}-{idx}"))
+                        .w_full()
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(if current { t.accent } else { t.control_strong }),
+                )
+                .child(
+                    text(*label)
+                        .font(theme::CHIP_SUB)
+                        .color(if current { t.text } else { t.text_secondary })
+                        .truncate(),
+                ),
+        );
+    }
+    col()
+        .key(format!("order-status-{number}"))
+        .w_full()
+        .gap(4.0)
+        .child(steps)
+        .child(
+            text("Estado actual: Confirmado")
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        )
 }
 
 /// Pedidos section for the Cliente role: orders placed in this session.
@@ -1462,6 +1589,36 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .color(t.text_secondary),
                 );
             }
+            let reorder_items = order.items.clone();
+            let reorder = interactive(
+                row().key(format!("reorder-{}", order.number))
+                    .role("button")
+                    .label("Volver a pedir")
+                    .focusable(true)
+                    .h(30.0)
+                    .px(12.0)
+                    .gap(6.0)
+                    .radius(15.0)
+                    .center_y()
+                    .fill(t.control)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .hover(t.hover)
+                    .press(t.press)
+                    .hover_fill(t.control_strong)
+                    .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                        state.cart.extend(reorder_items.iter().cloned());
+                        state.flow = Some(Flow::default());
+                        toasts::push(
+                            state,
+                            tx,
+                            "Pedido agregado al carrito",
+                            toasts::ToastKind::Success,
+                        );
+                    })
+                    .child(icon(&REPEAT_ICON, 13.0).color(t.text))
+                    .child(text("Volver a pedir").font(theme::TAB_LABEL).color(t.text)),
+            );
             list = list.child(
                 col().key(format!("order-{}", order.number))
                     .w_full()
@@ -1481,6 +1638,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                                     .child(text("Confirmado").font(theme::CHIP_SUB).color(t.text)),
                             ),
                     )
+                    .child(order_timeline(&order.number, t))
                     .child(names)
                     .child(
                         row().w_full().center_y().justify_between()
@@ -1491,6 +1649,13 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                                     .truncate(),
                             )
                             .child(text(format_price(order.total)).font(theme::PRICE).color(t.text)),
+                    )
+                    .child(
+                        row().key(format!("order-actions-{}", order.number))
+                            .w_full()
+                            .center_y()
+                            .justify_end()
+                            .child(reorder),
                     ),
             );
         }

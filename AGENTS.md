@@ -1,30 +1,74 @@
 # AGENTS.md — Lumon Desktop
 
-Read `CLAUDE.md` in this directory first. It holds the stack, mandatory skills,
-design references, profiles and commerce flow.
+Guidance for engineers and coding agents working in this repository. This is a
+standalone open-source desktop application: `github.com/otnel/lumon-desktop`.
+It contains no server code, no credentials, and no private infrastructure.
 
-## UI/UX directive (mandatory)
+## Project
 
-We are **obsessed** with UI/UX. Every screen and every control is judged like a
-product designer's launch page that will be screenshotted and critiqued.
+Lumon Desktop is a native **Rust** desktop app built with
+[Rune](https://github.com/anomalyco/rune) (GPU-rendered Rust UI framework,
+no webview, no JavaScript). It implements the LUMON neighborhood marketplace
+for three separate profiles and ships with a bundled catalog snapshot.
 
-- **Commercial + operational together**: beautiful enough to sell, dense enough
-  to run a business. Marketing warmth on the home; clarity and speed in flows.
-- **60 Hz or it is a bug**: measure with the headless profiler
-  (`--script target/scroll.json`) and keep `over budget 0`. Prefer optimized
-  builds (`cargo build --release` or the optimized dev profile in `Cargo.toml`).
-- **Micro-interactions with Rune**: SNAPPY spring colour/state transitions,
-  fast ease-out press feedback (≤ 90 ms), `Transition::opacity` on mounts.
-  No delayed hover curves, no whole-row scale wobble, no layout springs on large
-  grids (they rebuild hundreds of nodes per frame and feel rusty).
-- **Cards designed for their job**: fixed rhythm, image first, 2-line name clamp,
-  real price, real business, real category, clear hit area, obvious action.
-  Never ship truncated primary content.
-- **Layout discipline**: uniform grids (no ragged orphan rows), consistent
-  4/8/10/12/14 rhythm, radius 14/16/20, 1px hairline borders, tonal elevation,
-  zero drop shadows, monochrome black/white/gray (no blue-ish accents yet).
-- **Real data only** from Cloudflare D1 (`src/catalog.rs`). No fake promotions,
-  no invented stats, honest empty states.
-- **Three profiles never mix**: Cliente, Courier admin, Negocio.
-- Verify every UI change with `cargo test` and headless `--snap` renders in dark
-  and light themes before declaring it done.
+## Mandatory references
+
+Read before changing code or UI:
+
+1. `DESIGN.md` — the design direction (themes, tokens, layout, cards, motion).
+2. `.agents/skills/lumon-desktop-design/SKILL.md` — UI/UX rules.
+3. `.agents/skills/lumon-desktop-engineering/SKILL.md` — Rune/Rust workflow.
+   (Mirrored in `.claude/skills/`.)
+
+## Non-negotiable rules
+
+### Product
+
+- **Three profiles never mix**: `Cliente`, `CourierAdmin`, `Negocio`. Each has
+  its own sidebar, home and content.
+- **Real data only**: everything shown comes from `src/catalog.rs` or session
+  state (`State`). No fake metrics, discounts, couriers, or testimonials.
+- **Honest states**: loading, empty, error and disabled states are explicit.
+  The card payment method is intentionally visible but disabled.
+- **Orders, cart, favorites, addresses** are session-local until a backend
+  connection is added.
+- **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
+  visible wherever the map is rendered.
+
+### Design and motion
+
+- Main themes are **monochrome dark** and **monochrome white**; the **Color**
+  theme is an additional option. Both support dark and light appearance.
+- Accent is for primary actions, selected navigation/categories/tabs, active
+  steps, focus and interactive highlights — never decoration.
+- Tonal elevation with 1 px hairline borders. Zero drop shadows, no
+  glassmorphism, no neon glow, no gradient text.
+- Interactive controls use Rune SNAPPY motion with fast press feedback
+  (≤ 90 ms). No delayed hover tweens, no `press_scale` on wide rows, no layout
+  springs on product/category grids.
+- Modals dismiss only on outside click (`.modal_tx(true, …)`), close button,
+  or Escape — never when clicking inside the dialog.
+
+### Engineering
+
+- Rust 2024, toolchain `1.99.1`; Rune pinned in `Cargo.toml`. No `unsafe`,
+  no new UI framework, no icon library other than inline Lucide geometry.
+- Keep element keys stable: tests and automation rely on them.
+- No secrets, tokens, personal data, internal hostnames, internal database or
+  table names, or references to private systems in code, comments, docs, or
+  commits.
+- License-compatible contributions only: MIT (`LICENSE`) with the usage
+  restriction in `NOTICE.md`.
+
+### Verification before claiming done
+
+```sh
+cargo test
+cargo run -- --snap target/home.png --theme dark
+cargo run -- --snap target/home-light.png --theme light
+cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
+cargo run -- --snap target/product.png --scene product
+```
+
+Run the perf check script and require `over budget 0`. Report any check you
+could not run.

@@ -4,10 +4,10 @@
 //! known lon/lat box; geographic points are projected to fractional positions
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
-use rune::{El, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
 
 use crate::catalog;
-use crate::icons::{MAP_PIN_ICON, X_ICON};
+use crate::icons::{CHEVRON_DOWN_ICON, LOCATE_ICON, MAP_PIN_ICON, X_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::State;
@@ -81,7 +81,8 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
                     .size(10.0, 10.0)
                     .radius(5.0)
                     .fill(t.accent)
-                    .border(1.0, t.panel),
+                    .border(1.0, t.panel)
+                    .help(format!("{} · {}", business.name, business.address)),
             );
         }
     }
@@ -89,12 +90,20 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     let zone = &ZONES[zone_index(s)];
     let (zx, zy) = map_frac(zone.lat, zone.lng);
     map = map.child(
-        el().key("zone-pin")
-            .absolute_frac(zx - 0.011, zy - 0.011)
-            .size(18.0, 18.0)
-            .radius(9.0)
-            .fill(t.text)
-            .border(2.0, t.accent),
+        el().key("zone-ring")
+            .absolute_frac(zx - 0.020, zy - 0.041)
+            .size(30.0, 30.0)
+            .radius(15.0)
+            .fill(t.accent.alpha(0.22))
+            .border(1.0, t.accent.alpha(0.55))
+            .center()
+            .child(
+                el().key("zone-pin")
+                    .size(18.0, 18.0)
+                    .radius(9.0)
+                    .fill(t.accent)
+                    .border(2.0, t.on_accent),
+            ),
     );
 
     let caption = row()
@@ -144,8 +153,10 @@ pub fn zones_row(s: &State, t: &Tokens) -> El {
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
+                .hover_fill(if active { t.accent_hover } else { t.control_strong })
+                .press_fill(if active { t.accent_press } else { t.control_strong })
                 .on_press(move |state: &mut State| state.zone = idx)
-                .child(icon(&MAP_PIN_ICON, 14.0).color(fg))
+                .child(icon(&LOCATE_ICON, 14.0).color(fg))
                 .child(text(zone.name).font(theme::TAB_LABEL).color(fg)),
         ));
     }
@@ -171,7 +182,83 @@ fn close_button(t: &Tokens) -> El {
     )
 }
 
-/// Location picker modal: map + zone pills + apply.
+/// Address / reference capsule, styled like shop field capsules.
+fn address_capsule(s: &State, t: &Tokens) -> El {
+    row()
+        .key("location-address")
+        .w_full()
+        .h(44.0)
+        .radius(22.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .px(14.0)
+        .gap(8.0)
+        .center_y()
+        .child(icon(&MAP_PIN_ICON, 16.0).color(t.text_secondary))
+        .child(
+            text_input(&s.pickup_address, theme::BODY)
+                .key("location-address-input")
+                .label("Dirección o referencia")
+                .placeholder("Escribe tu dirección o referencia…", t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .grow(1.0)
+                .shrink()
+                .h(38.0)
+                .on_edit_opt(|state: &mut State| Some(&mut state.pickup_address)),
+        )
+        .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary))
+}
+
+/// Selected-zone summary card shown under the map.
+fn zone_summary(zone: &Zone, t: &Tokens) -> El {
+    row()
+        .key("zone-summary")
+        .w_full()
+        .padding(12.0)
+        .gap(10.0)
+        .radius(14.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .center_y()
+        .child(
+            el().key("zone-summary-icon")
+                .size(34.0, 34.0)
+                .radius(17.0)
+                .fill(t.accent_soft)
+                .center()
+                .child(icon(&MAP_PIN_ICON, 16.0).color(t.accent_text)),
+        )
+        .child(
+            col()
+                .key("zone-summary-copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(zone.name)
+                        .key("zone-summary-name")
+                        .font(theme::CARD_TITLE)
+                        .color(t.text),
+                )
+                .child(
+                    text(format!("Lat {:.4} · Lng {:.4}", zone.lat, zone.lng))
+                        .key("zone-summary-coords")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text("Los negocios se ordenan por distancia a esta zona.")
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        )
+}
+
+/// Location picker modal: address capsule + map + zone pills + summary + apply.
 pub fn location_modal(s: &State, t: &Tokens) -> El {
     let header = row()
         .key("location-header")
@@ -191,20 +278,49 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         )
         .child(close_button(t));
 
+    let zone = &ZONES[zone_index(s)];
     let body = col()
-        .key("location-body")
+        .key("location-body-wrap")
         .grow(1.0)
         .min_h(0.0)
         .w_full()
         .px(18.0)
-        .gap(10.0)
         .child(
-            text("Elige tu zona de entrega en Limón")
-                .font(theme::BODY)
-                .color(t.text_secondary),
-        )
-        .child(map_panel(s, t, true))
-        .child(zones_row(s, t));
+            col()
+                .key("location-body")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .gap(10.0)
+                .child(address_capsule(s, t))
+                .child(
+                    text("Elige tu zona de entrega en Limón")
+                        .font(theme::BODY)
+                        .color(t.text_secondary),
+                )
+                .child(map_panel(s, t, true))
+                .child(zones_row(s, t))
+                .child(zone_summary(zone, t)),
+        );
+
+    let cancel = interactive(
+        row().key("location-cancel")
+            .role("button")
+            .label("Cancelar")
+            .focusable(true)
+            .h(44.0)
+            .px(18.0)
+            .radius(22.0)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| state.location_modal = false)
+            .child(text("Cancelar").font(theme::BUTTON).color(t.text)),
+    );
 
     let apply = interactive(
         row().key("location-apply")
@@ -231,18 +347,23 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .px(18.0)
         .py(14.0)
+        .gap(10.0)
         .justify_end()
+        .child(cancel)
         .child(apply);
 
     let dialog = col()
         .key("location-dialog")
-        .w(600.0)
-        .h(520.0)
+        .role("dialog")
+        .label("Elegir ubicación")
+        .w(620.0)
+        .h(580.0)
         .radius(20.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(20.0)
+        .modal_tx(true, |state: &mut State, _tx| state.location_modal = false)
         .child(header)
         .child(body)
         .child(footer);
@@ -254,7 +375,5 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .h_full()
         .center()
         .fill(t.scrim)
-        .on_background_press(|state: &mut State| state.location_modal = false)
-        .on_escape(|state: &mut State, _tx| state.location_modal = false)
         .child(dialog)
 }

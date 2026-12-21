@@ -4,14 +4,18 @@ mod catalog;
 mod home;
 mod icons;
 mod location;
+mod palette;
 mod photos;
+mod roles;
+mod settings;
 mod shop;
 mod theme;
+mod toasts;
 mod view;
 
 use std::time::Duration;
 
-use rune::{AppSpec, TextEdit, Titlebar};
+use rune::{AppSpec, KeyEvent, TextEdit, Titlebar};
 
 use crate::photos::Photos;
 use crate::shop::{CartItem, Flow, PlacedOrder, ProductView};
@@ -70,6 +74,18 @@ pub struct State {
     pub flow: Option<Flow>,
     pub orders: Vec<PlacedOrder>,
     pub order_seq: u32,
+    /// Product sort order on the Cliente home: 0 relevance, 1 price ↑, 2 price ↓.
+    pub sort: usize,
+    pub command_open: bool,
+    pub command_query: TextEdit,
+    /// Selected business on the Negocio panel (index into `catalog::BUSINESSES`).
+    pub negocio_business: usize,
+    /// Address / reference typed in the location modal.
+    pub pickup_address: TextEdit,
+    pub toasts: Vec<toasts::Toast>,
+    /// Theme axes: monochrome is the main look, Color is the extra option.
+    pub theme_style: theme::ThemeStyle,
+    pub appearance: theme::Appearance,
 }
 
 impl Default for State {
@@ -93,6 +109,14 @@ impl Default for State {
             flow: None,
             orders: Vec::new(),
             order_seq: 0,
+            sort: 0,
+            command_open: false,
+            command_query: TextEdit::default(),
+            negocio_business: 0,
+            pickup_address: TextEdit::default(),
+            toasts: Vec::new(),
+            theme_style: theme::ThemeStyle::default(),
+            appearance: theme::Appearance::default(),
         }
     }
 }
@@ -101,6 +125,22 @@ impl State {
     pub fn photos_ready(&self) -> bool {
         self.photos.as_ref().is_some_and(|photos| photos.ready())
     }
+}
+
+/// Ctrl/Cmd+K toggles the command palette. Returns `true` when consumed.
+fn palette_shortcut(s: &mut State, ev: &KeyEvent) -> bool {
+    if ev.is_command('k') {
+        s.command_open = !s.command_open;
+        if !s.command_open {
+            s.command_query.replace_text("");
+        }
+        return true;
+    }
+    false
+}
+
+fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
+    palette_shortcut(s, ev)
 }
 
 fn main() {
@@ -145,10 +185,26 @@ fn main() {
                 flow.step = shop::Step::Payment;
                 s.flow = Some(flow);
             }),
+            ("palette", |s| s.command_open = true),
+            ("color-dark", |s| {
+                s.theme_style = theme::ThemeStyle::Color;
+                s.appearance = theme::Appearance::Dark;
+            }),
+            ("color-light", |s| {
+                s.theme_style = theme::ThemeStyle::Color;
+                s.appearance = theme::Appearance::Light;
+            }),
+            ("mono-light", |s| s.appearance = theme::Appearance::Light),
+            ("favorites", |s| {
+                s.favorites = vec![0, 35, 42];
+                s.selected = 2;
+            }),
         ],
         setup: Some(|s, waker| {
             s.photos = Some(Photos::load(waker));
         }),
+        poll: Some(|s, _t, _tx| toasts::poll(s)),
+        on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
     })
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
@@ -311,6 +367,40 @@ mod tests {
     }
 
     #[test]
+    fn product_modal_dismisses_only_outside() {
+        let mut rt = Runtime::new(
+            State {
+                product_view: Some(ProductView::new(42)),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("product-dialog").is_some());
+
+        press(&mut rt, "product-name");
+        assert!(
+            rt.state.product_view.is_some(),
+            "clicking the product title keeps the window open"
+        );
+        press(&mut rt, "product-description");
+        assert!(
+            rt.state.product_view.is_some(),
+            "clicking inside the product window keeps it open"
+        );
+
+        rt.pointer_down(24.0, 24.0);
+        rt.pointer_up(24.0, 24.0);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.product_view.is_none(),
+            "clicking outside the product window closes it"
+        );
+    }
+
+    #[test]
     fn profiles_are_separate_shells() {
         let env = Env {
             system_dark: true,
@@ -328,7 +418,10 @@ mod tests {
         assert_eq!(rt.state.role, Role::CourierAdmin);
         assert_eq!(rt.state.selected, 0);
         assert!(rt.find("business-0").is_none(), "no marketplace in Courier admin");
-        assert!(rt.find("role-home").is_some());
+        assert!(
+            rt.find("courier-scroll").is_some(),
+            "Courier admin monitoring panel"
+        );
 
         // Courier admin has 4 sections (Panel, Couriers, Entregas, Ajustes).
         assert!(rt.find("nav-3").is_some());
@@ -340,8 +433,193 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.role, Role::Negocio);
         assert!(rt.find("business-0").is_none(), "no marketplace in Negocio");
-        assert!(rt.find("role-home").is_some());
+        assert!(
+            rt.find("negocio-scroll").is_some(),
+            "Negocio merchant panel"
+        );
         // Negocio has 5 sections.
         assert!(rt.find("nav-4").is_some());
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        // `click` resolves the visible point inside ancestor clips, so pills inside
+        // the home scroll can be pressed even when only partly in view.
+        rt.click(key);
+    }
+
+    fn scroll_home(rt: &mut Runtime<State>, dy: f32) {
+        rt.set_wheel_glide(false);
+        rt.wheel(640.0, 400.0, dy);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn env_dark() -> Env {
+        Env {
+            system_dark: true,
+            scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn ctrl_k_toggles_the_command_palette() {
+        let mut state = State::default();
+        let ev = KeyEvent {
+            key: rune::Key::Command('k'),
+            mods: rune::Mods::CMD,
+        };
+        assert!(palette_shortcut(&mut state, &ev));
+        assert!(state.command_open);
+        assert!(palette_shortcut(&mut state, &ev));
+        assert!(!state.command_open);
+    }
+
+    #[test]
+    fn palette_opens_from_titlebar_and_activates_a_row() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 2,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(!rt.state.command_open);
+        assert!(rt.find("command-open").is_some(), "titlebar capsule rendered");
+
+        press(&mut rt, "command-open");
+        assert!(rt.state.command_open);
+        assert!(rt.find("command-dialog").is_some());
+        assert!(rt.find("cmd-0").is_some(), "first palette row rendered");
+
+        press(&mut rt, "cmd-0");
+        assert!(!rt.state.command_open, "row action closes the palette");
+        assert_eq!(rt.state.selected, 0, "Ir a Inicio selects Inicio");
+    }
+
+    #[test]
+    fn settings_panel_has_theme_and_appearance_pills() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 3,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-scroll").is_some());
+        assert!(rt.find("theme-mono").is_some());
+        assert!(rt.find("appearance-dark").is_some());
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
+        assert_eq!(rt.state.appearance, theme::Appearance::System);
+
+        press(&mut rt, "theme-color");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Color);
+        press(&mut rt, "appearance-dark");
+        assert_eq!(rt.state.appearance, theme::Appearance::Dark);
+        press(&mut rt, "theme-mono");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
+        press(&mut rt, "appearance-light");
+        assert_eq!(rt.state.appearance, theme::Appearance::Light);
+    }
+
+    #[test]
+    fn negocio_role_renders_merchant_panel() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::Negocio,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("negocio-scroll").is_some());
+        assert!(rt.find("biz-pick-0").is_some(), "business picker rendered");
+        assert_eq!(rt.state.negocio_business, 0);
+
+        press(&mut rt, "biz-pick-1");
+        assert_eq!(rt.state.negocio_business, 1);
+    }
+
+    #[test]
+    fn courier_admin_role_renders_monitoring_panel() {
+        let rt_state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(rt_state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("courier-scroll").is_some());
+        assert!(rt.find("courier-kpis").is_some());
+        assert!(rt.find("deliveries-section").is_some());
+    }
+
+    #[test]
+    fn sort_pills_change_product_sort() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert_eq!(rt.state.sort, 0);
+        scroll_home(&mut rt, -500.0);
+        press(&mut rt, "sort-1");
+        assert_eq!(rt.state.sort, 1, "price ascending");
+        press(&mut rt, "sort-2");
+        assert_eq!(rt.state.sort, 2, "price descending");
+        press(&mut rt, "sort-0");
+        assert_eq!(rt.state.sort, 0, "relevance");
+    }
+
+    #[test]
+    fn favorite_heart_toggles_product_favorite() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(!rt.state.favorites.contains(&0));
+        assert!(rt.find("fav-0").is_some(), "favorite heart rendered");
+        scroll_home(&mut rt, -500.0);
+
+        press(&mut rt, "fav-0");
+        assert!(rt.state.favorites.contains(&0));
+        assert!(
+            rt.state.product_view.is_none(),
+            "heart press must not open the product modal"
+        );
+        assert!(rt.find("toast-0").is_some(), "favorite toast rendered");
+
+        press(&mut rt, "fav-0");
+        assert!(!rt.state.favorites.contains(&0));
+    }
+
+    #[test]
+    fn toasts_view_renders_state_toasts() {
+        let state = State {
+            toasts: vec![toasts::Toast {
+                text: "Guardado en favoritos".to_string(),
+                kind: toasts::ToastKind::Success,
+                created: std::time::Instant::now(),
+            }],
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("toasts").is_some());
+        assert!(rt.find("toast-0").is_some());
+    }
+
+    #[test]
+    fn favorites_scene_lists_saved_products() {
+        let mut state = State::default();
+        state.favorites = vec![0, 35, 42];
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "nav-2");
+        assert_eq!(rt.state.selected, 2);
+        assert!(rt.find("favorites-scroll").is_some());
+        assert!(rt.find("favorites-grid").is_some());
     }
 }

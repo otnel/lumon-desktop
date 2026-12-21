@@ -1,6 +1,6 @@
 //! Bundled photos for the marketplace home.
 //!
-//! - Real D1 catalog uploads (products, businesses, category covers) come from
+//! - Catalog photos (products, businesses, category covers) come from
 //!   `catalog.rs` snapshots in `assets/photos/{products,businesses,categories}`.
 //! - `hero` is LUMON marketing photography (`assets/photos/landing-hero.webp`).
 //!

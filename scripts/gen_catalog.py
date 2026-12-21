@@ -46,12 +46,12 @@ def f32(v):
     return s
 
 lines = []
-lines.append('//! Real LUMON catalog snapshot exported from Cloudflare D1 (`pymhubdb`).')
+lines.append('//! LUMON catalog snapshot exported from a catalog data export.')
 lines.append('//! Source tables: `category` (18 root sectors), `business` (active + listed,')
 lines.append('//! excluding the `Demo` business), `product` (active, with descriptions and')
 lines.append('//! `product_option_group` / `product_option` rows).')
 lines.append('//! Images are the real `/files/:id` uploads, resized and bundled in `assets/photos/`.')
-lines.append('//! Regenerate this file when the D1 catalog changes; do not hand-edit values.')
+lines.append('//! Regenerate this file when the catalog export changes; do not hand-edit values.')
 lines.append('')
 lines.append('pub struct Category {')
 lines.append("    pub name: &'static str,")

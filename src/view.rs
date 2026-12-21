@@ -13,7 +13,11 @@ use rune::{Align, Curve, Cx, Easing, El, Icon, Transition, col, el, icon, row, s
 
 use crate::State;
 use crate::home;
+use crate::palette;
+use crate::roles;
+use crate::settings;
 use crate::shop;
+use crate::toasts;
 use crate::icons::{
     ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, CUSTOMERS_ICON, HEART_ICON, HOME_ICON,
     ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
@@ -80,8 +84,13 @@ pub(crate) fn interactive(e: El) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let t = theme::tokens(dark);
+    // Appearance axis: System follows the OS, Light/Dark force the palette.
+    let dark = match s.appearance {
+        theme::Appearance::System => cx.system_dark(),
+        theme::Appearance::Light => false,
+        theme::Appearance::Dark => true,
+    };
+    let t = theme::tokens(dark, s.theme_style);
     let insets = cx.chrome_insets();
     cx.caption_color(t.text);
 
@@ -125,15 +134,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(sidebar(s, &t, sidebar_w))
                 .child(panels),
         );
-    if s.product_view.is_some() {
+    // Cliente commerce/location modals only exist in the Cliente shell.
+    if s.role == Role::Cliente && s.product_view.is_some() {
         root = root.child(shop::product_modal(s, &t));
     }
-    if s.flow.is_some() {
+    if s.role == Role::Cliente && s.flow.is_some() {
         root = root.child(shop::checkout_modal(s, &t));
     }
-    if s.location_modal {
+    if s.role == Role::Cliente && s.location_modal {
         root = root.child(crate::location::location_modal(s, &t));
     }
+    // Command palette sits above every other modal; toasts above everything.
+    if s.command_open {
+        root = root.child(palette::command_palette(s, &t));
+    }
+    root = root.child(toasts::view(s, &t));
     root
 }
 
@@ -149,6 +164,7 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
         el().key("sidebar-toggle")
             .role("button")
             .label(toggle_label)
+            .help(toggle_label)
             .focusable(true)
             .no_window_drag()
             .size(28.0, 28.0)
@@ -172,7 +188,10 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
         .window_drag()
         .child(toggle);
     if s.role == Role::Cliente {
-        bar = bar.child(spacer()).child(shop::cart_button(s, t));
+        bar = bar
+            .child(spacer())
+            .child(palette::command_button(s, t))
+            .child(shop::cart_button(s, t));
     }
     bar
 }
@@ -288,13 +307,20 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
 
 fn left_panel(s: &State, t: &Tokens) -> El {
     if s.selected == 0 {
-        return home::home_panel(s, t);
+        return match s.role {
+            Role::Cliente => home::home_panel(s, t),
+            Role::Negocio => roles::negocio_panel(s, t),
+            Role::CourierAdmin => roles::courier_admin_panel(s, t),
+        };
     }
     if s.role == Role::Cliente && s.selected == 1 {
         return shop::orders_panel(s, t);
     }
     if s.role == Role::Cliente && s.selected == 2 {
         return home::favorites_panel(s, t);
+    }
+    if s.role == Role::Cliente && s.selected == 3 {
+        return settings::settings_panel(s, t);
     }
 
     let nav_items = nav_for(s.role);

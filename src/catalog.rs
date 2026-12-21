@@ -1,9 +1,9 @@
-//! Real LUMON catalog snapshot exported from Cloudflare D1 (`pymhubdb`).
+//! LUMON catalog snapshot exported from a catalog data export.
 //! Source tables: `category` (18 root sectors), `business` (active + listed,
 //! excluding the `Demo` business), `product` (active, with descriptions and
 //! `product_option_group` / `product_option` rows).
 //! Images are the real `/files/:id` uploads, resized and bundled in `assets/photos/`.
-//! Regenerate this file when the D1 catalog changes; do not hand-edit values.
+//! Regenerate this file when the catalog export changes; do not hand-edit values.
 
 pub struct Category {
     pub name: &'static str,

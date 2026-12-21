@@ -3,12 +3,12 @@
 //! Three profiles are kept separate and never share content:
 //! - Cliente: editorial marketplace home (hero with accent ambience, search,
 //!   location modal, categories that actually have products, 68 products and 6
-//!   businesses from the Cloudflare D1 snapshot, sorted by distance from the
+//!   businesses from the bundled catalog snapshot, sorted by distance from the
 //!   selected zone).
 //! - Courier admin: operations monitoring landing.
 //! - Negocio: merchant dashboard landing.
 //!
-//! Catalog data lives in `src/catalog.rs` (real D1 export, images bundled).
+//! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled).
 
 use rune::{
     Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, spacer, text,
@@ -17,16 +17,21 @@ use rune::{
 
 use crate::catalog::{self, Business, Product};
 use crate::icons::{
-    ACTIVITY_ICON, CHEVRON_DOWN_ICON, HEART_ICON, LOCATE_ICON, MAP_PIN_ICON, SEARCH_ICON,
+    ACTIVITY_ICON, CHEVRON_DOWN_ICON, HEART_ICON, LOCATE_ICON, MAP_PIN_ICON, PLUS_ICON, SEARCH_ICON,
     STAR_ICON, STORE_ICON,
 };
 use crate::location;
-use crate::shop::ProductView;
+use crate::shop::{CartItem, ProductView};
 use crate::theme::{self, Tokens};
+use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
 use crate::{Role, State};
 
 const CITY: &str = "Limón";
+
+const PRODUCT_CARD_W: f32 = 212.0;
+const PRODUCT_PHOTO_H: f32 = 124.0;
+const BUSINESS_PHOTO_H: f32 = 110.0;
 
 /// Role-specific home panel — Cliente, Courier admin and Negocio never share content.
 pub fn home_panel(s: &State, t: &Tokens) -> El {
@@ -101,19 +106,44 @@ fn role_home(glyph: &'static Icon, title: &str, body: &str, hint: &str, t: &Toke
     )
 }
 
-fn image_el(img: Option<&rune::Image>, fallback: rune::Color) -> El {
+fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
     match img {
         Some(image) => el()
             .key("photo")
             .w_full()
             .h_full()
             .pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None => el().key("photo").w_full().h_full().fill(fallback),
+        None => el()
+            .key("photo-skeleton")
+            .w_full()
+            .h_full()
+            .radius(12.0)
+            .clip_rounded(12.0)
+            .fill(t.control_strong)
+            .child(
+                el()
+                    .key("photo-shimmer")
+                    .absolute(0.0, 0.0)
+                    .h_full()
+                    .w(100.0)
+                    .linear_gradient(
+                        1.57,
+                        [
+                            (0.0, rune::Color::TRANSPARENT),
+                            (0.5, t.hover),
+                            (1.0, rune::Color::TRANSPARENT),
+                        ],
+                    )
+                    .looping(LoopSpec {
+                        delay: 0.0,
+                        ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
+                    }),
+            ),
     }
 }
 
 fn hero_photo(s: &State, t: &Tokens) -> El {
-    image_el(s.photos.as_ref().map(|p| p.hero()), t.control_strong)
+    image_el(s.photos.as_ref().map(|p| p.hero()), t)
 }
 
 /// Editorial hero: asymmetric headline + brand photography, with an accent
@@ -380,7 +410,11 @@ fn categories(s: &State, t: &Tokens) -> El {
         .w_full()
         .center_y()
         .justify_between()
-        .child(text("Categorías").font(theme::SECTION_TITLE).color(t.text))
+        .child(
+            col().gap(1.0)
+                .child(text("EXPLORA").font(theme::EYEBROW).color(t.accent_text))
+                .child(text("Categorías").font(theme::SECTION_TITLE).color(t.text)),
+        )
         .child(
             row().center_y().gap(10.0)
                 .child(text(hint).font(theme::CAPTION).color(t.text_secondary))
@@ -396,10 +430,7 @@ fn categories(s: &State, t: &Tokens) -> El {
         } else {
             t.text_secondary
         };
-        let thumb = image_el(
-            s.photos.as_ref().and_then(|p| p.product(*first_idx)),
-            t.control_strong,
-        );
+        let thumb = image_el(s.photos.as_ref().and_then(|p| p.product(*first_idx)), t);
         let count_label = match count {
             1 => "1 producto".to_string(),
             n => format!("{n} productos"),
@@ -463,7 +494,7 @@ fn products(s: &State, t: &Tokens) -> El {
         .business_filter
         .and_then(|idx| catalog::BUSINESSES.get(idx).map(|b| b.name));
 
-    let visible: Vec<(usize, &Product)> = catalog::PRODUCTS
+    let mut visible: Vec<(usize, &Product)> = catalog::PRODUCTS
         .iter()
         .enumerate()
         .filter(|(_, p)| category.as_deref().is_none_or(|name| p.category == name))
@@ -475,6 +506,11 @@ fn products(s: &State, t: &Tokens) -> El {
                 || p.category.to_lowercase().contains(&query)
         })
         .collect();
+    match s.sort {
+        1 => visible.sort_by(|a, b| a.1.price.cmp(&b.1.price)),
+        2 => visible.sort_by(|a, b| b.1.price.cmp(&a.1.price)),
+        _ => {}
+    }
 
     let count = match visible.len() {
         1 => "1 producto".to_string(),
@@ -507,13 +543,49 @@ fn products(s: &State, t: &Tokens) -> El {
     }
     header_right = header_right.child(text(count).font(theme::CAPTION).color(t.text_secondary));
 
+    let mut sort_pills = row().key("products-sort").center_y().gap(6.0);
+    for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
+        let active = s.sort == idx;
+        sort_pills = sort_pills.child(interactive(
+            row().key(format!("sort-{idx}"))
+                .role("button")
+                .label(*label)
+                .checked(active)
+                .focusable(true)
+                .h(28.0)
+                .px(12.0)
+                .radius(14.0)
+                .center_y()
+                .fill(if active { t.accent } else { t.control })
+                .border(1.0, if active { t.accent } else { t.panel_border })
+                .border_layout()
+                .hover(t.hover)
+                .press(t.press)
+                .hover_fill(if active { t.accent_hover } else { t.control_strong })
+                .on_press(move |state: &mut State| state.sort = idx)
+                .child(
+                    text(*label)
+                        .font(theme::TAB_LABEL)
+                        .color(if active { t.on_accent } else { t.text_secondary }),
+                ),
+        ));
+    }
+
     let header = row()
         .key("products-header")
         .w_full()
         .center_y()
         .justify_between()
-        .child(text("Productos").font(theme::SECTION_TITLE).color(t.text))
-        .child(header_right);
+        .child(
+            col().gap(1.0)
+                .child(text("CERCA DE TI").font(theme::EYEBROW).color(t.accent_text))
+                .child(text("Productos").font(theme::SECTION_TITLE).color(t.text)),
+        )
+        .child(
+            row().key("products-header-right").center_y().gap(10.0)
+                .child(header_right)
+                .child(sort_pills),
+        );
 
     let body = if visible.is_empty() {
         empty_state(
@@ -536,12 +608,84 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
     let price = format_price(p.price);
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
     let favorite = s.favorites.contains(&idx);
-    let mut card = interactive(
+    let quick_price = p.price;
+    let has_options = !p.options.is_empty();
+    let option_count: usize = p.options.iter().map(|g| g.choices.len()).sum();
+
+    let heart = interactive(
+        el().key(format!("fav-{idx}"))
+            .role("button")
+            .label(if favorite {
+                "Quitar de favoritos"
+            } else {
+                "Guardar en favoritos"
+            })
+            .checked(favorite)
+            .focusable(true)
+            .absolute(PRODUCT_CARD_W - 8.0 - 26.0, 8.0)
+            .size(26.0, 26.0)
+            .radius(13.0)
+            .center()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                if let Some(pos) = state.favorites.iter().position(|f| *f == idx) {
+                    state.favorites.remove(pos);
+                    toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
+                } else {
+                    state.favorites.push(idx);
+                    toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
+                }
+            })
+            .child(
+                icon(&HEART_ICON, 13.0).color(if favorite { t.danger } else { t.text_secondary }),
+            ),
+    );
+
+    let quick_add = interactive(
+        el().key(format!("quick-add-{idx}"))
+            .role("button")
+            .label(if has_options {
+                format!("Elegir opciones de {}", p.name)
+            } else {
+                format!("Agregar {} al carrito", p.name)
+            })
+            .focusable(true)
+            .absolute(
+                PRODUCT_CARD_W - 8.0 - 28.0,
+                PRODUCT_PHOTO_H - 8.0 - 28.0,
+            )
+            .size(28.0, 28.0)
+            .radius(14.0)
+            .center()
+            .fill(t.accent)
+            .hover_fill(t.accent_hover)
+            .press_fill(t.accent_press)
+            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                if has_options {
+                    state.product_view = Some(ProductView::new(idx));
+                } else {
+                    state.cart.push(CartItem {
+                        product_idx: idx,
+                        qty: 1,
+                        choices: Vec::new(),
+                        unit_price: quick_price,
+                    });
+                    toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
+                }
+            })
+            .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
+    );
+
+    interactive(
         col().key(format!("product-{idx}"))
             .role("button")
             .label(format!("{} — {} — {}", p.name, p.business, price))
             .focusable(true)
-            .w(212.0)
+            .w(PRODUCT_CARD_W)
             .h(240.0)
             .radius(14.0)
             .fill(t.control)
@@ -556,8 +700,31 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
             .child(
                 el().key("product-photo")
                     .w_full()
-                    .h(124.0)
-                    .child(image_el(photo, t.control_strong)),
+                    .h(PRODUCT_PHOTO_H)
+                    .child(image_el(photo, t))
+                    .child(
+                        if has_options {
+                            row()
+                                .key("product-options-pill")
+                                .absolute(8.0, PRODUCT_PHOTO_H - 8.0 - 20.0)
+                                .h(20.0)
+                                .px(7.0)
+                                .radius(10.0)
+                                .center_y()
+                                .fill(t.panel)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .child(
+                                    text(format!("{option_count} opciones"))
+                                        .font(theme::CHIP_SUB)
+                                        .color(t.accent_text),
+                                )
+                        } else {
+                            el().key("product-options-pill").hidden(true)
+                        },
+                    )
+                    .child(heart)
+                    .child(quick_add),
             )
             .child(
                 col().w_full()
@@ -593,21 +760,7 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
                             ),
                     ),
             ),
-    );
-    if favorite {
-        card = card.child(
-            el().key("fav-mark")
-                .absolute(8.0, 8.0)
-                .size(24.0, 24.0)
-                .radius(12.0)
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .center()
-                .child(icon(&HEART_ICON, 12.0).color(t.danger)),
-        );
-    }
-    card
+    )
 }
 
 fn businesses(s: &State, t: &Tokens) -> El {
@@ -660,7 +813,15 @@ fn businesses(s: &State, t: &Tokens) -> El {
         .key("businesses")
         .w_full()
         .gap(10.0)
-        .child(section_header("Negocios cerca de ti", &count, t))
+        .child(
+            row().key("section-businesses").w_full().center_y().justify_between()
+                .child(
+                    col().gap(1.0)
+                        .child(text("DESCUBRE").font(theme::EYEBROW).color(t.accent_text))
+                        .child(text("Negocios cerca de ti").font(theme::SECTION_TITLE).color(t.text)),
+                )
+                .child(text(count).font(theme::CAPTION).color(t.text_secondary)),
+        )
         .child(body)
 }
 
@@ -670,7 +831,62 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
     let dist = format!("{km:.1} km").replace('.', ",");
     let meta = format!("{} · {} min · {dist}", b.category, b.prep_minutes);
     let rating = format_rating(b.rating, b.rating_count);
-    let mut card = interactive(
+    let product_count = catalog::PRODUCTS.iter().filter(|p| p.business == b.name).count();
+
+    let mut photo_el = el()
+        .key("business-photo")
+        .w_full()
+        .h(BUSINESS_PHOTO_H)
+        .child(image_el(photo, t))
+        .child(
+            row()
+                .key("biz-distance")
+                .absolute(8.0, 8.0)
+                .h(22.0)
+                .px(8.0)
+                .radius(11.0)
+                .center_y()
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(text(dist).font(theme::CHIP_SUB).color(t.accent_text)),
+        );
+    if active {
+        photo_el = photo_el.child(
+            row()
+                .key("biz-active-mark")
+                .absolute(8.0, BUSINESS_PHOTO_H - 8.0 - 22.0)
+                .h(22.0)
+                .px(8.0)
+                .radius(11.0)
+                .center_y()
+                .fill(t.accent)
+                .child(text("Filtrando").font(theme::CHIP_SUB).color(t.on_accent)),
+        );
+    } else {
+        photo_el = photo_el.child(
+            row()
+                .key("biz-product-count")
+                .absolute(8.0, BUSINESS_PHOTO_H - 8.0 - 20.0)
+                .h(20.0)
+                .px(7.0)
+                .radius(10.0)
+                .center_y()
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text(match product_count {
+                        1 => "1 producto".to_string(),
+                        n => format!("{n} productos"),
+                    })
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary),
+                ),
+        );
+    }
+
+    interactive(
         col().key(format!("business-{idx}"))
             .role("button")
             .label(format!("Ver productos de {}", b.name))
@@ -691,12 +907,7 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                     Some(idx)
                 };
             })
-            .child(
-                el().key("business-photo")
-                    .w_full()
-                    .h(110.0)
-                    .child(image_el(photo, t.control_strong)),
-            )
+            .child(photo_el)
             .child(
                 col().w_full()
                     .padding(12.0)
@@ -723,20 +934,7 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                             .truncate(),
                     ),
             ),
-    );
-    if active {
-        card = card.child(
-            el().key("biz-active-mark")
-                .absolute(8.0, 8.0)
-                .h(22.0)
-                .px(8.0)
-                .radius(11.0)
-                .center_y()
-                .fill(t.accent)
-                .child(text("Filtrando").font(theme::CHIP_SUB).color(t.on_accent)),
-        );
-    }
-    card
+    )
 }
 
 /// Favoritos panel (Cliente): products hearted from the product window.
@@ -802,17 +1000,8 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
         )
 }
 
-fn section_header(title: &str, hint: &str, t: &Tokens) -> El {
-    row()
-        .key(format!("section-{title}"))
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(text(title).font(theme::SECTION_TITLE).color(t.text))
-        .child(text(hint).font(theme::CAPTION).color(t.text_secondary))
-}
 
-/// CRC has no cents in this catalog: D1 stores whole colones in `price_minor`.
+/// CRC has no cents in this catalog: `price` stores whole colones.
 pub(crate) fn format_price(price: i64) -> String {
     let digits = price.abs().to_string();
     let mut out = String::new();
