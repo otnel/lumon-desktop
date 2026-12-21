@@ -303,10 +303,7 @@ fn main() {
             s.photos = Some(Photos::load(waker));
             // Headless snapshots and scripted runs must start from a clean
             // state; interactive launches restore the saved preferences.
-            if !rune::extra_args()
-                .iter()
-                .any(|arg| arg == "--snap" || arg == "--script")
-            {
+            if !std::env::args().any(|arg| arg == "--snap" || arg == "--script") {
                 persistence::load_into(s);
             }
         }),

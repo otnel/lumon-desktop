@@ -192,7 +192,8 @@ struct HeroSlide {
     eyebrow: &'static str,
     title: String,
     caption: String,
-    cta: String,
+    cta_eyebrow: &'static str,
+    cta_label: String,
     card_tag: &'static str,
     card_title: String,
     card_meta: String,
@@ -251,7 +252,8 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
                 listed.len(),
                 catalog::BUSINESSES.len()
             ),
-            cta: "Ver destacado".to_string(),
+            cta_eyebrow: "VER PRODUCTO",
+            cta_label: format!("{} · {}", featured.name, format_price(featured.price)),
             card_tag: "DESTACADO",
             card_title: featured.name.to_string(),
             card_meta: format!("{featured_options} opciones"),
@@ -262,7 +264,8 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             eyebrow: "CATEGORÍA TOP",
             title: "Lo tuyo,\nrecién hecho.".to_string(),
             caption: format!("{cat_name} · {cat_count} productos listos para pedir."),
-            cta: format!("Ver {cat_name}"),
+            cta_eyebrow: "VER CATEGORÍA",
+            cta_label: format!("{} · {cat_count} productos", cat_name),
             card_tag: "CATEGORÍA",
             card_title: cat_name.clone(),
             card_meta: match cat_count {
@@ -276,7 +279,8 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             eyebrow: "NEGOCIO CERCA",
             title: "Tu próxima\nparada.".to_string(),
             caption: format!("{} · {} · {}", biz.name, biz.category, biz_meta),
-            cta: format!("Ver {}", biz.name),
+            cta_eyebrow: "VER NEGOCIO",
+            cta_label: format!("{} · {}", biz.name, biz_meta),
             card_tag: "NEGOCIO",
             card_title: biz.name.to_string(),
             card_meta: biz_meta,
@@ -396,12 +400,13 @@ fn hero(s: &State, t: &Tokens) -> El {
     let cta = interactive(
         row().key("hero-cta")
             .role("button")
-            .label(slide.cta.clone())
+            .label(format!("{} {}", slide.cta_eyebrow, slide.cta_label))
             .focusable(true)
-            .h(40.0)
-            .px(16.0)
-            .gap(8.0)
-            .radius(20.0)
+            .h(56.0)
+            .pl(16.0)
+            .pr(10.0)
+            .gap(12.0)
+            .radius(14.0)
             .center_y()
             .fill(t.accent)
             .border(1.0, t.accent)
@@ -421,8 +426,28 @@ fn hero(s: &State, t: &Tokens) -> El {
                     state.category = 0;
                 }
             })
-            .child(text(slide.cta.clone()).font(theme::BUTTON).color(t.on_accent))
-            .child(icon(&ARROW_RIGHT_ICON, 15.0).color(t.on_accent)),
+            .child(
+                col().gap(1.0).min_w(0.0)
+                    .child(
+                        text(slide.cta_eyebrow)
+                            .font(theme::EYEBROW)
+                            .color(t.on_accent.alpha(0.62)),
+                    )
+                    .child(
+                        text(slide.cta_label.clone())
+                            .font(theme::BUTTON)
+                            .color(t.on_accent)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                el().size(34.0, 34.0)
+                    .radius(10.0)
+                    .center()
+                    .fill(t.on_accent)
+                    .border_layout()
+                    .child(icon(&ARROW_RIGHT_ICON, 16.0).color(t.accent)),
+            ),
     );
 
     let secondary = interactive(
@@ -430,9 +455,11 @@ fn hero(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Explorar todo el catálogo")
             .focusable(true)
-            .h(40.0)
-            .px(14.0)
-            .radius(20.0)
+            .h(56.0)
+            .pl(12.0)
+            .pr(14.0)
+            .gap(10.0)
+            .radius(14.0)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -441,7 +468,24 @@ fn hero(s: &State, t: &Tokens) -> El {
             .press(t.press)
             .hover_fill(t.control_strong)
             .on_press(|state: &mut State| state.selected = 1)
-            .child(text("Explorar todo").font(theme::TAB_LABEL).color(t.text)),
+            .child(
+                el().size(34.0, 34.0)
+                    .radius(10.0)
+                    .center()
+                    .fill(t.panel)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .child(icon(&SEARCH_ICON, 15.0).color(t.text_secondary)),
+            )
+            .child(
+                col().gap(1.0)
+                    .child(
+                        text("CATÁLOGO")
+                            .font(theme::EYEBROW)
+                            .color(t.text_secondary),
+                    )
+                    .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
+            ),
     );
 
     let copy = col()
