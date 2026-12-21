@@ -675,6 +675,26 @@ mod tests {
     }
 
     #[test]
+    fn palette_clears_recent_history() {
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                recent: vec![3, 5],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("recientes");
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some());
+        press(&mut rt, "cmd-0");
+        assert!(rt.state.recent.is_empty());
+        assert!(!rt.state.command_open);
+    }
+
+    #[test]
     fn palette_toggles_reduce_motion() {
         let mut rt = Runtime::new(
             State {

@@ -442,6 +442,20 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 },
             );
         }
+        if !s.recent.is_empty() && !query.is_empty() {
+            add_candidate(
+                &mut action_candidates,
+                keyword_score(
+                    "Limpiar vistos recientemente",
+                    &["limpiar", "recientes", "historial", "vistos"],
+                    &query,
+                ),
+                &X_ICON,
+                "Limpiar vistos recientemente",
+                format!("{} productos · Inicio", s.recent.len()),
+                |state: &mut State| state.recent.clear(),
+            );
+        }
     }
     add_candidate(
         &mut action_candidates,
