@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to Lumon Desktop are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+semantic versioning.
+
+## [0.1.0] — 2026-12-21
+
+First public desktop release of the LUMON neighborhood marketplace, built in
+Rust with the Rune UI framework (no webview, no JavaScript).
+
+### Added
+
+- **Three separate profiles** — Cliente, Courier admin and Negocio, each with
+  its own sidebar navigation, home landing and panel content. Profiles never
+  mix; the bottom-left profile chip cycles them and resets per-role drafts.
+- **Cliente home** — hero carousel with three real slides (featured product,
+  top category, nearest business), primary/secondary CTA pair, search capsule
+  with clear action, location pill, single-row category rail built from the
+  catalog (zero-product categories hidden), horizontal business strip sorted by
+  haversine distance from the selected zone, sortable product grid with
+  favorites and quick-add, "Vistos recientemente" strip (session-local, max 8),
+  and "Para ti" picks derived from favorites and orders with an honest catalog
+  fallback.
+- **Explorar** — full-page catalog browser with accent-insensitive search,
+  single-row category and business rails, equal sort pills, honest
+  "N de M productos" counts, active-filter chips and empty-state reset.
+- **Product window** — photo pane, description, catalog option groups
+  (required/optional, price deltas), quantity stepper, computed total,
+  favorites, add-to-cart disabled until required options are chosen.
+- **Checkout** — cart, pickup or express delivery on an OpenStreetMap frame of
+  Limón (cropped raster matched to the pin projection), SINPE Móvil or cash
+  payment (card visible and disabled as "Próximamente"), review, confirmation
+  with a one-shot success ring.
+- **Orders and tracking** — Pedidos panel with status stages, reorder and a
+  tracking modal (timeline with pulsing active stage, summary, delivery,
+  payment).
+- **Temporary chat** — customer↔courier panel that opens automatically only
+  while an order is active, with quick reply templates and no fake history.
+- **Notifications** — titlebar bell with unread badge (capped "9+"), popover
+  where each row marks itself read, closes and opens the related section.
+- **Onboarding** — first-run welcome overlay with live catalog counts, theme
+  and appearance choices, reopenable from Ajustes or the command palette.
+- **Command palette (Ctrl/Cmd K)** — folded accent-insensitive search with
+  scoring, grouped results (Acciones, Categorías, Negocios, Productos),
+  keyboard hints, carousel actions and reduced-motion toggle.
+- **Ajustes** — compact two-column settings: Monochrome/Color theme with real
+  token swatches, Sistema/Claro/Oscuro appearance, Sistema/Reducido motion
+  override (`cx.reduced_motion`), profile switch, session clearing, shortcuts
+  and data attribution.
+- **Persistence** — theme, appearance, motion, zone, sort, selected business,
+  favorites and onboarding state saved under the user config directory;
+  preferences skipped during headless snapshot/script runs.
+- **Rune-native motion** — SNAPPY interactive feedback, fast press curves,
+  hero conic sheen (`LoopSpec::conic_angle` 12 s), onboarding band 14 s, map
+  light sheen, skeleton shimmer, active-zone pulse, tracking-dot halo, and
+  one-shot confirmation sequences; every loop holds a calm pose under Reduce
+  Motion.
+- **Catalog snapshot** — 68 products, 25 product categories, 6 businesses and
+  real option groups with bundled WebP photos; OpenStreetMap attribution stays
+  visible beside every map.
+
+### Design and engineering
+
+- Monochrome dark and monochrome white as primary themes; Color as an
+  additional theme; tonal elevation with 1 px hairlines and zero drop shadows.
+- 4 px spacing grid, documented type scale, documented component contracts in
+  `DESIGN.md`; 31 design rules and roadmap in `ROADMAP.md`; effects research in
+  `EFFECTS.md`; hot-swap architecture notes in `AGENT-DESKTOP.md`.
+- 38 headless interaction tests covering navigation, profiles, catalog
+  filters, product options, checkout flow, palette actions, notifications,
+  tracking, onboarding, settings, persistence and modal dismissal.
+- Frame budget verified with the scripted scroll run: `over budget 0 of 264`
+  frames at 60 fps, p99 CPU under 8 ms in the optimized dev profile.
+
+### Known limitations
+
+- No backend connection: catalog comes from the bundled snapshot; cart,
+  orders, chat, favorites and recently viewed are session-local.
+- Card payment is intentionally disabled until a hosted provider is
+  integrated.
+- Single currency (CRC) and single city (Limón, Costa Rica).
+
+[0.1.0]: https://github.com/otnel/lumon-desktop/releases/tag/v0.1.0
