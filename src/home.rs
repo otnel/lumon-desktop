@@ -614,7 +614,10 @@ fn hero(s: &State, t: &Tokens) -> El {
         )
         .child(row().w_full().justify_end().child(dots));
 
-    row()
+    // With the temporary chat panel open the home panel is half width: drop
+    // the photo pane and keep copy + controls legible instead of cramped.
+    let compact = s.active_order.is_some();
+    let mut hero = row()
         .key("home-hero")
         .w_full()
         .h(HERO_H)
@@ -626,9 +629,11 @@ fn hero(s: &State, t: &Tokens) -> El {
         .child(wash)
         .child(glow)
         .child(sheen)
-        .child(hairline)
-        .child(copy)
-        .child(
+        .child(hairline);
+    hero = if compact {
+        hero.child(copy).child(controls)
+    } else {
+        hero.child(copy).child(
             el().key("hero-photo")
                 .w_frac(0.38)
                 .h_full()
@@ -638,6 +643,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .child(card)
                 .child(controls),
         )
+    };
+    hero
 }
 
 fn top_row(s: &State, t: &Tokens) -> El {
