@@ -192,7 +192,6 @@ struct HeroSlide {
     eyebrow: &'static str,
     title: String,
     caption: String,
-    cta_eyebrow: &'static str,
     cta_label: String,
     card_tag: &'static str,
     card_title: String,
@@ -252,8 +251,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
                 listed.len(),
                 catalog::BUSINESSES.len()
             ),
-            cta_eyebrow: "VER PRODUCTO",
-            cta_label: format!("{} · {}", featured.name, format_price(featured.price)),
+            cta_label: format!("Ver {}", featured.name),
             card_tag: "DESTACADO",
             card_title: featured.name.to_string(),
             card_meta: format!("{featured_options} opciones"),
@@ -264,8 +262,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             eyebrow: "CATEGORÍA TOP",
             title: "Lo tuyo,\nrecién hecho.".to_string(),
             caption: format!("{cat_name} · {cat_count} productos listos para pedir."),
-            cta_eyebrow: "VER CATEGORÍA",
-            cta_label: format!("{} · {cat_count} productos", cat_name),
+            cta_label: format!("Ver {cat_name}"),
             card_tag: "CATEGORÍA",
             card_title: cat_name.clone(),
             card_meta: match cat_count {
@@ -279,8 +276,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             eyebrow: "NEGOCIO CERCA",
             title: "Tu próxima\nparada.".to_string(),
             caption: format!("{} · {} · {}", biz.name, biz.category, biz_meta),
-            cta_eyebrow: "VER NEGOCIO",
-            cta_label: format!("{} · {}", biz.name, biz_meta),
+            cta_label: format!("Ver {}", biz.name),
             card_tag: "NEGOCIO",
             card_title: biz.name.to_string(),
             card_meta: biz_meta,
@@ -397,54 +393,21 @@ fn hero(s: &State, t: &Tokens) -> El {
             ],
         );
 
-    let sweep = el()
-        .key("hero-cta-sheen")
-        .inert()
-        .absolute(0.0, 0.0)
-        .w(110.0)
-        .h_full()
-        .linear_gradient(
-            0.9,
-            [
-                (0.0, t.on_accent.alpha(0.0)),
-                (0.5, t.on_accent.alpha(0.32)),
-                (1.0, t.on_accent.alpha(0.0)),
-            ],
-        )
-        .looping(LoopSpec {
-            delay: 0.4,
-            ..LoopSpec::slide(3.4, [-140.0, 12.0], [320.0, -12.0])
-        });
-
     let cta = interactive(
         row().key("hero-cta")
             .role("button")
-            .label(format!("{} {}", slide.cta_eyebrow, slide.cta_label))
+            .label(slide.cta_label.clone())
             .focusable(true)
             .h(48.0)
-            .pl(18.0)
-            .pr(16.0)
-            .gap(10.0)
-            .radius(24.0)
+            .px(20.0)
+            .gap(8.0)
+            .radius(16.0)
             .center_y()
-            .clip_rounded(24.0)
-            .linear_gradient(
-                1.35,
-                [
-                    (0.0, t.accent_hover),
-                    (0.5, t.accent),
-                    (1.0, t.accent),
-                ],
-            )
-            .border_linear_gradient(
-                1.0,
-                1.35,
-                [
-                    (0.0, t.on_accent.alpha(0.42)),
-                    (0.45, t.on_accent.alpha(0.06)),
-                    (1.0, t.on_accent.alpha(0.28)),
-                ],
-            )
+            .fill(t.accent)
+            .border(1.0, t.accent)
+            .border_layout()
+            .hover_fill(t.accent_hover)
+            .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
             .on_press(move |state: &mut State| match active {
                 0 => state.product_view = Some(ProductView::new(slide_idx)),
@@ -458,22 +421,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                     state.category = 0;
                 }
             })
-            .child(sweep)
-            .child(
-                col().gap(1.0).min_w(0.0)
-                    .child(
-                        text(slide.cta_eyebrow)
-                            .font(theme::EYEBROW)
-                            .color(t.on_accent.alpha(0.60)),
-                    )
-                    .child(
-                        text(slide.cta_label.clone())
-                            .font(theme::BUTTON)
-                            .color(t.on_accent)
-                            .truncate(),
-                    ),
-            )
-            .child(icon(&ARROW_RIGHT_ICON, 16.0).color(t.on_accent)),
+            .child(text(slide.cta_label.clone()).font(theme::BUTTON).color(t.on_accent))
+            .child(icon(&ARROW_RIGHT_ICON, 15.0).color(t.on_accent)),
     );
 
     let secondary = interactive(
@@ -482,35 +431,17 @@ fn hero(s: &State, t: &Tokens) -> El {
             .label("Explorar todo el catálogo")
             .focusable(true)
             .h(48.0)
-            .pl(16.0)
-            .pr(14.0)
-            .gap(10.0)
-            .radius(24.0)
+            .px(20.0)
+            .radius(16.0)
             .center_y()
             .fill(t.control)
-            .border_linear_gradient(
-                1.0,
-                1.35,
-                [
-                    (0.0, t.panel_border),
-                    (0.5, t.panel_border),
-                    (1.0, t.accent.alpha(0.35)),
-                ],
-            )
-            .hover(t.hover)
-            .press(t.press)
+            .border(1.0, t.control)
+            .border_layout()
             .hover_fill(t.control_strong)
+            .hover_border(t.control_strong)
+            .press_fill(t.press)
             .on_press(|state: &mut State| state.selected = 1)
-            .child(
-                col().gap(1.0)
-                    .child(
-                        text("CATÁLOGO")
-                            .font(theme::EYEBROW)
-                            .color(t.text_secondary),
-                    )
-                    .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
-            )
-            .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
+            .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
     );
 
     let copy = col()
