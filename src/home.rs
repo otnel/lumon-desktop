@@ -1650,7 +1650,46 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                         .child(icon(&HEART_ICON, 18.0).color(t.danger))
                         .child(text("Favoritos").font(theme::SECTION_TITLE).color(t.text)),
                 )
-                .child(text(count).font(theme::CAPTION).color(t.text_secondary)),
+                .child(
+                    row().center_y().gap(8.0)
+                        .child(text(count).font(theme::CAPTION).color(t.text_secondary))
+                        .child(if favs.is_empty() {
+                            el().key("favorites-clear").hidden(true)
+                        } else {
+                            interactive(
+                                row().key("favorites-clear")
+                                    .role("button")
+                                    .label("Vaciar favoritos")
+                                    .focusable(true)
+                                    .press_on_return()
+                                    .focus_ring(2.0, 2.0, t.accent)
+                                    .h(28.0)
+                                    .px(12.0)
+                                    .radius(14.0)
+                                    .center_y()
+                                    .fill(t.control)
+                                    .border(1.0, t.panel_border)
+                                    .border_layout()
+                                    .hover(t.hover)
+                                    .hover_fill(t.control_strong)
+                                    .press(t.press)
+                                    .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                                        state.favorites.clear();
+                                        toasts::push(
+                                            state,
+                                            tx,
+                                            "Favoritos vaciados",
+                                            ToastKind::Info,
+                                        );
+                                    })
+                                    .child(
+                                        text("Limpiar")
+                                            .font(theme::TAB_LABEL)
+                                            .color(t.text_secondary),
+                                    ),
+                            )
+                        }),
+                ),
         );
     if favs.is_empty() {
         list = list.child(

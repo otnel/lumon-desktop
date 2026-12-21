@@ -914,6 +914,24 @@ mod tests {
     }
 
     #[test]
+    fn favorites_panel_clears_all_favorites() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 3,
+                favorites: vec![3, 5],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("favorites-clear").is_some());
+        press(&mut rt, "favorites-clear");
+        assert!(rt.state.favorites.is_empty());
+    }
+
+    #[test]
     fn toasts_view_renders_state_toasts() {
         let state = State {
             toasts: vec![toasts::Toast {
