@@ -43,12 +43,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 .is_none_or(|name| p.category == name)
         })
         .filter(|(_, p)| business_filter.is_none_or(|name| p.business == name))
-        .filter(|(_, p)| {
-            query.is_empty()
-                || p.name.to_lowercase().contains(&query)
-                || p.business.to_lowercase().contains(&query)
-                || p.category.to_lowercase().contains(&query)
-        })
+        .filter(|(_, p)| matches_query(p, &query))
         .collect();
     match s.sort {
         1 => visible.sort_by(|a, b| a.1.price.cmp(&b.1.price)),
@@ -56,10 +51,73 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         _ => {}
     }
 
-    let count_label = match visible.len() {
-        1 => "1 producto".to_string(),
-        n => format!("{n} productos"),
+    let query_active = !s.search.text.trim().is_empty();
+    let filters_dirty =
+        query_active || s.category != 0 || s.business_filter.is_some() || s.sort != 0;
+
+    let count_label = if query_active || s.category != 0 || s.business_filter.is_some() {
+        format!("{} de {} productos", visible.len(), catalog::PRODUCTS.len())
+    } else {
+        match visible.len() {
+            1 => "1 producto".to_string(),
+            n => format!("{n} productos"),
+        }
     };
+
+    let mut header_meta = row().key("explore-header-meta").center_y().gap(8.0);
+    if query_active {
+        let trimmed = s.search.text.trim();
+        header_meta = header_meta.child(interactive(
+            row()
+                .key("explore-search-chip")
+                .role("button")
+                .label(format!("Limpiar búsqueda: {trimmed}"))
+                .focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
+                .h(28.0)
+                .px(10.0)
+                .gap(6.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.accent_soft)
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(|state: &mut State| state.search.replace_text(""))
+                .child(icon(&X_ICON, 12.0).color(t.accent_text))
+                .child(
+                    text(format!("Buscando: {trimmed}"))
+                        .font(theme::TAB_LABEL)
+                        .color(t.accent_text)
+                        .truncate(),
+                ),
+        ));
+    }
+    if filters_dirty && !visible.is_empty() {
+        header_meta = header_meta.child(interactive(
+            row()
+                .key("explore-clear-active")
+                .role("button")
+                .label("Limpiar filtros")
+                .focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
+                .h(28.0)
+                .px(11.0)
+                .gap(6.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.accent_soft)
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(clear_filters)
+                .child(
+                    text("Limpiar filtros")
+                        .font(theme::TAB_LABEL)
+                        .color(t.accent_text),
+                )
+                .child(icon(&X_ICON, 12.0).color(t.accent_text)),
+        ));
+    }
+    header_meta = header_meta.child(count_pill(count_label, t));
 
     let header = row()
         .key("explore-header")
@@ -68,7 +126,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .justify_between()
         .gap(10.0)
         .child(section_heading("CATÁLOGO COMPLETO", "Explorar", t))
-        .child(count_pill(count_label, t));
+        .child(header_meta);
 
     let mut cat_pills = row()
         .key("explore-cats")
@@ -78,6 +136,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     cat_pills = cat_pills.child(filter_pill(
         "explore-cat-all",
         "Todas",
+        "Todas las categorías",
         s.category == 0,
         t,
         |state: &mut State| {
@@ -85,12 +144,17 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
             state.business_filter = None;
         },
     ));
-    for (idx, (name, count, _)) in cats.iter().enumerate() {
+    for (idx, (name, _, _)) in cats.iter().enumerate() {
         let selected = s.category == idx + 1;
         let next = idx + 1;
-        cat_pills = cat_pills.child(filter_pill(
+        let count = catalog::PRODUCTS
+            .iter()
+            .filter(|p| p.category == name.as_str() && matches_query(p, &query))
+            .count();
+        cat_pills = cat_pills.child(category_pill(
             format!("explore-cat-{next}"),
-            format!("{name} ({count})"),
+            name,
+            count,
             selected,
             t,
             move |state: &mut State| {
@@ -108,6 +172,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     biz_pills = biz_pills.child(filter_pill(
         "explore-biz-all",
         "Todos",
+        "Todos los negocios",
         s.business_filter.is_none(),
         t,
         |state: &mut State| state.business_filter = None,
@@ -117,12 +182,14 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         biz_pills = biz_pills.child(filter_pill(
             format!("explore-biz-{idx}"),
             business.name,
+            business.name,
             selected,
             t,
             move |state: &mut State| {
                 state.business_filter = if state.business_filter == Some(idx) {
                     None
                 } else {
+                    state.search.replace_text("");
                     state.category = 0;
                     Some(idx)
                 };
@@ -136,6 +203,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         sort_pills = sort_pills.child(
             filter_pill(
                 format!("explore-sort-{idx}"),
+                *label,
                 *label,
                 selected,
                 t,
@@ -234,20 +302,91 @@ fn filter_row(key: &'static str, label: &'static str, pills: El, t: &Tokens) -> 
         .child(pills.grow(1.0).min_w(0.0))
 }
 
+/// Shared query predicate over the product name, business and category.
+fn matches_query(p: &catalog::Product, query: &str) -> bool {
+    query.is_empty()
+        || p.name.to_lowercase().contains(query)
+        || p.business.to_lowercase().contains(query)
+        || p.category.to_lowercase().contains(query)
+}
+
+/// Restores the four catalog filters to their neutral state.
+fn clear_filters(state: &mut State) {
+    state.search.replace_text("");
+    state.category = 0;
+    state.business_filter = None;
+    state.sort = 0;
+}
+
 fn filter_pill(
     key: impl Into<String>,
     label: impl Into<String>,
+    aria: impl Into<String>,
+    selected: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    filter_pill_shell(key, aria, selected, t, on_press).child(
+        text(label)
+            .font(theme::TAB_LABEL)
+            .color(if selected {
+                t.on_accent
+            } else {
+                t.text_secondary
+            })
+            .group_color(if selected { t.on_accent } else { t.text }),
+    )
+}
+
+fn category_pill(
+    key: impl Into<String>,
+    name: &str,
+    count: usize,
+    selected: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let name = name.to_string();
+    let aria = format!("{name} ({count})");
+    filter_pill_shell(key, aria, selected, t, on_press)
+        .gap(6.0)
+        .child(
+            text(name)
+                .font(theme::TAB_LABEL)
+                .color(if selected { t.on_accent } else { t.text })
+                .group_color(if selected { t.on_accent } else { t.text }),
+        )
+        .child(
+            text(count.to_string())
+                .font(theme::CHIP_SUB)
+                .color(if selected {
+                    t.on_accent.alpha(0.78)
+                } else {
+                    t.text_secondary
+                })
+                .group_color(if selected {
+                    t.on_accent.alpha(0.78)
+                } else {
+                    t.text
+                }),
+        )
+}
+
+fn filter_pill_shell(
+    key: impl Into<String>,
+    aria: impl Into<String>,
     selected: bool,
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let key: String = key.into();
-    let label = label.into();
+    let aria: String = aria.into();
     interactive(
         row()
             .key(key)
             .role("button")
-            .label(label.clone())
+            .label(aria)
             .checked(selected)
             .focusable(true)
             .focus_ring(2.0, 2.0, t.accent)
@@ -265,12 +404,11 @@ fn filter_pill(
             } else {
                 t.control_strong
             })
-            .on_press(on_press)
-            .child(text(label).font(theme::TAB_LABEL).color(if selected {
-                t.on_accent
-            } else {
-                t.text_secondary
-            })),
+            .hover_border(if selected { t.accent_hover } else { t.accent })
+            .press_fill(if selected { t.accent_press } else { t.press })
+            .press_border(if selected { t.accent_press } else { t.accent })
+            .hover_group()
+            .on_press(on_press),
     )
 }
 
@@ -384,7 +522,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
             .role("button")
             .label(format!("{} — {} — {}", p.name, p.business, price))
             .focusable(true)
-            .focus_ring(2.0, -2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.accent)
             .w(CARD_W)
             .h(CARD_H)
             .py(6.0)
@@ -442,12 +580,7 @@ fn empty_state(t: &Tokens) -> El {
                 .fill(t.accent_soft)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(|state: &mut State| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                })
+                .on_press(clear_filters)
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
                     text("Limpiar filtros")

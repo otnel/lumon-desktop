@@ -11,16 +11,17 @@ use crate::State;
 use crate::catalog::{self, Business, Product};
 use crate::home::format_price;
 use crate::icons::{
-    BANKNOTE_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOCATE_ICON, MAP_PIN_ICON,
-    ORDERS_ICON, PRODUCTS_ICON, STAR_ICON, TAG_ICON, TRUCK_ICON,
+    BANKNOTE_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOCATE_ICON, LOCK_ICON,
+    MAP_PIN_ICON, ORDERS_ICON, PRODUCTS_ICON, STAR_ICON, TAG_ICON, TRUCK_ICON,
 };
 use crate::location;
 use crate::shop::{Fulfillment, PlacedOrder};
 use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
 
-/// Order stages shown in the merchant timeline. Session orders stay
-/// "Confirmado" until a backend tracks delivery stages.
+/// Order stages shown in the merchant timeline. Pickup orders swap the last two
+/// labels for pickup-specific copy. Session orders stay "Confirmado" until a
+/// backend tracks delivery stages.
 const ORDER_STAGES: [&str; 4] = ["Confirmado", "Preparando", "En camino", "Entregado"];
 
 fn image_el(img: Option<&rune::Image>, fallback: rune::Color) -> El {
@@ -198,15 +199,17 @@ fn section_header(
         )
 }
 
-/// Honest empty state: tonal card with a muted icon, title and explanation.
+/// Honest empty state: tonal card with a muted icon, title, explanation and an
+/// optional action.
 fn empty_state(
     key: &'static str,
     glyph: &'static Icon,
     title: &'static str,
     body: &'static str,
+    action: Option<El>,
     t: &Tokens,
 ) -> El {
-    col()
+    let mut card = col()
         .key(key)
         .w_full()
         .px(16.0)
@@ -231,7 +234,47 @@ fn empty_state(
                 .max_w(380.0)
                 .wrap()
                 .align(Align::Center),
-        )
+        );
+    if let Some(action) = action {
+        card = card.child(action);
+    }
+    card
+}
+
+/// Empty-state action that switches to the Cliente profile so the user can
+/// place a session order.
+fn switch_to_cliente_action(key: &'static str, t: &Tokens) -> El {
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label("Cambiar a Cliente")
+            .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(36.0)
+            .px(14.0)
+            .radius(18.0)
+            .center_y()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .hover_fill(t.control_strong)
+            .press(t.press)
+            .press_fill(t.control_strong)
+            .on_press(|state: &mut State| {
+                state.role = crate::Role::Cliente;
+                state.selected = 1;
+                state.left_tab = 0;
+                state.search.replace_text("");
+                state.draft.replace_text("");
+            })
+            .child(
+                text("Cambiar a Cliente")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text),
+            ),
+    )
 }
 
 /// Semantic status pill with a dot; used for session orders (`Confirmado`).
@@ -327,7 +370,7 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
                 },
                 Kpi {
                     key: "biz-kpi-rating",
-                    eyebrow: "RATING",
+                    eyebrow: "CALIFICACIÓN",
                     value: format_rating(business.rating),
                     delta: rating_count,
                     icon: &STAR_ICON,
@@ -360,6 +403,7 @@ fn business_pills(s: &State, t: &Tokens) -> El {
                 .label(format!("{}, {}", business.name, business.category))
                 .checked(active)
                 .focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
                 .h(36.0)
                 .pl(6.0)
                 .pr(12.0)
@@ -465,16 +509,14 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
             row()
                 .h(22.0)
                 .px(9.0)
+                .gap(5.0)
                 .radius(11.0)
                 .center_y()
-                .fill(rune::Color::BLACK.alpha(0.50))
-                .border(1.0, rune::Color::WHITE.alpha(0.18))
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
                 .border_layout()
-                .child(
-                    text("Solo lectura")
-                        .font(theme::CHIP_SUB)
-                        .color(rune::Color::WHITE),
-                ),
+                .child(icon(&LOCK_ICON, 11.0).color(t.text))
+                .child(text("Solo lectura").font(theme::CHIP_SUB).color(t.text)),
         );
 
     col()
@@ -509,6 +551,7 @@ fn catalog_section(s: &State, products: &[(usize, &Product)], t: &Tokens) -> El 
             &PRODUCTS_ICON,
             "Sin productos en el catálogo",
             "Los productos de este negocio aparecerán aquí.",
+            None,
             t,
         )
     } else {
@@ -526,7 +569,7 @@ fn catalog_section(s: &State, products: &[(usize, &Product)], t: &Tokens) -> El 
     col()
         .key("mcatalog")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .child(section_header(
             "mcatalog-header",
             "CATÁLOGO",
@@ -609,7 +652,8 @@ fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) 
             "mbiz-orders-empty",
             &ORDERS_ICON,
             "Sin pedidos aún",
-            "Cuando un cliente pida de este negocio aparecerá aquí.",
+            "Cuando hagas un pedido como Cliente aparecerá aquí durante esta sesión.",
+            Some(switch_to_cliente_action("mbiz-orders-empty-action", t)),
             t,
         )
     } else {
@@ -623,7 +667,7 @@ fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) 
     col()
         .key("mbiz-orders-section")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .child(section_header(
             "mbiz-orders-header",
             "PEDIDOS",
@@ -635,14 +679,22 @@ fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) 
 }
 
 /// Dots-and-segments progress timeline; stage 0 (Confirmado) is active for
-/// every session order.
-fn order_timeline(number: &str, t: &Tokens) -> El {
+/// every session order. Pickup orders use pickup-specific labels for the last
+/// two stages, matching the tracking dialog.
+fn order_timeline(number: &str, fulfillment: Fulfillment, t: &Tokens) -> El {
     let mut steps = row()
         .key(format!("mbiz-order-timeline-{number}"))
         .w_full()
         .center_y()
         .gap(6.0);
     for (idx, label) in ORDER_STAGES.iter().enumerate() {
+        let stage = if idx == 2 && fulfillment == Fulfillment::Pickup {
+            "Listo para retirar"
+        } else if idx == 3 && fulfillment == Fulfillment::Pickup {
+            "Retirado"
+        } else {
+            *label
+        };
         let current = idx == 0;
         steps = steps.child(
             row()
@@ -655,7 +707,7 @@ fn order_timeline(number: &str, t: &Tokens) -> El {
                         .fill(if current { t.accent } else { t.control_strong })
                         .border(1.0, if current { t.accent } else { t.panel_border }),
                 )
-                .child(text(*label).font(theme::CHIP_SUB).color(if current {
+                .child(text(stage).font(theme::CHIP_SUB).color(if current {
                     t.text
                 } else {
                     t.text_secondary
@@ -727,7 +779,7 @@ fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
                 )
                 .child(status_pill("Confirmado", t)),
         )
-        .child(order_timeline(&order.number, t))
+        .child(order_timeline(&order.number, order.fulfillment, t))
         .child(names)
         .child(
             row()
@@ -842,7 +894,8 @@ fn express_section(
             "deliveries-empty",
             &TRUCK_ICON,
             "Sin entregas express todavía",
-            "Cuando un cliente pida delivery express aparecerá aquí.",
+            "Cuando hagas un pedido con delivery express como Cliente aparecerá aquí durante esta sesión.",
+            Some(switch_to_cliente_action("deliveries-empty-action", t)),
             t,
         )
     } else {
@@ -857,7 +910,7 @@ fn express_section(
     col()
         .key("deliveries-section")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .child(section_header(
             "deliveries-header",
             "ENTREGAS",
@@ -959,6 +1012,7 @@ fn track_button(number: &str, tracked: bool, t: &Tokens) -> El {
             .label(format!("Ver seguimiento de {number}"))
             .checked(tracked)
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .h(34.0)
             .px(12.0)
             .gap(6.0)
@@ -996,14 +1050,15 @@ fn couriers_group(t: &Tokens) -> El {
         "courier-group",
         &CUSTOMERS_ICON,
         "Sin couriers conectados",
-        "Los couriers de tu zona aparecerán aquí con su estado en tiempo real.",
+        "Los couriers de tu zona aparecerán aquí cuando se conecte el servicio.",
+        None,
         t,
     );
 
     col()
         .key("couriers-group-section")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .child(section_header(
             "couriers-group-header",
             "EQUIPO",

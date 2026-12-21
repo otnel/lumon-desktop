@@ -6,7 +6,7 @@
 //! no backend confirms later stages yet; the remaining steps stay muted and
 //! describe what will happen next.
 
-use rune::{LoopSpec, El, ScrollSpec, col, el, icon, row, text};
+use rune::{El, LoopSpec, ScrollSpec, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog;
@@ -34,7 +34,11 @@ fn close_button(t: &Tokens) -> El {
         el().key("tracking-close")
             .role("button")
             .label("Cerrar")
+            .help("Cerrar")
+            .help_keys(["Esc"])
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
+            .press_on_return()
             .size(30.0, 30.0)
             .radius(15.0)
             .center()
@@ -55,6 +59,9 @@ fn done_button(t: &Tokens) -> El {
             .role("button")
             .label("Cerrar")
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
+            .press_on_return()
+            .default_button()
             .h(44.0)
             .px(18.0)
             .radius(22.0)
@@ -69,6 +76,15 @@ fn done_button(t: &Tokens) -> El {
     )
 }
 
+/// Join business names with the Spanish conjunction: `A`, `A y B`, `A, B y C`.
+fn join_stores(stores: &[&'static str]) -> String {
+    match stores {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
+    }
+}
+
 /// Order tracking dialog for the order named by `State::order_tracking`.
 pub fn detail_modal(s: &State, t: &Tokens) -> El {
     let Some(order) = s.order_tracking.as_deref().and_then(|number| {
@@ -80,7 +96,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
     };
 
     let stores = order_businesses(order);
-    let store_list = stores.join(", ");
+    let multi = stores.len() > 1;
+    let store_list = join_stores(&stores);
     let delivery = order.fulfillment == Fulfillment::Delivery;
 
     // Header ----------------------------------------------------------------
@@ -137,7 +154,14 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 format!("Recibido por {store_list}")
             },
         ),
-        ("Preparando", "El negocio prepara tu pedido".to_string()),
+        (
+            "Preparando",
+            if multi {
+                "Los negocios preparan tu pedido".to_string()
+            } else {
+                "El negocio prepara tu pedido".to_string()
+            },
+        ),
         (
             if delivery {
                 "En camino"
@@ -146,6 +170,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
             },
             if delivery {
                 "El courier lo llevará a tu dirección".to_string()
+            } else if multi {
+                "Recógelo en cada negocio".to_string()
             } else {
                 "Recógelo en el local del negocio".to_string()
             },
@@ -154,6 +180,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
             if delivery { "Entregado" } else { "Retirado" },
             if delivery {
                 "Recibirás tu pedido en tu dirección".to_string()
+            } else if multi {
+                "Recogerás tu pedido en cada negocio".to_string()
             } else {
                 "Recogerás tu pedido en el local".to_string()
             },
@@ -178,7 +206,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                         .radius(11.0)
                         .border(1.0, t.accent)
                         .border_layout()
-                        .looping(LoopSpec::opacity(2.2, 0.0, 0.2, 0.85)),
+                        .looping(LoopSpec::opacity(2.2, 0.0, 0.55, 0.85)),
                 )
                 .child(
                     el().key(format!("tracking-dot-core-{idx}"))
@@ -505,17 +533,17 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .px(18.0)
         .py(14.0)
-        .gap(10.0)
+        .gap(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], t.panel_border)
         .center_y()
         .justify_between()
-        .child(done_button(t))
         .child(
             text("Guardado en esta sesión")
                 .key("tracking-saved")
                 .font(theme::CAPTION)
                 .color(t.text_secondary),
-        );
+        )
+        .child(done_button(t));
 
     let dialog = col()
         .key("tracking-dialog")

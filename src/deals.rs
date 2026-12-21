@@ -12,6 +12,7 @@ use crate::catalog;
 use crate::home;
 use crate::icons::BOLT_ICON;
 use crate::theme::{self, Tokens};
+use crate::toasts;
 use crate::view::interactive;
 
 const PICK_CARD_W: f32 = 250.0;
@@ -19,25 +20,49 @@ const PICK_CARD_H: f32 = 92.0;
 const PICK_THUMB: f32 = 56.0;
 const MAX_PICKS: usize = 6;
 
+/// Small tonal capsule that reports a real count next to a section title.
+fn count_pill(label: String, t: &Tokens) -> El {
+    row()
+        .h(24.0)
+        .px(10.0)
+        .radius(12.0)
+        .center_y()
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+}
+
+fn product_count_label(count: usize) -> String {
+    match count {
+        1 => "1 producto".to_string(),
+        n => format!("{n} productos"),
+    }
+}
+
 /// Personalized "Para ti" section shown on the Cliente home.
 pub fn picks_section(s: &State, t: &Tokens) -> El {
     // Affinity set: categories of favorite products and ordered products.
     let mut affinity: Vec<&'static str> = Vec::new();
+    let mut has_favorites = false;
     for idx in &s.favorites {
         if let Some(product) = catalog::PRODUCTS.get(*idx) {
+            has_favorites = true;
             affinity.push(product.category);
         }
     }
+    let mut has_orders = false;
     for order in &s.orders {
         for item in &order.items {
             if let Some(product) = catalog::PRODUCTS.get(item.product_idx) {
+                has_orders = true;
                 affinity.push(product.category);
             }
         }
     }
     affinity.sort_unstable();
     affinity.dedup();
-    let personalized = !affinity.is_empty();
+    let personalized = has_favorites || has_orders;
 
     // Fallback categories: the two largest real catalog categories. They carry
     // a lower weight than history so remaining slots still have a real reason.
@@ -74,8 +99,21 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .collect();
     scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     scored.truncate(MAX_PICKS);
+    let picks_count = scored.len();
+    let count_label = product_count_label(picks_count);
+
+    let (eyebrow, title) = if personalized {
+        ("PARA TI", "Elegidos para tu barrio")
+    } else {
+        ("DESCUBRE", "Lo más pedido del catálogo")
+    };
 
     let header_right = if personalized {
+        let caption = match (has_favorites, has_orders) {
+            (true, true) => "Según tus favoritos y pedidos",
+            (true, false) => "Según tus favoritos",
+            _ => "Según tus pedidos",
+        };
         row()
             .key("picks-meta")
             .center_y()
@@ -96,27 +134,19 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
                             .color(t.accent_text),
                     ),
             )
+            .child(text(caption).font(theme::CAPTION).color(t.text_secondary))
+            .child(count_pill(count_label, t))
+    } else {
+        row()
+            .key("picks-meta")
+            .center_y()
+            .gap(8.0)
             .child(
-                text("Según tus favoritos y pedidos")
+                text("Agrega favoritos o pedidos para personalizarlo")
                     .font(theme::CAPTION)
                     .color(t.text_secondary),
             )
-    } else {
-        row().key("picks-meta").center_y().gap(8.0).child(
-            row()
-                .h(24.0)
-                .px(10.0)
-                .radius(12.0)
-                .center_y()
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text("Lo más pedido del catálogo")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                ),
-        )
+            .child(count_pill(count_label, t))
     };
 
     let header = row()
@@ -124,22 +154,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .w_full()
         .center_y()
         .justify_between()
-        .child(
-            row()
-                .center_y()
-                .gap(10.0)
-                .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
-                .child(
-                    col()
-                        .gap(1.0)
-                        .child(text("PARA TI").font(theme::EYEBROW).color(t.accent_text))
-                        .child(
-                            text("Elegidos para tu barrio")
-                                .font(theme::SECTION_TITLE)
-                                .color(t.text),
-                        ),
-                ),
-        )
+        .child(home::section_heading(eyebrow, title, t))
         .child(header_right);
 
     let mut strip = row().key("picks-row").w_full().gap(10.0).scroll_x();
@@ -214,6 +229,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                 product.name, product.business, price
             ))
             .focusable(true)
+            .focus_ring(2.0, -2.0, t.accent)
             .w(PICK_CARD_W)
             .h(PICK_CARD_H)
             .py(6.0)
@@ -274,75 +290,81 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
 /// "Recientes" — product windows opened this session, newest first (max 8).
 /// Hidden entirely when nothing has been opened yet; never invents history.
 pub fn recent_section(s: &State, t: &Tokens) -> El {
-    if s.recent.is_empty() {
+    let items: Vec<usize> = s
+        .recent
+        .iter()
+        .copied()
+        .filter(|idx| catalog::PRODUCTS.get(*idx).is_some())
+        .collect();
+    if items.is_empty() {
         return el().key("recent-section").hidden(true);
     }
+    let count_label = product_count_label(items.len());
     let mut strip = row().key("recent-row").w_full().gap(10.0).scroll_x();
-    for idx in &s.recent {
-        let Some(product) = catalog::PRODUCTS.get(*idx) else {
-            continue;
-        };
-        let idx = *idx;
+    for &idx in &items {
+        let product = &catalog::PRODUCTS[idx];
         let price = home::format_price(product.price);
         let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
-        strip = strip.child(
-            interactive(
-                row()
-                    .key(format!("recent-{idx}"))
-                    .role("button")
-                    .label(format!(
-                        "{} — {} — {}",
-                        product.name, product.business, price
-                    ))
-                    .focusable(true)
-                    .w(226.0)
-                    .h(80.0)
-                    .py(6.0)
-                    .px(10.0)
-                    .gap(8.0)
-                    .radius(14.0)
-                    .center_y()
-                    .fill(t.control)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .clip_rounded(14.0)
-                    .hover(t.hover)
-                    .hover_fill(t.control_strong)
-                    .press(t.press)
-                    .on_press(move |state: &mut State| state.open_product(idx))
-                    .child(
-                        el().key("recent-photo")
-                            .size(56.0, 56.0)
-                            .radius(10.0)
-                            .clip_rounded(10.0)
-                            .fill(t.control_strong)
-                            .border_layout()
-                            .child(home::image_el(photo, t)),
-                    )
-                    .child(
-                        col().grow(1.0).min_w(0.0).gap(1.0)
-                            .child(
-                                text(product.category.to_uppercase())
-                                    .font(theme::EYEBROW)
-                                    .color(t.accent_text)
-                                    .truncate(),
-                            )
-                            .child(
-                                text(product.name)
-                                    .font(theme::CARD_TITLE)
-                                    .color(t.text)
-                                    .wrap()
-                                    .max_lines(1),
-                            )
-                            .child(
-                                text(format!("{price} · {}", product.business))
-                                    .font(theme::CHIP_SUB)
-                                    .color(t.text_secondary)
-                                    .truncate(),
-                            ),
-                    ),
-            ),
-        );
+        strip = strip.child(interactive(
+            row()
+                .key(format!("recent-{idx}"))
+                .role("button")
+                .label(format!(
+                    "{} — {} — {}",
+                    product.name, product.business, price
+                ))
+                .focusable(true)
+                .focus_ring(2.0, -2.0, t.accent)
+                .w(226.0)
+                .h(80.0)
+                .py(6.0)
+                .px(10.0)
+                .gap(8.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .clip_rounded(14.0)
+                .hover(t.hover)
+                .hover_fill(t.control_strong)
+                .press(t.press)
+                .on_press(move |state: &mut State| state.open_product(idx))
+                .child(
+                    el().key("recent-photo")
+                        .size(56.0, 56.0)
+                        .radius(10.0)
+                        .clip_rounded(10.0)
+                        .fill(t.control_strong)
+                        .border_layout()
+                        .child(home::image_el(photo, t)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text(product.category.to_uppercase())
+                                .font(theme::EYEBROW)
+                                .color(t.accent_text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(product.name)
+                                .font(theme::CARD_TITLE)
+                                .color(t.text)
+                                .wrap()
+                                .max_lines(1),
+                        )
+                        .child(
+                            text(format!("{price} · {}", product.business))
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary)
+                                .truncate(),
+                        ),
+                ),
+        ));
     }
     col()
         .key("recent-section")
@@ -354,46 +376,48 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
+                .child(home::section_heading(
+                    "HISTORIAL",
+                    "Vistos recientemente",
+                    t,
+                ))
                 .child(
                     row()
                         .center_y()
-                        .gap(10.0)
-                        .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
-                        .child(
-                            col()
-                                .gap(1.0)
-                                .child(text("HISTORIAL").font(theme::EYEBROW).color(t.accent_text))
+                        .gap(8.0)
+                        .child(count_pill(count_label, t))
+                        .child(interactive(
+                            row()
+                                .key("recent-clear")
+                                .role("button")
+                                .label("Limpiar vistos recientemente")
+                                .focusable(true)
+                                .focus_ring(2.0, 2.0, t.accent)
+                                .h(28.0)
+                                .px(12.0)
+                                .radius(14.0)
+                                .center_y()
+                                .fill(t.control)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .hover(t.hover)
+                                .hover_fill(t.control_strong)
+                                .press(t.press)
+                                .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                                    state.recent.clear();
+                                    toasts::push(
+                                        state,
+                                        tx,
+                                        "Historial limpiado",
+                                        toasts::ToastKind::Info,
+                                    );
+                                })
                                 .child(
-                                    text("Vistos recientemente")
-                                        .font(theme::SECTION_TITLE)
-                                        .color(t.text),
+                                    text("Limpiar")
+                                        .font(theme::TAB_LABEL)
+                                        .color(t.text_secondary),
                                 ),
-                        ),
-                )
-                .child(
-                    interactive(
-                        row()
-                            .key("recent-clear")
-                            .role("button")
-                            .label("Limpiar vistos recientemente")
-                            .focusable(true)
-                            .h(28.0)
-                            .px(12.0)
-                            .radius(14.0)
-                            .center_y()
-                            .fill(t.control)
-                            .border(1.0, t.panel_border)
-                            .border_layout()
-                            .hover(t.hover)
-                            .hover_fill(t.control_strong)
-                            .press(t.press)
-                            .on_press(|state: &mut State| state.recent.clear())
-                            .child(
-                                text("Limpiar")
-                                    .font(theme::TAB_LABEL)
-                                    .color(t.text_secondary),
-                            ),
-                    ),
+                        )),
                 ),
         )
         .child(strip)

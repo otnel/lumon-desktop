@@ -2,26 +2,27 @@
 //!
 //! Opened from the titlebar (`command_button`) and mounted by the shell over
 //! the workspace (`command_palette`). A 640×520 dialog: 60 px search header
-//! with an Esc keycap, then a scrolling list grouped in fixed order —
+//! with Enter/arrow/Esc keycaps, then a scrolling list grouped in fixed order —
 //! ACCIONES, CATEGORÍAS, NEGOCIOS, PRODUCTOS — with count badges, filtered by
-//! a plain case-insensitive `contains` against the query and capped at 12
-//! rows. Catalog groups appear once a query is typed, and only in the Cliente
+//! accent-folded word-prefix matching, ranked per group and capped at 12 rows.
+//! Catalog groups appear once a query is typed, and only in the Cliente
 //! profile; catalog entries come from `src/catalog.rs`. Every action updates
 //! state, closes the deck and clears the query.
 
 use std::rc::Rc;
 
 use rune::{
-    Align, Curve, Easing, El, Icon, ScrollSpec, Transition, col, el, icon, row, spacer, text,
-    text_input,
+    Align, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el, icon, row,
+    spacer, text, text_input,
 };
 
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON, COMPASS_ICON,
-    HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON, ORDERS_ICON, PALETTE_ICON,
-    PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
+    ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON,
+    COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON, ORDERS_ICON,
+    PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON,
+    USER_ICON, X_ICON,
 };
 use crate::shop::{Flow, ProductView};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
@@ -29,6 +30,62 @@ use crate::view::interactive;
 use crate::{Role, State};
 
 const MAX_RESULTS: usize = 12;
+
+/// Lowercases and strips Spanish diacritics so typed queries match accented
+/// catalog names (`panaderia` → `panadería`, `pina` → `piña`).
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect()
+}
+
+/// Lower scores rank first: 0 exact, 1 prefix, 2 word-prefix, 3 substring.
+/// `None` means the folded query does not match the folded haystack.
+fn match_score(haystack: &str, query: &str) -> Option<u8> {
+    if haystack == query {
+        Some(0)
+    } else if haystack.starts_with(query) {
+        Some(1)
+    } else if haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| !word.is_empty() && word.starts_with(query))
+    {
+        Some(2)
+    } else if haystack.contains(query) {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+/// Scores ordered fields (product name → business → category) so a match in an
+/// earlier field always outranks a weaker match in a later one.
+fn field_score(fields: &[&str], query: &str) -> Option<u8> {
+    fields
+        .iter()
+        .enumerate()
+        .find_map(|(i, field)| match_score(field, query).map(|score| score + (i as u8) * 4))
+}
+
+/// Best score across an action's label and its keyword word/phrase aliases.
+fn keyword_score(label: &str, keywords: &[&str], query: &str) -> Option<u8> {
+    let mut best = match_score(&fold(label), query);
+    for keyword in keywords {
+        if let Some(score) = match_score(&fold(keyword), query) {
+            best = Some(best.map_or(score, |current| current.min(score)));
+        }
+    }
+    best
+}
 
 /// Human label for the current appearance axis in the deck caption.
 fn appearance_label(a: Appearance) -> &'static str {
@@ -64,11 +121,7 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .press(t.press)
             .on_press(|state: &mut State| state.command_open = true)
             .child(icon(&COMMAND_ICON, 15.0).color(t.accent_text))
-            .child(
-                text("Buscar o ir a…")
-                    .font(theme::TAB_LABEL)
-                    .color(t.text_secondary),
-            )
+            .child(text("Buscar…").font(theme::CAPTION).color(t.text_secondary))
             .child(
                 row()
                     .key("command-keycap")
@@ -86,11 +139,76 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
 
 type RowAction = Rc<dyn Fn(&mut State)>;
 
+/// One ranked candidate within a group, kept with its `(score, order)` until
+/// every group is sorted and emitted in fixed group order.
+struct Candidate {
+    score: u8,
+    order: usize,
+    glyph: &'static Icon,
+    label: String,
+    caption: String,
+    action: RowAction,
+}
+
+/// Adds a candidate when the matched score is `Some`, preserving insertion
+/// order as the stable tie-breaker.
+fn add_candidate(
+    items: &mut Vec<Candidate>,
+    score: Option<u8>,
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    caption: impl Into<String>,
+    action: impl Fn(&mut State) + 'static,
+) {
+    let Some(score) = score else {
+        return;
+    };
+    let order = items.len();
+    items.push(Candidate {
+        score,
+        order,
+        glyph,
+        label: label.into(),
+        caption: caption.into(),
+        action: Rc::new(action),
+    });
+}
+
+/// Sorts a group's candidates by `(score, original order)` and emits rows
+/// through `result_row` in that order so the 12-row cap keeps the strongest
+/// matches.
+fn render_group(
+    mut candidates: Vec<Candidate>,
+    cursor: &mut usize,
+    primary: &mut Option<RowAction>,
+    t: &Tokens,
+) -> Vec<El> {
+    candidates.sort_by_key(|candidate| (candidate.score, candidate.order));
+    let mut rows = Vec::new();
+    for candidate in candidates {
+        if *cursor >= MAX_RESULTS {
+            break;
+        }
+        if let Some(el) = result_row(
+            cursor,
+            primary,
+            candidate.glyph,
+            candidate.label,
+            candidate.caption,
+            t,
+            candidate.action,
+        ) {
+            rows.push(el);
+        }
+    }
+    rows
+}
+
 /// One result row (`cmd-{n}`): icon in a 28 px accent-soft circle, label,
 /// secondary caption and a muted trailing arrow. Executes its action, then
-/// closes the deck and clears the query. The first visible row is also kept in
-/// `primary` so Return in the search field can run it. Returns `None` once the
-/// 12-row cap is reached.
+/// closes the deck and clears the query. The first visible row is kept in
+/// `primary`, marked as selected/Enter-target, and is the roving focus group's
+/// entry stop. Returns `None` once the 12-row cap is reached.
 fn result_row(
     cursor: &mut usize,
     primary: &mut Option<RowAction>,
@@ -98,7 +216,7 @@ fn result_row(
     label: String,
     caption: String,
     t: &Tokens,
-    action: impl Fn(&mut State) + 'static,
+    action: RowAction,
 ) -> Option<El> {
     if *cursor >= MAX_RESULTS {
         return None;
@@ -114,6 +232,7 @@ fn result_row(
     if idx == 0 {
         *primary = Some(Rc::clone(&run));
     }
+    let selected = idx == 0;
     let press_run = Rc::clone(&run);
     Some(interactive(
         row()
@@ -121,6 +240,7 @@ fn result_row(
             .role("button")
             .label(a11y_label)
             .focusable(true)
+            .focus_selected(selected)
             .press_on_return()
             .focus_ring(1.5, 1.0, t.accent)
             .focus_fill(t.control)
@@ -130,7 +250,9 @@ fn result_row(
             .radius(12.0)
             .center_y()
             .gap(10.0)
-            .fill(t.panel)
+            .fill(if selected { t.control } else { t.panel })
+            .border(1.0, if selected { t.accent } else { t.panel })
+            .border_layout()
             .hover_fill(t.control)
             .hover(t.hover)
             .press(t.press)
@@ -164,30 +286,6 @@ fn result_row(
                     .group_color(t.text),
             ),
     ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_action(
-    cursor: &mut usize,
-    primary: &mut Option<RowAction>,
-    rows: &mut Vec<El>,
-    glyph: &'static Icon,
-    label: &str,
-    caption: &str,
-    t: &Tokens,
-    action: impl Fn(&mut State) + 'static,
-) {
-    if let Some(el) = result_row(
-        cursor,
-        primary,
-        glyph,
-        label.to_string(),
-        caption.to_string(),
-        t,
-        action,
-    ) {
-        rows.push(el);
-    }
 }
 
 /// Appends a labelled group column only when it has visible rows. Group
@@ -242,88 +340,102 @@ fn add_group(parent: El, key: &str, title: &str, count: usize, rows: Vec<El>, t:
     parent.child(group)
 }
 
-/// Command deck modal: 60 px search header + Esc keycap over a scrolling,
+/// Static keycap + caption hint shown in the palette search header.
+fn key_hint(key: &'static str, keys: &'static str, caption: &'static str, t: &Tokens) -> El {
+    row()
+        .key(key)
+        .gap(6.0)
+        .center_y()
+        .child(
+            row()
+                .h(24.0)
+                .px(8.0)
+                .radius(7.0)
+                .center_y()
+                .fill(t.control_strong)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(text(keys).font(theme::CHIP_SUB).color(t.text)),
+        )
+        .child(text(caption).font(theme::CAPTION).color(t.text_secondary))
+}
+
+/// Command deck modal: 60 px search header with key hints over a scrolling,
 /// grouped result list, mounted on a modal scrim.
 pub fn command_palette(s: &State, t: &Tokens) -> El {
-    let query = s.command_query.text.trim().to_lowercase();
+    let query = fold(s.command_query.text.trim());
     let mut cursor = 0usize;
     let mut primary: Option<RowAction> = None;
 
     // ACCIONES — navigation + global shell actions. Cliente nav slots:
     // 0 Inicio, 1 Explorar, 2 Pedidos, 3 Favoritos, 4 Ajustes. Cliente-only
     // rows and catalog groups stay out of the Negocio and Courier admin shells.
-    let mut action_rows: Vec<El> = Vec::new();
+    let mut action_candidates: Vec<Candidate> = Vec::new();
     if s.role == Role::Cliente {
-        let nav: [(&'static str, usize, &'static Icon); 5] = [
-            ("Ir a Inicio", 0, &HOME_ICON),
-            ("Ir a Explorar", 1, &COMPASS_ICON),
-            ("Ir a Pedidos", 2, &ORDERS_ICON),
-            ("Ir a Favoritos", 3, &HEART_ICON),
-            ("Ir a Ajustes", 4, &SETTINGS_ICON),
+        let nav: [(&'static str, usize, &'static Icon, &[&str]); 5] = [
+            ("Ir a Inicio", 0, &HOME_ICON, &["inicio"]),
+            ("Ir a Explorar", 1, &COMPASS_ICON, &["explorar"]),
+            ("Ir a Pedidos", 2, &ORDERS_ICON, &["pedidos"]),
+            ("Ir a Favoritos", 3, &HEART_ICON, &["favoritos"]),
+            ("Ir a Ajustes", 4, &SETTINGS_ICON, &["ajustes"]),
         ];
-        for (label, target, glyph) in nav {
-            if !label.to_lowercase().contains(&query) {
-                continue;
-            }
-            push_action(
-                &mut cursor,
-                &mut primary,
-                &mut action_rows,
+        for (label, target, glyph, keywords) in nav {
+            add_candidate(
+                &mut action_candidates,
+                keyword_score(label, keywords, &query),
                 glyph,
                 label,
                 "Cliente",
-                t,
                 move |state: &mut State| state.selected = target,
             );
         }
-        if "abrir carrito".contains(&query) {
-            push_action(
-                &mut cursor,
-                &mut primary,
-                &mut action_rows,
-                &BAG_ICON,
-                "Abrir carrito",
-                "Cliente",
-                t,
-                |state: &mut State| state.flow = Some(Flow::default()),
-            );
-        }
-        if "cambiar ubicación ubicacion".contains(&query) {
-            push_action(
-                &mut cursor,
-                &mut primary,
-                &mut action_rows,
-                &MAP_PIN_ICON,
+        add_candidate(
+            &mut action_candidates,
+            keyword_score("Abrir carrito", &["carrito"], &query),
+            &BAG_ICON,
+            "Abrir carrito",
+            "Cliente",
+            |state: &mut State| state.flow = Some(Flow::default()),
+        );
+        add_candidate(
+            &mut action_candidates,
+            keyword_score(
                 "Cambiar ubicación",
-                "Ubicación",
-                t,
-                |state: &mut State| state.location_modal = true,
-            );
-        }
-        if "siguiente destacado hero carrusel".contains(&query) && query.len() >= 4 {
-            push_action(
-                &mut cursor,
-                &mut primary,
-                &mut action_rows,
+                &["ubicacion", "cambiar ubicacion"],
+                &query,
+            ),
+            &MAP_PIN_ICON,
+            "Cambiar ubicación",
+            "Ubicación",
+            |state: &mut State| state.location_modal = true,
+        );
+        // Carousel jumps stay out of the default deck and single-letter noise.
+        if query.chars().count() >= 2 {
+            add_candidate(
+                &mut action_candidates,
+                keyword_score(
+                    "Siguiente destacado",
+                    &["siguiente", "destacado", "hero", "carrusel"],
+                    &query,
+                ),
                 &CHEVRON_RIGHT_ICON,
                 "Siguiente destacado",
-                &format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
-                t,
+                format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
                 |state: &mut State| {
                     state.selected = 0;
                     state.hero_slide = (state.hero_slide + 1) % 3;
                 },
             );
-        }
-        if "anterior destacado hero carrusel".contains(&query) && query.len() >= 4 {
-            push_action(
-                &mut cursor,
-                &mut primary,
-                &mut action_rows,
+            add_candidate(
+                &mut action_candidates,
+                keyword_score(
+                    "Anterior destacado",
+                    &["anterior", "destacado", "hero", "carrusel"],
+                    &query,
+                ),
                 &CHEVRON_LEFT_ICON,
                 "Anterior destacado",
-                &format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
-                t,
+                format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
                 |state: &mut State| {
                     state.selected = 0;
                     state.hero_slide = (state.hero_slide + 2) % 3;
@@ -331,39 +443,30 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             );
         }
     }
-    if "ver introducción introduccion guía guia".contains(&query) {
-        push_action(
-            &mut cursor,
-            &mut primary,
-            &mut action_rows,
-            &INFO_ICON,
-            "Ver introducción",
-            "Guía rápida",
-            t,
-            |state: &mut State| state.onboarding = true,
-        );
-    }
+    add_candidate(
+        &mut action_candidates,
+        keyword_score("Ver introducción", &["introduccion", "guia"], &query),
+        &INFO_ICON,
+        "Ver introducción",
+        "Guía rápida",
+        |state: &mut State| state.onboarding = true,
+    );
     let theme_next = match s.theme_style {
         ThemeStyle::Mono => ThemeStyle::Color,
         ThemeStyle::Color => ThemeStyle::Mono,
     };
-    if "cambiar tema a color monocromo".contains(&query) {
-        let theme_label = match theme_next {
-            ThemeStyle::Color => "Cambiar tema a Color",
-            ThemeStyle::Mono => "Cambiar tema a Monocromo",
-        };
-        let theme_caption = format!("Tema actual: {}", s.theme_style.label());
-        push_action(
-            &mut cursor,
-            &mut primary,
-            &mut action_rows,
-            &PALETTE_ICON,
-            theme_label,
-            &theme_caption,
-            t,
-            move |state: &mut State| state.theme_style = theme_next,
-        );
-    }
+    let theme_label = match theme_next {
+        ThemeStyle::Color => "Cambiar tema a Color",
+        ThemeStyle::Mono => "Cambiar tema a Monocromo",
+    };
+    add_candidate(
+        &mut action_candidates,
+        keyword_score(theme_label, &["tema", "color", "monocromo"], &query),
+        &PALETTE_ICON,
+        theme_label,
+        format!("Tema actual: {}", s.theme_style.label()),
+        move |state: &mut State| state.theme_style = theme_next,
+    );
     // Resolve the active appearance from the tokens so Sistema follows the OS.
     let is_dark = t.canvas.luminance() < 0.5;
     let (appearance_glyph, appearance_action, appearance_next) = if is_dark {
@@ -371,144 +474,164 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
     } else {
         (&MOON_ICON, "Cambiar a apariencia oscura", Appearance::Dark)
     };
-    if "cambiar apariencia clara oscura".contains(&query) {
-        let appearance_caption = format!("Apariencia actual: {}", appearance_label(s.appearance));
-        push_action(
-            &mut cursor,
-            &mut primary,
-            &mut action_rows,
-            appearance_glyph,
+    add_candidate(
+        &mut action_candidates,
+        keyword_score(
             appearance_action,
-            &appearance_caption,
-            t,
-            move |state: &mut State| state.appearance = appearance_next,
-        );
-    }
-    if "reducir movimiento movimiento reducido animaciones".contains(&query) && query.len() >= 4 {
-        let motion_caption = format!(
-            "Movimiento actual: {}",
-            if s.reduce_motion { "Reducido" } else { "Sistema" }
-        );
+            &[
+                "apariencia",
+                "clara",
+                "claro",
+                "oscura",
+                "oscuro",
+                "sistema",
+            ],
+            &query,
+        ),
+        appearance_glyph,
+        appearance_action,
+        format!("Apariencia actual: {}", appearance_label(s.appearance)),
+        move |state: &mut State| state.appearance = appearance_next,
+    );
+    // Motion row also stays out of the default deck and single-letter noise.
+    if query.chars().count() >= 2 {
         let motion_label = if s.reduce_motion {
             "Usar movimiento del sistema"
         } else {
             "Reducir movimiento"
         };
-        push_action(
-            &mut cursor,
-            &mut primary,
-            &mut action_rows,
+        add_candidate(
+            &mut action_candidates,
+            keyword_score(
+                motion_label,
+                &[
+                    "reducir",
+                    "movimiento",
+                    "reducido",
+                    "animacion",
+                    "animaciones",
+                    "sistema",
+                ],
+                &query,
+            ),
             &ACTIVITY_ICON,
             motion_label,
-            &motion_caption,
-            t,
+            format!(
+                "Movimiento actual: {}",
+                if s.reduce_motion {
+                    "Reducido"
+                } else {
+                    "Sistema"
+                }
+            ),
             |state: &mut State| state.reduce_motion = !state.reduce_motion,
         );
     }
-    if "cambiar perfil".contains(&query) {
-        push_action(
-            &mut cursor,
-            &mut primary,
-            &mut action_rows,
-            &USER_ICON,
-            "Cambiar perfil",
-            "Perfil",
-            t,
-            |state: &mut State| {
-                // Pre-auth profile switch: roles are separate shells, so reset
-                // per-role selection and drafts when cycling profiles.
-                state.role = state.role.next();
-                state.selected = 0;
-                state.left_tab = 0;
-                state.search.replace_text("");
-                state.draft.replace_text("");
-            },
-        );
-    }
+    add_candidate(
+        &mut action_candidates,
+        keyword_score("Cambiar perfil", &["perfil"], &query),
+        &USER_ICON,
+        "Cambiar perfil",
+        "Perfil",
+        |state: &mut State| {
+            // Pre-auth profile switch: roles are separate shells, so reset
+            // per-role selection and drafts when cycling profiles.
+            state.role = state.role.next();
+            state.selected = 0;
+            state.left_tab = 0;
+            state.search.replace_text("");
+            state.draft.replace_text("");
+        },
+    );
 
     // CATEGORÍAS / NEGOCIOS / PRODUCTOS — catalog search, only while a query
     // is typed so the default deck is one complete ACCIONES group.
-    let mut category_rows: Vec<El> = Vec::new();
-    let mut business_rows: Vec<El> = Vec::new();
-    let mut product_rows: Vec<El> = Vec::new();
+    let mut category_candidates: Vec<Candidate> = Vec::new();
+    let mut business_candidates: Vec<Candidate> = Vec::new();
+    let mut product_candidates: Vec<Candidate> = Vec::new();
     if s.role == Role::Cliente && !query.is_empty() {
         for (idx, (name, count, _)) in home::product_categories().into_iter().enumerate() {
-            if !name.to_lowercase().contains(&query) {
-                continue;
-            }
+            let score = match_score(&fold(&name), &query);
             let caption = match count {
                 1 => "1 producto".to_string(),
                 n => format!("{n} productos"),
             };
-            if let Some(el) = result_row(
-                &mut cursor,
-                &mut primary,
+            add_candidate(
+                &mut category_candidates,
+                score,
                 &TAG_ICON,
                 name,
                 caption,
-                t,
                 move |state: &mut State| {
                     state.selected = 0;
                     state.category = idx + 1;
                     state.business_filter = None;
                 },
-            ) {
-                category_rows.push(el);
-            }
+            );
         }
 
-        // NEGOCIOS — bundled businesses with real prep time and city.
+        // NEGOCIOS — bundled businesses matched by name or category.
         for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
-            if !business.name.to_lowercase().contains(&query) {
-                continue;
-            }
-            let caption = format!("{} min · {}", business.prep_minutes, business.city);
-            if let Some(el) = result_row(
-                &mut cursor,
-                &mut primary,
+            let name = fold(business.name);
+            let category = fold(business.category);
+            let score = field_score(&[name.as_str(), category.as_str()], &query);
+            add_candidate(
+                &mut business_candidates,
+                score,
                 &STORE_ICON,
-                business.name.to_string(),
-                caption,
-                t,
+                business.name,
+                format!("{} min · {}", business.prep_minutes, business.city),
                 move |state: &mut State| {
                     state.selected = 0;
                     state.business_filter = Some(idx);
                 },
-            ) {
-                business_rows.push(el);
-            }
+            );
         }
 
-        // PRODUCTOS — match by product name or business name.
+        // PRODUCTOS — score the product name first, then its business name and
+        // the business category, so product-name hits outrank business-only hits.
         for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
-            let hit = product.name.to_lowercase().contains(&query)
-                || product.business.to_lowercase().contains(&query);
-            if !hit {
-                continue;
+            let name = fold(product.name);
+            let business = fold(product.business);
+            let business_category = catalog::BUSINESSES
+                .iter()
+                .find(|entry| entry.name == product.business)
+                .map(|entry| fold(entry.category));
+            let mut fields: Vec<&str> = vec![name.as_str(), business.as_str()];
+            if let Some(category) = &business_category {
+                fields.push(category.as_str());
             }
-            let caption = format!(
-                "{} · {}",
-                home::format_price(product.price),
-                product.business
-            );
-            if let Some(el) = result_row(
-                &mut cursor,
-                &mut primary,
+            let score = field_score(&fields, &query);
+            add_candidate(
+                &mut product_candidates,
+                score,
                 &PRODUCTS_ICON,
-                product.name.to_string(),
-                caption,
-                t,
+                product.name,
+                format!(
+                    "{} · {}",
+                    home::format_price(product.price),
+                    product.business
+                ),
                 move |state: &mut State| {
                     state.open_product(idx);
                 },
-            ) {
-                product_rows.push(el);
-            }
+            );
         }
     }
 
+    // Sort and emit each group before the next so the global 12-row cap keeps
+    // the strongest matches in the fixed Acciones → Categorías → Negocios →
+    // Productos order.
+    let action_rows = render_group(action_candidates, &mut cursor, &mut primary, t);
+    let category_rows = render_group(category_candidates, &mut cursor, &mut primary, t);
+    let business_rows = render_group(business_candidates, &mut cursor, &mut primary, t);
+    let product_rows = render_group(product_candidates, &mut cursor, &mut primary, t);
+
     let mut results = col()
         .key("command-results")
+        .focus_group()
+        .focus_group_wrap(false)
+        .focus_group_active("cmd-0")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
@@ -558,9 +681,15 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         );
     }
 
+    let empty_copy = if s.role == Role::Cliente {
+        "No hay acciones, categorías, negocios ni productos que coincidan con tu búsqueda."
+    } else {
+        "No hay acciones que coincidan con tu búsqueda."
+    };
     let body = if cursor == 0 {
         col()
             .key("command-empty")
+            .role("status")
             .grow(1.0)
             .w_full()
             .center()
@@ -572,13 +701,48 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                     .color(t.text),
             )
             .child(
-                text("Prueba con otra palabra o elige una acción disponible.")
+                text(empty_copy)
                     .font(theme::BODY)
                     .color(t.text_secondary)
                     .max_w(340.0)
                     .wrap()
                     .align(Align::Center),
             )
+            .child(
+                text("Prueba con otra palabra o limpia la búsqueda.")
+                    .font(theme::BODY)
+                    .color(t.text_secondary)
+                    .max_w(340.0)
+                    .wrap()
+                    .align(Align::Center),
+            )
+            .child(interactive(
+                row()
+                    .key("command-empty-clear")
+                    .role("button")
+                    .label("Limpiar búsqueda")
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.accent)
+                    .h(34.0)
+                    .px(14.0)
+                    .gap(6.0)
+                    .radius(17.0)
+                    .center_y()
+                    .fill(t.accent_soft)
+                    .hover(t.hover)
+                    .press(t.press)
+                    .on_press(|state: &mut State, tx: &mut Tx| {
+                        state.command_query.replace_text("");
+                        tx.focus("command-input", false);
+                    })
+                    .child(icon(&X_ICON, 12.0).color(t.accent_text))
+                    .child(
+                        text("Limpiar búsqueda")
+                            .font(theme::TAB_LABEL)
+                            .color(t.accent_text),
+                    ),
+            ))
     } else {
         results
     };
@@ -645,6 +809,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             el().key("command-clear")
                 .role("button")
                 .label("Limpiar búsqueda")
+                .help("Limpiar búsqueda")
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(1.5, 1.0, t.accent)
@@ -654,10 +819,15 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 .fill(t.control_strong)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(|state: &mut State| state.command_query.replace_text(""))
+                .on_press(|state: &mut State, tx: &mut Tx| {
+                    state.command_query.replace_text("");
+                    tx.focus("command-input", false);
+                })
                 .child(icon(&X_ICON, 13.0).color(t.text_secondary)),
         ));
     }
+    search = search.child(key_hint("command-arrows-hint", "↑ ↓", "navegar", t));
+    search = search.child(key_hint("command-enter-hint", "Enter", "abrir", t));
     search = search.child(esc);
 
     let divider = el()
@@ -666,6 +836,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .h(1.0)
         .fill(t.panel_border);
 
+    let has_rows = cursor > 0;
     let dialog = col()
         .key("command-dialog")
         .role("dialog")
@@ -682,6 +853,13 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             Curve::tween(0.16, Easing::EASE_OUT),
             Curve::tween(0.12, Easing::EASE_OUT),
         )
+        .on_key_preview(move |_state: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            if has_rows && ev.key == Key::Down && tx.focused() == Some("command-input") {
+                tx.focus("cmd-0", true);
+                return true;
+            }
+            false
+        })
         .modal_tx(true, |state: &mut State, _tx| {
             state.command_open = false;
             state.command_query.replace_text("");

@@ -8,9 +8,9 @@ use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON, MAP_PIN_ICON,
-    MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
-    TRASH_ICON, USER_ICON,
+    ACTIVITY_ICON, BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON,
+    MAP_PIN_ICON, MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON,
+    SUN_ICON, TRASH_ICON, USER_ICON,
 };
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::toasts;
@@ -47,6 +47,8 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
         .child(
             row()
                 .w_full()
+                .flex_wrap()
+                .min_w(340.0)
                 .gap(12.0)
                 .child(profile_card(s, t).grow(1.0))
                 .child(session_card(s, t).grow(1.0)),
@@ -54,6 +56,8 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
         .child(
             row()
                 .w_full()
+                .flex_wrap()
+                .min_w(340.0)
                 .gap(12.0)
                 .child(shortcuts_card(t).grow(1.0))
                 .child(data_card(t).grow(1.0)),
@@ -97,6 +101,7 @@ fn pill(
     fg: Color,
     destructive: bool,
     enabled: bool,
+    disabled_help: Option<&'static str>,
     t: &Tokens,
     on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> El {
@@ -115,6 +120,7 @@ fn pill(
     let mut button = if enabled {
         interactive(
             base.focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(if destructive {
@@ -126,7 +132,11 @@ fn pill(
                 .on_press(on_press),
         )
     } else {
-        base.disabled(true)
+        let mut base = base.disabled(true);
+        if let Some(reason) = disabled_help {
+            base = base.help(reason);
+        }
+        base
     };
     let fg = if enabled { fg } else { t.text_secondary };
     if let Some(g) = glyph {
@@ -202,15 +212,22 @@ fn theme_swatch(
             .border_layout()
     };
 
+    let help = match style {
+        ThemeStyle::Mono => "Oscuro y blanco",
+        ThemeStyle::Color => "Acento azul",
+    };
+
     interactive(
         row()
             .key(key)
             .role("button")
             .label(format!("Tema {label}"))
+            .help(help)
             .checked(selected)
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .grow(1.0)
-            .min_w(170.0)
+            .min_w(280.0)
             .center_y()
             .gap(10.0)
             .padding(8.0)
@@ -229,6 +246,7 @@ fn theme_swatch(
             .child(
                 row()
                     .key("theme-swatch-previews")
+                    .inert()
                     .w(144.0)
                     .gap(6.0)
                     .child(mini_theme_panel(true, style))
@@ -243,28 +261,54 @@ fn theme_swatch(
 fn motion_pill(
     key: &'static str,
     label: &'static str,
+    help: &'static str,
     selected: bool,
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let fg = if selected { t.on_accent } else { t.text_secondary };
+    let fg = if selected {
+        t.on_accent
+    } else {
+        t.text_secondary
+    };
     interactive(
         row()
             .key(key)
             .role("button")
             .label(format!("Movimiento {label}"))
+            .help(help)
             .checked(selected)
             .focusable(true)
+            .focus_ring(1.5, 1.0, t.accent)
             .grow(1.0)
             .h(26.0)
             .radius(13.0)
             .center()
             .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .border(1.0, if selected { t.accent } else { t.control })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .hover_fill(if selected { t.accent_hover } else { t.control_strong })
+            .hover_fill(if selected {
+                t.accent_hover
+            } else {
+                t.control_strong
+            })
+            .hover_border(if selected {
+                t.accent_hover
+            } else {
+                t.control_strong
+            })
+            .press_fill(if selected {
+                t.accent_press
+            } else {
+                t.control_strong
+            })
+            .press_border(if selected {
+                t.accent_press
+            } else {
+                t.control_strong
+            })
             .on_press(on_press)
             .child(text(label).font(theme::TAB_LABEL).color(fg)),
     )
@@ -290,6 +334,7 @@ fn appearance_pill(
             .label(format!("Apariencia {label}"))
             .checked(selected)
             .focusable(true)
+            .focus_ring(1.5, 1.0, t.accent)
             .grow(1.0)
             .h(32.0)
             .gap(6.0)
@@ -390,8 +435,8 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                     row()
                         .center_y()
                         .gap(8.0)
-                        .child(icon(&ACTIVITY_ICON, 14.0).color(t.text_secondary))
-                        .child(text("Movimiento").font(theme::CARD_TITLE).color(t.text)),
+                        .child(icon(&ACTIVITY_ICON, 15.0).color(t.text_secondary))
+                        .child(text("Movimiento").font(theme::PANEL_TITLE).color(t.text)),
                 )
                 .child(
                     row()
@@ -407,6 +452,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                         .child(motion_pill(
                             "settings-motion-system",
                             "Sistema",
+                            "Sigue la preferencia de movimiento del sistema",
                             !s.reduce_motion,
                             t,
                             |state: &mut State| state.reduce_motion = false,
@@ -414,6 +460,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                         .child(motion_pill(
                             "settings-motion-reduced",
                             "Reducido",
+                            "Mantiene las animaciones en reposo",
                             s.reduce_motion,
                             t,
                             |state: &mut State| state.reduce_motion = true,
@@ -478,6 +525,7 @@ fn profile_card(s: &State, t: &Tokens) -> El {
                     t.text,
                     false,
                     true,
+                    None,
                     t,
                     |state: &mut State, _tx: &mut rune::Tx| {
                         state.role = state.role.next();
@@ -513,6 +561,7 @@ fn profile_card(s: &State, t: &Tokens) -> El {
                     t.text,
                     false,
                     true,
+                    None,
                     t,
                     |state: &mut State, _tx: &mut rune::Tx| {
                         state.onboarding = true;
@@ -526,18 +575,14 @@ fn session_row(
     glyph: &'static Icon,
     title: &'static str,
     destructive: bool,
+    enabled: bool,
     action: El,
     t: &Tokens,
 ) -> El {
-    let fg = if destructive {
-        t.danger
+    let (fg, tile) = if destructive && enabled {
+        (t.danger, t.danger_soft)
     } else {
-        t.text_secondary
-    };
-    let tile = if destructive {
-        t.danger_soft
-    } else {
-        t.control_strong
+        (t.text_secondary, t.control_strong)
     };
     row()
         .key(key)
@@ -565,10 +610,12 @@ fn session_card(s: &State, t: &Tokens) -> El {
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
+        || !s.recent.is_empty()
+        || !s.chat_messages.is_empty()
+        || !s.notifications.is_empty()
         || s.active_order.is_some()
         || s.product_view.is_some()
         || s.flow.is_some()
-        || !s.toasts.is_empty()
         || s.location_modal
         || s.order_tracking.is_some()
         || s.command_open
@@ -586,6 +633,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             &SLIDERS_ICON,
             "Restablecer filtros",
             false,
+            filters_dirty,
             pill(
                 "settings-reset-filters",
                 "Restablecer",
@@ -594,6 +642,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 t.text,
                 false,
                 filters_dirty,
+                Some("No hay filtros activos"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
                     state.search.replace_text("");
@@ -611,6 +660,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             &BAG_ICON,
             "Limpiar carrito",
             false,
+            cart_dirty,
             pill(
                 "settings-clear-cart",
                 "Limpiar",
@@ -619,6 +669,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 t.text,
                 false,
                 cart_dirty,
+                Some("El carrito está vacío"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
                     state.cart.clear();
@@ -633,6 +684,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             &TRASH_ICON,
             "Borrar datos de sesión",
             true,
+            session_dirty,
             pill(
                 "settings-clear-session",
                 "Borrar",
@@ -641,6 +693,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 t.danger,
                 true,
                 session_dirty,
+                Some("No hay datos de sesión"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
                     state.cart.clear();
@@ -682,7 +735,7 @@ fn keycap(label: &'static str, t: &Tokens) -> El {
         .fill(t.control_strong)
         .border_sides([1.0, 1.0, 2.0, 1.0], t.panel_border)
         .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+        .child(text(label).font(theme::CHIP_SUB).color(t.text))
 }
 
 fn shortcut_row(label: &'static str, keys: &[&'static str], t: &Tokens) -> El {
@@ -737,7 +790,13 @@ fn meta_row(
         )
         .child(text(label).font(theme::CARD_TITLE).color(t.text))
         .child(el().grow(1.0))
-        .child(text(value).font(theme::CAPTION).color(t.text))
+        .child(
+            text(&value)
+                .font(theme::CAPTION)
+                .color(t.text)
+                .truncate()
+                .help_when_truncated(value),
+        )
 }
 
 fn data_card(t: &Tokens) -> El {

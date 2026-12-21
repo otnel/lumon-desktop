@@ -5,8 +5,8 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Beat, Curve, Easing, El, LoopSpec, ScrollSpec, Sequence, SurfaceFit, Transition, col,
-    el, icon, row, text, text_input,
+    Align, Beat, Color, Curve, Easing, El, ScrollSpec, Sequence, SurfaceFit, Transition, col, el,
+    icon, row, text, text_input,
 };
 
 use crate::State;
@@ -61,6 +61,22 @@ const ZONE_PULSE: &[Beat] = &[
         .easing(Easing::EASE_IN_OUT),
 ];
 
+/// Slow "living map" sheen: a 150 px diagonal band sweeping from fully
+/// off-left (-150 px) to past the 624 px map (+630 px) over 7 s. Beats are in
+/// points; the transparent first beat is the Reduce Motion rest pose (no
+/// overlay, DESIGN.md §14.1) rather than a band frozen mid-map.
+const MAP_SHEEN: &[Beat] = &[
+    Beat::new(0.0).opacity(0.0).translate(-150.0, 0.0),
+    Beat::new(0.05)
+        .opacity(1.0)
+        .translate(-150.0, 0.0)
+        .easing(Easing::LINEAR),
+    Beat::new(7.0)
+        .opacity(1.0)
+        .translate(630.0, 0.0)
+        .easing(Easing::EASE_IN_OUT),
+];
+
 /// Great-circle distance in kilometres between two WGS84 points (haversine).
 pub fn distance_km(lat1: f32, lng1: f32, lat2: f32, lng2: f32) -> f32 {
     const EARTH_RADIUS_KM: f64 = 6371.0;
@@ -90,6 +106,12 @@ fn distance_label(from: &Zone, to: &Zone) -> String {
     format!("{km:.1} km").replace('.', ",")
 }
 
+/// WCAG contrast ratio between two opaque colours (1..=21).
+fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let (la, lb) = (a.luminance(), b.luminance());
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 /// Map card: OSM raster + city pill + business pins + selected-zone pin with a
 /// pulsing ring + hairline frame + attribution row.
 pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
@@ -111,7 +133,8 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     });
 
     // Slow "living map" light sweep: inert diagonal sheen clipped to the
-    // map frame, under pins and labels so it never steals hover.
+    // map frame, under pins and labels so it never steals hover. Its
+    // transparent first beat keeps Reduce Motion free of any overlay.
     map = map.child(
         el().key("map-sheen")
             .inert()
@@ -126,10 +149,24 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
                     (1.0, t.accent.alpha(0.0)),
                 ],
             )
-            .looping(LoopSpec {
-                delay: 0.6,
-                ..LoopSpec::slide(7.0, [-170.0, 0.0], [780.0, 0.0])
-            }),
+            .sequence(Sequence::new(MAP_SHEEN).repeating().delay(0.6)),
+    );
+
+    let zone = &ZONES[zone_index(s)];
+    let (zx, zy) = map_frac(zone.lat, zone.lng);
+    // The selected-zone pin paints under the business pins so coincident
+    // business `.help` rects stay the topmost hover target; the pulsing
+    // `zone-ring-edge` below stays inert and paints above them.
+    map = map.child(
+        el().key("zone-pin")
+            .absolute_frac(zx, zy)
+            .offset(-8.0, -8.0)
+            .size(16.0, 16.0)
+            .radius(8.0)
+            .fill(t.accent)
+            .border(2.0, t.on_accent)
+            .label(format!("Zona seleccionada · {}", zone.name))
+            .help(format!("Zona seleccionada · {}", zone.name)),
     );
 
     if show_businesses {
@@ -149,38 +186,24 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
         }
     }
 
-    let zone = &ZONES[zone_index(s)];
-    let (zx, zy) = map_frac(zone.lat, zone.lng);
-    map = map
-        .child(
-            el().key("zone-ring-edge")
-                .absolute_frac(zx, zy)
-                .offset(-18.0, -18.0)
-                .size(36.0, 36.0)
-                .radius(18.0)
-                .border(1.0, t.panel)
-                .center()
-                .sequence(Sequence::new(ZONE_PULSE).repeating())
-                .inert()
-                .child(
-                    el().key("zone-ring")
-                        .size(34.0, 34.0)
-                        .radius(17.0)
-                        .fill(t.accent.alpha(0.16))
-                        .border(1.0, t.accent.alpha(0.55)),
-                ),
-        )
-        .child(
-            el().key("zone-pin")
-                .absolute_frac(zx, zy)
-                .offset(-8.0, -8.0)
-                .size(16.0, 16.0)
-                .radius(8.0)
-                .fill(t.accent)
-                .border(2.0, t.on_accent)
-                .label(format!("Zona seleccionada · {}", zone.name))
-                .help(format!("Zona seleccionada · {}", zone.name)),
-        );
+    map = map.child(
+        el().key("zone-ring-edge")
+            .absolute_frac(zx, zy)
+            .offset(-18.0, -18.0)
+            .size(36.0, 36.0)
+            .radius(18.0)
+            .border(1.0, t.panel)
+            .center()
+            .sequence(Sequence::new(ZONE_PULSE).repeating())
+            .inert()
+            .child(
+                el().key("zone-ring")
+                    .size(34.0, 34.0)
+                    .radius(17.0)
+                    .fill(t.accent.alpha(0.16))
+                    .border(1.0, t.accent.alpha(0.55)),
+            ),
+    );
 
     // City label and hairline frame sit over the raster but never steal hover
     // from the business pins underneath.
@@ -237,6 +260,10 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
 pub fn zones_row(s: &State, t: &Tokens) -> El {
     let selected = zone_index(s);
     let current = &ZONES[selected];
+    // Color dark's lighter `accent_hover` drops `on_accent` to ~3.6:1; keep
+    // the base accent fill and skip the lightening overlay so the selected
+    // pill's name and caption stay >= 4.5:1 while hovered (DESIGN.md §11).
+    let keep_accent_on_hover = contrast_ratio(t.on_accent, t.accent_hover) < 4.5;
     let mut pills = row()
         .key("zone-pills")
         .w_full()
@@ -247,7 +274,7 @@ pub fn zones_row(s: &State, t: &Tokens) -> El {
         let active = selected == idx;
         let fg = if active { t.on_accent } else { t.text };
         let sub_fg = if active {
-            t.on_accent.alpha(0.72)
+            t.on_accent
         } else {
             t.text_secondary
         };
@@ -285,7 +312,9 @@ pub fn zones_row(s: &State, t: &Tokens) -> El {
                 .label(format!("{} · {}", zone.name, sub))
                 .checked(active)
                 .focusable(true)
+                .focus_selected(active)
                 .focus_ring(2.0, 2.0, t.accent)
+                .press_on_return()
                 .grow(1.0)
                 .min_w(0.0)
                 .h(38.0)
@@ -295,10 +324,14 @@ pub fn zones_row(s: &State, t: &Tokens) -> El {
                 .justify_center()
                 .fill(if active { t.accent } else { t.control })
                 .border(1.0, if active { t.accent } else { t.panel_border })
-                .hover(t.hover)
+                .hover(if active { Color::TRANSPARENT } else { t.hover })
                 .press(t.press)
                 .hover_fill(if active {
-                    t.accent_hover
+                    if keep_accent_on_hover {
+                        t.accent
+                    } else {
+                        t.accent_hover
+                    }
                 } else {
                     t.control_strong
                 })
@@ -323,6 +356,7 @@ fn close_button(t: &Tokens) -> El {
             .help_keys(["Esc"])
             .focusable(true)
             .focus_ring(2.0, 2.0, t.accent)
+            .press_on_return()
             .size(30.0, 30.0)
             .radius(15.0)
             .center()
@@ -464,6 +498,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
             .label("Cancelar")
             .focusable(true)
             .focus_ring(2.0, 2.0, t.accent)
+            .press_on_return()
             .h(44.0)
             .px(18.0)
             .radius(22.0)
@@ -484,12 +519,18 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
             .label("Usar esta ubicación")
             .focusable(true)
             .focus_ring(2.0, 2.0, t.accent)
+            .press_on_return()
+            .default_button()
             .h(44.0)
             .px(20.0)
             .radius(22.0)
             .center_y()
             .fill(t.accent)
-            .hover_fill(t.accent_hover)
+            .hover_fill(if contrast_ratio(t.on_accent, t.accent_hover) >= 4.5 {
+                t.accent_hover
+            } else {
+                t.accent
+            })
             .press_fill(t.accent_press)
             .on_press(|state: &mut State| state.location_modal = false)
             .child(

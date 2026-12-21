@@ -113,12 +113,14 @@ fn messages(s: &State, t: &Tokens) -> El {
     if s.chat_messages.is_empty() {
         return col()
             .key("chat-messages")
+            .role("status")
+            .label("Sin mensajes todavía. Saluda al courier o coordina la entrega.")
             .grow(1.0)
             .w_full()
             .min_h(0.0)
             .center()
             .gap(8.0)
-            .child(icon(&CHAT_ICON, 34.0).color(t.brand))
+            .child(icon(&CHAT_ICON, 34.0).color(t.brand).a11y_hidden())
             .child(
                 text("Sin mensajes todavía")
                     .font(theme::PANEL_TITLE)
@@ -137,6 +139,8 @@ fn messages(s: &State, t: &Tokens) -> El {
 
     let mut list = col()
         .key("chat-messages")
+        .role("log")
+        .label("Mensajes del chat")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
@@ -154,6 +158,7 @@ fn messages(s: &State, t: &Tokens) -> El {
                     .child(
                         col()
                             .key(format!("chat-msg-{idx}"))
+                            .label(format!("Tú: {}", message.text))
                             .max_w_frac(0.78)
                             .gap(2.0)
                             .child(
@@ -181,17 +186,27 @@ fn messages(s: &State, t: &Tokens) -> El {
         } else {
             list = list.child(
                 row().key(format!("chat-row-{idx}")).w_full().child(
-                    col().key(format!("chat-msg-{idx}")).max_w_frac(0.78).child(
-                        col()
-                            .key(format!("chat-bubble-{idx}"))
-                            .corners([14.0, 14.0, 14.0, 4.0])
-                            .px(12.0)
-                            .py(8.0)
-                            .fill(t.control)
-                            .border(1.0, t.panel_border)
-                            .border_layout()
-                            .child(text(&message.text).font(theme::BODY).color(t.text).wrap()),
-                    ),
+                    col()
+                        .key(format!("chat-msg-{idx}"))
+                        .label(format!("Courier: {}", message.text))
+                        .max_w_frac(0.78)
+                        .gap(2.0)
+                        .child(
+                            col()
+                                .key(format!("chat-bubble-{idx}"))
+                                .corners([14.0, 14.0, 14.0, 4.0])
+                                .px(12.0)
+                                .py(8.0)
+                                .fill(t.control)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .child(text(&message.text).font(theme::BODY).color(t.text).wrap()),
+                        )
+                        .child(
+                            text("Courier · ahora")
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary),
+                        ),
                 ),
             );
         }
@@ -209,6 +224,8 @@ fn templates_row(t: &Tokens) -> El {
                 .role("button")
                 .label(label)
                 .focusable(true)
+                .press_on_return()
+                .focus_ring(1.5, 1.0, t.accent)
                 .h(28.0)
                 .px(10.0)
                 .radius(14.0)
@@ -219,7 +236,11 @@ fn templates_row(t: &Tokens) -> El {
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(t.control_strong)
-                .on_press(move |state: &mut State| state.draft.replace_text(label))
+                .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                    state.draft.replace_text(label);
+                    let ring = tx.focus_visible();
+                    tx.focus("draft", ring);
+                })
                 .child(text(label).font(theme::TAB_LABEL).color(t.text)),
         ));
     }
@@ -264,8 +285,10 @@ fn composer(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Enviar mensaje")
             .help("Enviar mensaje")
+            .help_keys(["Enter"])
             .aria_disabled(!has_text)
             .focusable(true)
+            .press_on_return()
             .focus_ring(1.5, 2.0, t.accent)
             .size(34.0, 34.0)
             .radius(17.0)

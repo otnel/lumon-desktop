@@ -169,31 +169,44 @@ pub(crate) fn section_heading(eyebrow: &str, title: &str, t: &Tokens) -> El {
 
 /// Bottom scrim over a photo so overlay pills stay legible on bright shots.
 fn photo_scrim(top: f32, height: f32, t: &Tokens) -> El {
-    el().absolute(0.0, top).w_full().h(height).linear_gradient(
-        0.0,
-        [
-            (0.0, t.panel.alpha(0.55)),
-            (0.55, t.panel.alpha(0.22)),
-            (1.0, t.panel.alpha(0.0)),
-        ],
-    )
+    el().inert()
+        .absolute(0.0, top)
+        .w_full()
+        .h(height)
+        .linear_gradient(
+            0.0,
+            [
+                (0.0, t.panel.alpha(0.55)),
+                (0.55, t.panel.alpha(0.22)),
+                (1.0, t.panel.alpha(0.0)),
+            ],
+        )
 }
 
 /// Top scrim over the hero photo so the counter and arrows stay legible on bright shots.
 fn photo_top_scrim(height: f32, t: &Tokens) -> El {
-    el().absolute(0.0, 0.0).w_full().h(height).linear_gradient(
-        std::f32::consts::PI,
-        [
-            (0.0, t.panel.alpha(0.55)),
-            (0.55, t.panel.alpha(0.22)),
-            (1.0, t.panel.alpha(0.0)),
-        ],
-    )
+    el().inert()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h(height)
+        .linear_gradient(
+            std::f32::consts::PI,
+            [
+                (0.0, t.panel.alpha(0.55)),
+                (0.55, t.panel.alpha(0.22)),
+                (1.0, t.panel.alpha(0.0)),
+            ],
+        )
 }
 
 /// Hero slide count for the home carousel.
 const HERO_SLIDES: usize = 3;
 const HERO_H: f32 = 224.0;
+/// Visible gap between hero dot pills.
+const HERO_DOT_GAP: f32 = 5.5;
+/// Padding around each dot pill that turns it into a >=24x28 hit target. The
+/// dots row overlaps these targets so the visible gap above stays unchanged.
+const HERO_DOT_HIT_PAD: f32 = 8.5;
 
 /// Hero carousel slide: a real catalog subject (featured product, top
 /// category or nearest business) with its own copy, photo, overlay card and
@@ -307,6 +320,7 @@ fn hero_arrow(
             .label(label)
             .help(label)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .size(28.0, 28.0)
             .radius(14.0)
@@ -333,6 +347,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 
     let glow = el()
         .key("hero-glow")
+        .inert()
         .absolute(-40.0, -160.0)
         .size(460.0, 460.0)
         .radius(230.0)
@@ -348,6 +363,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 
     let hairline = el()
         .key("hero-hairline")
+        .inert()
         .absolute(0.0, 0.0)
         .w_full()
         .h(2.0)
@@ -364,6 +380,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 
     let sheen = el()
         .key("hero-sheen")
+        .inert()
         .absolute(-0.06, -0.4)
         .size(260.0, 260.0)
         .radius(130.0)
@@ -382,6 +399,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 
     let wash = el()
         .key("hero-wash")
+        .inert()
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -396,6 +414,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .role("button")
             .label(slide.cta_label.clone())
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .shrink()
             .min_w(0.0)
@@ -427,7 +446,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                 text(slide.cta_label.clone())
                     .font(theme::BUTTON)
                     .color(t.on_accent)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(slide.cta_label.clone()),
             )
             .child(icon(&ARROW_RIGHT_ICON, 15.0).color(t.on_accent)),
     );
@@ -438,6 +458,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Explorar todo el catálogo")
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .h(48.0)
             .px(20.0)
@@ -491,7 +512,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .font(theme::BODY)
                 .color(t.text_secondary)
                 .max_w(420.0)
-                .wrap(),
+                .truncate()
+                .help_when_truncated(slide.caption.clone()),
         )
         .child(
             row()
@@ -504,7 +526,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 
     let card = col()
         .key("hero-featured")
-        .absolute(-64.0, 128.0)
+        .absolute(-64.0, 120.0)
         .w(200.0)
         .padding(10.0)
         .gap(2.0)
@@ -521,7 +543,9 @@ fn hero(s: &State, t: &Tokens) -> El {
             text(slide.card_title.clone())
                 .font(theme::CARD_TITLE)
                 .color(t.text)
-                .truncate(),
+                .wrap()
+                .max_lines(2)
+                .help_when_truncated(slide.card_title.clone()),
         )
         .child(
             row()
@@ -540,20 +564,22 @@ fn hero(s: &State, t: &Tokens) -> El {
                 ),
         );
 
-    let mut dots = row().center_y().gap(5.0);
+    let mut dots = row().center_y().gap(HERO_DOT_GAP - HERO_DOT_HIT_PAD * 2.0);
     for i in 0..HERO_SLIDES {
         let on = i == active;
         let pill_w = if on { 18.0 } else { 7.0 };
+        let hit_w = pill_w + HERO_DOT_HIT_PAD * 2.0;
         dots = dots.child(interactive(
             el().key(format!("hero-dot-{i}"))
                 .role("button")
-                .label(format!("Diapositiva {}", i + 1))
-                .help(format!("Ir a la diapositiva {}", i + 1))
+                .label(format!("Diapositiva {} de {}", i + 1, HERO_SLIDES))
+                .help(format!("Ir a la diapositiva {} de {}", i + 1, HERO_SLIDES))
                 .checked(on)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
-                .size(pill_w, 28.0)
-                .radius(3.5)
+                .size(hit_w, 28.0)
+                .radius(12.0)
                 .center()
                 .hover(t.hover)
                 .press(t.press)
@@ -587,6 +613,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                         .fill(t.panel)
                         .border(1.0, t.panel_border)
                         .border_layout()
+                        .role("status")
+                        .label(format!("Diapositiva {} de {}", active + 1, HERO_SLIDES))
                         .child(
                             text(format!("{} / {}", active + 1, HERO_SLIDES))
                                 .font(theme::CHIP_SUB)
@@ -626,6 +654,19 @@ fn hero(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(18.0)
+        .on_key(
+            |state: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| match ev.key {
+                rune::Key::Left => {
+                    state.hero_slide = (state.hero_slide + HERO_SLIDES - 1) % HERO_SLIDES;
+                    true
+                }
+                rune::Key::Right => {
+                    state.hero_slide = (state.hero_slide + 1) % HERO_SLIDES;
+                    true
+                }
+                _ => false,
+            },
+        )
         .child(wash)
         .child(glow)
         .child(sheen)
@@ -658,6 +699,8 @@ fn top_row(s: &State, t: &Tokens) -> El {
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
+        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring_except("search-clear")
         .px(15.0)
         .gap(10.0)
         .center_y()
@@ -681,6 +724,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
                 .label("Limpiar búsqueda")
                 .help("Limpiar búsqueda")
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
                 .size(26.0, 26.0)
                 .radius(13.0)
@@ -699,6 +743,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
             .role("button")
             .label(format!("Cambiar ubicación, actual: {}", zone.name))
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .h(46.0)
             .px(12.0)
@@ -780,6 +825,7 @@ fn categories(s: &State, t: &Tokens) -> El {
             .label("Todas las categorías")
             .checked(all_active)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .h(40.0)
             .px(14.0)
@@ -854,6 +900,7 @@ fn categories(s: &State, t: &Tokens) -> El {
                 .label(aria)
                 .checked(selected)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
                 .h(40.0)
                 .pl(5.0)
@@ -958,8 +1005,9 @@ fn products(s: &State, t: &Tokens) -> El {
             row()
                 .key("clear-business-filter")
                 .role("button")
-                .label(format!("Quitar filtro de {name}"))
+                .label(format!("Solo {name}, quitar filtro"))
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
                 .h(26.0)
                 .px(10.0)
@@ -974,7 +1022,8 @@ fn products(s: &State, t: &Tokens) -> El {
                     text(format!("Solo {name}"))
                         .font(theme::CHIP_SUB)
                         .color(t.accent_text)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(format!("Solo {name}")),
                 ),
         ));
     }
@@ -990,6 +1039,7 @@ fn products(s: &State, t: &Tokens) -> El {
                 .label(*label)
                 .checked(active)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
                 .h(28.0)
                 .px(12.0)
@@ -1006,6 +1056,8 @@ fn products(s: &State, t: &Tokens) -> El {
                     t.control_strong
                 })
                 .press_fill(if active { t.accent_press } else { t.press })
+                .hover_border(if active { t.accent_hover } else { t.accent })
+                .press_border(if active { t.accent_press } else { t.accent })
                 .hover_group()
                 .on_press(move |state: &mut State| state.sort = idx)
                 .child(
@@ -1041,6 +1093,8 @@ fn products(s: &State, t: &Tokens) -> El {
     let body = if visible.is_empty() {
         col()
             .key("products-empty")
+            .role("status")
+            .label("Sin productos con estos filtros. Prueba con otra categoría, negocio o término de búsqueda.")
             .w_full()
             .py(20.0)
             .center()
@@ -1062,6 +1116,7 @@ fn products(s: &State, t: &Tokens) -> El {
                     .role("button")
                     .label("Limpiar filtros")
                     .focusable(true)
+                    .press_on_return()
                     .focus_ring(2.0, 2.0, t.accent)
                     .h(34.0)
                     .px(14.0)
@@ -1109,17 +1164,18 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
     let option_count: usize = p.options.iter().map(|g| g.choices.len()).sum();
 
     let fav_label = if favorite {
-        "Quitar de favoritos"
+        format!("Quitar de favoritos: {}", p.name)
     } else {
-        "Guardar en favoritos"
+        format!("Guardar en favoritos: {}", p.name)
     };
     let heart = interactive(
         el().key(format!("fav-{idx}"))
             .role("button")
-            .label(fav_label)
+            .label(fav_label.clone())
             .help(fav_label)
             .checked(favorite)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .hover_alone()
             .absolute(PRODUCT_CARD_W - 8.0 - 26.0, 8.0)
@@ -1159,6 +1215,7 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
             .label(quick_label.clone())
             .help(quick_label)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .hover_alone()
             .absolute(PRODUCT_CARD_W - 8.0 - 28.0, PRODUCT_PHOTO_H - 8.0 - 28.0)
@@ -1187,12 +1244,17 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
             .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
     );
 
+    let mut card_label = format!("{} — {} — {} — {}", p.name, p.business, price, p.category);
+    if has_options {
+        card_label.push_str(&format!(" — {option_count} opciones"));
+    }
     interactive(
         col()
             .key(format!("product-{idx}"))
             .role("button")
-            .label(format!("{} — {} — {}", p.name, p.business, price))
+            .label(card_label)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .w(PRODUCT_CARD_W)
             .h(240.0)
@@ -1261,20 +1323,23 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
                         text(p.category.to_uppercase())
                             .font(theme::EYEBROW)
                             .color(t.accent_text)
-                            .truncate(),
+                            .truncate()
+                            .help_when_truncated(p.category),
                     )
                     .child(
                         text(p.name)
                             .font(theme::CARD_TITLE)
                             .color(t.text)
                             .wrap()
-                            .max_lines(2),
+                            .max_lines(2)
+                            .help_when_truncated(p.name),
                     )
                     .child(
                         text(p.business)
                             .font(theme::CAPTION)
                             .color(t.text_secondary)
-                            .truncate(),
+                            .truncate()
+                            .help_when_truncated(p.business),
                     ),
             ),
     )
@@ -1313,11 +1378,18 @@ fn businesses(s: &State, t: &Tokens) -> El {
     };
 
     let body = if visible.is_empty() {
-        empty_state(
-            "Sin negocios en esta categoría",
-            "Prueba con otra categoría o término de búsqueda.",
-            t,
-        )
+        let (title, hint) = if s.search.text.trim().is_empty() {
+            (
+                "Sin negocios en esta categoría",
+                "Prueba con otra categoría o término de búsqueda.",
+            )
+        } else {
+            (
+                "Sin negocios con esta búsqueda",
+                "Prueba con otro término o limpia los filtros.",
+            )
+        };
+        empty_state(title, hint, t)
     } else {
         let mut grid = row().key("business-grid").w_full().scroll_x().gap(10.0);
         for (idx, business, km) in visible {
@@ -1352,6 +1424,29 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
         .iter()
         .filter(|p| p.business == b.name)
         .count();
+    let product_label = match product_count {
+        1 => "1 producto".to_string(),
+        n => format!("{n} productos"),
+    };
+    let address = if b.address.trim().is_empty() {
+        b.city
+    } else {
+        b.address
+    };
+    let status = if active {
+        String::from("Filtrando")
+    } else {
+        product_label.clone()
+    };
+    let action = if active {
+        format!("Quitar filtro de {}", b.name)
+    } else {
+        format!("Ver productos de {}", b.name)
+    };
+    let card_label = format!(
+        "{action} — {} — {rating} — {} — {meta} — {status} — {address} — {dist}",
+        b.name, b.category
+    );
 
     let mut photo_el = el()
         .key("business-photo")
@@ -1399,12 +1494,9 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                 .border(1.0, t.panel_border)
                 .border_layout()
                 .child(
-                    text(match product_count {
-                        1 => "1 producto".to_string(),
-                        n => format!("{n} productos"),
-                    })
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary),
+                    text(product_label)
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
                 ),
         );
     }
@@ -1413,13 +1505,10 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
         col()
             .key(format!("business-{idx}"))
             .role("button")
-            .label(if active {
-                format!("Quitar filtro de {}", b.name)
-            } else {
-                format!("Ver productos de {}", b.name)
-            })
+            .label(card_label)
             .checked(active)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .w(252.0)
             .radius(14.0)
@@ -1460,7 +1549,8 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                                 text(b.name)
                                     .font(theme::CARD_TITLE)
                                     .color(t.text)
-                                    .truncate(),
+                                    .truncate()
+                                    .help_when_truncated(b.name),
                             )
                             .child(
                                 row()
@@ -1488,14 +1578,16 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                                         text(b.category)
                                             .font(theme::CHIP_SUB)
                                             .color(t.accent_text)
-                                            .truncate(),
+                                            .truncate()
+                                            .help_when_truncated(b.category),
                                     ),
                             )
                             .child(
-                                text(meta)
+                                text(meta.clone())
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
-                                    .truncate(),
+                                    .truncate()
+                                    .help_when_truncated(meta),
                             ),
                     )
                     .child(
@@ -1505,14 +1597,11 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
                             .justify_between()
                             .gap(6.0)
                             .child(
-                                text(if b.address.trim().is_empty() {
-                                    b.city
-                                } else {
-                                    b.address
-                                })
-                                .font(theme::CAPTION)
-                                .color(t.text_secondary)
-                                .truncate(),
+                                text(address)
+                                    .font(theme::CAPTION)
+                                    .color(t.text_secondary)
+                                    .truncate()
+                                    .help_when_truncated(address),
                             )
                             .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.accent_text)),
                     ),
@@ -1557,6 +1646,8 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
         list = list.child(
             col()
                 .key("favorites-empty")
+                .role("status")
+                .label("Sin favoritos todavía. Toca el corazón en la ventana de un producto para guardarlo aquí.")
                 .w_full()
                 .py(28.0)
                 .center()
@@ -1571,7 +1662,11 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                         (1.0, t.accent.alpha(0.0)),
                     ],
                 )
-                .child(icon(&HEART_ICON, 34.0).color(t.text_secondary))
+                .child(
+                    icon(&HEART_ICON, 34.0)
+                        .color(t.text_secondary)
+                        .a11y_hidden(),
+                )
                 .child(
                     text("Sin favoritos todavía")
                         .font(theme::PANEL_TITLE)
@@ -1597,6 +1692,8 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
 fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
     col()
         .key("empty-state")
+        .role("status")
+        .label(format!("{title}. {body}"))
         .w_full()
         .py(20.0)
         .center()
@@ -1608,6 +1705,35 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
                 .color(t.text_secondary)
                 .align(Align::Center),
         )
+        .child(interactive(
+            row()
+                .key("businesses-clear-filters")
+                .role("button")
+                .label("Limpiar filtros")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.accent)
+                .h(34.0)
+                .px(14.0)
+                .gap(6.0)
+                .radius(17.0)
+                .center_y()
+                .fill(t.accent_soft)
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(|state: &mut State| {
+                    state.search.replace_text("");
+                    state.category = 0;
+                    state.business_filter = None;
+                    state.sort = 0;
+                })
+                .child(icon(&X_ICON, 12.0).color(t.accent_text))
+                .child(
+                    text("Limpiar filtros")
+                        .font(theme::TAB_LABEL)
+                        .color(t.accent_text),
+                ),
+        ))
 }
 
 /// CRC has no cents in this catalog: `price` stores whole colones.
