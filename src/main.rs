@@ -1267,5 +1267,11 @@ mod tests {
         assert!(rt.find("products-fav-filter").is_some());
         press(&mut rt, "products-fav-filter");
         assert!(rt.state.only_favorites);
+        rt.frame(0.0);
+        assert!(rt.find("product-0").is_some(), "saved product stays visible");
+        assert!(
+            rt.find("product-1").is_none(),
+            "unsaved product filtered out"
+        );
     }
 }
