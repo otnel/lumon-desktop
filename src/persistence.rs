@@ -296,6 +296,31 @@ mod tests {
     }
 
     #[test]
+    fn motion_preference_round_trips_through_apply() {
+        let mut state = State::default();
+        state.reduce_motion = true;
+        let encoded = encode(&state);
+        assert!(encoded.contains("motion=reduced"));
+
+        let mut restored = State::default();
+        apply_text(&mut restored, &encoded);
+        assert!(restored.reduce_motion);
+
+        let mut system = State {
+            reduce_motion: true,
+            ..State::default()
+        };
+        apply_text(&mut system, "motion=system
+");
+        assert!(!system.reduce_motion);
+
+        let mut bogus = State::default();
+        apply_text(&mut bogus, "motion=warp
+");
+        assert!(!bogus.reduce_motion, "invalid value ignored");
+    }
+
+    #[test]
     fn onboarding_first_run_is_encoded_only_while_pending() {
         let mut state = State::default();
         state.onboarding = true;
