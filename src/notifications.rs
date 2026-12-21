@@ -70,25 +70,31 @@ fn kind_icon(kind: NoticeKind) -> &'static Icon {
 /// unread count capped at "9+".
 pub fn bell_button(s: &State, t: &Tokens) -> El {
     let unread = unread_count(s);
+    let open = s.notifications_open;
     let mut button = interactive(
         el().key("notif-bell")
             .role("button")
             .label(format!("Avisos, {unread} sin leer"))
             .help("Avisos")
+            .expanded(open)
             .focusable(true)
             .no_window_drag()
             .size(30.0, 30.0)
             .radius(15.0)
             .center()
-            .fill(t.control)
-            .border(1.0, t.panel_border)
+            .fill(if open { t.accent_soft } else { t.control })
+            .border(1.0, if open { t.accent } else { t.panel_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .on_press(|state: &mut State| {
                 state.notifications_open = !state.notifications_open;
             })
-            .child(icon(&BELL_ICON, 15.0).color(t.text_secondary)),
+            .child(icon(&BELL_ICON, 15.0).color(if open {
+                t.accent_text
+            } else {
+                t.text_secondary
+            })),
     );
     if unread > 0 {
         let count = if unread > UNREAD_CAP {
@@ -97,7 +103,8 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
             unread.to_string()
         };
         button = button.child(
-            row().key("notif-badge")
+            row()
+                .key("notif-badge")
                 .absolute(18.0, -3.0)
                 .min_w(14.0)
                 .h(14.0)
@@ -127,8 +134,7 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
         .gap(8.0)
         .items_start()
         .child(
-            el()
-                .size(26.0, 26.0)
+            el().size(26.0, 26.0)
                 .radius(13.0)
                 .center()
                 .fill(bg)
@@ -143,7 +149,8 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
                     text(&notice.title)
                         .font(theme::CARD_TITLE)
                         .color(t.text)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(notice.title.clone()),
                 )
                 .child(
                     text(&notice.detail)
@@ -155,8 +162,7 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
     if !notice.read {
         row_el = row_el.child(
             row().h(19.0).center_y().child(
-                el()
-                    .key(format!("notif-dot-{}", notice.id))
+                el().key(format!("notif-dot-{}", notice.id))
                     .size(6.0, 6.0)
                     .radius(3.0)
                     .fill(t.accent),
@@ -169,6 +175,40 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
 /// Notifications popover: pinned under the titlebar at the top-right, newest
 /// notice first, with a read-all action and an honest empty state.
 pub fn panel(s: &State, t: &Tokens) -> El {
+    let unread = unread_count(s);
+    let mut read_all = row()
+        .key("notif-read-all")
+        .role("button")
+        .label("Marcar leídas")
+        .aria_disabled(unread == 0)
+        .focusable(true)
+        .h(24.0)
+        .px(8.0)
+        .radius(12.0)
+        .center_y()
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            text("Marcar leídas")
+                .font(theme::CHIP_SUB)
+                .color(if unread > 0 {
+                    t.accent_text
+                } else {
+                    t.text_secondary
+                }),
+        );
+    if unread > 0 {
+        read_all = read_all
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| {
+                for notice in &mut state.notifications {
+                    notice.read = true;
+                }
+            });
+    }
+
     let header = row()
         .key("notif-head")
         .w_full()
@@ -177,38 +217,15 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .justify_between()
         .center_y()
         .child(text("AVISOS").font(theme::EYEBROW).color(t.accent_text))
-        .child(
-            interactive(
-                row().key("notif-read-all")
-                    .role("button")
-                    .label("Marcar leídas")
-                    .focusable(true)
-                    .h(24.0)
-                    .px(8.0)
-                    .radius(12.0)
-                    .center_y()
-                    .fill(t.panel)
-                    .hover(t.hover)
-                    .press(t.press)
-                    .on_press(|state: &mut State| {
-                        for notice in &mut state.notifications {
-                            notice.read = true;
-                        }
-                    })
-                    .child(
-                        text("Marcar leídas")
-                            .font(theme::CHIP_SUB)
-                            .color(t.accent_text),
-                    ),
-            ),
-        );
+        .child(interactive(read_all));
 
     let mut list = col()
         .key("notif-list")
         .w_full()
-        .max_h(300.0)
+        .max_h(375.0)
         .min_h(0.0)
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0);
 
     if s.notifications.is_empty() {
         list = list.child(
@@ -217,12 +234,12 @@ pub fn panel(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .py(28.0)
                 .center()
-                .gap(6.0)
+                .gap(8.0)
                 .child(icon(&BELL_ICON, 28.0).color(t.text_secondary))
-                .child(text("Sin avisos").font(theme::CARD_TITLE).color(t.text))
+                .child(text("Sin avisos").font(theme::PANEL_TITLE).color(t.text))
                 .child(
                     text("Los pedidos y novedades aparecerán aquí.")
-                        .font(theme::CAPTION)
+                        .font(theme::BODY)
                         .color(t.text_secondary)
                         .max_w(220.0)
                         .wrap()
@@ -233,8 +250,7 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         for (idx, notice) in s.notifications.iter().enumerate() {
             if idx > 0 {
                 list = list.child(
-                    el()
-                        .key(format!("notif-sep-{}", notice.id))
+                    el().key(format!("notif-sep-{}", notice.id))
                         .w_full()
                         .h(1.0)
                         .fill(t.panel_border),
@@ -248,6 +264,8 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .key("notif-panel")
         .role("dialog")
         .label("Avisos")
+        .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.notifications_open = false)
+        .focus_return("notif-bell")
         .pin(None, Some(46.0), Some(14.0), None)
         .w(340.0)
         .max_h(420.0)
@@ -262,12 +280,6 @@ pub fn panel(s: &State, t: &Tokens) -> El {
             Curve::tween(0.12, Easing::EASE_OUT),
         )
         .child(header)
-        .child(
-            el()
-                .key("notif-rule")
-                .w_full()
-                .h(1.0)
-                .fill(t.panel_border),
-        )
+        .child(el().key("notif-rule").w_full().h(1.0).fill(t.panel_border))
         .child(list)
 }

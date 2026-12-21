@@ -1,19 +1,19 @@
 //! Map-based location selection — Limón, Costa Rica.
 //!
-//! The stitched OpenStreetMap raster (z14 tiles, 768×512, aspect 3:2) covers a
+//! The stitched OpenStreetMap raster (z14 tiles, cropped to 768×310) covers a
 //! known lon/lat box; geographic points are projected to fractional positions
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Beat, Easing, El, ScrollSpec, Sequence, SurfaceFit, col, el, icon, row, text,
-    text_input,
+    Align, Beat, Curve, Easing, El, ScrollSpec, Sequence, SurfaceFit, Transition, col, el, icon,
+    row, text, text_input,
 };
 
+use crate::State;
 use crate::catalog;
 use crate::icons::{LOCATE_ICON, MAP_PIN_ICON, X_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
-use crate::State;
 
 pub struct Zone {
     pub name: &'static str,
@@ -22,26 +22,43 @@ pub struct Zone {
 }
 
 pub const ZONES: &[Zone] = &[
-    Zone { name: "Centro de Limón", lat: 9.9907, lng: -83.0359 },
-    Zone { name: "Limoncito", lat: 9.9770, lng: -83.0407 },
-    Zone { name: "Barrio Quinto", lat: 9.9978, lng: -83.0480 },
+    Zone {
+        name: "Centro de Limón",
+        lat: 9.9907,
+        lng: -83.0359,
+    },
+    Zone {
+        name: "Limoncito",
+        lat: 9.9770,
+        lng: -83.0407,
+    },
+    Zone {
+        name: "Barrio Quinto",
+        lat: 9.9978,
+        lng: -83.0480,
+    },
 ];
 
-// Bounds of the bundled `map-limon.webp` stitched z14 tiles.
+// Bounds of the bundled `map-limon.webp` (rows 135–445 of the stitched z14 tiles).
 const LON_WEST: f32 = -83.0786133;
 const LON_EAST: f32 = -83.0126953;
-const LAT_SOUTH: f32 = 9.96885;
-const LAT_NORTH: f32 = 10.01213;
+const LAT_SOUTH: f32 = 9.97451;
+const LAT_NORTH: f32 = 10.00072;
 
-const MAP_H: f32 = 220.0;
 const MAP_RADIUS: f32 = 16.0;
 
 /// Slow ring pulse around the selected zone pin. Opacity stays readable at
 /// rest (first beat) and under Reduce Motion, which holds that first pose.
 const ZONE_PULSE: &[Beat] = &[
     Beat::new(0.0).opacity(0.55).scale(0.92),
-    Beat::new(0.9).opacity(1.0).scale(1.12).easing(Easing::EASE_IN_OUT),
-    Beat::new(1.8).opacity(0.55).scale(0.92).easing(Easing::EASE_IN_OUT),
+    Beat::new(0.9)
+        .opacity(1.0)
+        .scale(1.12)
+        .easing(Easing::EASE_IN_OUT),
+    Beat::new(1.8)
+        .opacity(0.55)
+        .scale(0.92)
+        .easing(Easing::EASE_IN_OUT),
 ];
 
 /// Great-circle distance in kilometres between two WGS84 points (haversine).
@@ -79,7 +96,7 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     let mut map = el()
         .key("osm-map")
         .w_full()
-        .h(MAP_H)
+        .aspect_ratio(768.0 / 310.0)
         .radius(MAP_RADIUS)
         .clip_rounded(MAP_RADIUS)
         .fill(t.control_strong);
@@ -104,6 +121,7 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
                     .radius(5.0)
                     .fill(t.accent)
                     .border(1.0, t.panel)
+                    .label(format!("{} · {}", business.name, business.address))
                     .help(format!("{} · {}", business.name, business.address)),
             );
         }
@@ -113,15 +131,22 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     let (zx, zy) = map_frac(zone.lat, zone.lng);
     map = map
         .child(
-            el().key("zone-ring")
+            el().key("zone-ring-edge")
                 .absolute_frac(zx, zy)
-                .offset(-17.0, -17.0)
-                .size(34.0, 34.0)
-                .radius(17.0)
-                .fill(t.accent.alpha(0.16))
-                .border(1.0, t.accent.alpha(0.55))
+                .offset(-18.0, -18.0)
+                .size(36.0, 36.0)
+                .radius(18.0)
+                .border(1.0, t.panel)
+                .center()
                 .sequence(Sequence::new(ZONE_PULSE).repeating())
-                .inert(),
+                .inert()
+                .child(
+                    el().key("zone-ring")
+                        .size(34.0, 34.0)
+                        .radius(17.0)
+                        .fill(t.accent.alpha(0.16))
+                        .border(1.0, t.accent.alpha(0.55)),
+                ),
         )
         .child(
             el().key("zone-pin")
@@ -131,6 +156,7 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
                 .radius(8.0)
                 .fill(t.accent)
                 .border(2.0, t.on_accent)
+                .label(format!("Zona seleccionada · {}", zone.name))
                 .help(format!("Zona seleccionada · {}", zone.name)),
         );
 
@@ -166,15 +192,9 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
         .center_y()
         .justify_between()
         .child(
-            row()
-                .center_y()
-                .gap(5.0)
-                .child(icon(&LOCATE_ICON, 13.0).color(t.accent_text))
-                .child(
-                    text("© OpenStreetMap contributors")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                ),
+            text("© OpenStreetMap contributors")
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
         )
         .child(
             text(format!("Zona: {}", zone.name))
@@ -191,11 +211,16 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
 }
 
 /// Zone selector pills: name + live distance from the current zone (or
-/// "Aquí" when selected); only the active pill carries the locate icon.
+/// "Aquí" when selected); the locate icon slot is reserved on every pill.
 pub fn zones_row(s: &State, t: &Tokens) -> El {
     let selected = zone_index(s);
     let current = &ZONES[selected];
-    let mut pills = row().key("zone-pills").w_full().flex_wrap().gap(8.0);
+    let mut pills = row()
+        .key("zone-pills")
+        .w_full()
+        .flex_wrap()
+        .gap(8.0)
+        .focus_group();
     for (idx, zone) in ZONES.iter().enumerate() {
         let active = selected == idx;
         let fg = if active { t.on_accent } else { t.text };
@@ -210,36 +235,56 @@ pub fn zones_row(s: &State, t: &Tokens) -> El {
             distance_label(current, zone)
         };
 
-        let mut content = row()
+        let icon_slot = if active {
+            el().size(14.0, 14.0)
+                .center()
+                .child(icon(&LOCATE_ICON, 14.0).color(fg))
+        } else {
+            el().size(14.0, 14.0)
+        };
+
+        let content = row()
             .key(format!("zone-{idx}"))
             .gap(6.0)
-            .center_y();
-        if active {
-            content = content.child(icon(&LOCATE_ICON, 14.0).color(fg));
-        }
-        content = content.child(
-            col()
-                .gap(0.0)
-                .child(text(zone.name).font(theme::TAB_LABEL).color(fg))
-                .child(text(sub.clone()).font(theme::CHIP_SUB).color(sub_fg)),
-        );
+            .center_y()
+            .justify_center()
+            .child(icon_slot)
+            .child(
+                col()
+                    .gap(0.0)
+                    .child(text(zone.name).font(theme::TAB_LABEL).color(fg))
+                    .child(text(sub.clone()).font(theme::CHIP_SUB).color(sub_fg)),
+            );
 
         pills = pills.child(interactive(
-            row().key(format!("zone-pill-{idx}"))
+            row()
+                .key(format!("zone-pill-{idx}"))
                 .role("button")
                 .label(format!("{} · {}", zone.name, sub))
                 .checked(active)
                 .focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
+                .grow(1.0)
+                .min_w(0.0)
                 .h(38.0)
                 .px(14.0)
                 .radius(19.0)
                 .center_y()
+                .justify_center()
                 .fill(if active { t.accent } else { t.control })
                 .border(1.0, if active { t.accent } else { t.panel_border })
                 .hover(t.hover)
                 .press(t.press)
-                .hover_fill(if active { t.accent_hover } else { t.control_strong })
-                .press_fill(if active { t.accent_press } else { t.control_strong })
+                .hover_fill(if active {
+                    t.accent_hover
+                } else {
+                    t.control_strong
+                })
+                .press_fill(if active {
+                    t.accent_press
+                } else {
+                    t.control_strong
+                })
                 .on_press(move |state: &mut State| state.zone = idx)
                 .child(content),
         ));
@@ -252,7 +297,10 @@ fn close_button(t: &Tokens) -> El {
         el().key("location-close")
             .role("button")
             .label("Cerrar")
+            .help("Cerrar")
+            .help_keys(["Esc"])
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .size(30.0, 30.0)
             .radius(15.0)
             .center()
@@ -297,6 +345,8 @@ fn address_capsule(s: &State, t: &Tokens) -> El {
 
 /// Selected-zone summary card shown under the map.
 fn zone_summary(zone: &Zone, t: &Tokens) -> El {
+    let lat = format!("{:.4}", zone.lat).replace('.', ",");
+    let lng = format!("{:.4}", zone.lng).replace('.', ",");
     row()
         .key("zone-summary")
         .w_full()
@@ -328,7 +378,7 @@ fn zone_summary(zone: &Zone, t: &Tokens) -> El {
                         .color(t.text),
                 )
                 .child(
-                    text(format!("Lat {:.4} · Lng {:.4}", zone.lat, zone.lng))
+                    text(format!("Lat {lat} · Lon {lng}"))
                         .key("zone-summary-coords")
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary),
@@ -353,7 +403,8 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .center_y()
         .justify_between()
         .child(
-            col().gap(2.0)
+            col()
+                .gap(2.0)
                 .child(text("UBICACIÓN").font(theme::EYEBROW).color(t.accent_text))
                 .child(
                     text("¿Dónde lo quieres?")
@@ -385,10 +436,12 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         );
 
     let cancel = interactive(
-        row().key("location-cancel")
+        row()
+            .key("location-cancel")
             .role("button")
             .label("Cancelar")
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .h(44.0)
             .px(18.0)
             .radius(22.0)
@@ -403,10 +456,12 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
     );
 
     let apply = interactive(
-        row().key("location-apply")
+        row()
+            .key("location-apply")
             .role("button")
             .label("Usar esta ubicación")
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .h(44.0)
             .px(20.0)
             .radius(22.0)
@@ -427,7 +482,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .px(18.0)
         .py(14.0)
-        .gap(10.0)
+        .gap(8.0)
         .justify_end()
         .child(cancel)
         .child(apply);
@@ -443,6 +498,11 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(20.0)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.16, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_OUT),
+        )
         .modal_tx(true, |state: &mut State, _tx| state.location_modal = false)
         .child(header)
         .child(body)
@@ -456,4 +516,24 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .center()
         .fill(t.scrim)
         .child(dialog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_fractions_stay_inside_visible_margin() {
+        let points = ZONES.iter().map(|zone| map_frac(zone.lat, zone.lng)).chain(
+            catalog::BUSINESSES
+                .iter()
+                .map(|business| map_frac(business.lat, business.lng)),
+        );
+        for (x, y) in points {
+            assert!(
+                (0.06..=0.94).contains(&x) && (0.06..=0.94).contains(&y),
+                "map point ({x:.4}, {y:.4}) sits outside the visible crop margin"
+            );
+        }
+    }
 }

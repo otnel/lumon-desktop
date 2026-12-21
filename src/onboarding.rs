@@ -23,6 +23,14 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         "{categories} categorías, {products} productos y {businesses} negocios reales de Limón."
     );
 
+    let shortcut_keys = row()
+        .key("onb-shortcut-keys")
+        .center_y()
+        .gap(4.0)
+        .inert()
+        .child(shortcut_keycap("Ctrl", t))
+        .child(shortcut_keycap("K", t));
+
     let features = col()
         .key("onboarding-features")
         .w_full()
@@ -32,6 +40,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             &STORE_ICON,
             "Marketplace local",
             marketplace,
+            None,
             t,
         ))
         .child(feature_row(
@@ -40,6 +49,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             "Pedidos completos",
             "Carrito, recoger o delivery express, SINPE Móvil o efectivo y seguimiento."
                 .to_string(),
+            None,
             t,
         ))
         .child(feature_row(
@@ -47,6 +57,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             &COMMAND_ICON,
             "Hecho para teclado",
             "Ctrl K abre cualquier sección, producto o negocio.".to_string(),
+            Some(shortcut_keys),
             t,
         ));
 
@@ -135,7 +146,8 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .child(prefs);
 
     let skip = interactive(
-        row().key("onboarding-skip")
+        row()
+            .key("onboarding-skip")
             .role("button")
             .label("Ahora no")
             .focusable(true)
@@ -153,7 +165,8 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
     );
 
     let start = interactive(
-        row().key("onboarding-start")
+        row()
+            .key("onboarding-start")
             .role("button")
             .label("Explorar el catálogo")
             .focusable(true)
@@ -210,10 +223,12 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .child(dialog)
 }
 
-/// Layered header band: accent wash, radial glow and a slowly turning conic
-/// sheen behind the brand mark and welcome copy. Clipped to the band's own
-/// rounded box (top corners match the dialog radius) so the layers never spill
-/// into the body; the wash fades to the panel tone before the bottom edge.
+/// Layered header band: accent wash, radial glow, a slowly sweeping conic
+/// sheen and a panel-tone veil behind the brand mark and welcome copy. Clipped
+/// to the band's own rounded box (top corners match the dialog radius) so the
+/// layers never spill into the body; the wash fades to the panel tone before
+/// the bottom edge, and the veil keeps the copy legible while leaving the
+/// ambience visible to the right. All ambient layers are inert.
 fn hero_band(t: &Tokens) -> El {
     let wash = el()
         .key("onb-wash")
@@ -222,12 +237,9 @@ fn hero_band(t: &Tokens) -> El {
         .h_full()
         .linear_gradient(
             2.35,
-            [
-                (0.0, t.accent.alpha(0.18)),
-                (0.45, t.panel),
-                (1.0, t.panel),
-            ],
-        );
+            [(0.0, t.accent.alpha(0.18)), (0.45, t.panel), (1.0, t.panel)],
+        )
+        .inert();
 
     let glow = el()
         .key("onb-glow")
@@ -242,7 +254,8 @@ fn hero_band(t: &Tokens) -> El {
                 (0.55, t.accent.alpha(0.10)),
                 (1.0, t.accent.alpha(0.0)),
             ],
-        );
+        )
+        .inert();
 
     let sheen = el()
         .key("onb-sheen")
@@ -260,7 +273,26 @@ fn hero_band(t: &Tokens) -> El {
                 (1.0, t.accent.alpha(0.0)),
             ],
         )
-        .looping(LoopSpec::rotation(14.0));
+        .looping(LoopSpec::conic_angle(14.0))
+        .inert();
+
+    // Panel-tone veil under the copy: opaque across the left copy column,
+    // fading out around 70% width so the ambience stays visible on the right.
+    let veil = el()
+        .key("onb-veil")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .linear_gradient(
+            0.0,
+            [
+                (0.0, t.panel.alpha(0.92)),
+                (0.45, t.panel.alpha(0.92)),
+                (0.70, t.panel.alpha(0.0)),
+                (1.0, t.panel.alpha(0.0)),
+            ],
+        )
+        .inert();
 
     let content = col()
         .key("onb-hero-content")
@@ -300,19 +332,38 @@ fn hero_band(t: &Tokens) -> El {
         .child(wash)
         .child(glow)
         .child(sheen)
+        .child(veil)
         .child(content)
 }
 
+/// Keycap chip matching the Ajustes shortcut anatomy, for decorative shortcut
+/// hints inside the onboarding feature row.
+fn shortcut_keycap(label: &'static str, t: &Tokens) -> El {
+    row()
+        .key(format!("onb-keycap-{label}"))
+        .h(22.0)
+        .min_w(22.0)
+        .px(7.0)
+        .radius(7.0)
+        .center()
+        .fill(t.control_strong)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+}
+
 /// Feature card row: accent-tinted icon tile, title and a concrete one-line
-/// description. Tonal control surface with a 1px hairline and radius 14.
+/// description, with an optional trailing element (used for keycap hints).
+/// Tonal control surface with a 1px hairline and radius 14.
 fn feature_row(
     key: &'static str,
     glyph: &'static Icon,
     title: &'static str,
     body: String,
+    trailing: Option<El>,
     t: &Tokens,
 ) -> El {
-    row()
+    let mut card = row()
         .key(key)
         .w_full()
         .padding(12.0)
@@ -330,10 +381,17 @@ fn feature_row(
                 .child(icon(glyph, 18.0).color(t.accent_text)),
         )
         .child(
-            col().grow(1.0).min_w(0.0).gap(2.0)
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
                 .child(text(title).font(theme::PANEL_TITLE).color(t.text))
                 .child(text(body).font(theme::BODY).color(t.text_secondary).wrap()),
-        )
+        );
+    if let Some(trailing) = trailing {
+        card = card.child(trailing);
+    }
+    card
 }
 
 /// Pill toggle shared by the Tema and Apariencia groups; selected uses the
@@ -346,7 +404,8 @@ fn option_pill(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     interactive(
-        row().key(key)
+        row()
+            .key(key)
             .role("button")
             .label(label)
             .checked(selected)
@@ -360,13 +419,21 @@ fn option_pill(
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .hover_fill(if selected { t.accent_hover } else { t.control_strong })
-            .press_fill(if selected { t.accent_press } else { t.control_strong })
+            .hover_fill(if selected {
+                t.accent_hover
+            } else {
+                t.control_strong
+            })
+            .press_fill(if selected {
+                t.accent_press
+            } else {
+                t.control_strong
+            })
             .on_press(on_press)
-            .child(
-                text(label)
-                    .font(theme::TAB_LABEL)
-                    .color(if selected { t.on_accent } else { t.text }),
-            ),
+            .child(text(label).font(theme::TAB_LABEL).color(if selected {
+                t.on_accent
+            } else {
+                t.text
+            })),
     )
 }

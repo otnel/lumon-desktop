@@ -6,7 +6,7 @@
 //! live in the shared session `State` (`search`, `category`,
 //! `business_filter`, `sort`).
 
-use rune::{Align, El, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog;
@@ -68,23 +68,14 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .center_y()
         .justify_between()
         .gap(10.0)
-        .child(
-            col()
-                .gap(1.0)
-                .child(
-                    text("CATÁLOGO COMPLETO")
-                        .font(theme::EYEBROW)
-                        .color(t.accent_text),
-                )
-                .child(text("Explorar").font(theme::SECTION_TITLE).color(t.text)),
-        )
-        .child(
-            text(count_label)
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
-        );
+        .child(section_heading("CATÁLOGO COMPLETO", "Explorar", t))
+        .child(count_pill(count_label, t));
 
-    let mut cat_pills = row().key("explore-cats").flex_wrap().gap(6.0);
+    let mut cat_pills = row()
+        .key("explore-cats")
+        .scroll_x()
+        .scroll_edge_fade(16.0)
+        .gap(6.0);
     cat_pills = cat_pills.child(filter_pill(
         "explore-cat-all",
         "Todas",
@@ -110,7 +101,11 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         ));
     }
 
-    let mut biz_pills = row().key("explore-biz").flex_wrap().gap(6.0);
+    let mut biz_pills = row()
+        .key("explore-biz")
+        .scroll_x()
+        .scroll_edge_fade(16.0)
+        .gap(6.0);
     biz_pills = biz_pills.child(filter_pill(
         "explore-biz-all",
         "Todos",
@@ -129,6 +124,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 state.business_filter = if state.business_filter == Some(idx) {
                     None
                 } else {
+                    state.category = 0;
                     Some(idx)
                 };
             },
@@ -138,13 +134,17 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     let mut sort_pills = row().key("explore-sort").flex_wrap().gap(6.0);
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let selected = s.sort == idx;
-        sort_pills = sort_pills.child(filter_pill(
-            format!("explore-sort-{idx}"),
-            *label,
-            selected,
-            t,
-            move |state: &mut State| state.sort = idx,
-        ));
+        sort_pills = sort_pills.child(
+            filter_pill(
+                format!("explore-sort-{idx}"),
+                *label,
+                selected,
+                t,
+                move |state: &mut State| state.sort = idx,
+            )
+            .w(96.0)
+            .justify_center(),
+        );
     }
 
     let filters = col()
@@ -191,6 +191,33 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(content)
 }
 
+/// Small tonal capsule that reports a real count next to a section title.
+fn count_pill(label: String, t: &Tokens) -> El {
+    row()
+        .h(24.0)
+        .px(10.0)
+        .radius(12.0)
+        .center_y()
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+}
+
+/// Editorial section heading: accent rule + eyebrow + title.
+fn section_heading(eyebrow: &str, title: &str, t: &Tokens) -> El {
+    row()
+        .center_y()
+        .gap(10.0)
+        .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
+        .child(
+            col()
+                .gap(1.0)
+                .child(text(eyebrow).font(theme::EYEBROW).color(t.accent_text))
+                .child(text(title).font(theme::SECTION_TITLE).color(t.text)),
+        )
+}
+
 fn filter_row(key: &'static str, label: &'static str, pills: El, t: &Tokens) -> El {
     row()
         .key(key)
@@ -223,6 +250,7 @@ fn filter_pill(
             .label(label.clone())
             .checked(selected)
             .focusable(true)
+            .focus_ring(2.0, 2.0, t.accent)
             .h(28.0)
             .px(11.0)
             .radius(14.0)
@@ -267,7 +295,25 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
                 .key("photo-skeleton")
                 .w_full()
                 .h_full()
-                .fill(t.control_strong),
+                .fill(t.control_strong)
+                .child(
+                    el().key("photo-shimmer")
+                        .absolute(0.0, 0.0)
+                        .h_full()
+                        .w(100.0)
+                        .linear_gradient(
+                            1.57,
+                            [
+                                (0.0, rune::Color::TRANSPARENT),
+                                (0.5, t.hover),
+                                (1.0, rune::Color::TRANSPARENT),
+                            ],
+                        )
+                        .looping(LoopSpec {
+                            delay: 0.0,
+                            ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
+                        }),
+                ),
         });
 
     let mut top = row()
@@ -338,6 +384,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
             .role("button")
             .label(format!("{} — {} — {}", p.name, p.business, price))
             .focusable(true)
+            .focus_ring(2.0, -2.0, t.accent)
             .w(CARD_W)
             .h(CARD_H)
             .py(6.0)
@@ -364,7 +411,7 @@ fn empty_state(t: &Tokens) -> El {
     col()
         .key("explore-empty")
         .w_full()
-        .py(28.0)
+        .py(20.0)
         .center()
         .gap(8.0)
         .child(icon(&X_ICON, 34.0).color(t.text_secondary))
@@ -386,6 +433,7 @@ fn empty_state(t: &Tokens) -> El {
                 .role("button")
                 .label("Limpiar filtros")
                 .focusable(true)
+                .focus_ring(2.0, 2.0, t.accent)
                 .h(34.0)
                 .px(14.0)
                 .gap(6.0)
@@ -398,6 +446,7 @@ fn empty_state(t: &Tokens) -> El {
                     state.search.replace_text("");
                     state.category = 0;
                     state.business_filter = None;
+                    state.sort = 0;
                 })
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(

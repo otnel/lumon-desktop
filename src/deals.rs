@@ -1,22 +1,22 @@
 //! "Para ti" — personalized product picks for the Cliente home.
 //!
 //! Everything is derived from real session state: the categories of the
-//! customer's favorites and the products in their placed orders. Without any
-//! history yet, the two most stocked catalog categories stand in so the row is
-//! never empty or invented.
+//! customer's favorites and the products in their placed orders. Remaining
+//! slots fall back to the two most stocked catalog categories, weighted below
+//! real history, so the row is never empty or invented.
 
-use rune::{El, SurfaceFit, col, el, icon, row, text};
+use rune::{El, LoopSpec, SurfaceFit, col, el, icon, row, text};
 
+use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::icons::BOLT_ICON;
 use crate::shop::ProductView;
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
-use crate::State;
 
 const PICK_CARD_W: f32 = 250.0;
-const PICK_CARD_H: f32 = 84.0;
+const PICK_CARD_H: f32 = 92.0;
 const PICK_THUMB: f32 = 56.0;
 const MAX_PICKS: usize = 6;
 
@@ -40,17 +40,17 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     affinity.dedup();
     let personalized = !affinity.is_empty();
 
-    if !personalized {
-        // Honest fallback with no history: the two largest catalog categories.
-        for (name, _, _) in home::product_categories().into_iter().take(2) {
-            if let Some(product) = catalog::PRODUCTS.iter().find(|p| p.category == name) {
-                affinity.push(product.category);
-            }
-        }
-    }
+    // Fallback categories: the two largest real catalog categories. They carry
+    // a lower weight than history so remaining slots still have a real reason.
+    let fallback_categories: Vec<String> = home::product_categories()
+        .into_iter()
+        .take(2)
+        .map(|(name, _, _)| name)
+        .collect();
 
-    // Score every product: affinity category +3, favorite +1, already in cart -2.
-    // Keep all products; the top six by score win (ties keep catalog order).
+    // Score every product: affinity category +3, favorite +1, already in cart
+    // -2, fallback category +1. Keep all products; the top six by score win
+    // (ties keep catalog order).
     let mut scored: Vec<(usize, i32)> = catalog::PRODUCTS
         .iter()
         .enumerate()
@@ -58,6 +58,11 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
             let mut score = 0;
             if affinity.contains(&product.category) {
                 score += 3;
+            } else if fallback_categories
+                .iter()
+                .any(|name| name.as_str() == product.category)
+            {
+                score += 1;
             }
             if s.favorites.contains(&idx) {
                 score += 1;
@@ -79,13 +84,13 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
             .child(
                 row()
                     .key("picks-personalized")
-                    .h(22.0)
-                    .px(9.0)
-                    .radius(11.0)
-                    .gap(4.0)
+                    .h(24.0)
+                    .px(10.0)
+                    .radius(12.0)
+                    .gap(5.0)
                     .center_y()
                     .fill(t.accent_soft)
-                    .child(icon(&BOLT_ICON, 11.0).color(t.accent_text))
+                    .child(icon(&BOLT_ICON, 13.0).color(t.accent_text))
                     .child(
                         text("Personalizado")
                             .font(theme::CHIP_SUB)
@@ -98,14 +103,21 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
                     .color(t.text_secondary),
             )
     } else {
-        row()
-            .key("picks-meta")
-            .center_y()
-            .child(
-                text("Lo más pedido del catálogo")
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary),
-            )
+        row().key("picks-meta").center_y().gap(8.0).child(
+            row()
+                .h(24.0)
+                .px(10.0)
+                .radius(12.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text("Lo más pedido del catálogo")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
+        )
     };
 
     let header = row()
@@ -114,13 +126,19 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .center_y()
         .justify_between()
         .child(
-            col()
-                .gap(1.0)
-                .child(text("PARA TI").font(theme::EYEBROW).color(t.accent_text))
+            row()
+                .center_y()
+                .gap(10.0)
+                .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
                 .child(
-                    text("Elegidos para tu barrio")
-                        .font(theme::SECTION_TITLE)
-                        .color(t.text),
+                    col()
+                        .gap(1.0)
+                        .child(text("PARA TI").font(theme::EYEBROW).color(t.accent_text))
+                        .child(
+                            text("Elegidos para tu barrio")
+                                .font(theme::SECTION_TITLE)
+                                .color(t.text),
+                        ),
                 ),
         )
         .child(header_right);
@@ -133,7 +151,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     col()
         .key("picks-section")
         .w_full()
-        .gap(10.0)
+        .gap(8.0)
         .child(header)
         .child(strip)
 }
@@ -144,7 +162,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
 
     let thumb = match photo {
-        Some(image) => el()
+        Some(image) if image.size().is_some() => el()
             .key("pick-photo")
             .size(PICK_THUMB, PICK_THUMB)
             .radius(10.0)
@@ -156,23 +174,51 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                     .h_full()
                     .pixels_fit(image.pixels(), SurfaceFit::Fill),
             ),
-        None => el()
+        Some(image) if image.error().is_some() => el()
             .key("pick-photo-skeleton")
             .size(PICK_THUMB, PICK_THUMB)
             .radius(10.0)
             .clip_rounded(10.0)
             .fill(t.control_strong),
+        _ => el()
+            .key("pick-photo-skeleton")
+            .size(PICK_THUMB, PICK_THUMB)
+            .radius(10.0)
+            .clip_rounded(10.0)
+            .fill(t.control_strong)
+            .child(
+                el().key("pick-photo-shimmer")
+                    .absolute(0.0, 0.0)
+                    .h_full()
+                    .w(100.0)
+                    .linear_gradient(
+                        1.57,
+                        [
+                            (0.0, rune::Color::TRANSPARENT),
+                            (0.5, t.hover),
+                            (1.0, rune::Color::TRANSPARENT),
+                        ],
+                    )
+                    .looping(LoopSpec {
+                        delay: 0.0,
+                        ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
+                    }),
+            ),
     };
 
     interactive(
         row()
             .key(format!("pick-{idx}"))
             .role("button")
-            .label(format!("{} — {} — {}", product.name, product.business, price))
+            .label(format!(
+                "{} — {} — {}",
+                product.name, product.business, price
+            ))
             .focusable(true)
             .w(PICK_CARD_W)
             .h(PICK_CARD_H)
-            .padding(10.0)
+            .py(6.0)
+            .px(10.0)
             .gap(8.0)
             .radius(14.0)
             .center_y()
@@ -191,7 +237,9 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(2.0)
+                    .h_full()
+                    .justify_center()
+                    .gap(1.0)
                     .child(
                         text(product.category.to_uppercase())
                             .font(theme::EYEBROW)
@@ -215,7 +263,9 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                                 text(product.business)
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
-                                    .truncate(),
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
                             ),
                     ),
             ),

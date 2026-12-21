@@ -5,24 +5,28 @@
 //! with an Esc keycap, then a scrolling list grouped in fixed order —
 //! ACCIONES, CATEGORÍAS, NEGOCIOS, PRODUCTOS — with count badges, filtered by
 //! a plain case-insensitive `contains` against the query and capped at 12
-//! rows. Catalog entries come from `src/catalog.rs`. Every action updates
+//! rows. Catalog groups appear once a query is typed, and only in the Cliente
+//! profile; catalog entries come from `src/catalog.rs`. Every action updates
 //! state, closes the deck and clears the query.
 
+use std::rc::Rc;
+
 use rune::{
-    Align, Curve, Easing, El, Icon, ScrollSpec, Transition, col, el, icon, row, text, text_input,
+    Align, Curve, Easing, El, Icon, ScrollSpec, Transition, col, el, icon, row, spacer, text,
+    text_input,
 };
 
-use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::icons::{
     ARROW_RIGHT_ICON, BAG_ICON, COMMAND_ICON, COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON,
     MAP_PIN_ICON, MOON_ICON, ORDERS_ICON, PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON,
-    STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON,
+    STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::{Flow, ProductView};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::view::interactive;
+use crate::{Role, State};
 
 const MAX_RESULTS: usize = 12;
 
@@ -45,6 +49,8 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .help("Buscar y comandos")
             .help_keys(["Ctrl", "K"])
             .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
             .no_window_drag()
             .h(30.0)
             .px(10.0)
@@ -73,17 +79,21 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
                     .fill(t.control_strong)
                     .border(1.0, t.panel_border)
                     .border_layout()
-                    .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text_secondary)),
+                    .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text)),
             ),
     )
 }
 
+type RowAction = Rc<dyn Fn(&mut State)>;
+
 /// One result row (`cmd-{n}`): icon in a 28 px accent-soft circle, label,
 /// secondary caption and a muted trailing arrow. Executes its action, then
-/// closes the deck and clears the query. Returns `None` once the 12-row cap
-/// is reached.
+/// closes the deck and clears the query. The first visible row is also kept in
+/// `primary` so Return in the search field can run it. Returns `None` once the
+/// 12-row cap is reached.
 fn result_row(
     cursor: &mut usize,
+    primary: &mut Option<RowAction>,
     glyph: &'static Icon,
     label: String,
     caption: String,
@@ -96,12 +106,24 @@ fn result_row(
     let idx = *cursor;
     *cursor += 1;
     let a11y_label = format!("{label}, {caption}");
+    let run: RowAction = Rc::new(move |state: &mut State| {
+        action(state);
+        state.command_open = false;
+        state.command_query.replace_text("");
+    });
+    if idx == 0 {
+        *primary = Some(Rc::clone(&run));
+    }
+    let press_run = Rc::clone(&run);
     Some(interactive(
         row()
             .key(format!("cmd-{idx}"))
             .role("button")
             .label(a11y_label)
             .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
+            .focus_fill(t.control)
             .w_full()
             .h(44.0)
             .px(12.0)
@@ -112,11 +134,8 @@ fn result_row(
             .hover_fill(t.control)
             .hover(t.hover)
             .press(t.press)
-            .on_press(move |state: &mut State| {
-                action(state);
-                state.command_open = false;
-                state.command_query.replace_text("");
-            })
+            .hover_group()
+            .on_press(move |state: &mut State| press_run(state))
             .child(
                 el().size(28.0, 28.0)
                     .radius(14.0)
@@ -139,13 +158,18 @@ fn result_row(
                     .max_w(220.0)
                     .truncate(),
             )
-            .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.text_secondary)),
+            .child(
+                icon(&ARROW_RIGHT_ICON, 14.0)
+                    .color(t.text_secondary)
+                    .group_color(t.text),
+            ),
     ))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn push_action(
     cursor: &mut usize,
+    primary: &mut Option<RowAction>,
     rows: &mut Vec<El>,
     glyph: &'static Icon,
     label: &str,
@@ -155,6 +179,7 @@ fn push_action(
 ) {
     if let Some(el) = result_row(
         cursor,
+        primary,
         glyph,
         label.to_string(),
         caption.to_string(),
@@ -167,21 +192,16 @@ fn push_action(
 
 /// Appends a labelled group column only when it has visible rows. Group
 /// headers are uppercase eyebrow labels with a count badge of shown rows.
-fn add_group(
-    parent: El,
-    key: &str,
-    title: &str,
-    count: usize,
-    rows: Vec<El>,
-    t: &Tokens,
-) -> El {
+fn add_group(parent: El, key: &str, title: &str, count: usize, rows: Vec<El>, t: &Tokens) -> El {
     if rows.is_empty() {
         return parent;
     }
     let mut group = col()
         .key(format!("cmd-group-{key}"))
+        .role("group")
+        .label(format!("{title}, {count}"))
         .w_full()
-        .gap(2.0)
+        .gap(4.0)
         .child(
             row()
                 .key("cmd-group-label")
@@ -196,6 +216,7 @@ fn add_group(
                         .font(theme::EYEBROW)
                         .color(t.text_secondary),
                 )
+                .child(spacer())
                 .child(
                     row()
                         .key(format!("cmd-group-count-{key}"))
@@ -205,7 +226,9 @@ fn add_group(
                         .radius(9.0)
                         .center_y()
                         .justify_center()
-                        .fill(t.control_strong)
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
                         .child(
                             text(format!("{count}"))
                                 .font(theme::CHIP_SUB)
@@ -224,56 +247,64 @@ fn add_group(
 pub fn command_palette(s: &State, t: &Tokens) -> El {
     let query = s.command_query.text.trim().to_lowercase();
     let mut cursor = 0usize;
+    let mut primary: Option<RowAction> = None;
 
     // ACCIONES — navigation + global shell actions. Cliente nav slots:
-    // 0 Inicio, 1 Explorar, 2 Pedidos, 3 Favoritos, 4 Ajustes.
+    // 0 Inicio, 1 Explorar, 2 Pedidos, 3 Favoritos, 4 Ajustes. Cliente-only
+    // rows and catalog groups stay out of the Negocio and Courier admin shells.
     let mut action_rows: Vec<El> = Vec::new();
-    let nav: [(&'static str, usize, &'static Icon); 5] = [
-        ("Ir a Inicio", 0, &HOME_ICON),
-        ("Ir a Explorar", 1, &COMPASS_ICON),
-        ("Ir a Pedidos", 2, &ORDERS_ICON),
-        ("Ir a Favoritos", 3, &HEART_ICON),
-        ("Ir a Ajustes", 4, &SETTINGS_ICON),
-    ];
-    for (label, target, glyph) in nav {
-        if !label.to_lowercase().contains(&query) {
-            continue;
+    if s.role == Role::Cliente {
+        let nav: [(&'static str, usize, &'static Icon); 5] = [
+            ("Ir a Inicio", 0, &HOME_ICON),
+            ("Ir a Explorar", 1, &COMPASS_ICON),
+            ("Ir a Pedidos", 2, &ORDERS_ICON),
+            ("Ir a Favoritos", 3, &HEART_ICON),
+            ("Ir a Ajustes", 4, &SETTINGS_ICON),
+        ];
+        for (label, target, glyph) in nav {
+            if !label.to_lowercase().contains(&query) {
+                continue;
+            }
+            push_action(
+                &mut cursor,
+                &mut primary,
+                &mut action_rows,
+                glyph,
+                label,
+                "Cliente",
+                t,
+                move |state: &mut State| state.selected = target,
+            );
         }
-        push_action(
-            &mut cursor,
-            &mut action_rows,
-            glyph,
-            label,
-            "Cliente",
-            t,
-            move |state: &mut State| state.selected = target,
-        );
-    }
-    if "abrir carrito".contains(&query) {
-        push_action(
-            &mut cursor,
-            &mut action_rows,
-            &BAG_ICON,
-            "Abrir carrito",
-            "Cliente",
-            t,
-            |state: &mut State| state.flow = Some(Flow::default()),
-        );
-    }
-    if "cambiar ubicación ubicacion".contains(&query) {
-        push_action(
-            &mut cursor,
-            &mut action_rows,
-            &MAP_PIN_ICON,
-            "Cambiar ubicación",
-            "Ubicación",
-            t,
-            |state: &mut State| state.location_modal = true,
-        );
+        if "abrir carrito".contains(&query) {
+            push_action(
+                &mut cursor,
+                &mut primary,
+                &mut action_rows,
+                &BAG_ICON,
+                "Abrir carrito",
+                "Cliente",
+                t,
+                |state: &mut State| state.flow = Some(Flow::default()),
+            );
+        }
+        if "cambiar ubicación ubicacion".contains(&query) {
+            push_action(
+                &mut cursor,
+                &mut primary,
+                &mut action_rows,
+                &MAP_PIN_ICON,
+                "Cambiar ubicación",
+                "Ubicación",
+                t,
+                |state: &mut State| state.location_modal = true,
+            );
+        }
     }
     if "ver introducción introduccion guía guia".contains(&query) {
         push_action(
             &mut cursor,
+            &mut primary,
             &mut action_rows,
             &INFO_ICON,
             "Ver introducción",
@@ -294,6 +325,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         let theme_caption = format!("Tema actual: {}", s.theme_style.label());
         push_action(
             &mut cursor,
+            &mut primary,
             &mut action_rows,
             &PALETTE_ICON,
             theme_label,
@@ -313,6 +345,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         let appearance_caption = format!("Apariencia actual: {}", appearance_label(s.appearance));
         push_action(
             &mut cursor,
+            &mut primary,
             &mut action_rows,
             appearance_glyph,
             appearance_action,
@@ -324,6 +357,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
     if "cambiar perfil".contains(&query) {
         push_action(
             &mut cursor,
+            &mut primary,
             &mut action_rows,
             &USER_ICON,
             "Cambiar perfil",
@@ -341,78 +375,84 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         );
     }
 
-    // CATEGORÍAS — product categories derived from the real catalog.
+    // CATEGORÍAS / NEGOCIOS / PRODUCTOS — catalog search, only while a query
+    // is typed so the default deck is one complete ACCIONES group.
     let mut category_rows: Vec<El> = Vec::new();
-    for (idx, (name, count, _)) in home::product_categories().into_iter().enumerate() {
-        if !name.to_lowercase().contains(&query) {
-            continue;
-        }
-        let caption = match count {
-            1 => "1 producto".to_string(),
-            n => format!("{n} productos"),
-        };
-        if let Some(el) = result_row(
-            &mut cursor,
-            &TAG_ICON,
-            name,
-            caption,
-            t,
-            move |state: &mut State| {
-                state.selected = 0;
-                state.category = idx + 1;
-                state.business_filter = None;
-            },
-        ) {
-            category_rows.push(el);
-        }
-    }
-
-    // NEGOCIOS — bundled businesses with real prep time and city.
     let mut business_rows: Vec<El> = Vec::new();
-    for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
-        if !business.name.to_lowercase().contains(&query) {
-            continue;
-        }
-        let caption = format!("{} min · {}", business.prep_minutes, business.city);
-        if let Some(el) = result_row(
-            &mut cursor,
-            &STORE_ICON,
-            business.name.to_string(),
-            caption,
-            t,
-            move |state: &mut State| {
-                state.selected = 0;
-                state.business_filter = Some(idx);
-            },
-        ) {
-            business_rows.push(el);
-        }
-    }
-
-    // PRODUCTOS — match by product name or business name.
     let mut product_rows: Vec<El> = Vec::new();
-    for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
-        let hit = product.name.to_lowercase().contains(&query)
-            || product.business.to_lowercase().contains(&query);
-        if !hit {
-            continue;
+    if s.role == Role::Cliente && !query.is_empty() {
+        for (idx, (name, count, _)) in home::product_categories().into_iter().enumerate() {
+            if !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            let caption = match count {
+                1 => "1 producto".to_string(),
+                n => format!("{n} productos"),
+            };
+            if let Some(el) = result_row(
+                &mut cursor,
+                &mut primary,
+                &TAG_ICON,
+                name,
+                caption,
+                t,
+                move |state: &mut State| {
+                    state.selected = 0;
+                    state.category = idx + 1;
+                    state.business_filter = None;
+                },
+            ) {
+                category_rows.push(el);
+            }
         }
-        let caption = format!(
-            "{} · {}",
-            home::format_price(product.price),
-            product.business
-        );
-        if let Some(el) = result_row(
-            &mut cursor,
-            &PRODUCTS_ICON,
-            product.name.to_string(),
-            caption,
-            t,
-            move |state: &mut State| {
-                state.product_view = Some(ProductView::new(idx));
-            },
-        ) {
-            product_rows.push(el);
+
+        // NEGOCIOS — bundled businesses with real prep time and city.
+        for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
+            if !business.name.to_lowercase().contains(&query) {
+                continue;
+            }
+            let caption = format!("{} min · {}", business.prep_minutes, business.city);
+            if let Some(el) = result_row(
+                &mut cursor,
+                &mut primary,
+                &STORE_ICON,
+                business.name.to_string(),
+                caption,
+                t,
+                move |state: &mut State| {
+                    state.selected = 0;
+                    state.business_filter = Some(idx);
+                },
+            ) {
+                business_rows.push(el);
+            }
+        }
+
+        // PRODUCTOS — match by product name or business name.
+        for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
+            let hit = product.name.to_lowercase().contains(&query)
+                || product.business.to_lowercase().contains(&query);
+            if !hit {
+                continue;
+            }
+            let caption = format!(
+                "{} · {}",
+                home::format_price(product.price),
+                product.business
+            );
+            if let Some(el) = result_row(
+                &mut cursor,
+                &mut primary,
+                &PRODUCTS_ICON,
+                product.name.to_string(),
+                caption,
+                t,
+                move |state: &mut State| {
+                    state.product_view = Some(ProductView::new(idx));
+                },
+            ) {
+                product_rows.push(el);
+            }
         }
     }
 
@@ -428,27 +468,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .px(10.0)
         .pt(6.0)
         .pb(12.0);
-    if cursor == 0 {
-        results = results.child(
-            col()
-                .key("command-empty")
-                .w_full()
-                .py(44.0)
-                .center()
-                .gap(6.0)
-                .child(
-                    text("Sin resultados")
-                        .font(theme::PANEL_TITLE)
-                        .color(t.text),
-                )
-                .child(
-                    text("Prueba con otra palabra o elige una acción disponible.")
-                        .font(theme::BODY)
-                        .color(t.text_secondary)
-                        .align(Align::Center),
-                ),
-        );
-    } else {
+    if cursor > 0 {
         let action_count = action_rows.len();
         let category_count = category_rows.len();
         let business_count = business_rows.len();
@@ -487,13 +507,41 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         );
     }
 
+    let body = if cursor == 0 {
+        col()
+            .key("command-empty")
+            .grow(1.0)
+            .w_full()
+            .center()
+            .gap(8.0)
+            .child(icon(&SEARCH_ICON, 34.0).color(t.text_secondary))
+            .child(
+                text("Sin resultados")
+                    .font(theme::PANEL_TITLE)
+                    .color(t.text),
+            )
+            .child(
+                text("Prueba con otra palabra o elige una acción disponible.")
+                    .font(theme::BODY)
+                    .color(t.text_secondary)
+                    .max_w(340.0)
+                    .wrap()
+                    .align(Align::Center),
+            )
+    } else {
+        results
+    };
+
     let esc = interactive(
         row()
             .key("command-esc")
             .role("button")
             .label("Cerrar buscador")
             .help("Cerrar")
+            .help_keys(["Esc"])
             .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
             .h(24.0)
             .px(8.0)
             .radius(7.0)
@@ -507,10 +555,10 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 state.command_open = false;
                 state.command_query.replace_text("");
             })
-            .child(text("Esc").font(theme::CHIP_SUB).color(t.text_secondary)),
+            .child(text("Esc").font(theme::CHIP_SUB).color(t.text)),
     );
 
-    let search = row()
+    let mut search = row()
         .key("command-search")
         .w_full()
         .h(60.0)
@@ -528,12 +576,38 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 )
                 .color(t.text)
                 .align_y(Align::Center)
+                .single_line()
+                .autofocus()
+                .focus_ring(1.5, 1.0, t.accent)
                 .grow(1.0)
                 .shrink()
                 .h(40.0)
-                .on_edit(|state: &mut State| &mut state.command_query),
-        )
-        .child(esc);
+                .on_edit(|state: &mut State| &mut state.command_query)
+                .on_submit(move |state: &mut State, _| {
+                    if let Some(run) = &primary {
+                        run(state);
+                    }
+                }),
+        );
+    if !query.is_empty() {
+        search = search.child(interactive(
+            el().key("command-clear")
+                .role("button")
+                .label("Limpiar búsqueda")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.5, 1.0, t.accent)
+                .size(26.0, 26.0)
+                .radius(13.0)
+                .center()
+                .fill(t.control_strong)
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(|state: &mut State| state.command_query.replace_text(""))
+                .child(icon(&X_ICON, 13.0).color(t.text_secondary)),
+        ));
+    }
+    search = search.child(esc);
 
     let divider = el()
         .key("command-divider")
@@ -563,7 +637,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         })
         .child(search)
         .child(divider)
-        .child(results);
+        .child(body);
 
     row()
         .key("modal-scrim")

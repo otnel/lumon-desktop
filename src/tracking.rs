@@ -8,6 +8,7 @@
 
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 
+use crate::State;
 use crate::catalog;
 use crate::home::format_price;
 use crate::icons::{STORE_ICON, TRUCK_ICON, X_ICON};
@@ -15,7 +16,6 @@ use crate::location;
 use crate::shop::{Fulfillment, Payment, PlacedOrder};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
-use crate::State;
 
 /// Unique businesses in the order, sorted for a stable list.
 fn order_businesses(order: &PlacedOrder) -> Vec<&'static str> {
@@ -50,7 +50,8 @@ fn close_button(t: &Tokens) -> El {
 
 fn done_button(t: &Tokens) -> El {
     interactive(
-        row().key("tracking-done")
+        row()
+            .key("tracking-done")
             .role("button")
             .label("Cerrar")
             .focusable(true)
@@ -70,11 +71,11 @@ fn done_button(t: &Tokens) -> El {
 
 /// Order tracking dialog for the order named by `State::order_tracking`.
 pub fn detail_modal(s: &State, t: &Tokens) -> El {
-    let Some(order) = s
-        .order_tracking
-        .as_deref()
-        .and_then(|number| s.orders.iter().find(|order| order.number.as_str() == number))
-    else {
+    let Some(order) = s.order_tracking.as_deref().and_then(|number| {
+        s.orders
+            .iter()
+            .find(|order| order.number.as_str() == number)
+    }) else {
         return el().key("tracking-none");
     };
 
@@ -92,7 +93,9 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .center_y()
         .justify_between()
         .child(
-            col().key("tracking-heading").gap(1.0)
+            col()
+                .key("tracking-heading")
+                .gap(1.0)
                 .child(
                     text("SEGUIMIENTO")
                         .key("tracking-eyebrow")
@@ -107,19 +110,19 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 ),
         )
         .child(
-            row().key("tracking-header-actions").gap(8.0).center_y()
+            row()
+                .key("tracking-header-actions")
+                .gap(8.0)
+                .center_y()
                 .child(
-                    row().key("tracking-status")
+                    row()
+                        .key("tracking-status")
                         .h(22.0)
                         .px(9.0)
                         .radius(11.0)
                         .center_y()
                         .fill(t.success_soft)
-                        .child(
-                            text("Confirmado")
-                                .font(theme::CHIP_SUB)
-                                .color(t.success),
-                        ),
+                        .child(text("Confirmado").font(theme::CHIP_SUB).color(t.success)),
                 )
                 .child(close_button(t)),
         );
@@ -136,7 +139,11 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         ),
         ("Preparando", "El negocio prepara tu pedido".to_string()),
         (
-            if delivery { "En camino" } else { "Listo para retirar" },
+            if delivery {
+                "En camino"
+            } else {
+                "Listo para retirar"
+            },
             if delivery {
                 "El courier lo llevará a tu dirección".to_string()
             } else {
@@ -173,7 +180,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
             el().key(format!("tracking-dot-{idx}"))
                 .size(12.0, 12.0)
                 .radius(6.0)
-                .fill(t.control_strong)
+                .fill(t.text_secondary)
         };
         let mut rail = col()
             .key(format!("tracking-rail-{idx}"))
@@ -185,7 +192,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 el().key(format!("tracking-line-{idx}"))
                     .w(2.0)
                     .grow(1.0)
-                    .fill(t.control_strong),
+                    .radius(1.0)
+                    .fill(t.text_secondary),
             );
         }
         let mut copy = col()
@@ -208,7 +216,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
             copy = copy.pb(14.0);
         }
         timeline_rows = timeline_rows.child(
-            row().key(format!("tracking-step-{idx}"))
+            row()
+                .key(format!("tracking-step-{idx}"))
                 .w_full()
                 .gap(12.0)
                 .child(rail)
@@ -263,7 +272,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
             );
         }
         items = items.child(
-            row().key(format!("tracking-item-{idx}"))
+            row()
+                .key(format!("tracking-item-{idx}"))
                 .w_full()
                 .gap(10.0)
                 .center_y()
@@ -281,16 +291,12 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .key("tracking-summary")
         .w_full()
         .padding(14.0)
-        .gap(10.0)
+        .gap(8.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(
-            text("Resumen")
-                .font(theme::PANEL_TITLE)
-                .color(t.text),
-        )
+        .child(text("Resumen").font(theme::PANEL_TITLE).color(t.text))
         .child(items)
         .child(
             el().key("tracking-summary-divider")
@@ -299,7 +305,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 .fill(t.panel_border),
         )
         .child(
-            row().key("tracking-total")
+            row()
+                .key("tracking-total")
                 .w_full()
                 .center_y()
                 .justify_between()
@@ -322,22 +329,32 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .child(
-            text("Entrega")
-                .font(theme::PANEL_TITLE)
-                .color(t.text),
-        )
-        .child(
-            row().key("tracking-fulfillment")
-                .gap(8.0)
+            row()
+                .key("tracking-delivery-head")
+                .w_full()
                 .center_y()
+                .justify_between()
+                .child(text("Entrega").font(theme::PANEL_TITLE).color(t.text))
                 .child(
-                    icon(if delivery { &TRUCK_ICON } else { &STORE_ICON }, 16.0)
-                        .color(t.text_secondary),
-                )
-                .child(
-                    text(order.fulfillment.label())
-                        .font(theme::CARD_TITLE)
-                        .color(t.text),
+                    row()
+                        .key("tracking-fulfillment")
+                        .h(22.0)
+                        .px(8.0)
+                        .radius(11.0)
+                        .center_y()
+                        .gap(4.0)
+                        .fill(t.control_strong)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(
+                            icon(if delivery { &TRUCK_ICON } else { &STORE_ICON }, 13.0)
+                                .color(t.text_secondary),
+                        )
+                        .child(
+                            text(order.fulfillment.label())
+                                .font(theme::CHIP_SUB)
+                                .color(t.text),
+                        ),
                 ),
         );
 
@@ -345,7 +362,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         let address = order.address.trim();
         let address_missing = address.is_empty();
         delivery_card = delivery_card.child(
-            col().key("tracking-address")
+            col()
+                .key("tracking-address")
                 .w_full()
                 .gap(2.0)
                 .child(
@@ -360,20 +378,29 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                         address.to_string()
                     })
                     .font(theme::BODY)
-                    .color(if address_missing { t.text_secondary } else { t.text })
+                    .color(if address_missing {
+                        t.text_secondary
+                    } else {
+                        t.text
+                    })
                     .wrap(),
                 ),
         );
     }
 
     delivery_card = delivery_card.child(
-        col().key("tracking-businesses")
+        col()
+            .key("tracking-businesses")
             .w_full()
             .gap(2.0)
             .child(
-                text(if stores.len() == 1 { "Negocio" } else { "Negocios" })
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary),
+                text(if stores.len() == 1 {
+                    "Negocio"
+                } else {
+                    "Negocios"
+                })
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
             )
             .child(
                 text(if store_list.is_empty() {
@@ -382,7 +409,11 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                     store_list.clone()
                 })
                 .font(theme::BODY)
-                .color(t.text)
+                .color(if store_list.is_empty() {
+                    t.text_secondary
+                } else {
+                    t.text
+                })
                 .wrap(),
             ),
     );
@@ -404,13 +435,15 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .child(
-            row().key("tracking-payment-head")
+            row()
+                .key("tracking-payment-head")
                 .w_full()
                 .center_y()
                 .justify_between()
                 .child(text("Pago").font(theme::PANEL_TITLE).color(t.text))
                 .child(
-                    row().key("tracking-payment-method")
+                    row()
+                        .key("tracking-payment-method")
                         .h(22.0)
                         .px(8.0)
                         .radius(11.0)
@@ -418,11 +451,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                         .fill(t.control_strong)
                         .border(1.0, t.panel_border)
                         .border_layout()
-                        .child(
-                            text(payment_label)
-                                .font(theme::CHIP_SUB)
-                                .color(t.text),
-                        ),
+                        .child(text(payment_label).font(theme::CHIP_SUB).color(t.text)),
                 ),
         );
 
@@ -452,6 +481,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .min_h(0.0)
         .w_full()
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .px(18.0)
         .gap(12.0)
         .child(timeline_card)
@@ -466,6 +496,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .px(18.0)
         .py(14.0)
         .gap(10.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.panel_border)
         .center_y()
         .justify_between()
         .child(done_button(t))

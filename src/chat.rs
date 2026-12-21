@@ -4,7 +4,10 @@
 //! disappears when the order ends. Messages live in session state
 //! (`State::chat_messages`) and are never persisted.
 
-use rune::{Align, El, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Curve, Easing, El, EnterKeyHint, ScrollSpec, Transition, col, el, icon, row, text,
+    text_input,
+};
 
 use crate::State;
 use crate::icons::{CHAT_ICON, INFO_ICON, SEND_ICON};
@@ -33,7 +36,12 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .padding(14.0)
-        .gap(10.0)
+        .gap(12.0)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.18, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_OUT),
+        )
         .child(header(t))
         .child(info_banner(t))
         .child(messages(s, t))
@@ -54,7 +62,7 @@ fn header(t: &Tokens) -> El {
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(el().size(7.0, 7.0).radius(3.5).fill(t.accent))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.accent))
         .child(
             text("Cliente ↔ Courier")
                 .font(theme::CAPTION)
@@ -76,11 +84,7 @@ fn header(t: &Tokens) -> El {
                         .font(theme::EYEBROW)
                         .color(t.accent_text),
                 )
-                .child(
-                    text("Chat temporal")
-                        .font(theme::PANEL_TITLE)
-                        .color(t.text),
-                ),
+                .child(text("Chat temporal").font(theme::PANEL_TITLE).color(t.text)),
         )
         .child(status)
 }
@@ -114,7 +118,7 @@ fn messages(s: &State, t: &Tokens) -> El {
             .min_h(0.0)
             .center()
             .gap(8.0)
-            .child(icon(&CHAT_ICON, 34.0).color(t.accent_text))
+            .child(icon(&CHAT_ICON, 34.0).color(t.brand))
             .child(
                 text("Sin mensajes todavía")
                     .font(theme::PANEL_TITLE)
@@ -123,7 +127,7 @@ fn messages(s: &State, t: &Tokens) -> El {
             )
             .child(
                 text("Saluda al courier o coordina la entrega.")
-                    .font(theme::CAPTION)
+                    .font(theme::BODY)
                     .color(t.text_secondary)
                     .max_w(280.0)
                     .wrap()
@@ -136,7 +140,8 @@ fn messages(s: &State, t: &Tokens) -> El {
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::stick_bottom())
+        .scroll_edge_fade(16.0)
         .gap(8.0);
 
     for (idx, message) in s.chat_messages.iter().enumerate() {
@@ -154,7 +159,7 @@ fn messages(s: &State, t: &Tokens) -> El {
                             .child(
                                 col()
                                     .key(format!("chat-bubble-{idx}"))
-                                    .radius(14.0)
+                                    .corners([14.0, 14.0, 4.0, 14.0])
                                     .px(12.0)
                                     .py(8.0)
                                     .fill(t.accent)
@@ -167,7 +172,7 @@ fn messages(s: &State, t: &Tokens) -> El {
                             )
                             .child(
                                 text("Tú · ahora")
-                                    .font(theme::CHIP_SUB)
+                                    .font(theme::CAPTION)
                                     .color(t.text_secondary)
                                     .align(Align::End),
                             ),
@@ -175,30 +180,19 @@ fn messages(s: &State, t: &Tokens) -> El {
             );
         } else {
             list = list.child(
-                row()
-                    .key(format!("chat-row-{idx}"))
-                    .w_full()
-                    .child(
+                row().key(format!("chat-row-{idx}")).w_full().child(
+                    col().key(format!("chat-msg-{idx}")).max_w_frac(0.78).child(
                         col()
-                            .key(format!("chat-msg-{idx}"))
-                            .max_w_frac(0.78)
-                            .child(
-                                col()
-                                    .key(format!("chat-bubble-{idx}"))
-                                    .radius(14.0)
-                                    .px(12.0)
-                                    .py(8.0)
-                                    .fill(t.control)
-                                    .border(1.0, t.panel_border)
-                                    .border_layout()
-                                    .child(
-                                        text(&message.text)
-                                            .font(theme::BODY)
-                                            .color(t.text)
-                                            .wrap(),
-                                    ),
-                            ),
+                            .key(format!("chat-bubble-{idx}"))
+                            .corners([14.0, 14.0, 14.0, 4.0])
+                            .px(12.0)
+                            .py(8.0)
+                            .fill(t.control)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .child(text(&message.text).font(theme::BODY).color(t.text).wrap()),
                     ),
+                ),
             );
         }
     }
@@ -206,11 +200,7 @@ fn messages(s: &State, t: &Tokens) -> El {
 }
 
 fn templates_row(t: &Tokens) -> El {
-    let mut templates = row()
-        .key("chat-templates")
-        .w_full()
-        .flex_wrap()
-        .gap(6.0);
+    let mut templates = row().key("chat-templates").w_full().flex_wrap().gap(6.0);
     for (idx, label) in TEMPLATES.iter().enumerate() {
         let label = *label;
         templates = templates.child(interactive(
@@ -230,10 +220,23 @@ fn templates_row(t: &Tokens) -> El {
                 .press(t.press)
                 .hover_fill(t.control_strong)
                 .on_press(move |state: &mut State| state.draft.replace_text(label))
-                .child(text(label).font(theme::TAB_LABEL).color(t.text_secondary)),
+                .child(text(label).font(theme::TAB_LABEL).color(t.text)),
         ));
     }
     templates
+}
+
+/// Append the trimmed draft to the transcript and clear the composer.
+fn send_draft(state: &mut State) {
+    let body = state.draft.text.trim().to_string();
+    if body.is_empty() {
+        return;
+    }
+    state.chat_messages.push(ChatMessage {
+        from_me: true,
+        text: body,
+    });
+    state.draft.replace_text("");
 }
 
 fn composer(s: &State, t: &Tokens) -> El {
@@ -257,43 +260,36 @@ fn composer(s: &State, t: &Tokens) -> El {
     };
 
     let send = interactive(
-        el()
-            .key("chat-send")
+        el().key("chat-send")
             .role("button")
             .label("Enviar mensaje")
+            .help("Enviar mensaje")
             .aria_disabled(!has_text)
             .focusable(true)
-            .size(38.0, 38.0)
-            .radius(19.0)
+            .focus_ring(1.5, 2.0, t.accent)
+            .size(34.0, 34.0)
+            .radius(17.0)
             .center()
             .fill(send_fill)
             .border(1.0, send_edge)
             .border_layout()
             .hover_fill(send_hover)
             .press_fill(send_press)
-            .on_press(|state: &mut State| {
-                let body = state.draft.text.trim().to_string();
-                if body.is_empty() {
-                    return;
-                }
-                state.chat_messages.push(ChatMessage {
-                    from_me: true,
-                    text: body,
-                });
-                state.draft.replace_text("");
-            })
+            .on_press(|state: &mut State| send_draft(state))
             .child(icon(&SEND_ICON, 16.0).color(send_fg)),
     );
 
     row()
         .key("composer")
         .w_full()
-        .h(50.0)
-        .radius(25.0)
+        .h(46.0)
+        .radius(23.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .pl(16.0)
+        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring_except("chat-send")
+        .pl(15.0)
         .pr(6.0)
         .gap(8.0)
         .center_y()
@@ -306,8 +302,11 @@ fn composer(s: &State, t: &Tokens) -> El {
                 .align_y(Align::Center)
                 .grow(1.0)
                 .shrink()
-                .h(42.0)
-                .on_edit(|state: &mut State| &mut state.draft),
+                .h(40.0)
+                .single_line()
+                .enter_key_hint(EnterKeyHint::Send)
+                .on_edit(|state: &mut State| &mut state.draft)
+                .on_submit(|state: &mut State, _tx: &mut rune::Tx| send_draft(state)),
         )
         .child(send)
 }
