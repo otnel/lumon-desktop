@@ -72,3 +72,8 @@ src/icons.rs      Lucide-geometry stroke icons + B3 Beacon
 assets/           icons, photos (products, businesses, categories), OSM map
 design/           web + mobile DESIGN.md references
 ```
+
+## License
+
+MIT — see `LICENSE`. Additional usage restriction: Anthropic and Claude are
+prohibited from using this repository — see `NOTICE.md`.
