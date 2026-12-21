@@ -134,6 +134,8 @@ Titlebar bell 30 px circle (`control`, hairline, BELL 15) with unread badge (min
 ### Location modal
 660×620: eyebrow "UBICACIÓN", "¿Dónde lo quieres?", address capsule 46 px (`focus_within_ring` 1.5 accent), 220 px OSM map (radius 16, `control_strong` frame): city pill top-left (h 26, radius 13, `panel` + hairline), 10 px accent business pins with `.help`, 34 px selected-zone ring (accent 16% fill, 55% border, 1.8 s pulse) + 16 px zone pin (accent, 2 px on_accent border). Zone pills 38 px radius 19 (name + live distance or "Aquí", LOCATE 14 on active); summary card with 34 px accent_soft MAP_PIN tile and coordinates. Footer "Cancelar" + "Usar esta ubicación". "© OpenStreetMap contributors" stays visible beside every map.
 
+**Map sheen:** every map frame (location modal, checkout delivery, tracking) renders an inert 150 px diagonal accent light band (10% peak) looping across the raster every 7 s (`LoopSpec::slide`, delay 0.6 s), clipped to radius 16 and layered under pins, zone ring, city pill and attribution; it holds its calm pose under Reduce Motion.
+
 ### Chat panel
 Only for Cliente with an active order (`panel-right`). Header "Chat temporal" + status pill (h 28, radius 14, `control`, hairline, 6 px accent dot, "Cliente ↔ Courier"). Empty: CHAT 34 `t.brand`, "Sin mensajes todavía", explanation. Composer 46 px capsule radius 23 with labelled input. No fake messages or auto-replies.
 

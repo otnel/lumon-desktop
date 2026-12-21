@@ -5,8 +5,8 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Beat, Curve, Easing, El, ScrollSpec, Sequence, SurfaceFit, Transition, col, el, icon,
-    row, text, text_input,
+    Align, Beat, Curve, Easing, El, LoopSpec, ScrollSpec, Sequence, SurfaceFit, Transition, col,
+    el, icon, row, text, text_input,
 };
 
 use crate::State;
@@ -109,6 +109,28 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
             .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
         None => el().key("map-img").w_full().h_full(),
     });
+
+    // Slow "living map" light sweep: inert diagonal sheen clipped to the
+    // map frame, under pins and labels so it never steals hover.
+    map = map.child(
+        el().key("map-sheen")
+            .inert()
+            .absolute(0.0, 0.0)
+            .w(150.0)
+            .h_full()
+            .linear_gradient(
+                0.7,
+                [
+                    (0.0, t.accent.alpha(0.0)),
+                    (0.5, t.accent.alpha(0.10)),
+                    (1.0, t.accent.alpha(0.0)),
+                ],
+            )
+            .looping(LoopSpec {
+                delay: 0.6,
+                ..LoopSpec::slide(7.0, [-170.0, 0.0], [780.0, 0.0])
+            }),
+    );
 
     if show_businesses {
         for (i, business) in catalog::BUSINESSES.iter().enumerate() {
