@@ -1032,6 +1032,15 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                         "Guardado en favoritos",
                         toasts::ToastKind::Success,
                     );
+                    if let Some(product) = catalog::PRODUCTS.get(idx) {
+                        crate::notifications::push(
+                            state,
+                            tx,
+                            "Guardado en favoritos",
+                            format!("{} · {}", product.name, product.business),
+                            crate::notifications::NoticeKind::Favorite,
+                        );
+                    }
                 }
             })
             .child(icon(&HEART_ICON, 15.0).color(if is_fav { t.danger } else { t.text_secondary })),

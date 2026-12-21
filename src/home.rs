@@ -22,6 +22,7 @@ use crate::icons::{
 use crate::location;
 use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
+use crate::notifications::{self, NoticeKind};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
 use crate::{Role, State};
@@ -1168,6 +1169,8 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
     } else {
         format!("Guardar en favoritos: {}", p.name)
     };
+    let fav_name = p.name.to_string();
+    let fav_business = p.business.to_string();
     let heart = interactive(
         el().key(format!("fav-{idx}"))
             .role("button")
@@ -1195,6 +1198,13 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
                 } else {
                     state.favorites.push(idx);
                     toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
+                    notifications::push(
+                        state,
+                        tx,
+                        "Guardado en favoritos",
+                        format!("{fav_name} · {fav_business}"),
+                        NoticeKind::Favorite,
+                    );
                 }
             })
             .child(icon(&HEART_ICON, 13.0).color(if favorite {

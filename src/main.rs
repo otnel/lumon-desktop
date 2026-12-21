@@ -882,9 +882,15 @@ mod tests {
             "heart press must not open the product modal"
         );
         assert!(rt.find("toast-0").is_some(), "favorite toast rendered");
+        assert_eq!(rt.state.notifications.len(), 1, "favorite notice pushed");
+        assert_eq!(
+            rt.state.notifications[0].title,
+            "Guardado en favoritos"
+        );
 
         press(&mut rt, "fav-0");
         assert!(!rt.state.favorites.contains(&0));
+        assert_eq!(rt.state.notifications.len(), 1, "removal does not notify");
     }
 
     #[test]
