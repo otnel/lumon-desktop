@@ -1,1 +1,10 @@
 /target
+
+# Design references and demo/marketing documentation — local only
+/design/
+/docs/
+
+# Local demo/export scratch
+*.tmp
+.env
+.env.*
