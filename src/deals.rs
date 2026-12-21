@@ -369,6 +369,31 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                                         .color(t.text),
                                 ),
                         ),
+                )
+                .child(
+                    interactive(
+                        row()
+                            .key("recent-clear")
+                            .role("button")
+                            .label("Limpiar vistos recientemente")
+                            .focusable(true)
+                            .h(28.0)
+                            .px(12.0)
+                            .radius(14.0)
+                            .center_y()
+                            .fill(t.control)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .hover(t.hover)
+                            .hover_fill(t.control_strong)
+                            .press(t.press)
+                            .on_press(|state: &mut State| state.recent.clear())
+                            .child(
+                                text("Limpiar")
+                                    .font(theme::TAB_LABEL)
+                                    .color(t.text_secondary),
+                            ),
+                    ),
                 ),
         )
         .child(strip)
