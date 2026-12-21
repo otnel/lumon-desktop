@@ -1019,6 +1019,7 @@ mod tests {
         press(&mut rt, "onboarding-start");
         assert!(!rt.state.onboarding);
         assert!(rt.find("onboarding-dialog").is_none());
+        assert_eq!(rt.state.selected, 1, "start opens Explorar");
     }
 
     #[test]

@@ -182,7 +182,10 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .fill(t.accent)
             .hover_fill(t.accent_hover)
             .press_fill(t.accent_press)
-            .on_press(|state: &mut State| state.onboarding = false)
+            .on_press(|state: &mut State| {
+                state.onboarding = false;
+                state.selected = 1;
+            })
             .child(
                 text("Explorar el catálogo")
                     .font(theme::BUTTON)
