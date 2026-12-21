@@ -335,4 +335,4 @@ Shipped in v0.1.0 and verified with headless tests and snapshots:
 - Ajustes: real-token theme swatches, `Movimiento Sistema/Reducido` (`cx.reduced_motion`), `Restablecer` theme control, disabled no-op session actions.
 - Rune-native motion: conic hero sheen (`conic_angle` 12 s), onboarding band 14 s, map light sheen, skeleton shimmer everywhere (home, explore, deals, roles), zone pulse, tracking-dot halo.
 - Exploration polish: accent-insensitive query matching, honest "N de M productos" counts, active-filter chips, single-row category/business rails.
-- Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 41 headless tests; scroll perf `over budget 0 of 264`.
+- Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 46 headless tests; scroll perf `over budget 0 of 264`.
