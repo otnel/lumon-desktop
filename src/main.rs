@@ -972,4 +972,15 @@ mod tests {
         assert!(encoded.contains("onboarding_seen=true"));
         assert!(!encoded.contains("first_run=1"));
     }
+
+    #[test]
+    fn persistence_encode_reflects_reduce_motion() {
+        let state = State {
+            reduce_motion: true,
+            ..State::default()
+        };
+        assert!(persistence::encode(&state).contains("motion=reduced"));
+        let state = State::default();
+        assert!(persistence::encode(&state).contains("motion=system"));
+    }
 }

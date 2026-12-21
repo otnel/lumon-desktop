@@ -85,6 +85,10 @@ pub fn encode(s: &State) -> String {
     let mut out = String::new();
     out.push_str(&format!("theme_style={style}\n"));
     out.push_str(&format!("appearance={appearance}\n"));
+    out.push_str(&format!(
+        "motion={}\n",
+        if s.reduce_motion { "reduced" } else { "system" }
+    ));
     out.push_str(&format!("zone={}\n", s.zone));
     out.push_str(&format!("sort={}\n", s.sort));
     out.push_str(&format!("negocio_business={}\n", s.negocio_business));

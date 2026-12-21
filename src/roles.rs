@@ -5,7 +5,7 @@
 //! invented stats: counts come from `catalog.rs` and `State::orders`, and
 //! empty states are shown honestly when there is nothing yet.
 
-use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog::{self, Business, Product};
@@ -30,7 +30,30 @@ fn image_el(img: Option<&rune::Image>, fallback: rune::Color) -> El {
             .w_full()
             .h_full()
             .pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None => el().key("photo").w_full().h_full().fill(fallback),
+        None => el()
+            .key("photo-skeleton")
+            .w_full()
+            .h_full()
+            .fill(fallback)
+            .child(
+                el().key("photo-shimmer")
+                    .inert()
+                    .absolute(0.0, 0.0)
+                    .h_full()
+                    .w(100.0)
+                    .linear_gradient(
+                        1.57,
+                        [
+                            (0.0, rune::Color::TRANSPARENT),
+                            (0.5, rune::Color::WHITE.alpha(0.06)),
+                            (1.0, rune::Color::TRANSPARENT),
+                        ],
+                    )
+                    .looping(LoopSpec {
+                        delay: 0.0,
+                        ..LoopSpec::slide(1.6, [-100.0, 0.0], [320.0, 0.0])
+                    }),
+            ),
     }
 }
 
