@@ -6,7 +6,7 @@
 //! no backend confirms later stages yet; the remaining steps stay muted and
 //! describe what will happen next.
 
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune::{LoopSpec, El, ScrollSpec, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog;
@@ -170,6 +170,16 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 .radius(6.0)
                 .fill(t.accent)
                 .center()
+                .child(
+                    el().key(format!("tracking-dot-halo-{idx}"))
+                        .inert()
+                        .absolute(-5.0, -5.0)
+                        .size(22.0, 22.0)
+                        .radius(11.0)
+                        .border(1.0, t.accent)
+                        .border_layout()
+                        .looping(LoopSpec::opacity(2.2, 0.0, 0.2, 0.85)),
+                )
                 .child(
                     el().key(format!("tracking-dot-core-{idx}"))
                         .size(4.0, 4.0)
