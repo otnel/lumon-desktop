@@ -12,21 +12,33 @@ Open-source repository: `github.com/otnel/lumon-desktop`.
   with its own navigation, home and content — never mixed.
 - **Cliente marketplace home**: animated accent hero, search, OpenStreetMap
   location picker, categories derived from the catalog (only non-empty ones),
-  sort controls, product grid with favorites and quick-add, distance-sorted
-  businesses, Favoritos panel.
+  "Para ti" picks derived from favorites and orders, sort controls, product
+  grid with favorites and quick-add, distance-sorted businesses, Favoritos
+  panel.
+- **Explorar**: full-page catalog browser with text search, product-derived
+  category pills, business filters and price sort over the real catalog.
 - **Product virtual window**: bundled photo, description, real option groups
   (required/optional, price deltas), quantity, favorites, add to cart.
 - **Order flow**: cart → pickup or express delivery (OpenStreetMap map of
   Limón with business pins and zone picker) → payment via SINPE Móvil or cash
   (card visible but disabled as "Próximamente") → review → confirmation.
-  Confirmed orders appear in Pedidos with a status timeline and reorder, and
-  open the temporary customer↔courier chat.
+  Confirmed orders appear in Pedidos with a status timeline, reorder and a
+  tracking modal (status timeline, item summary, delivery and payment), and
+  open the temporary customer↔courier chat with quick reply templates.
+- **Notifications**: titlebar bell with unread count and a notice panel for
+  orders, favorites and system messages.
+- **First-run onboarding**: welcome overlay with a quick tour and theme /
+  appearance choices, reopenable from Ajustes or the command palette.
+- **Local preferences**: theme, appearance, zone, sort, business, favorites
+  and onboarding state are saved locally under the user's config directory.
 - **Negocio panel**: business selector, real KPIs, catalog and session orders.
-- **Courier admin panel**: express deliveries, KPIs and courier-group state.
+- **Courier admin panel**: express deliveries, KPIs, courier-group state and
+  per-delivery tracking.
 - **Command palette** (Ctrl/Cmd+K), **toasts**, **Ajustes** with theme style
   (Monocromo default / Color) and appearance (Sistema / Claro / Oscuro).
-- Dark + light themes, tonal elevation, 60 Hz SNAPPY micro-interactions, and
-  an animated conic light in the hero. See `DESIGN.md`.
+- Monochrome dark and white themes plus the Color theme, tonal elevation,
+  60 Hz SNAPPY micro-interactions, and an animated conic light in the hero.
+  See `DESIGN.md`.
 
 ## Requirements
 
@@ -56,8 +68,9 @@ cargo run -- --snap target/product.png --scene product
 
 Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 `--script`, `--theme dark|light`, and scenes `chat`, `courier`, `merchant`,
-`location`, `product`, `cart`, `payment`, `palette`, `color-dark`,
-`color-light`, `mono-light`, `favorites`.
+`location`, `product`, `cart`, `payment`, `palette`, `onboarding`, `explore`,
+`notifications`, `tracking`, `color-dark`, `color-light`, `mono-light`,
+`favorites`.
 
 ## Package
 
@@ -76,27 +89,36 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
 - The location picker and delivery step use OpenStreetMap raster tiles for
   Limón stitched into `assets/photos/map-limon.webp` (attribution
   "© OpenStreetMap contributors" is shown in the UI).
-- Cart, orders, favorites and addresses are session-local; there is no
-  backend connection in this repository.
+- Cart, orders, favorites, chat messages and addresses are session-local;
+  preferences (theme, appearance, zone, sort, business, favorites, onboarding)
+  persist locally in a small prefs file. There is no backend connection in
+  this repository.
 
 ## Layout
 
 ```
-src/main.rs       Role, State, scenes, app icon, setup, poll
-src/view.rs       Titlebar, sidebar, panels, modal mounting, toasts
-src/home.rs       Cliente home, categories, products, businesses, favorites
-src/shop.rs       Product window, cart, checkout, orders
-src/location.rs   OSM map panel, zones, distance, location modal
-src/palette.rs    Command palette
-src/roles.rs      Negocio and Courier admin panels
-src/settings.rs   Ajustes (theme, appearance, profile, session, shortcuts)
-src/toasts.rs     Toast queue
-src/catalog.rs    Catalog snapshot (generated; do not hand-edit)
-src/photos.rs     ImageCache loading + settle_ready
-src/theme.rs      Theme styles, appearance, tokens, type scale
-src/icons.rs      Lucide-geometry stroke icons + B3 Beacon
-assets/           icons, photos (products, businesses, categories), OSM map
-DESIGN.md         canonical design direction
+src/main.rs          Role, State, scenes, app icon, setup, poll
+src/view.rs          Titlebar, sidebar, panels, modal mounting, toasts
+src/home.rs          Cliente home, categories, products, businesses, favorites
+src/explore.rs       Explorar full-page catalog browser
+src/deals.rs         "Para ti" personalized picks section
+src/shop.rs          Product window, cart, checkout, orders
+src/location.rs      OSM map panel, zones, distance, location modal
+src/palette.rs       Command palette
+src/roles.rs         Negocio and Courier admin panels
+src/settings.rs      Ajustes (theme, appearance, profile, session, shortcuts)
+src/onboarding.rs    First-run welcome overlay
+src/notifications.rs Titlebar bell + notifications panel
+src/chat.rs          Temporary customer↔courier chat panel
+src/tracking.rs      Order tracking modal
+src/persistence.rs   Local preferences encode/load/autosave
+src/toasts.rs        Toast queue
+src/catalog.rs       Catalog snapshot (generated; do not hand-edit)
+src/photos.rs        ImageCache loading + settle_ready
+src/theme.rs         Theme styles, appearance, tokens, type scale
+src/icons.rs         Lucide-geometry stroke icons + B3 Beacon
+assets/              icons, photos (products, businesses, categories), OSM map
+DESIGN.md            canonical design direction
 ```
 
 ## License

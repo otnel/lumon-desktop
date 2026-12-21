@@ -9,18 +9,23 @@
 //! ease-out curves.
 
 use rune::tok::motion;
-use rune::{Align, Curve, Cx, Easing, El, Icon, Transition, col, el, icon, row, spacer, text, text_input};
+use rune::{Align, Curve, Cx, Easing, El, Icon, Transition, col, el, icon, row, spacer, text};
 
 use crate::State;
+use crate::chat;
+use crate::explore;
 use crate::home;
+use crate::notifications;
+use crate::onboarding;
 use crate::palette;
 use crate::roles;
 use crate::settings;
 use crate::shop;
 use crate::toasts;
+use crate::tracking;
 use crate::icons::{
-    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, CUSTOMERS_ICON, HEART_ICON, HOME_ICON,
-    ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
+    ACTIVITY_ICON, BEACON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON,
+    HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
 };
 use crate::theme::{self, Tokens};
 use crate::Role;
@@ -34,6 +39,7 @@ struct NavItem {
 // Each profile has its own navigation and content. Never mix them.
 const CLIENTE_NAV: &[NavItem] = &[
     NavItem { label: "Inicio", blurb: "Punto de partida de tu espacio de trabajo.", icon: &HOME_ICON },
+    NavItem { label: "Explorar", blurb: "Explora el catálogo completo.", icon: &COMPASS_ICON },
     NavItem { label: "Pedidos", blurb: "Tus pedidos y entregas en curso.", icon: &ORDERS_ICON },
     NavItem { label: "Favoritos", blurb: "Productos que guardaste.", icon: &HEART_ICON },
     NavItem { label: "Ajustes", blurb: "Preferencias de la aplicación.", icon: &SETTINGS_ICON },
@@ -71,7 +77,10 @@ const SIDEBAR_PAD: f32 = 10.0;
 const PANEL_PAD: f32 = 14.0;
 const PANEL_GAP: f32 = 10.0;
 const OUTER_PAD: f32 = 12.0;
-const PANEL_RADIUS: f32 = 16.0;
+const PANEL_RADIUS: f32 = 18.0;
+const NAV_H: f32 = 38.0;
+const NAV_RADIUS: f32 = 12.0;
+const NAV_INDICATOR_H: f32 = 16.0;
 
 /// Shared motion for controls: SNAPPY spring for colour/state, fast timed ease-out
 /// on press. No delayed hover curves, no whole-control scale — keeps pointer
@@ -115,7 +124,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pb(OUTER_PAD)
         .child(left_panel(s, &t));
     if s.role == Role::Cliente && s.active_order.is_some() {
-        panels = panels.child(right_panel(s, &t));
+        panels = panels.child(chat::panel(s, &t));
     }
 
     let mut root = col()
@@ -134,6 +143,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(sidebar(s, &t, sidebar_w))
                 .child(panels),
         );
+    // Modal mounting order (bottom → top): Cliente commerce/location flows,
+    // order tracking, command palette, onboarding, notifications, toasts last.
     // Cliente commerce/location modals only exist in the Cliente shell.
     if s.role == Role::Cliente && s.product_view.is_some() {
         root = root.child(shop::product_modal(s, &t));
@@ -144,9 +155,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::Cliente && s.location_modal {
         root = root.child(crate::location::location_modal(s, &t));
     }
-    // Command palette sits above every other modal; toasts above everything.
+    if s.order_tracking.is_some() {
+        root = root.child(tracking::detail_modal(s, &t));
+    }
     if s.command_open {
         root = root.child(palette::command_palette(s, &t));
+    }
+    if s.onboarding {
+        root = root.child(onboarding::overlay(s, &t));
+    }
+    if s.notifications_open {
+        root = root.child(notifications::panel(s, &t));
     }
     root = root.child(toasts::view(s, &t));
     root
@@ -187,10 +206,25 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
         .center_y()
         .window_drag()
         .child(toggle);
+    // Collapsed sidebar: the brand mark takes the freed titlebar slot next to
+    // the toggle so the window keeps its identity. Never shown while the
+    // sidebar is open (the sidebar already carries navigation context).
+    if !s.sidebar_open {
+        bar = bar.child(
+            row()
+                .key("titlebar-brand")
+                .center_y()
+                .gap(7.0)
+                .pl(2.0)
+                .child(icon(&BEACON, 15.0).color(t.brand))
+                .child(text("LUMON").font(theme::CHIP_TITLE).color(t.text)),
+        );
+    }
     if s.role == Role::Cliente {
         bar = bar
             .child(spacer())
             .child(palette::command_button(s, t))
+            .child(notifications::bell_button(s, t))
             .child(shop::cart_button(s, t));
     }
     bar
@@ -201,35 +235,76 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
 /// bottom-left corner.
 fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
     let nav_items = nav_for(s.role);
-    let mut nav = col().key("nav-list").w_full().gap(2.0);
+    let mut nav = col().key("nav-list").w_full().gap(4.0);
     for (idx, item) in nav_items.iter().enumerate() {
         let active = s.selected == idx;
         let fg = if active { t.accent_text } else { t.text_secondary };
-        nav = nav.child(interactive(
-            row().key(format!("nav-{idx}"))
-                .role("button")
-                .label(item.label)
-                .checked(active)
-                .focusable(true)
-                .w_full()
-                .h(36.0)
-                .px(10.0)
-                .gap(10.0)
-                .radius(10.0)
-                .center_y()
-                .fill(if active { t.accent_soft } else { t.canvas })
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(move |state: &mut State| state.selected = idx)
-                .child(icon(item.icon, 17.0).color(fg))
+        let badge = match (s.role, item.label) {
+            (Role::Cliente, "Pedidos") => s.orders.len(),
+            (Role::Cliente, "Favoritos") => s.favorites.len(),
+            _ => 0,
+        };
+        let mut pill = row()
+            .key(format!("nav-{idx}"))
+            .role("button")
+            .label(if badge > 0 {
+                format!("{} ({badge})", item.label)
+            } else {
+                item.label.to_string()
+            })
+            .checked(active)
+            .focusable(true)
+            .w_full()
+            .h(NAV_H)
+            .px(10.0)
+            .gap(10.0)
+            .radius(NAV_RADIUS)
+            .center_y()
+            .fill(if active { t.accent_soft } else { t.canvas })
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State| state.selected = idx);
+        if active {
+            // Selected pill marker: a 2px accent bar pinned to the pill's left
+            // edge, vertically centred (h 16 inside the 38px pill).
+            pill = pill.child(
+                el().key(format!("nav-indicator-{idx}"))
+                    .absolute(0.0, (NAV_H - NAV_INDICATOR_H) / 2.0)
+                    .size(2.0, NAV_INDICATOR_H)
+                    .radius(1.0)
+                    .fill(t.accent),
+            );
+        }
+        let mut entry = interactive(
+            pill.child(icon(item.icon, 17.0).color(fg))
                 .child(text(item.label).font(theme::NAV_LABEL).color(fg)),
-        ));
+        );
+        if badge > 0 {
+            entry = entry.child(spacer()).child(
+                row()
+                    .key(format!("nav-badge-{idx}"))
+                    .h(18.0)
+                    .min_w(18.0)
+                    .px(5.0)
+                    .radius(9.0)
+                    .center_y()
+                    .justify_center()
+                    .fill(if active { t.accent } else { t.control_strong })
+                    .child(
+                        text(format!("{badge}"))
+                            .font(theme::CHIP_SUB)
+                            .color(if active { t.on_accent } else { t.text_secondary }),
+                    ),
+            );
+        }
+        nav = nav.child(entry);
     }
 
     let profile = interactive(
         row().key("profile-chip")
             .role("button")
             .label("Perfil y ajustes")
+            .help("Cambiar perfil")
             .focusable(true)
             .w_full()
             .h(48.0)
@@ -252,11 +327,28 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                 state.draft.replace_text("");
             })
             .child(
-                el().size(32.0, 32.0)
-                    .radius(16.0)
-                    .fill(t.accent_soft)
-                    .center()
-                    .child(icon(&USER_ICON, 16.0).color(t.accent_text)),
+                // Avatar stack: 32px initial disc + 9px accent status dot at
+                // the bottom-right, ringed in the chip tone for separation.
+                el()
+                    .key("profile-avatar")
+                    .size(32.0, 32.0)
+                    .child(
+                        el().absolute(0.0, 0.0)
+                            .size(32.0, 32.0)
+                            .radius(16.0)
+                            .fill(t.accent_soft)
+                            .center()
+                            .child(icon(&USER_ICON, 16.0).color(t.accent_text)),
+                    )
+                    .child(
+                        el().key("profile-status")
+                            .absolute(23.0, 23.0)
+                            .size(9.0, 9.0)
+                            .radius(4.5)
+                            .fill(t.accent)
+                            .border(1.5, t.control)
+                            .border_layout(),
+                    ),
             )
             .child(
                 col().grow(1.0)
@@ -267,6 +359,17 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             )
             .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
     );
+
+    let version = row()
+        .key("sidebar-version")
+        .w_full()
+        .center_y()
+        .justify_center()
+        .child(
+            text("v0.1.0 · Hecho para Limón")
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        );
 
     col()
         .key("sidebar")
@@ -286,7 +389,8 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                 .gap(2.0)
                 .child(nav)
                 .child(spacer())
-                .child(profile),
+                .child(profile)
+                .child(version),
         )
 }
 
@@ -314,12 +418,15 @@ fn left_panel(s: &State, t: &Tokens) -> El {
         };
     }
     if s.role == Role::Cliente && s.selected == 1 {
-        return shop::orders_panel(s, t);
+        return explore::explore_panel(s, t);
     }
     if s.role == Role::Cliente && s.selected == 2 {
-        return home::favorites_panel(s, t);
+        return shop::orders_panel(s, t);
     }
     if s.role == Role::Cliente && s.selected == 3 {
+        return home::favorites_panel(s, t);
+    }
+    if s.role == Role::Cliente && s.selected == 4 {
         return settings::settings_panel(s, t);
     }
 
@@ -396,89 +503,4 @@ fn left_panel(s: &State, t: &Tokens) -> El {
                     .align(Align::Center),
             ),
     )
-}
-
-fn right_panel(s: &State, t: &Tokens) -> El {
-    let status_pill = row()
-        .key("chat-status")
-        .role("status")
-        .label("Chat temporal entre cliente y courier")
-        .h(28.0)
-        .px(12.0)
-        .radius(14.0)
-        .center_y()
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(
-            text("Cliente ↔ Courier")
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
-        );
-
-    let header = row()
-        .key("right-header")
-        .w_full()
-        .h(34.0)
-        .center_y()
-        .justify_between()
-        .child(text("Chat temporal").font(theme::PANEL_TITLE).color(t.text))
-        .child(status_pill);
-
-    let empty = col()
-        .key("right-content")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .center()
-        .gap(8.0)
-        .child(icon(&CHAT_ICON, 34.0).color(t.brand))
-        .child(
-            text("Sin mensajes todavía")
-                .font(theme::PANEL_TITLE)
-                .color(t.text)
-                .align(Align::Center),
-        )
-        .child(
-            text("Mensajes temporales entre cliente y courier durante la entrega.")
-                .font(theme::BODY)
-                .color(t.text_secondary)
-                .max_w(360.0)
-                .wrap()
-                .align(Align::Center),
-        );
-
-    let input = row()
-        .key("composer")
-        .w_full()
-        .h(46.0)
-        .radius(23.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .pl(16.0)
-        .pr(16.0)
-        .center_y()
-        .child(
-            text_input(&s.draft, theme::BODY)
-                .key("draft")
-                .label("Mensaje para el chat temporal")
-                .placeholder("Escribe un mensaje…", t.text_secondary)
-                .color(t.text)
-                .align_y(Align::Center)
-                .grow(1.0)
-                .shrink()
-                .h(38.0)
-                .on_edit(|state: &mut State| &mut state.draft),
-        );
-
-    panel_shell("panel-right", t)
-        .transition(Transition::opacity())
-        .transition_motion(
-            Curve::tween(0.18, Easing::EASE_OUT),
-            Curve::tween(0.12, Easing::EASE_OUT),
-        )
-        .child(header)
-        .child(empty)
-        .child(input)
 }

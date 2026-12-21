@@ -1,0 +1,313 @@
+//! Temporary customer↔courier chat panel.
+//!
+//! The panel opens automatically only while an active delivery order exists and
+//! disappears when the order ends. Messages live in session state
+//! (`State::chat_messages`) and are never persisted.
+
+use rune::{Align, El, ScrollSpec, col, el, icon, row, text, text_input};
+
+use crate::State;
+use crate::icons::{CHAT_ICON, INFO_ICON, SEND_ICON};
+use crate::theme::{self, Tokens};
+use crate::view::interactive;
+
+/// One message in the temporary delivery chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub from_me: bool,
+    pub text: String,
+}
+
+const TEMPLATES: [&str; 3] = ["¿Dónde estás?", "Ya bajo", "Dejar en portería"];
+
+/// Full right-hand panel for the temporary customer↔courier chat.
+pub fn panel(s: &State, t: &Tokens) -> El {
+    col()
+        .key("panel-right")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .radius(18.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .padding(14.0)
+        .gap(10.0)
+        .child(header(t))
+        .child(info_banner(t))
+        .child(messages(s, t))
+        .child(templates_row(t))
+        .child(composer(s, t))
+}
+
+fn header(t: &Tokens) -> El {
+    let status = row()
+        .key("chat-status")
+        .role("status")
+        .label("Chat temporal entre cliente y courier")
+        .h(28.0)
+        .px(10.0)
+        .gap(6.0)
+        .radius(14.0)
+        .center_y()
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(el().size(7.0, 7.0).radius(3.5).fill(t.accent))
+        .child(
+            text("Cliente ↔ Courier")
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        )
+        .child(icon(&CHAT_ICON, 13.0).color(t.text_secondary));
+
+    row()
+        .key("right-header")
+        .w_full()
+        .h(34.0)
+        .center_y()
+        .justify_between()
+        .child(
+            col()
+                .min_w(0.0)
+                .child(
+                    text("PEDIDO ACTIVO")
+                        .font(theme::EYEBROW)
+                        .color(t.accent_text),
+                )
+                .child(
+                    text("Chat temporal")
+                        .font(theme::PANEL_TITLE)
+                        .color(t.text),
+                ),
+        )
+        .child(status)
+}
+
+fn info_banner(t: &Tokens) -> El {
+    row()
+        .key("chat-info")
+        .w_full()
+        .padding(10.0)
+        .radius(12.0)
+        .fill(t.accent_soft)
+        .gap(8.0)
+        .center_y()
+        .child(icon(&INFO_ICON, 14.0).color(t.accent_text))
+        .child(
+            text("Los mensajes se borran al terminar la entrega. Sin historial permanente.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        )
+}
+
+fn messages(s: &State, t: &Tokens) -> El {
+    if s.chat_messages.is_empty() {
+        return col()
+            .key("chat-messages")
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .center()
+            .gap(8.0)
+            .child(icon(&CHAT_ICON, 34.0).color(t.accent_text))
+            .child(
+                text("Sin mensajes todavía")
+                    .font(theme::PANEL_TITLE)
+                    .color(t.text)
+                    .align(Align::Center),
+            )
+            .child(
+                text("Saluda al courier o coordina la entrega.")
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary)
+                    .max_w(280.0)
+                    .wrap()
+                    .align(Align::Center),
+            );
+    }
+
+    let mut list = col()
+        .key("chat-messages")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .gap(8.0);
+
+    for (idx, message) in s.chat_messages.iter().enumerate() {
+        if message.from_me {
+            list = list.child(
+                row()
+                    .key(format!("chat-row-{idx}"))
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        col()
+                            .key(format!("chat-msg-{idx}"))
+                            .max_w_frac(0.78)
+                            .gap(2.0)
+                            .child(
+                                col()
+                                    .key(format!("chat-bubble-{idx}"))
+                                    .radius(14.0)
+                                    .px(12.0)
+                                    .py(8.0)
+                                    .fill(t.accent)
+                                    .child(
+                                        text(&message.text)
+                                            .font(theme::BODY)
+                                            .color(t.on_accent)
+                                            .wrap(),
+                                    ),
+                            )
+                            .child(
+                                text("Tú · ahora")
+                                    .font(theme::CHIP_SUB)
+                                    .color(t.text_secondary)
+                                    .align(Align::End),
+                            ),
+                    ),
+            );
+        } else {
+            list = list.child(
+                row()
+                    .key(format!("chat-row-{idx}"))
+                    .w_full()
+                    .child(
+                        col()
+                            .key(format!("chat-msg-{idx}"))
+                            .max_w_frac(0.78)
+                            .child(
+                                col()
+                                    .key(format!("chat-bubble-{idx}"))
+                                    .radius(14.0)
+                                    .px(12.0)
+                                    .py(8.0)
+                                    .fill(t.control)
+                                    .border(1.0, t.panel_border)
+                                    .border_layout()
+                                    .child(
+                                        text(&message.text)
+                                            .font(theme::BODY)
+                                            .color(t.text)
+                                            .wrap(),
+                                    ),
+                            ),
+                    ),
+            );
+        }
+    }
+    list
+}
+
+fn templates_row(t: &Tokens) -> El {
+    let mut templates = row()
+        .key("chat-templates")
+        .w_full()
+        .flex_wrap()
+        .gap(6.0);
+    for (idx, label) in TEMPLATES.iter().enumerate() {
+        let label = *label;
+        templates = templates.child(interactive(
+            row()
+                .key(format!("chat-tpl-{idx}"))
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .h(28.0)
+                .px(10.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .hover(t.hover)
+                .press(t.press)
+                .hover_fill(t.control_strong)
+                .on_press(move |state: &mut State| state.draft.replace_text(label))
+                .child(text(label).font(theme::TAB_LABEL).color(t.text_secondary)),
+        ));
+    }
+    templates
+}
+
+fn composer(s: &State, t: &Tokens) -> El {
+    let has_text = !s.draft.text.trim().is_empty();
+    let (send_fill, send_edge, send_hover, send_press, send_fg) = if has_text {
+        (
+            t.accent,
+            t.accent,
+            t.accent_hover,
+            t.accent_press,
+            t.on_accent,
+        )
+    } else {
+        (
+            t.control,
+            t.panel_border,
+            t.control,
+            t.control,
+            t.text_secondary,
+        )
+    };
+
+    let send = interactive(
+        el()
+            .key("chat-send")
+            .role("button")
+            .label("Enviar mensaje")
+            .aria_disabled(!has_text)
+            .focusable(true)
+            .size(38.0, 38.0)
+            .radius(19.0)
+            .center()
+            .fill(send_fill)
+            .border(1.0, send_edge)
+            .border_layout()
+            .hover_fill(send_hover)
+            .press_fill(send_press)
+            .on_press(|state: &mut State| {
+                let body = state.draft.text.trim().to_string();
+                if body.is_empty() {
+                    return;
+                }
+                state.chat_messages.push(ChatMessage {
+                    from_me: true,
+                    text: body,
+                });
+                state.draft.replace_text("");
+            })
+            .child(icon(&SEND_ICON, 16.0).color(send_fg)),
+    );
+
+    row()
+        .key("composer")
+        .w_full()
+        .h(50.0)
+        .radius(25.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .pl(16.0)
+        .pr(6.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            text_input(&s.draft, theme::BODY)
+                .key("draft")
+                .label("Mensaje para el chat temporal")
+                .placeholder("Escribe un mensaje…", t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .grow(1.0)
+                .shrink()
+                .h(42.0)
+                .on_edit(|state: &mut State| &mut state.draft),
+        )
+        .child(send)
+}

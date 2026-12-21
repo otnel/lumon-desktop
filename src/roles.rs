@@ -1,20 +1,27 @@
 //! Role-specific home panels — Negocio (merchant) and Courier admin.
 //!
-//! Both profiles are read-only views over the bundled catalog snapshot and the
-//! session-local orders placed from the Cliente profile. No invented stats:
-//! counts come from `catalog.rs` and `State::orders`, and empty states are
-//! shown honestly when there is nothing yet.
+//! Both profiles are read-only operations consoles over the bundled catalog
+//! snapshot and the session-local orders placed from the Cliente profile. No
+//! invented stats: counts come from `catalog.rs` and `State::orders`, and
+//! empty states are shown honestly when there is nothing yet.
 
-use rune::{Align, El, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog::{self, Business, Product};
 use crate::home::format_price;
-use crate::icons::{CUSTOMERS_ICON, STAR_ICON};
+use crate::icons::{
+    BANKNOTE_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOCATE_ICON, MAP_PIN_ICON,
+    ORDERS_ICON, PRODUCTS_ICON, STAR_ICON, TAG_ICON, TRUCK_ICON,
+};
 use crate::location;
 use crate::shop::{Fulfillment, PlacedOrder};
 use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
+
+/// Order stages shown in the merchant timeline. Session orders stay
+/// "Confirmado" until a backend tracks delivery stages.
+const ORDER_STAGES: [&str; 4] = ["Confirmado", "Preparando", "En camino", "Entregado"];
 
 fn image_el(img: Option<&rune::Image>, fallback: rune::Color) -> El {
     match img {
@@ -50,44 +57,197 @@ fn business_orders<'a>(orders: &'a [PlacedOrder], business: &str) -> Vec<&'a Pla
         .collect()
 }
 
-fn confirmed_pill(t: &Tokens) -> El {
+// ---------------------------------------------------------------------------
+// Shared operations-console language
+// ---------------------------------------------------------------------------
+
+struct Kpi {
+    key: &'static str,
+    eyebrow: &'static str,
+    value: String,
+    delta: String,
+    icon: &'static Icon,
+}
+
+/// Row of tonal KPI tiles that wraps onto new lines on narrower panels.
+fn kpi_row(key: &'static str, tiles: [Kpi; 4], t: &Tokens) -> El {
+    let mut out = row().key(key).w_full().flex_wrap().gap(10.0);
+    for tile in tiles {
+        out = out.child(kpi_tile(tile, t));
+    }
+    out
+}
+
+/// KPI tile: eyebrow caption, accent icon chip, large stat and delta caption.
+fn kpi_tile(kpi: Kpi, t: &Tokens) -> El {
+    col()
+        .key(kpi.key)
+        .grow(1.0)
+        .flex_basis(210.0)
+        .min_w(196.0)
+        .padding(12.0)
+        .gap(4.0)
+        .radius(14.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    text(kpi.eyebrow)
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    row()
+                        .key(format!("{}-chip", kpi.key))
+                        .size(26.0, 26.0)
+                        .radius(8.0)
+                        .center()
+                        .fill(t.accent_soft)
+                        .child(icon(kpi.icon, 14.0).color(t.accent_text)),
+                ),
+        )
+        .child(
+            text(kpi.value)
+                .font(theme::PRICE_LG)
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            text(kpi.delta)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .truncate(),
+        )
+}
+
+/// Section header: uppercase eyebrow over the section title, with a tonal
+/// count pill flush right.
+fn section_header(
+    key: &'static str,
+    eyebrow: &'static str,
+    title: &'static str,
+    count: String,
+    t: &Tokens,
+) -> El {
     row()
-        .h(20.0)
+        .key(key)
+        .w_full()
+        .center_y()
+        .gap(10.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(eyebrow)
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary)
+                        .truncate(),
+                )
+                .child(
+                    text(title)
+                        .font(theme::SECTION_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .key(format!("{key}-count"))
+                .h(24.0)
+                .px(10.0)
+                .radius(12.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text(count)
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
+        )
+}
+
+/// Honest empty state: tonal card with a muted icon, title and explanation.
+fn empty_state(
+    key: &'static str,
+    glyph: &'static Icon,
+    title: &'static str,
+    body: &'static str,
+    t: &Tokens,
+) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .px(16.0)
+        .py(26.0)
+        .center()
+        .gap(6.0)
+        .radius(14.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(icon(glyph, 30.0).color(t.text_secondary))
+        .child(
+            text(title)
+                .font(theme::PANEL_TITLE)
+                .color(t.text)
+                .align(Align::Center),
+        )
+        .child(
+            text(body)
+                .font(theme::BODY)
+                .color(t.text_secondary)
+                .max_w(380.0)
+                .wrap()
+                .align(Align::Center),
+        )
+}
+
+/// Semantic status pill with a dot; used for session orders (`Confirmado`).
+fn status_pill(label: &str, t: &Tokens) -> El {
+    row()
+        .h(22.0)
+        .px(9.0)
+        .radius(11.0)
+        .gap(5.0)
+        .center_y()
+        .fill(t.success_soft)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.success))
+        .child(text(label).font(theme::CHIP_SUB).color(t.success))
+}
+
+/// Small tonal metadata pill with a leading icon (zone, payment method).
+fn meta_pill(glyph: &'static Icon, label: &str, fg: rune::Color, t: &Tokens) -> El {
+    row()
+        .h(22.0)
         .px(8.0)
-        .radius(10.0)
+        .radius(11.0)
+        .gap(5.0)
         .center_y()
         .fill(t.control_strong)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(text("Confirmado").font(theme::CHIP_SUB).color(t.text))
+        .child(icon(glyph, 12.0).color(fg))
+        .child(text(label).font(theme::CHIP_SUB).color(fg))
 }
 
-/// Four tonal KPI cards in a single row: big number (PRICE_LG) + caption.
-fn kpi_row(key: &'static str, cards: [(&'static str, String, &'static str); 4], t: &Tokens) -> El {
-    let mut out = row().key(key).w_full().gap(10.0);
-    for (card_key, value, label) in cards {
-        out = out.child(
-            col()
-                .key(card_key)
-                .grow(1.0)
-                .min_w(0.0)
-                .padding(12.0)
-                .gap(2.0)
-                .radius(14.0)
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(text(value).font(theme::PRICE_LG).color(t.text).truncate())
-                .child(
-                    text(label)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate(),
-                ),
-        );
-    }
-    out
-}
+// ---------------------------------------------------------------------------
+// Negocio (merchant) panel
+// ---------------------------------------------------------------------------
 
 /// Negocio (merchant) home: business picker, banner, KPIs, catalog and orders.
 pub fn negocio_panel(s: &State, t: &Tokens) -> El {
@@ -108,6 +268,10 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
     }
 
     let orders = business_orders(&s.orders, business.name);
+    let rating_count = match business.rating_count {
+        1 => "1 reseña".to_string(),
+        n => format!("{n} reseñas"),
+    };
 
     let content = col()
         .key("negocio-scroll")
@@ -123,14 +287,34 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
         .child(kpi_row(
             "biz-kpis",
             [
-                ("biz-kpi-products", products.len().to_string(), "Productos"),
-                (
-                    "biz-kpi-categories",
-                    categories.len().to_string(),
-                    "Categorías",
-                ),
-                ("biz-kpi-orders", orders.len().to_string(), "Pedidos"),
-                ("biz-kpi-rating", format_rating(business.rating), "Rating"),
+                Kpi {
+                    key: "biz-kpi-products",
+                    eyebrow: "PRODUCTOS",
+                    value: products.len().to_string(),
+                    delta: "En el catálogo".to_string(),
+                    icon: &PRODUCTS_ICON,
+                },
+                Kpi {
+                    key: "biz-kpi-categories",
+                    eyebrow: "CATEGORÍAS",
+                    value: categories.len().to_string(),
+                    delta: "En este negocio".to_string(),
+                    icon: &TAG_ICON,
+                },
+                Kpi {
+                    key: "biz-kpi-orders",
+                    eyebrow: "PEDIDOS",
+                    value: orders.len().to_string(),
+                    delta: "En esta sesión".to_string(),
+                    icon: &ORDERS_ICON,
+                },
+                Kpi {
+                    key: "biz-kpi-rating",
+                    eyebrow: "RATING",
+                    value: format_rating(business.rating),
+                    delta: rating_count,
+                    icon: &STAR_ICON,
+                },
             ],
             t,
         ))
@@ -140,51 +324,144 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(content)
 }
 
+/// Business picker as horizontal pills, each with a tiny 22 px photo thumb.
 fn business_pills(s: &State, t: &Tokens) -> El {
     let selected = selected_business(s);
     let mut pills = row().key("biz-pills").w_full().flex_wrap().gap(8.0);
     for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
         let active = selected == idx;
+        let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
+        let fallback = if active {
+            t.on_accent.alpha(0.20)
+        } else {
+            t.control_strong
+        };
         pills = pills.child(interactive(
             row()
                 .key(format!("biz-pick-{idx}"))
                 .role("button")
-                .label(business.name)
+                .label(format!("{}, {}", business.name, business.category))
                 .checked(active)
                 .focusable(true)
-                .h(32.0)
-                .px(14.0)
-                .radius(16.0)
+                .h(36.0)
+                .pl(6.0)
+                .pr(12.0)
+                .gap(7.0)
+                .radius(18.0)
                 .center_y()
                 .fill(if active { t.accent } else { t.control })
                 .border(1.0, if active { t.accent } else { t.panel_border })
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
+                .hover_fill(if active { t.accent_hover } else { t.control_strong })
                 .on_press(move |state: &mut State| state.negocio_business = idx)
-                .child(text(business.name).font(theme::TAB_LABEL).color(if active {
-                    t.on_accent
-                } else {
-                    t.text_secondary
-                })),
+                .child(
+                    el().key("thumb")
+                        .size(22.0, 22.0)
+                        .radius(7.0)
+                        .clip_rounded(7.0)
+                        .fill(fallback)
+                        .child(image_el(photo, fallback)),
+                )
+                .child(
+                    text(business.name)
+                        .font(theme::TAB_LABEL)
+                        .color(if active { t.on_accent } else { t.text })
+                        .truncate(),
+                ),
         ));
     }
     pills
 }
 
+/// Hero banner: 130 px business photo with a dark bottom scrim, white name
+/// overlay, accent category pill and an honest "Solo lectura" badge.
 fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
-    let caption = format!("{} · {} · {} min", b.category, b.city, b.prep_minutes);
-    let rating = format!("{} ({})", format_rating(b.rating), b.rating_count);
     let address = if b.address.trim().is_empty() {
         b.city
     } else {
         b.address
     };
+    let meta = format!("{} · {} min · {}", b.city, b.prep_minutes, address);
+
+    let scrim = el()
+        .key("biz-banner-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .linear_gradient(
+            std::f32::consts::PI,
+            [
+                (0.0, rune::Color::TRANSPARENT),
+                (0.36, rune::Color::BLACK.alpha(0.0)),
+                (1.0, rune::Color::BLACK.alpha(0.86)),
+            ],
+        );
+
+    let overlay = col()
+        .key("biz-banner-overlay")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .padding(12.0)
+        .gap(4.0)
+        .justify_end()
+        .child(
+            row().center_y().child(
+                row()
+                    .h(22.0)
+                    .px(8.0)
+                    .radius(11.0)
+                    .center_y()
+                    .fill(t.accent)
+                    .child(
+                        text(b.category)
+                            .font(theme::SMALL_BOLD)
+                            .color(t.on_accent),
+                    ),
+            ),
+        )
+        .child(
+            text(b.name)
+                .font(theme::SECTION_TITLE)
+                .color(rune::Color::WHITE)
+                .truncate(),
+        )
+        .child(
+            text(meta)
+                .font(theme::CAPTION)
+                .color(rune::Color::WHITE.alpha(0.86))
+                .truncate(),
+        );
+
+    let readonly = row()
+        .key("biz-banner-readonly")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .padding(10.0)
+        .justify_end()
+        .child(
+            row()
+                .h(22.0)
+                .px(9.0)
+                .radius(11.0)
+                .center_y()
+                .fill(rune::Color::BLACK.alpha(0.50))
+                .border(1.0, rune::Color::WHITE.alpha(0.18))
+                .border_layout()
+                .child(
+                    text("Solo lectura")
+                        .font(theme::CHIP_SUB)
+                        .color(rune::Color::WHITE),
+                ),
+        );
 
     col()
         .key("biz-banner")
         .w_full()
+        .h(130.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -193,51 +470,12 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
         .child(
             el().key("biz-banner-photo")
                 .w_full()
-                .h(120.0)
+                .h_full()
                 .child(image_el(photo, t.control_strong)),
         )
-        .child(
-            col()
-                .key("biz-banner-info")
-                .w_full()
-                .padding(12.0)
-                .gap(4.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.0)
-                        .child(
-                            text(b.name)
-                                .font(theme::SECTION_TITLE)
-                                .color(t.text)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(
-                            row()
-                                .gap(4.0)
-                                .center_y()
-                                .child(icon(&STAR_ICON, 13.0).color(t.warning))
-                                .child(text(rating).font(theme::CHIP_SUB).color(t.text_secondary)),
-                        ),
-                )
-                .child(
-                    text(caption)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate(),
-                )
-                .child(
-                    text(address)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .wrap()
-                        .max_lines(2)
-                        .w_full(),
-                ),
-        )
+        .child(scrim)
+        .child(overlay)
+        .child(readonly)
 }
 
 fn catalog_section(s: &State, products: &[(usize, &Product)], t: &Tokens) -> El {
@@ -245,36 +483,19 @@ fn catalog_section(s: &State, products: &[(usize, &Product)], t: &Tokens) -> El 
         1 => "1 producto".to_string(),
         n => format!("{n} productos"),
     };
-    let header = row()
-        .key("mcatalog-header")
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(text("Tu catálogo").font(theme::SECTION_TITLE).color(t.text))
-        .child(text(count).font(theme::CAPTION).color(t.text_secondary));
 
     let body = if products.is_empty() {
-        col()
-            .key("mcatalog-empty")
-            .w_full()
-            .py(20.0)
-            .center()
-            .gap(6.0)
-            .child(
-                text("Sin productos en el catálogo")
-                    .font(theme::PANEL_TITLE)
-                    .color(t.text),
-            )
-            .child(
-                text("Los productos de este negocio aparecerán aquí.")
-                    .font(theme::BODY)
-                    .color(t.text_secondary)
-                    .align(Align::Center),
-            )
+        empty_state(
+            "mcatalog-empty",
+            &PRODUCTS_ICON,
+            "Sin productos en el catálogo",
+            "Los productos de este negocio aparecerán aquí.",
+            t,
+        )
     } else {
         let mut list = row().key("mcatalog-grid").w_full().flex_wrap().gap(10.0);
         for (idx, product) in products {
-            list = list.child(merchant_product_row(s, *idx, product, t));
+            list = list.child(merchant_product_card(s, *idx, product, t));
         }
         list
     };
@@ -283,17 +504,26 @@ fn catalog_section(s: &State, products: &[(usize, &Product)], t: &Tokens) -> El 
         .key("mcatalog")
         .w_full()
         .gap(10.0)
-        .child(header)
+        .child(section_header(
+            "mcatalog-header",
+            "CATÁLOGO",
+            "Tu catálogo",
+            count,
+            t,
+        ))
         .child(body)
 }
 
-fn merchant_product_row(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
+/// Compact catalog card: 56 px photo thumb, name, price pill and category.
+fn merchant_product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
     row()
         .key(format!("mprod-{idx}"))
-        .w(300.0)
-        .h(56.0)
-        .px(10.0)
+        .grow(1.0)
+        .flex_basis(226.0)
+        .min_w(200.0)
+        .h(84.0)
+        .padding(10.0)
         .gap(10.0)
         .radius(12.0)
         .fill(t.control)
@@ -302,21 +532,48 @@ fn merchant_product_row(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
         .center_y()
         .child(
             el().key("thumb")
-                .size(36.0, 36.0)
-                .radius(8.0)
-                .clip_rounded(8.0)
+                .size(56.0, 56.0)
+                .radius(10.0)
+                .clip_rounded(10.0)
                 .fill(t.control_strong)
                 .child(image_el(photo, t.control_strong)),
         )
         .child(
-            text(p.name)
-                .font(theme::CARD_TITLE)
-                .color(t.text)
-                .truncate()
+            col()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(p.name)
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    row().child(
+                        row()
+                            .key("price-pill")
+                            .h(22.0)
+                            .px(8.0)
+                            .radius(11.0)
+                            .center_y()
+                            .fill(t.control_strong)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .child(
+                                text(format_price(p.price))
+                                    .font(theme::NUMERIC)
+                                    .color(t.text),
+                            ),
+                    ),
+                )
+                .child(
+                    text(p.category)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
         )
-        .child(text(format_price(p.price)).font(theme::PRICE).color(t.text))
 }
 
 fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) -> El {
@@ -324,36 +581,15 @@ fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) 
         1 => "1 pedido".to_string(),
         n => format!("{n} pedidos"),
     };
-    let header = row()
-        .key("mbiz-orders-header")
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(
-            text("Pedidos del negocio")
-                .font(theme::SECTION_TITLE)
-                .color(t.text),
-        )
-        .child(text(count).font(theme::CAPTION).color(t.text_secondary));
 
     let body = if orders.is_empty() {
-        col()
-            .key("mbiz-orders-empty")
-            .w_full()
-            .py(20.0)
-            .center()
-            .gap(6.0)
-            .child(
-                text("Sin pedidos aún")
-                    .font(theme::PANEL_TITLE)
-                    .color(t.text),
-            )
-            .child(
-                text("Cuando un cliente pida de este negocio aparecerá aquí.")
-                    .font(theme::BODY)
-                    .color(t.text_secondary)
-                    .align(Align::Center),
-            )
+        empty_state(
+            "mbiz-orders-empty",
+            &ORDERS_ICON,
+            "Sin pedidos aún",
+            "Cuando un cliente pida de este negocio aparecerá aquí.",
+            t,
+        )
     } else {
         let mut list = col().key("mbiz-orders").w_full().gap(10.0);
         for order in orders {
@@ -366,8 +602,62 @@ fn business_orders_section(orders: &[&PlacedOrder], business: &str, t: &Tokens) 
         .key("mbiz-orders-section")
         .w_full()
         .gap(10.0)
-        .child(header)
+        .child(section_header(
+            "mbiz-orders-header",
+            "PEDIDOS",
+            "Pedidos del negocio",
+            count,
+            t,
+        ))
         .child(body)
+}
+
+/// Dots-and-segments progress timeline; stage 0 (Confirmado) is active for
+/// every session order.
+fn order_timeline(number: &str, t: &Tokens) -> El {
+    let mut steps = row()
+        .key(format!("mbiz-order-timeline-{number}"))
+        .w_full()
+        .center_y()
+        .gap(6.0);
+    for (idx, label) in ORDER_STAGES.iter().enumerate() {
+        let current = idx == 0;
+        steps = steps.child(
+            row()
+                .center_y()
+                .gap(5.0)
+                .child(
+                    el().key(format!("mbiz-order-dot-{number}-{idx}"))
+                        .size(8.0, 8.0)
+                        .radius(4.0)
+                        .fill(if current { t.accent } else { t.control_strong })
+                        .border(
+                            1.0,
+                            if current {
+                                t.accent
+                            } else {
+                                t.panel_border
+                            },
+                        ),
+                )
+                .child(
+                    text(*label)
+                        .font(theme::CHIP_SUB)
+                        .color(if current { t.text } else { t.text_secondary }),
+                ),
+        );
+        if idx + 1 < ORDER_STAGES.len() {
+            steps = steps.child(
+                el().key(format!("mbiz-order-seg-{number}-{idx}"))
+                    .grow(1.0)
+                    .min_w(10.0)
+                    .h(2.0)
+                    .radius(1.0)
+                    .fill(t.control_strong),
+            );
+        }
+    }
+    steps
 }
 
 fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
@@ -404,7 +694,7 @@ fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
         .key(format!("mbiz-order-{}", order.number))
         .w_full()
         .padding(14.0)
-        .gap(8.0)
+        .gap(10.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -414,13 +704,15 @@ fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
+                .gap(8.0)
                 .child(
                     text(order.number.clone())
                         .font(theme::CARD_TITLE)
                         .color(t.text),
                 )
-                .child(confirmed_pill(t)),
+                .child(status_pill("Confirmado", t)),
         )
+        .child(order_timeline(&order.number, t))
         .child(names)
         .child(
             row()
@@ -436,7 +728,9 @@ fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
                     ))
                     .font(theme::CAPTION)
                     .color(t.text_secondary)
-                    .truncate(),
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
                 )
                 .child(
                     text(format_price(subtotal))
@@ -445,6 +739,10 @@ fn business_order_card(order: &PlacedOrder, business: &str, t: &Tokens) -> El {
                 ),
         )
 }
+
+// ---------------------------------------------------------------------------
+// Courier admin panel
+// ---------------------------------------------------------------------------
 
 /// Courier admin home: express delivery KPIs, delivery list and courier group.
 pub fn courier_admin_panel(s: &State, t: &Tokens) -> El {
@@ -471,65 +769,61 @@ pub fn courier_admin_panel(s: &State, t: &Tokens) -> El {
         .child(kpi_row(
             "courier-kpis",
             [
-                (
-                    "courier-kpi-count",
-                    deliveries.len().to_string(),
-                    "Entregas express",
-                ),
-                ("courier-kpi-progress", in_progress.to_string(), "En curso"),
-                ("courier-kpi-zone", zone.name.to_string(), "Zona actual"),
-                ("courier-kpi-total", format_price(total), "Valor total"),
+                Kpi {
+                    key: "courier-kpi-count",
+                    eyebrow: "ENTREGAS EXPRESS",
+                    value: deliveries.len().to_string(),
+                    delta: "En esta sesión".to_string(),
+                    icon: &TRUCK_ICON,
+                },
+                Kpi {
+                    key: "courier-kpi-progress",
+                    eyebrow: "EN CURSO",
+                    value: in_progress.to_string(),
+                    delta: "Confirmadas en la sesión".to_string(),
+                    icon: &CLOCK_ICON,
+                },
+                Kpi {
+                    key: "courier-kpi-zone",
+                    eyebrow: "ZONA ACTUAL",
+                    value: zone.name.to_string(),
+                    delta: "Zona seleccionada".to_string(),
+                    icon: &MAP_PIN_ICON,
+                },
+                Kpi {
+                    key: "courier-kpi-total",
+                    eyebrow: "VALOR TOTAL",
+                    value: format_price(total),
+                    delta: "En entregas listadas".to_string(),
+                    icon: &BANKNOTE_ICON,
+                },
             ],
             t,
         ))
-        .child(express_section(&deliveries, t))
+        .child(express_section(&deliveries, zone.name, t))
         .child(couriers_group(t));
 
     panel_shell("panel-left", t).child(content)
 }
 
-fn express_section(deliveries: &[&PlacedOrder], t: &Tokens) -> El {
+fn express_section(deliveries: &[&PlacedOrder], zone: &str, t: &Tokens) -> El {
     let count = match deliveries.len() {
         1 => "1 entrega".to_string(),
         n => format!("{n} entregas"),
     };
-    let header = row()
-        .key("deliveries-header")
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(
-            text("Entregas express")
-                .font(theme::SECTION_TITLE)
-                .color(t.text),
-        )
-        .child(text(count).font(theme::CAPTION).color(t.text_secondary));
 
     let body = if deliveries.is_empty() {
-        col()
-            .key("deliveries-empty")
-            .w_full()
-            .py(20.0)
-            .center()
-            .gap(6.0)
-            .child(
-                text("Sin entregas express todavía")
-                    .font(theme::PANEL_TITLE)
-                    .color(t.text)
-                    .align(Align::Center),
-            )
-            .child(
-                text("Cuando un cliente pida delivery express aparecerá aquí.")
-                    .font(theme::BODY)
-                    .color(t.text_secondary)
-                    .max_w(360.0)
-                    .wrap()
-                    .align(Align::Center),
-            )
+        empty_state(
+            "deliveries-empty",
+            &TRUCK_ICON,
+            "Sin entregas express todavía",
+            "Cuando un cliente pida delivery express aparecerá aquí.",
+            t,
+        )
     } else {
         let mut list = col().key("deliveries-list").w_full().gap(10.0);
         for order in deliveries {
-            list = list.child(delivery_card(order, t));
+            list = list.child(delivery_card(order, zone, t));
         }
         list
     };
@@ -538,11 +832,17 @@ fn express_section(deliveries: &[&PlacedOrder], t: &Tokens) -> El {
         .key("deliveries-section")
         .w_full()
         .gap(10.0)
-        .child(header)
+        .child(section_header(
+            "deliveries-header",
+            "ENTREGAS",
+            "Entregas express",
+            count,
+            t,
+        ))
         .child(body)
 }
 
-fn delivery_card(order: &PlacedOrder, t: &Tokens) -> El {
+fn delivery_card(order: &PlacedOrder, zone: &str, t: &Tokens) -> El {
     let address = if order.address.trim().is_empty() {
         "Sin dirección"
     } else {
@@ -553,31 +853,11 @@ fn delivery_card(order: &PlacedOrder, t: &Tokens) -> El {
         .key(format!("delivery-{}", order.number))
         .w_full()
         .padding(14.0)
-        .gap(8.0)
+        .gap(10.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(
-                    text(order.number.clone())
-                        .font(theme::CARD_TITLE)
-                        .color(t.text),
-                )
-                .child(confirmed_pill(t)),
-        )
-        .child(
-            text(address)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .wrap()
-                .max_lines(2)
-                .w_full(),
-        )
         .child(
             row()
                 .w_full()
@@ -585,43 +865,119 @@ fn delivery_card(order: &PlacedOrder, t: &Tokens) -> El {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    text(order.payment.label())
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate(),
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(icon(&TRUCK_ICON, 15.0).color(t.text_secondary))
+                        .child(
+                            text(order.number.clone())
+                                .font(theme::CARD_TITLE)
+                                .color(t.text),
+                        ),
                 )
+                .child(status_pill("Confirmado", t)),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(icon(&MAP_PIN_ICON, 14.0).color(t.text_secondary))
                 .child(
-                    text(format_price(order.total))
-                        .font(theme::PRICE)
-                        .color(t.text),
+                    text(address)
+                        .font(theme::BODY)
+                        .color(t.text)
+                        .wrap()
+                        .max_lines(2)
+                        .grow(1.0)
+                        .min_w(0.0),
                 ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(8.0)
+                .child(meta_pill(&LOCATE_ICON, zone, t.text_secondary, t))
+                .child(meta_pill(
+                    &BANKNOTE_ICON,
+                    order.payment.label(),
+                    t.text,
+                    t,
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(
+                    col()
+                        .gap(1.0)
+                        .child(
+                            text("TOTAL")
+                                .font(theme::EYEBROW)
+                                .color(t.text_secondary),
+                        )
+                        .child(
+                            text(format_price(order.total))
+                                .font(theme::PRICE_LG)
+                                .color(t.text),
+                        ),
+                )
+                .child(track_button(&order.number, t)),
         )
 }
 
+/// Quick action that opens the tracking view for this delivery.
+fn track_button(number: &str, t: &Tokens) -> El {
+    let number = number.to_string();
+    interactive(
+        row()
+            .key(format!("courier-track-{number}"))
+            .role("button")
+            .label(format!("Ver seguimiento de {number}"))
+            .focusable(true)
+            .h(34.0)
+            .px(12.0)
+            .gap(6.0)
+            .radius(17.0)
+            .center_y()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(t.control_strong)
+            .on_press(move |state: &mut State| {
+                state.order_tracking = Some(number.clone());
+            })
+            .child(
+                text("Ver seguimiento")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text),
+            )
+            .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
+    )
+}
+
 fn couriers_group(t: &Tokens) -> El {
-    let header = row()
-        .key("couriers-group-header")
-        .w_full()
-        .center_y()
-        .child(
-            text("Grupo de couriers")
-                .font(theme::SECTION_TITLE)
-                .color(t.text),
-        );
     let card = col()
         .key("courier-group")
         .w_full()
         .px(16.0)
-        .py(24.0)
+        .py(26.0)
         .center()
-        .gap(8.0)
+        .gap(6.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
         .child(icon(&CUSTOMERS_ICON, 30.0).color(t.text_secondary))
         .child(
-            text("Conecta tu grupo de couriers")
+            text("Sin couriers conectados")
                 .font(theme::PANEL_TITLE)
                 .color(t.text)
                 .align(Align::Center),
@@ -639,6 +995,12 @@ fn couriers_group(t: &Tokens) -> El {
         .key("couriers-group-section")
         .w_full()
         .gap(10.0)
-        .child(header)
+        .child(section_header(
+            "couriers-group-header",
+            "EQUIPO",
+            "Grupo de couriers",
+            "0 couriers".to_string(),
+            t,
+        ))
         .child(card)
 }

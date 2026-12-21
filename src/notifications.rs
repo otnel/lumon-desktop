@@ -1,0 +1,273 @@
+//! In-app notifications — titlebar bell capsule + drop-down notice panel.
+//!
+//! Notices are session-local (real data only): orders, favourites and system
+//! messages are pushed through [`push`]. The bell capsule in the titlebar
+//! toggles a popover card pinned below the titlebar at the top-right, listing
+//! the newest notices first (capped at 20) with an unread count on the bell
+//! and a per-row unread dot. Depth is tonal only: 1px hairline, zero shadows.
+
+use rune::{Align, Curve, Easing, El, Icon, ScrollSpec, Transition, col, el, icon, row, text};
+
+use crate::State;
+use crate::icons::{BELL_ICON, HEART_ICON, INFO_ICON, TRUCK_ICON};
+use crate::theme::{self, Tokens};
+use crate::view::interactive;
+
+const MAX_NOTICES: usize = 20;
+const UNREAD_CAP: usize = 9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Order,
+    Favorite,
+    System,
+}
+
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub id: u64,
+    pub title: String,
+    pub detail: String,
+    pub kind: NoticeKind,
+    pub read: bool,
+}
+
+/// Add a notice at the front of the list (newest first) and cap the history.
+pub fn push(
+    state: &mut State,
+    _tx: &mut rune::Tx,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    kind: NoticeKind,
+) {
+    state.notice_seq += 1;
+    state.notifications.insert(
+        0,
+        Notice {
+            id: state.notice_seq,
+            title: title.into(),
+            detail: detail.into(),
+            kind,
+            read: false,
+        },
+    );
+    state.notifications.truncate(MAX_NOTICES);
+}
+
+fn unread_count(s: &State) -> usize {
+    s.notifications.iter().filter(|notice| !notice.read).count()
+}
+
+fn kind_icon(kind: NoticeKind) -> &'static Icon {
+    match kind {
+        NoticeKind::Order => &TRUCK_ICON,
+        NoticeKind::Favorite => &HEART_ICON,
+        NoticeKind::System => &INFO_ICON,
+    }
+}
+
+/// Titlebar bell capsule: toggles the notifications popover and shows the
+/// unread count capped at "9+".
+pub fn bell_button(s: &State, t: &Tokens) -> El {
+    let unread = unread_count(s);
+    let mut button = interactive(
+        el().key("notif-bell")
+            .role("button")
+            .label(format!("Avisos, {unread} sin leer"))
+            .help("Avisos")
+            .focusable(true)
+            .no_window_drag()
+            .size(30.0, 30.0)
+            .radius(15.0)
+            .center()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| {
+                state.notifications_open = !state.notifications_open;
+            })
+            .child(icon(&BELL_ICON, 15.0).color(t.text_secondary)),
+    );
+    if unread > 0 {
+        let count = if unread > UNREAD_CAP {
+            format!("{UNREAD_CAP}+")
+        } else {
+            unread.to_string()
+        };
+        button = button.child(
+            row().key("notif-badge")
+                .absolute(18.0, -3.0)
+                .min_w(14.0)
+                .h(14.0)
+                .px(3.0)
+                .radius(7.0)
+                .center()
+                .fill(t.accent)
+                .child(text(count).font(theme::CHIP_SUB).color(t.on_accent)),
+        );
+    }
+    button
+}
+
+/// One notice row: leading 26px kind circle, title + wrapped detail, and an
+/// accent dot while unread.
+fn notice_row(notice: &Notice, t: &Tokens) -> El {
+    let (fg, bg) = match notice.kind {
+        NoticeKind::Order => (t.accent, t.accent_soft),
+        NoticeKind::Favorite => (t.danger, t.danger_soft),
+        NoticeKind::System => (t.info, t.info_soft),
+    };
+    let mut row_el = row()
+        .key(format!("notif-{}", notice.id))
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .gap(8.0)
+        .items_start()
+        .child(
+            el()
+                .size(26.0, 26.0)
+                .radius(13.0)
+                .center()
+                .fill(bg)
+                .child(icon(kind_icon(notice.kind), 13.0).color(fg)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(&notice.title)
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    text(&notice.detail)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        );
+    if !notice.read {
+        row_el = row_el.child(
+            row().h(19.0).center_y().child(
+                el()
+                    .key(format!("notif-dot-{}", notice.id))
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(t.accent),
+            ),
+        );
+    }
+    row_el
+}
+
+/// Notifications popover: pinned under the titlebar at the top-right, newest
+/// notice first, with a read-all action and an honest empty state.
+pub fn panel(s: &State, t: &Tokens) -> El {
+    let header = row()
+        .key("notif-head")
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .justify_between()
+        .center_y()
+        .child(text("AVISOS").font(theme::EYEBROW).color(t.accent_text))
+        .child(
+            interactive(
+                row().key("notif-read-all")
+                    .role("button")
+                    .label("Marcar leídas")
+                    .focusable(true)
+                    .h(24.0)
+                    .px(8.0)
+                    .radius(12.0)
+                    .center_y()
+                    .fill(t.panel)
+                    .hover(t.hover)
+                    .press(t.press)
+                    .on_press(|state: &mut State| {
+                        for notice in &mut state.notifications {
+                            notice.read = true;
+                        }
+                    })
+                    .child(
+                        text("Marcar leídas")
+                            .font(theme::CHIP_SUB)
+                            .color(t.accent_text),
+                    ),
+            ),
+        );
+
+    let mut list = col()
+        .key("notif-list")
+        .w_full()
+        .max_h(300.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default());
+
+    if s.notifications.is_empty() {
+        list = list.child(
+            col()
+                .key("notif-empty")
+                .w_full()
+                .py(28.0)
+                .center()
+                .gap(6.0)
+                .child(icon(&BELL_ICON, 28.0).color(t.text_secondary))
+                .child(text("Sin avisos").font(theme::CARD_TITLE).color(t.text))
+                .child(
+                    text("Los pedidos y novedades aparecerán aquí.")
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .max_w(220.0)
+                        .wrap()
+                        .align(Align::Center),
+                ),
+        );
+    } else {
+        for (idx, notice) in s.notifications.iter().enumerate() {
+            if idx > 0 {
+                list = list.child(
+                    el()
+                        .key(format!("notif-sep-{}", notice.id))
+                        .w_full()
+                        .h(1.0)
+                        .fill(t.panel_border),
+                );
+            }
+            list = list.child(notice_row(notice, t));
+        }
+    }
+
+    col()
+        .key("notif-panel")
+        .role("dialog")
+        .label("Avisos")
+        .pin(None, Some(46.0), Some(14.0), None)
+        .w(340.0)
+        .max_h(420.0)
+        .radius(16.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .clip_rounded(16.0)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.16, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_OUT),
+        )
+        .child(header)
+        .child(
+            el()
+                .key("notif-rule")
+                .w_full()
+                .h(1.0)
+                .fill(t.panel_border),
+        )
+        .child(list)
+}

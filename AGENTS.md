@@ -9,7 +9,11 @@ It contains no server code, no credentials, and no private infrastructure.
 Lumon Desktop is a native **Rust** desktop app built with
 [Rune](https://github.com/anomalyco/rune) (GPU-rendered Rust UI framework,
 no webview, no JavaScript). It implements the LUMON neighborhood marketplace
-for three separate profiles and ships with a bundled catalog snapshot.
+for three separate profiles — Cliente (Inicio, Explorar, Pedidos, Favoritos,
+Ajustes), Courier admin and Negocio — with a bundled catalog snapshot,
+catalog search, "Para ti" picks, product and checkout flow, order tracking,
+temporary customer↔courier chat, notifications, first-run onboarding and
+local preference persistence.
 
 ## Mandatory references
 
@@ -30,8 +34,9 @@ Read before changing code or UI:
   state (`State`). No fake metrics, discounts, couriers, or testimonials.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
-- **Orders, cart, favorites, addresses** are session-local until a backend
-  connection is added.
+- **Orders, cart, chat messages and addresses** are session-local until a
+  backend connection is added. Preferences (theme, appearance, zone, sort,
+  business, favorites, onboarding) persist locally in the user config dir.
 - **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
   visible wherever the map is rendered.
 

@@ -1,0 +1,267 @@
+# Lumon Desktop Roadmap
+
+Lumon Desktop is an open-source, native Rust desktop app for LUMON, a neighborhood marketplace in Limón, Costa Rica. This roadmap records what ships today and the next milestones. Dates are not promised; scope is.
+
+## Vision
+
+A single desktop app that is equally **commercial and operational**: customers buy from neighborhood businesses, owners run their catalog and orders, and couriers manage deliveries.
+
+- **Fast and native**: Rust + Rune, GPU-rendered, no webview, 60 Hz SNAPPY micro-interactions, press feedback ≤ 90 ms.
+- **Calm and legible**: Monochrome dark and white as primary themes, Color as the additional theme, tonal depth, zero drop shadows, Spanish-first copy.
+- **Honest**: real catalog and order data only; explicit loading, empty, error and disabled states; no fake metrics, discounts, couriers or testimonials.
+- **Trustworthy**: no secrets or card data in the client; sensitive actions are confirmed and attributed.
+
+## Current state (v0.1)
+
+- **3 profiles**: Cliente, Negocio and Courier admin, each with its own sidebar, home and content; profiles never mix.
+- **Themes**: Monochrome dark and white as primary; Color as the additional theme with dark and light appearance; settings switch style and appearance.
+- **Catalog snapshot**: 68 products across 25 categories and 6 businesses bundled with the app, with real option groups and photos.
+- **Product window**: description, required and optional option groups with price deltas, quantity stepper, computed total and favorite toggle.
+- **Cart and checkout**: pickup or express delivery, SINPE Móvil or cash payment, card visible but disabled, order review and confirmation.
+- **Delivery map and favorites**: OpenStreetMap map of Limón with business pins, zone picker and attribution; favorites panel; distance-sorted businesses.
+- **Desktop conveniences**: command palette (Ctrl/Cmd+K), toasts, settings for theme, appearance, profile, session and shortcuts.
+- **Operations panels**: Negocio with business selector, KPIs, catalog and session orders; Courier admin with express deliveries, KPIs and courier-group state.
+- **Session boundary**: cart, orders, favorites and addresses are session-local; there is no backend connection yet.
+
+## Next (v0.2)
+
+| Feature | Why it matters | Acceptance criteria |
+|---|---|---|
+| **1. Catalog and orders API** — replace bundled-only reads and order creation with a versioned marketplace API; keep the bundled snapshot as an offline seed. | Prices, availability and order IDs become shared with real businesses instead of living only in app releases. | • Catalog, business and product views load from the API with loading, empty, error and retry states; no hardcoded product rows outside the fallback snapshot.<br>• A confirmed order is created server-side and still exists after restart; a network failure never shows a confirmation.<br>• The API base URL is runtime-configurable and the repository contains no credentials or environment secrets. |
+| **2. Accounts and authentication** — email and password sign-in, session refresh, sign-out and role-bound access for Cliente, Negocio and Courier admin. | Orders, addresses and operational tools belong to an authenticated person; merchant and courier panels stay restricted to their owners. | • Expired sessions refresh silently or return to sign-in with a clear Spanish message; tokens live in the OS credential store.<br>• Negocio sees only businesses it owns and Courier admin only its assigned zone; unauthorized actions are unreachable.<br>• Sign-out clears protected data from the UI and disk. |
+| **3. Persisted preferences** — store theme style, appearance, selected zone and address, favorites, cart and last profile on disk. | Users return to the same working setup instead of reconfiguring every launch. | • Relaunch restores all listed preferences; a missing or corrupt file falls back to defaults without a crash.<br>• Preferences are scoped per account, so switching users never leaks cart, favorites or addresses.<br>• The storage file carries a schema version and upgrades forward without data loss. |
+| **4. Order tracking events** — server-backed status timeline (confirmed, preparing, on the way, delivered) with timestamp, actor and ordering. | Customers get reliable updates and Negocio and Courier admin share one source of truth instead of local-only state. | • Order detail lists events in server order with timestamps; a focused order refreshes at least every 10 s.<br>• Out-of-order or duplicate events never move status backward; invalid transitions are rejected.<br>• When offline, the last known events remain visible with an explicit stale and retry state. |
+| **5. Multi-business cart rules** — group items by business, apply per-business subtotal, delivery fee and minimum, and define pickup/delivery and split-order behavior. | Mixed-business carts are common in a neighborhood marketplace; unclear rules produce wrong totals and merchant disputes. | • The cart shows one group per business with subtotal, delivery fee and total equal to the sum of groups.<br>• Checkout blocks conflicting fulfilment, out-of-zone delivery or unmet minimums with a specific Spanish reason; the API enforces the same rules.<br>• One checkout produces one order ID per business, linked by a shared group reference. |
+| **6. SINPE receipt upload** — attach payment proof at checkout, preview or replace it, and track merchant confirmation. | SINPE Móvil is the primary local payment method; proof reduces payment disputes and manual follow-up. | • Accept PNG, JPEG and PDF up to 10 MB; unsupported type or size shows an inline Spanish error before upload.<br>• Upload progress, cancel and retry work; the order remains payment-pending until a merchant confirms receipt.<br>• Negocio sees the receipt and a confirm-payment action; confirmation records timestamp and actor. |
+| **7. Card payments** — enable the card checkout option through a hosted provider flow; card data never enters the app. | Completes the three payment choices already shown and serves customers who do not use SINPE or cash. | • Card is selectable only when the server advertises provider availability; otherwise it stays visibly disabled with no dead click.<br>• The app never receives or stores PAN or CVV; an order is marked paid only after server-verified payment status.<br>• Declined or cancelled payment returns to review with cart, address and total intact. |
+
+## Then (v0.3)
+
+| Feature | Why it matters | Acceptance criteria |
+|---|---|---|
+| **1. Courier live tracking** — show active delivery positions and route status on the OpenStreetMap panel while an order is out for delivery. | Dispatch and customers get accurate ETAs, and Courier admin can see which deliveries lost signal. | • Active delivery positions refresh at least every 10 s; a signal older than 30 s is labeled stale.<br>• Location sharing starts only with courier consent on an active delivery and stops on delivery or cancellation.<br>• The map supports zero, one or many couriers with honest empty states and keeps OpenStreetMap attribution. |
+| **2. Chat transport** — move the temporary customer↔courier chat from session state to order-scoped message delivery with history. | The existing chat panel becomes usable across devices for real delivery coordination. | • Messages are ordered by server timestamp; failed sends show retry and never appear as delivered.<br>• Chat is available only to the two participants of an active order and is read-only after closure.<br>• Messages are plain text and never trigger commands or actions automatically. |
+| **3. Push notifications** — native desktop notifications for order status, incoming chat and delivery assignment, with per-category settings. | Users working outside the app miss time-critical updates. | • Clicking a notification opens the related order or conversation; dismissing it leaves the event in the order history.<br>• Settings toggles persist and disabled categories emit no OS notification.<br>• If OS permission is denied, the app shows an honest status and keeps updates visible in Pedidos. |
+| **4. Merchant catalog editor** — create, edit, publish and unpublish products, prices, option groups and availability per business. | Merchants keep their offers current without regenerating the app or waiting for a release. | • Saving validates required fields, CRC prices above zero, option deltas and at least one photo, with field-level Spanish errors.<br>• Edits stay drafts until explicit save; a "view as Cliente" preview shows the unpublished result.<br>• Publish and unpublish reflect in customer search within 5 s; changes record actor, time and fields, and past orders keep their snapshot. |
+| **5. Analytics** — real sales, top products, order-status funnel and delivery-time charts for Negocio and Courier admin, filtered by date range. | Owners need evidence for staffing and stock decisions; invented metrics are never acceptable. | • Revenue and order counts match the order list for the same date range and Costa Rica timezone.<br>• Empty ranges render explicit empty states and zeros, never sample data.<br>• Every chart exposes its values as an accessible table and respects reduced-motion settings. |
+| **6. Accessibility audit** — keyboard, focus, screen-reader labels, contrast, reduced motion and text scaling across all profiles and themes. | Desktop power users rely on keyboard flow, and public software must be usable by everyone. | • Every control is reachable in a logical tab order with a visible focus ring in Mono dark/white and Color dark/light.<br>• Modals trap focus and close on Escape; focus returns to the trigger on close.<br>• Contrast meets WCAG 2.1 AA (4.5:1 text, 3:1 UI); reduced motion disables non-essential loops; the audit report has zero open P1 or P2 issues. |
+
+## Later (v1.0)
+
+| Feature | Why it matters | Acceptance criteria |
+|---|---|---|
+| **1. Packaging and signing** — reproducible installers for supported desktop platforms, signed binaries, SHA-256 checksums and an SBOM. | Trustworthy downloads reduce OS warnings and let anyone verify what they run. | • CI builds release artifacts from a tagged commit and publishes matching SHA-256 checksums and an SBOM.<br>• The Windows installer is code-signed and the macOS package notarized where supported; verification steps are documented in the repo.<br>• A clean machine installs and launches to sign-in or onboarding with no missing runtime dependency. |
+| **2. Auto-update** — signed update manifest, in-app release notes and install-on-restart after user approval. | Users receive fixes and features without manual reinstalls, including security patches. | • The app rejects unsigned manifests, downgrades and artifacts whose signature or hash does not match.<br>• The user can defer; restart is never forced while checkout or an active chat is open.<br>• A failed update leaves the previous version runnable and shows a retryable error. |
+| **3. Multi-language** — externalized strings with Spanish (default, Costa Rica) and English, system-locale detection and an in-app language selector. | Opens the app to English-speaking users and contributors without forking the interface. | • No user-facing literals remain in UI code; switching language applies without restart and missing keys fall back to Spanish.<br>• CRC prices, dates and numbers follow locale conventions.<br>• Both locales pass snapshot and truncation checks for cards, buttons and modals. |
+| **4. Offline cache** — persisted, account-scoped cache of catalog, businesses, addresses and active orders, with safe write replay. | Flaky local connections should not blank the marketplace or create duplicate orders. | • Last synced catalog and orders open without network, labeled with last-update time; writes are disabled or explicitly queued.<br>• Reconnect replay is idempotent: a retried order submission creates at most one order.<br>• The cache is cleared on sign-out, bounded by a documented size cap and stored in an OS-protected location. |
+| **5. Performance budgets** — documented frame-time, startup and memory budgets enforced by CI and release snapshots. | The 60 Hz feel is a product promise and regresses easily as features land. | • Perf checks report `over budget 0` for home, grid scroll, product window, cart, checkout and tracking on reference hardware.<br>• Release cold start to interactive is ≤ 2 s; sustained grid scroll keeps p95 frame time ≤ 16.7 ms.<br>• CI blocks a release when a budget regresses, and current numbers are published in the repo. |
+
+## Non-goals
+
+- No webview, embedded browser shell, JavaScript runtime or move away from Rust + Rune.
+- No fabricated metrics, reviews, testimonials, discounts, couriers or availability; all data traces to the API, the bundled snapshot or explicit session state.
+- No card data handling, in-house payment processing or cryptocurrency payments.
+- No multi-country tax, currency or logistics engine in v1.0; Limón and CRC remain the scope.
+- No native mobile apps, public marketing site or merchant web dashboard in this repository.
+- No autonomous agents that place orders, send messages or change catalog or pricing without explicit user confirmation.
+- No silent updates, silent telemetry or background collection of contact or location data.
+
+## Effects, shaders and rendering roadmap (Rune-native)
+
+Grounded in the pinned Rune 0.3 checkout (`705c957`), this track upgrades LUMON Desktop from static tokens to a layered, GPU-composited surface without a webview or a second UI stack. Available at the pin: `El::linear_gradient` / `radial_gradient` / `conic_gradient` / `border_linear_gradient`, `El::backdrop_blur(BackdropBlur)`, `El::system_material(SystemMaterial::{Glass, Popover, Sidebar})` (native on macOS, opt-in on Windows 11 via `rune/windows-system-material`, Wayland compositor blur, tonal/fallback tint elsewhere), `El::effect(mark)` effect slots with `El::effect_fallback` / `El::effect_data` / `El::effect_backdrop` + `App::compositor(Compositor<S>)`, `rune-fx` (glow, pulse, fire, shimmer, sparkles, aurora, lens, distort, fills such as liquid metal, mesh gradient, waves, fluted glass) and `rune-light` (Light, Prim, LightRenderer, GlassRenderer) at the same git pin, custom WGSL compositors (worker-thread pipeline compile + pipeline cache, as in `examples/gpu-compute`), `LoopSpec` / `Sequence` / `Live` / `Tween` animation, and `canvas(Shape)` / `Path` / `LiveShape` vector shapes.
+
+**Rules for every phase:** effects never carry state or fake data; every loop has a calm rest pose under Reduce Motion; decorative layers are `.inert()`; text stays on token surfaces and meets WCAG 2.1 AA; DESIGN.md (§6, §9, §12) is updated in the same change that introduces glass, light or effect layers. Phases ship independently; E1 and E2 need no new crate.
+
+### Phase E1 — Motion foundations (no new dependencies)
+
+**Deliverables**
+- Animated layered gradients on the hero and onboarding band: `linear_gradient` + `radial_gradient` + `conic_gradient` with `LoopSpec::rotation` / `LoopSpec::conic_angle` and `El::live_gradient` / `El::live_conic_angle` + `Live::smooth` / `Tween`; colors come only from `theme::tokens(dark, style)` (Mono collapses to neutral intensity, Color uses ultramarine accent).
+- One shared skeleton shimmer helper replacing the per-screen copies in `home.rs`, `explore.rs` and `deals.rs` (`LoopSpec::slide(1.6, …)` + `linear_gradient`), covering every product, business, category and pick thumbnail.
+- Ambient hero light: two or three clipped, `.inert()` radial/conic washes behind the hero copy, bounded to the hero card alongside the 260 px conic sheen.
+- Opacity transitions on every modal, dialog, popover and the command palette (`Transition::opacity()`, 0.14–0.18 s ease-out; dialogs mount instant once opaque).
+- Toast progress line: a 2 px hairline inside each 44 px toast that drains across the 2.8 s lifetime (`LoopSpec::slide` or `Sequence`), matching the semantic border color.
+- Reduced-motion audit of all loops: Reduce Motion holds each loop at its first readable beat; `Sequence` one-shots land on their final pose; `LoopSpec::essential(true)` is used only where a loop conveys live state.
+
+**Acceptance criteria**
+- No new entries in `Cargo.toml`; `cargo test` passes; dark, light, `color-dark` and `color-light` snapshots keep exact layout and keys, with only the intended gradient/shimmer pixels changed.
+- Perf script reports `over budget 0`; resting windows tick zero frames (loops stop off-screen and when the window is hidden).
+- Under Reduce Motion the hero/onboarding gradients hold still and the shimmer shows a static skeleton; toasts remain readable and still dismiss on click and after 2.8 s.
+
+### Phase E2 — Glass and depth
+
+**Deliverables**
+- Floating chrome adopts Rune glass: dialogs (product, checkout, location, tracking, onboarding), command palette, notifications popover and toast stack use `El::system_material(SystemMaterial::Popover | Glass)` with `MaterialParams` (tint, tint_opacity, luminosity, saturation from `Tokens`) on macOS; Windows 11 opt-in Acrylic behind `rune/windows-system-material`; Wayland compositor blur where advertised.
+- Cross-platform frosted layer: `El::backdrop_blur(BackdropBlur::new(sigma).saturate(…).contrast(…))` + a translucent `panel` tint and the existing 1 px hairline; this is both the in-window look on Linux/X11/opaque windows and the tonal fallback everywhere the system material is unavailable or the window is not transparent.
+- Transparent-window wiring only where required (`WindowOptions::transparent(true)` on macOS, transparent DirectComposition on Windows 11), respecting `App::max_native_materials` (default 4; overflow elements draw their fallback) and `Cx::system_reduced_transparency` (solid tonal surface).
+- Scope discipline: glass only on chrome and modals — never on product photos, map tiles, dense tables/lists (Negocio catalog, courier deliveries, order rows), hero copy or body text. Product layers keep their current scrim → pill → action order.
+
+**Acceptance criteria**
+- macOS shows native material on dialogs/popover; Windows 11 with the feature shows Acrylic or the documented flat tint (≥ 4.5:1) when effects are disabled; Linux/X11/headless show the tonal + blur fallback with identical layout and keys.
+- Automated contrast probes over glass pass WCAG 2.1 AA (4.5:1 text, 3:1 UI) in Mono dark/white and Color dark/light; no text sits directly on raw blur.
+- Zero glass on photos, map or dense tables; headless `--snap` renders the fallback; perf script reports `over budget 0` and blur regions stay scoped (no whole-window blur).
+
+### Phase E3 — In-app shader FX (El::effect + App::compositor, rune-fx / rune-light)
+
+**Deliverables**
+- Add `rune-fx` and `rune-light` from the same Rune git pin; implement a LUMON `Compositor<State>` (`App::compositor`) that renders the app into an HDR frame, inserts `FxLayer`s at `El::effect(mark)` slots via slot-aware prepare, optionally lights the confirmation burst with `rune-light`, and resolves with dither to the window format.
+- Every effect slot carries `El::effect_fallback(t.token_color)`, `El::effect_data([phase, seed, …])` when it needs a seed or trigger time, and `El::effect_bleed` for glow reach; `FxRenderer::supported` is checked first and headless/CPU builds skip the compositor entirely and draw fallbacks.
+- Effects: order confirmation light burst on the check circle; onboarding ambient field in the 120 px header band; hero flowing light along the top hairline and photo edge; empty-state embers/particles in favorites, orders, search, notifications and chat empties; subtle water shimmer in the map panel and delivery map; drifting clouds behind the hero featured-product layer.
+- Frame-loop gating: a layer draws only when `is_animating()` and visible; one-shots (`OneShots`, `Heat`, `Phase`) end and the window returns to idle.
+
+**Acceptance criteria**
+- Headless snapshots, CPU renderers and GPUs failing `FxRenderer::supported` render only fallback colors with unchanged layout and keys; no panic or missing element.
+- One-shot confirmation burst plays once, does not replay on scroll or resize, and drops to zero GPU passes afterwards.
+- All copy stays above effects and meets contrast; decorative slots are `.inert()`; map attribution stays visible; `cargo test`, four theme snapshots and `over budget 0` pass.
+
+### Phase E4 — Custom WGSL effects
+
+**Deliverables**
+- Custom WGSL compositor pipelines (run as `El::effect` slots; `rune-gpu` + `bytemuck` at the same pin): shaders compiled on a worker thread through `Frame::gpu_handle` while the first frames draw, with a persisted pipeline cache in the app cache directory and `effect_fallback` shown until ready.
+- Effects: dissolve/particle wipe (dissolve, particle_dissolve, directional_wipe, glitch, morph; 250–400 ms, with rollback path) for hot-swap UI transitions (profile/section swaps and the `rune/hot` reload boundary; see AGENT-DESKTOP.md), skipped on any input and never blocking navigation; glitch/chromatic aberration on danger (error) toasts only, 0.18–0.25 s; liquid metal sheen on premium promo cards (only when a real catalog promo exists); fire/flame for limited-time drops (GPU fire sim or flame shader, only for real catalog promos, never invented urgency); water ripple on delivery-zone selection in the location modal and checkout map.
+- Budgeting: per-effect area and layer caps, off-screen and zero-opacity culling, timestamp-query summary, and quality tiers (Balanced = rune-fx only; High = sim/shockwave/custom shaders).
+
+**Acceptance criteria**
+- Worst-case overlap (confirmation burst + dissolve + zone ripple) holds ≤ 16.6 ms frame on reference hardware at 1080p, 120 Hz target on capable GPUs, and perf script reports `over budget 0`.
+- First launch never blocks the first frame on shader compile; relaunch loads the pipeline cache; deleting the cache recompiles cleanly; unsupported GPU or failed compile falls back with no error UI.
+- With effects Off, output matches the E2/fallback snapshots byte-for-byte; under Reduce Motion dissolve becomes a crossfade fallback, glitch is suppressed, fire settles to a still ember, ripple draws a static ring; every state still has text/icon/border.
+
+### Phase E5 — Platform and delivery
+
+**Deliverables**
+- Platform matrix documented and implemented: macOS native system material, Windows 11 opt-in Acrylic/BackdropBrush with flat WCAG tint fallback, Linux Wayland compositor blur when available, X11/opaque/headless tonal fallback.
+- Startup `RenderCaps` (adapter features/limits, storage buffers, compute, timestamp query, pipeline cache, headless/CPU boot, `FxRenderer::supported`, platform glass support) stored in `State`; effects that cannot run are replaced by fallbacks, never disabled controls.
+- Ajustes → "Efectos" card (persisted with the existing preferences schema): quality Off / Balanced / High, default Balanced; Off forces the static path (E1 only); theme and appearance stay separate axes.
+- Accessibility: Reduce Motion holds loops and one-shots, Reduce Transparency removes blur/glass, High Contrast forces solid surfaces, no state is conveyed by animation alone; audits cover glass and effects.
+- Update DESIGN.md (glass scope, light/effect exceptions to the tonal-only rule, motion list), README and verification scenes; extend perf scripts with effect scenes and publish numbers.
+
+**Acceptance criteria**
+- Matrix verified on macOS, Windows 11, Wayland Linux and headless; each reaches a styled, readable state with no layout shift.
+- Quality setting persists across restart; Off reproduces fallback snapshots; Balanced/High degrade cleanly when a capability is missing.
+- Accessibility audit (v0.3 item 6) has zero open P1/P2 issues covering glass, effects and reduced motion; cold start to interactive stays ≤ 2 s; `cargo test`, `cargo clippy --all-targets`, snapshots and `over budget 0` pass.
+
+### Effect inventory
+
+| Effect | Where in app | Rune API / crate | Phase | Fallback | Perf risk |
+|---|---|---|---|---|---|
+| Layered animated gradients + conic/radial washes | Hero, onboarding band | `El::linear/radial/conic_gradient`, `LoopSpec`, `Live` | E1 | Static gradient | Low |
+| Skeleton shimmer | Product, business, category, pick photo skeletons | `LoopSpec::slide`, `linear_gradient` | E1 | Flat skeleton | Low |
+| Ambient hero light | Cliente Inicio hero | `radial_gradient`, `conic_gradient`, `Sequence` | E1 | Static wash | Low |
+| Modal/palette opacity transitions | Product, checkout, location, tracking, onboarding, palette, notifications | `Transition::opacity` | E1 | Instant mount | Negligible |
+| Toast progress line | Toast stack (`toasts.rs`) | `LoopSpec::slide` / `Sequence` on 2 px hairline | E1 | Static hairline | Negligible |
+| Liquid glass / frosted surfaces | Dialogs, command palette, notifications popover, toasts | `El::system_material` (`Glass`/`Popover`/`Sidebar`), `El::backdrop_blur` | E2 | Tonal `panel`/`control` fill | Medium |
+| Order confirmation light burst | Checkout "Pedido confirmado" | `El::effect` + `App::compositor`, `rune-fx` `Fx::glow`/`Fx::pulse`, `rune-light` | E3 | `effect_fallback(accent_soft)` | Medium |
+| Onboarding ambient field | Onboarding 120 px header band | `rune-fx` `Fx::fill(MeshGradient)`, `Fx::aurora`, `Fx::sparkles` | E3 | `effect_fallback(accent_soft)` | Medium |
+| Hero flowing light | Hero top hairline and photo edge | `rune-fx` `Fx::fill(WaveParams)`, `Fx::shimmer` | E3 | `effect_fallback(accent)` hairline | Low–Medium |
+| Empty-state embers/particles | Favorites, orders, search, notifications, chat empties | `rune-fx` `Fx::sparkles`, `Fx::fire` embers | E3 | `effect_fallback(control)` tint | Low |
+| Map water shimmer | Location modal and checkout delivery map panel | `rune-fx` `Fx::fill(WaveParams)` masked overlay | E3 | Static OSM raster | Low |
+| Hero drifting clouds | Hero background behind featured product layer | `rune-fx` `Fx::fill(MeshGradient/Dither)` or `Fx::aurora` | E3 | `effect_fallback(panel)` | Low–Medium |
+| Dissolve/particle wipe | Profile/section hot-swap; `rune/hot` reload boundary | Custom WGSL compositor + `El::effect` | E4 | Instant cut or 0.12 s opacity | High |
+| Error-toast glitch/chroma | Danger toasts only (`toasts.rs`) | `DistortParams::ChromaSplit` / custom WGSL | E4 | Normal danger toast | Low |
+| Liquid metal sheen | Premium promo cards (real catalog promos only) | `rune-fx` `LiquidMetalParams` / custom sheen | E4 | `effect_fallback` promo border | Medium |
+| Fire/flame effect | Limited-time drop banner (real catalog promos only) | `rune-fx` `FireParams` + `set_fire_sim` / custom WGSL | E4 | `effect_fallback(warning_soft)` | High |
+| Water ripple | Delivery zone selection (location modal, checkout map) | `DistortParams::Shockwave` / custom WGSL ripple | E4 | Existing `Sequence` zone-ring pulse | Medium |
+| Quality setting + capability detection | Ajustes → Efectos; app startup | `RenderCaps`, `FxRenderer::supported`, `persistence.rs` | E5 | Off → E1 static path | Negligible |
+
+## Obsessive design specification (mathematical, symmetric, verifiable)
+
+This section is the contract for every future visual change. If a change cannot be expressed with these numbers, it is not ready to ship. Every rule is checkable in a screenshot or a test.
+
+### 1. Base grid and spacing system
+
+- Base unit **u = 4 px**. Every padding, gap, margin, height and radius is an integer multiple of u (half-steps allowed only for hairlines: 1 px border, 0.5 px optical shift).
+- Spacing ladder: **4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48** px. No arbitrary values outside the ladder.
+- Vertical rhythm inside a section: heading → content gap **8 px**; between sections **18 px**; panel padding **14 px**; card padding **10 px** (compact) or **12 px** (settings); modal padding **16 px**.
+- Horizontal symmetry: every card row uses equal horizontal padding on both sides. If left padding is 12 px, right padding is 12 px. No asymmetric insets.
+- Touch/click targets: minimum **28×28 px** for icon buttons, **40 px** height for pills and primary buttons, **46 px** for search capsules. Icon-only buttons sit inside a 30–34 px capsule with at least 6 px visual breathing room.
+
+### 2. Layout geometry
+
+- Window minimum: **1280×800**; reference snapshot: **2560×1600 @ 2x** (logical **1280×800**).
+- Titlebar height **40 px**; borderless, drag region is the full bar except interactive capsules.
+- Sidebar width: `clamp(20% of window width, 220 px, 320 px)`; collapsed state is a **40 px** rail. Sidebar and both panels are separated by **12 px** canvas gutters on every side.
+- Right chat panel opens only with an active order: when open, panels split 50/50 minus 6 px of gutter on each side of a **12 px** gap. When closed, the left panel fills the full content width with the same **12 px** outer gutter.
+- Panel radius **18 px**, inner card radius **14 px**, nested control radius **10 px**, pill radius **height / 2** (capsule). A child radius equals parent radius minus inset when nested flush.
+- Equal-height cards: in every two-card settings row both cards stretch to the same height. Section headers align on a single baseline; trailing count pills right-align to the content edge.
+
+### 3. Symmetry invariants
+
+1. Left gutter = right gutter = top gutter = 12 px around the canvas panels.
+2. Every section header left edge aligns with the first card left edge; trailing meta right-aligns with the last card right edge.
+3. Hero: copy column left pad 22 px, photo pane 38% width, overlay card offset −64 px so it straddles the photo seam by 64 px on every slide.
+4. Carousel controls: counter + arrows share a 28 px row height, top-right inset 10 px; dots bottom-right inset 10 px; gap 5–6 px.
+5. Icon + label vertical centering: icon box height equals line-height of adjacent label ± 1 px optical correction.
+6. Buttons in a pair use the same height (40 px) and the same radius; primary has accent fill, secondary tonal fill; gap 8 px.
+
+### 4. Typography scale
+
+- Ratio between steps ≈ **1.125–1.2**; weights restricted to **400 / 500 / 600 / 700**.
+- Display **34/38 bold**; Section title **17/600**; Panel title **15/600**; Card title **14/600**; Body **14/400**; Tab label **13/500**; Caption **12/500**; Eyebrow **11/700, tracking +1.3**; Chip sub **11.5/500**; Numeric/Price **15/700**.
+- Line clamp: product names **2 lines**; business names **1 line** truncate; card meta **1 line** truncate; buttons never wrap.
+- Copy budget: section headers ≤ 2 words; card captions ≤ 40 chars; settings rows ≤ 1 short sentence and no prose paragraphs; modals ≤ 1 supporting line. If a caption needs two sentences, it belongs in a tooltip or doc, not the UI.
+- Numbers: CRC prices formatted `₡1.600` (dot thousands, no decimals); distances `1,2 km` (comma decimal, one digit); ratings `4,8 (12)` or `Nuevo`.
+
+### 5. Color, tone and contrast
+
+- Tonal elevation ladder (dark): canvas `#0A0A0B` → panel `#141415` → control `#242427` → hover `#27272A`. Light: `#EFEFEF` → `#FFFFFF` → `#F4F4F4` → `#E8E8E8`. Color theme uses the ultramarine accent `#4166F5`.
+- Elevation is expressed by **tone + 1 px hairline border only**. Zero drop shadows. No blur glass panels.
+- Contrast minimums: body/secondary text ≥ **4.5:1** on its surface; large display text ≥ **3:1**; icons and UI borders ≥ **3:1**; selected-pill text on accent ≥ **4.5:1**.
+- Accent budget: at most **one** accent-filled element per visual region (hero primary CTA, active nav pill, selected category, active step). Everything else is tonal.
+- Semantic colors (success/warning/danger/info) appear only for real state, always in the soft variant for surfaces.
+
+### 6. Component contracts
+
+**Hero carousel** — height 224 px; 3 slides max per rotation set (featured product, top category, nearest business); each slide has eyebrow, 2-line display title, one-line caption, primary CTA, secondary CTA, overlay card and controls. Transition is SNAPPY (≤ 180 ms) with content swap, arrow keys mirrored by clickable arrows, dots as 7 px inactive / 18×7 px active capsules. No auto-advance while a modal is open or reduced motion is on.
+
+**Category rail** — single horizontal scroll row, never a multi-row grid, because the catalog can exceed 1,000 categories. Chip height 40 px, radius 20 px, 30 px circular thumbnail, name 13/500, count 11.5/500 muted. Gap 8 px. "Todas" first. Selected chip uses accent fill with `on_accent` count at 78% alpha. Edge fade 16 px signals overflow. Keyboard focus follows DOM order.
+
+**Business strip** — horizontal scroll row of 252 px cards, 110 px photo, distance pill top-left, product-count pill bottom-left, name + rating row, category pill + prep/distance row, address + arrow row. Selecting a business filters the product grid immediately below; selecting again clears.
+
+**Product card** — 212×240 px; photo 124 px with 14 px top radius; options pill top-left, heart top-right, price pill bottom-left, quick-add bottom-right; body has eyebrow category, 2-line name, 1-line business. Grid gap 10 px. Quick-add opens the product window when options exist, otherwise adds one unit with a toast.
+
+**Product window** — 780×540 px dialog; outside-click only dismissal; photo pane + details pane split evenly; option pills wrap; quantity stepper; computed total; primary add-to-cart disabled until required groups are chosen.
+
+**Checkout flow** — 4-step progress (Carrito → Entrega → Pago → Revisión); equal-width segments; active step accent, completed step check; review lists items, fulfilment, payment and total in that fixed order.
+
+**Settings** — max 2 columns; 12 px gaps; rows are title + trailing pill; no explanatory paragraphs; theme card full-width with two swatches and a 3-way appearance segmented control in the title row. Target: entire Ajustes page fits 1280×800 without scrolling when the sidebar is expanded.
+
+**Toasts** — 44 px capsules, bottom-right, gap 8, max 4, cap 2,800 ms, non-blocking.
+
+**Modals** — scrim `t.scrim`; dialog radius 18 px; role `dialog`; Escape and outside-click close; focus returns to trigger; inner click never closes.
+
+### 7. Motion
+
+- Interactive curve: SNAPPY (≈ 180 ms settle) for layout/press visual feedback; press-down ≤ **50 ms**, press-up ≤ **90 ms**. No delayed hover tweens; no layout springs on grids; no `press_scale` on wide rows.
+- Continuous loops (conic sheen 12 s/rev, skeleton shimmer 1.6 s) pause when the window is at rest and under Reduce Motion.
+- Budget: p95 frame CPU ≤ **16.67 ms** at 60 Hz in release; `over budget 0` on the perf script; `rest_after` 60 s.
+
+### 8. Micro-details checklist (every PR)
+
+- [ ] Every interactive element has `key`, `role`, `label`, `focusable(true)` and `checked` when toggled.
+- [ ] Hover, press and checked states exist for every clickable control; no dead hover.
+- [ ] Empty states exist for search/filter combinations, favorites, orders, notifications and chat.
+- [ ] Zero-product categories are hidden; counts shown are computed from the catalog, never hardcoded.
+- [ ] Long names truncate or clamp without pushing siblings; 1-product and 1-category cases read singular ("1 producto").
+- [ ] All icon sizes are 12–17 px in-content (max 20 px), stroke 1.75, inheriting text color; no emoji.
+- [ ] Every image has a skeleton shimmer fallback; every map shows OpenStreetMap attribution.
+- [ ] All copy is Spanish, sentence case, no hype; no internal system names.
+- [ ] Snapshots reviewed for all 4 theme combinations (Mono dark/white, Color dark/light) and all scenes.
+- [ ] `cargo test`, release build and perf script pass; over-budget frames = 0.
+
+### 9. Scaled-catalog stress cases
+
+- **1,000+ categories**: category rail is the only scalable layout; category selection stays O(1) render cost per visible chip; the count pill shows the true total.
+- **10,000+ products**: product grid stays virtualized by row (future), sort/filter remain instant on the local snapshot.
+- **Long business names (40+ chars)**: truncate in cards, wrap to 2 lines in hero overlay, never overlap badges.
+- **Missing photos**: shimmer skeleton, never a broken-image glyph; overlay pills still legible.
+- **Slow image load**: `settle_ready` waits up to 5 s, then renders skeletons honestly.
+
+### 10. Order of information (home, top to bottom)
+
+1. Hero carousel with primary CTA (one click to a real action).
+2. Search + location capsule.
+3. Category rail (compact, one row, scales to 1,000+).
+4. Business strip (compact, one row, distance-sorted).
+5. Product grid (filters apply here; sits immediately below the filters that change it so results are always visible without scrolling back up).
+6. "Para ti" personalized picks (refreshes from favorites/orders; last because it is discovery, not a filter target).
+
+Any new section must justify why it belongs above or below these anchors; filtering controls must sit directly above the content they filter.

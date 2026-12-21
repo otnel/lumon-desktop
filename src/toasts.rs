@@ -1,16 +1,18 @@
 //! Transient bottom-right toasts.
 //!
-//! Toasts stack at the window's bottom-right corner (tonal elevation, 1px
-//! hairline border, zero shadows), auto-dismiss after 2.8 s via the app poll
-//! hook, and can be dismissed early with a press. Mounts fade in on a fast
-//! ease-out curve and SNAPPY motion keeps colour/state changes crisp.
+//! Toasts stack at the window's bottom-right corner as 44 px pills (tonal
+//! elevation, 1 px hairline in the status colour, zero shadows), auto-dismiss
+//! after 2.8 s via the app poll hook, and can be dismissed early with a press.
+//! Each pill leads with a 22 px status circle, mounts on a fast opacity fade,
+//! and SNAPPY motion keeps colour/state changes crisp.
 
 use std::time::Duration;
 
 use rune::tok::motion;
-use rune::{Curve, Easing, El, Transition, col, el, row, text};
+use rune::{Curve, Easing, El, Transition, col, el, icon, row, text};
 
 use crate::State;
+use crate::icons::{CHECK_CIRCLE_ICON, INFO_ICON, X_ICON};
 use crate::theme::{self, Tokens};
 
 const LIFETIME: Duration = Duration::from_millis(2800);
@@ -60,40 +62,58 @@ pub fn view(s: &State, t: &Tokens) -> El {
         .items_end();
 
     for (idx, toast) in s.toasts.iter().enumerate() {
-        let accent = match toast.kind {
-            ToastKind::Success => t.success,
-            ToastKind::Info => t.info,
-            ToastKind::Error => t.danger,
+        let (accent, soft, glyph) = match toast.kind {
+            ToastKind::Success => (t.success, t.success_soft, &CHECK_CIRCLE_ICON),
+            ToastKind::Info => (t.info, t.info_soft, &INFO_ICON),
+            ToastKind::Error => (t.danger, t.danger_soft, &X_ICON),
         };
+
         stack = stack.child(
             row()
                 .key(format!("toast-{idx}"))
                 .role("status")
                 .label(toast.text.clone())
-                .h(40.0)
-                .px(14.0)
-                .radius(20.0)
-                .gap(8.0)
+                .h(44.0)
+                .px(12.0)
+                .radius(22.0)
+                .gap(10.0)
                 .center_y()
                 .fill(t.panel)
                 .border(1.0, accent)
                 .border_layout()
+                .hover(t.hover)
+                .press(t.press)
                 .motion(motion::SNAPPY)
                 .transition(Transition::opacity())
                 .transition_motion(
-                    Curve::tween(0.14, Easing::EASE_OUT),
-                    Curve::tween(0.10, Easing::EASE_OUT),
+                    Curve::tween(0.16, Easing::EASE_OUT),
+                    Curve::tween(0.12, Easing::EASE_OUT),
                 )
                 .on_press(move |state: &mut State| {
                     if idx < state.toasts.len() {
                         state.toasts.remove(idx);
                     }
                 })
-                .child(el().size(8.0, 8.0).radius(4.0).fill(accent))
+                .child(
+                    el().size(22.0, 22.0)
+                        .radius(11.0)
+                        .fill(soft)
+                        .center()
+                        .shrink()
+                        .child(icon(glyph, 12.0).color(accent)),
+                )
                 .child(
                     text(&toast.text)
                         .font(theme::NAV_LABEL)
-                        .color(t.text),
+                        .color(t.text)
+                        .shrink(),
+                )
+                .child(
+                    el().size(22.0, 22.0)
+                        .radius(11.0)
+                        .center()
+                        .shrink()
+                        .child(icon(&X_ICON, 12.0).color(t.text_secondary)),
                 ),
         );
     }

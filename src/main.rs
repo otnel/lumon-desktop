@@ -1,16 +1,23 @@
 #![forbid(unsafe_code)]
 
 mod catalog;
+mod chat;
+mod deals;
+mod explore;
 mod home;
 mod icons;
 mod location;
+mod notifications;
+mod onboarding;
 mod palette;
+mod persistence;
 mod photos;
 mod roles;
 mod settings;
 mod shop;
 mod theme;
 mod toasts;
+mod tracking;
 mod view;
 
 use std::time::Duration;
@@ -86,6 +93,18 @@ pub struct State {
     /// Theme axes: monochrome is the main look, Color is the extra option.
     pub theme_style: theme::ThemeStyle,
     pub appearance: theme::Appearance,
+    /// Session-only notifications (newest first) and the popover flag.
+    pub notifications: Vec<notifications::Notice>,
+    pub notifications_open: bool,
+    pub notice_seq: u64,
+    /// First-run welcome overlay; persisted once dismissed.
+    pub onboarding: bool,
+    /// Order number whose tracking modal is open.
+    pub order_tracking: Option<String>,
+    /// Temporary customer↔courier chat messages; never persisted.
+    pub chat_messages: Vec<chat::ChatMessage>,
+    /// Active slide of the home hero carousel (0..HERO_SLIDES).
+    pub hero_slide: usize,
 }
 
 impl Default for State {
@@ -117,6 +136,13 @@ impl Default for State {
             toasts: Vec::new(),
             theme_style: theme::ThemeStyle::default(),
             appearance: theme::Appearance::default(),
+            notifications: Vec::new(),
+            notifications_open: false,
+            notice_seq: 0,
+            onboarding: false,
+            order_tracking: None,
+            chat_messages: Vec::new(),
+            hero_slide: 0,
         }
     }
 }
@@ -143,6 +169,127 @@ fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
     palette_shortcut(s, ev)
 }
 
+/// Named snapshot states. Each entry mutates a fresh `State`.
+const SCENES: &[(&str, fn(&mut State))] = &[
+    ("chat", |s| s.active_order = Some(ActiveOrder)),
+    ("courier", |s| s.role = Role::CourierAdmin),
+    ("merchant", |s| s.role = Role::Negocio),
+    ("location", |s| s.location_modal = true),
+    ("product", |s| s.product_view = Some(ProductView::new(42))),
+    ("cart", |s| {
+        s.cart = vec![
+            CartItem {
+                product_idx: 0,
+                qty: 2,
+                choices: Vec::new(),
+                unit_price: catalog::PRODUCTS[0].price,
+            },
+            CartItem {
+                product_idx: 42,
+                qty: 1,
+                choices: vec![("Pollo".to_string(), 400)],
+                unit_price: catalog::PRODUCTS[42].price + 400,
+            },
+        ];
+        s.flow = Some(Flow::default());
+    }),
+    ("payment", |s| {
+        s.cart = vec![CartItem {
+            product_idx: 0,
+            qty: 1,
+            choices: Vec::new(),
+            unit_price: catalog::PRODUCTS[0].price,
+        }];
+        let mut flow = Flow::default();
+        flow.step = shop::Step::Payment;
+        s.flow = Some(flow);
+    }),
+    ("palette", |s| s.command_open = true),
+    ("onboarding", |s| s.onboarding = true),
+    ("explore", |s| s.selected = 1),
+    ("notifications", |s| {
+        s.notifications_open = true;
+        s.notice_seq = 3;
+        s.notifications = vec![
+            notifications::Notice {
+                id: 3,
+                title: format!("{} confirmado", catalog::PRODUCTS[0].name),
+                detail: format!(
+                    "{} · {}",
+                    catalog::PRODUCTS[0].business,
+                    home::format_price(catalog::PRODUCTS[0].price)
+                ),
+                kind: notifications::NoticeKind::Order,
+                read: false,
+            },
+            notifications::Notice {
+                id: 2,
+                title: "Guardado en favoritos".to_string(),
+                detail: format!(
+                    "{} · {}",
+                    catalog::PRODUCTS[35].name, catalog::PRODUCTS[35].business
+                ),
+                kind: notifications::NoticeKind::Favorite,
+                read: false,
+            },
+            notifications::Notice {
+                id: 1,
+                title: "Bienvenido a LUMON".to_string(),
+                detail: "Explora el catálogo completo de tu barrio.".to_string(),
+                kind: notifications::NoticeKind::System,
+                read: true,
+            },
+        ];
+    }),
+    ("tracking", |s| {
+        let item = CartItem {
+            product_idx: 0,
+            qty: 1,
+            choices: Vec::new(),
+            unit_price: catalog::PRODUCTS[0].price,
+        };
+        s.orders = vec![PlacedOrder {
+            number: "LM-0001".to_string(),
+            subtotal: item.unit_price,
+            total: item.unit_price,
+            items: vec![item],
+            fulfillment: shop::Fulfillment::Pickup,
+            payment: shop::Payment::Sinpe,
+            address: String::new(),
+            payment_note: String::new(),
+            fee: 0,
+        }];
+        s.order_seq = 1;
+        s.order_tracking = Some("LM-0001".to_string());
+    }),
+    ("color-dark", |s| {
+        s.theme_style = theme::ThemeStyle::Color;
+        s.appearance = theme::Appearance::Dark;
+    }),
+    ("color-light", |s| {
+        s.theme_style = theme::ThemeStyle::Color;
+        s.appearance = theme::Appearance::Light;
+    }),
+    ("mono-light", |s| s.appearance = theme::Appearance::Light),
+    ("mono-dark", |s| s.appearance = theme::Appearance::Dark),
+    ("settings", |s| s.selected = 4),
+    ("hero-1", |s| s.hero_slide = 1),
+    ("hero-2", |s| s.hero_slide = 2),
+    ("favorites", |s| {
+        s.favorites = vec![0, 35, 42];
+        s.selected = 3;
+    }),
+];
+
+#[cfg(test)]
+fn apply_scene(name: &str, s: &mut State) {
+    let (_, scene) = SCENES
+        .iter()
+        .find(|(scene, _)| *scene == name)
+        .unwrap_or_else(|| panic!("unknown scene: {name}"));
+    scene(s);
+}
+
 fn main() {
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
@@ -151,59 +298,23 @@ fn main() {
 
     rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
-        scenes: &[
-            ("chat", |s| s.active_order = Some(ActiveOrder)),
-            ("courier", |s| s.role = Role::CourierAdmin),
-            ("merchant", |s| s.role = Role::Negocio),
-            ("location", |s| s.location_modal = true),
-            ("product", |s| s.product_view = Some(ProductView::new(42))),
-            ("cart", |s| {
-                s.cart = vec![
-                    CartItem {
-                        product_idx: 0,
-                        qty: 2,
-                        choices: Vec::new(),
-                        unit_price: catalog::PRODUCTS[0].price,
-                    },
-                    CartItem {
-                        product_idx: 42,
-                        qty: 1,
-                        choices: vec![("Pollo".to_string(), 400)],
-                        unit_price: catalog::PRODUCTS[42].price + 400,
-                    },
-                ];
-                s.flow = Some(Flow::default());
-            }),
-            ("payment", |s| {
-                s.cart = vec![CartItem {
-                    product_idx: 0,
-                    qty: 1,
-                    choices: Vec::new(),
-                    unit_price: catalog::PRODUCTS[0].price,
-                }];
-                let mut flow = Flow::default();
-                flow.step = shop::Step::Payment;
-                s.flow = Some(flow);
-            }),
-            ("palette", |s| s.command_open = true),
-            ("color-dark", |s| {
-                s.theme_style = theme::ThemeStyle::Color;
-                s.appearance = theme::Appearance::Dark;
-            }),
-            ("color-light", |s| {
-                s.theme_style = theme::ThemeStyle::Color;
-                s.appearance = theme::Appearance::Light;
-            }),
-            ("mono-light", |s| s.appearance = theme::Appearance::Light),
-            ("favorites", |s| {
-                s.favorites = vec![0, 35, 42];
-                s.selected = 2;
-            }),
-        ],
+        scenes: SCENES,
         setup: Some(|s, waker| {
             s.photos = Some(Photos::load(waker));
+            // Headless snapshots and scripted runs must start from a clean
+            // state; interactive launches restore the saved preferences.
+            if !rune::extra_args()
+                .iter()
+                .any(|arg| arg == "--snap" || arg == "--script")
+            {
+                persistence::load_into(s);
+            }
         }),
-        poll: Some(|s, _t, _tx| toasts::poll(s)),
+        poll: Some(|s, _t, _tx| {
+            let a = toasts::poll(s);
+            let b = persistence::autosave(s);
+            a || b
+        }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
     })
@@ -233,6 +344,7 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, 1);
+        assert!(rt.find("explore-scroll").is_some(), "nav-1 opens Explorar");
     }
 
     #[test]
@@ -504,7 +616,7 @@ mod tests {
     fn settings_panel_has_theme_and_appearance_pills() {
         let mut rt = Runtime::new(
             State {
-                selected: 3,
+                selected: 4,
                 ..State::default()
             },
             view::view,
@@ -614,12 +726,163 @@ mod tests {
     #[test]
     fn favorites_scene_lists_saved_products() {
         let mut state = State::default();
-        state.favorites = vec![0, 35, 42];
+        apply_scene("favorites", &mut state);
+        assert_eq!(state.selected, 3);
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
-        press(&mut rt, "nav-2");
-        assert_eq!(rt.state.selected, 2);
         assert!(rt.find("favorites-scroll").is_some());
         assert!(rt.find("favorites-grid").is_some());
+
+        // Favoritos lives at nav slot 3 after Explorar joined at slot 1.
+        press(&mut rt, "nav-1");
+        assert_eq!(rt.state.selected, 1);
+        press(&mut rt, "nav-3");
+        assert_eq!(rt.state.selected, 3);
+        assert!(rt.find("favorites-scroll").is_some());
+    }
+
+    #[test]
+    fn explore_scene_renders_catalog_browser() {
+        let mut state = State::default();
+        apply_scene("explore", &mut state);
+        assert_eq!(state.selected, 1);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("explore-scroll").is_some());
+        assert!(rt.find("explore-filters").is_some());
+        assert!(rt.find("explore-product-0").is_some());
+
+        press(&mut rt, "explore-cat-1");
+        assert_eq!(rt.state.category, 1, "category pill filters the catalog");
+        assert!(rt.find("explore-grid").is_some(), "filtered grid renders");
+        press(&mut rt, "explore-cat-all");
+        assert_eq!(rt.state.category, 0, "Todas restores the full catalog");
+        press(&mut rt, "explore-product-0");
+        assert!(rt.state.product_view.is_some(), "product row opens the product window");
+    }
+
+    #[test]
+    fn onboarding_scene_opens_and_start_closes() {
+        let mut state = State::default();
+        apply_scene("onboarding", &mut state);
+        assert!(state.onboarding);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("onboarding-dialog").is_some());
+
+        press(&mut rt, "onboarding-start");
+        assert!(!rt.state.onboarding);
+        assert!(rt.find("onboarding-dialog").is_none());
+    }
+
+    #[test]
+    fn notifications_bell_toggles_panel_and_rows_render() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(!rt.state.notifications_open);
+        assert!(rt.find("notif-panel").is_none());
+
+        press(&mut rt, "notif-bell");
+        assert!(rt.state.notifications_open);
+        assert!(rt.find("notif-panel").is_some());
+        assert!(rt.find("notif-empty").is_some(), "honest empty state");
+        press(&mut rt, "notif-bell");
+        assert!(!rt.state.notifications_open);
+        assert!(rt.find("notif-panel").is_none());
+
+        let mut state = State::default();
+        apply_scene("notifications", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("notif-panel").is_some());
+        assert!(rt.find("notif-3").is_some());
+        assert!(rt.find("notif-2").is_some());
+        assert!(rt.find("notif-1").is_some());
+        assert!(rt.find("notif-badge").is_some(), "unread count on the bell");
+    }
+
+    #[test]
+    fn tracking_modal_opens_when_order_tracking_is_set() {
+        let mut state = State::default();
+        apply_scene("tracking", &mut state);
+        assert!(state.order_tracking.is_some());
+        assert_eq!(state.orders.len(), 1);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("tracking-dialog").is_some());
+        assert!(rt.find("tracking-title").is_some());
+        assert!(rt.find("tracking-steps").is_some());
+
+        press(&mut rt, "tracking-close");
+        assert!(rt.state.order_tracking.is_none());
+        assert!(rt.find("tracking-dialog").is_none());
+    }
+
+    #[test]
+    fn chat_send_adds_a_message() {
+        let mut draft = TextEdit::default();
+        draft.replace_text("Ya voy en camino");
+        let state = State {
+            active_order: Some(ActiveOrder),
+            draft,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("chat-send").is_some());
+
+        press(&mut rt, "chat-send");
+        assert_eq!(rt.state.chat_messages.len(), 1);
+        assert!(rt.state.chat_messages[0].from_me);
+        assert_eq!(rt.state.chat_messages[0].text, "Ya voy en camino");
+        assert!(rt.state.draft.text.is_empty(), "draft clears after sending");
+        assert!(rt.find("chat-bubble-0").is_some());
+    }
+
+    #[test]
+    fn home_renders_deals_picks_section() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("picks-section").is_some());
+        assert!(rt.find("picks-row").is_some());
+    }
+
+    #[test]
+    fn palette_navigation_uses_new_cliente_indices() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "command-open");
+        press(&mut rt, "cmd-4");
+        assert_eq!(rt.state.selected, 4, "Ir a Ajustes");
+        assert!(rt.find("settings-scroll").is_some());
+
+        press(&mut rt, "command-open");
+        press(&mut rt, "cmd-3");
+        assert_eq!(rt.state.selected, 3, "Ir a Favoritos");
+        assert!(rt.find("favorites-scroll").is_some());
+
+        press(&mut rt, "command-open");
+        press(&mut rt, "cmd-2");
+        assert_eq!(rt.state.selected, 2, "Ir a Pedidos");
+        assert!(rt.find("orders-scroll").is_some());
+
+        press(&mut rt, "command-open");
+        press(&mut rt, "cmd-1");
+        assert_eq!(rt.state.selected, 1, "Ir a Explorar");
+        assert!(rt.find("explore-scroll").is_some());
+    }
+
+    #[test]
+    fn persistence_encode_reflects_theme_and_appearance() {
+        let state = State {
+            theme_style: theme::ThemeStyle::Color,
+            appearance: theme::Appearance::Dark,
+            ..State::default()
+        };
+        let encoded = persistence::encode(&state);
+        assert!(encoded.contains("theme_style=color"));
+        assert!(encoded.contains("appearance=dark"));
+        assert!(encoded.contains("onboarding_seen=true"));
+        assert!(!encoded.contains("first_run=1"));
     }
 }

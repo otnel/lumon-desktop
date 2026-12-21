@@ -4,10 +4,13 @@
 //! known lon/lat box; geographic points are projected to fractional positions
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
-use rune::{Align, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Beat, Easing, El, ScrollSpec, Sequence, SurfaceFit, col, el, icon, row, text,
+    text_input,
+};
 
 use crate::catalog;
-use crate::icons::{CHEVRON_DOWN_ICON, LOCATE_ICON, MAP_PIN_ICON, X_ICON};
+use crate::icons::{LOCATE_ICON, MAP_PIN_ICON, X_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::State;
@@ -29,6 +32,17 @@ const LON_WEST: f32 = -83.0786133;
 const LON_EAST: f32 = -83.0126953;
 const LAT_SOUTH: f32 = 9.96885;
 const LAT_NORTH: f32 = 10.01213;
+
+const MAP_H: f32 = 220.0;
+const MAP_RADIUS: f32 = 16.0;
+
+/// Slow ring pulse around the selected zone pin. Opacity stays readable at
+/// rest (first beat) and under Reduce Motion, which holds that first pose.
+const ZONE_PULSE: &[Beat] = &[
+    Beat::new(0.0).opacity(0.55).scale(0.92),
+    Beat::new(0.9).opacity(1.0).scale(1.12).easing(Easing::EASE_IN_OUT),
+    Beat::new(1.8).opacity(0.55).scale(0.92).easing(Easing::EASE_IN_OUT),
+];
 
 /// Great-circle distance in kilometres between two WGS84 points (haversine).
 pub fn distance_km(lat1: f32, lng1: f32, lat2: f32, lng2: f32) -> f32 {
@@ -53,14 +67,21 @@ fn zone_index(s: &State) -> usize {
     s.zone.min(ZONES.len() - 1)
 }
 
-/// Map card: OSM raster + business pins + selected-zone pin + caption row.
+/// Real distance between two zones, formatted for Costa Rican Spanish ("1,6 km").
+fn distance_label(from: &Zone, to: &Zone) -> String {
+    let km = distance_km(from.lat, from.lng, to.lat, to.lng);
+    format!("{km:.1} km").replace('.', ",")
+}
+
+/// Map card: OSM raster + city pill + business pins + selected-zone pin with a
+/// pulsing ring + hairline frame + attribution row.
 pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     let mut map = el()
         .key("osm-map")
         .w_full()
-        .h(200.0)
-        .radius(14.0)
-        .clip_rounded(14.0)
+        .h(MAP_H)
+        .radius(MAP_RADIUS)
+        .clip_rounded(MAP_RADIUS)
         .fill(t.control_strong);
 
     map = map.child(match s.photos.as_ref() {
@@ -77,7 +98,8 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
             let (x, y) = map_frac(business.lat, business.lng);
             map = map.child(
                 el().key(format!("biz-pin-{i}"))
-                    .absolute_frac(x - 0.006, y - 0.006)
+                    .absolute_frac(x, y)
+                    .offset(-5.0, -5.0)
                     .size(10.0, 10.0)
                     .radius(5.0)
                     .fill(t.accent)
@@ -89,22 +111,54 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
 
     let zone = &ZONES[zone_index(s)];
     let (zx, zy) = map_frac(zone.lat, zone.lng);
-    map = map.child(
-        el().key("zone-ring")
-            .absolute_frac(zx - 0.020, zy - 0.041)
-            .size(30.0, 30.0)
-            .radius(15.0)
-            .fill(t.accent.alpha(0.22))
-            .border(1.0, t.accent.alpha(0.55))
-            .center()
-            .child(
-                el().key("zone-pin")
-                    .size(18.0, 18.0)
-                    .radius(9.0)
-                    .fill(t.accent)
-                    .border(2.0, t.on_accent),
-            ),
-    );
+    map = map
+        .child(
+            el().key("zone-ring")
+                .absolute_frac(zx, zy)
+                .offset(-17.0, -17.0)
+                .size(34.0, 34.0)
+                .radius(17.0)
+                .fill(t.accent.alpha(0.16))
+                .border(1.0, t.accent.alpha(0.55))
+                .sequence(Sequence::new(ZONE_PULSE).repeating())
+                .inert(),
+        )
+        .child(
+            el().key("zone-pin")
+                .absolute_frac(zx, zy)
+                .offset(-8.0, -8.0)
+                .size(16.0, 16.0)
+                .radius(8.0)
+                .fill(t.accent)
+                .border(2.0, t.on_accent)
+                .help(format!("Zona seleccionada · {}", zone.name)),
+        );
+
+    // City label and hairline frame sit over the raster but never steal hover
+    // from the business pins underneath.
+    let city_pill = row()
+        .key("map-city-pill")
+        .absolute(10.0, 10.0)
+        .h(26.0)
+        .px(10.0)
+        .radius(13.0)
+        .center_y()
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .inert()
+        .child(
+            text("Limón, Costa Rica")
+                .font(theme::CHIP_SUB)
+                .color(t.text),
+        );
+
+    let frame = el()
+        .key("map-border")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(MAP_RADIUS)
+        .border(1.0, t.panel_border)
+        .inert();
 
     let caption = row()
         .key("map-caption")
@@ -112,9 +166,15 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
         .center_y()
         .justify_between()
         .child(
-            text("Mapa © OpenStreetMap contributors")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
+            row()
+                .center_y()
+                .gap(5.0)
+                .child(icon(&LOCATE_ICON, 13.0).color(t.accent_text))
+                .child(
+                    text("© OpenStreetMap contributors")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
         )
         .child(
             text(format!("Zona: {}", zone.name))
@@ -125,39 +185,63 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     col()
         .key("map-panel")
         .w_full()
-        .gap(4.0)
-        .child(map)
+        .gap(6.0)
+        .child(map.child(city_pill).child(frame))
         .child(caption)
 }
 
-/// Zone selector pills.
+/// Zone selector pills: name + live distance from the current zone (or
+/// "Aquí" when selected); only the active pill carries the locate icon.
 pub fn zones_row(s: &State, t: &Tokens) -> El {
     let selected = zone_index(s);
+    let current = &ZONES[selected];
     let mut pills = row().key("zone-pills").w_full().flex_wrap().gap(8.0);
     for (idx, zone) in ZONES.iter().enumerate() {
         let active = selected == idx;
         let fg = if active { t.on_accent } else { t.text };
+        let sub_fg = if active {
+            t.on_accent.alpha(0.72)
+        } else {
+            t.text_secondary
+        };
+        let sub = if active {
+            "Aquí".to_string()
+        } else {
+            distance_label(current, zone)
+        };
+
+        let mut content = row()
+            .key(format!("zone-{idx}"))
+            .gap(6.0)
+            .center_y();
+        if active {
+            content = content.child(icon(&LOCATE_ICON, 14.0).color(fg));
+        }
+        content = content.child(
+            col()
+                .gap(0.0)
+                .child(text(zone.name).font(theme::TAB_LABEL).color(fg))
+                .child(text(sub.clone()).font(theme::CHIP_SUB).color(sub_fg)),
+        );
+
         pills = pills.child(interactive(
-            row().key(format!("zone-{idx}"))
+            row().key(format!("zone-pill-{idx}"))
                 .role("button")
-                .label(zone.name)
+                .label(format!("{} · {}", zone.name, sub))
                 .checked(active)
                 .focusable(true)
-                .h(36.0)
+                .h(38.0)
                 .px(14.0)
-                .gap(6.0)
-                .radius(18.0)
+                .radius(19.0)
                 .center_y()
                 .fill(if active { t.accent } else { t.control })
                 .border(1.0, if active { t.accent } else { t.panel_border })
-                .border_layout()
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(if active { t.accent_hover } else { t.control_strong })
                 .press_fill(if active { t.accent_press } else { t.control_strong })
                 .on_press(move |state: &mut State| state.zone = idx)
-                .child(icon(&LOCATE_ICON, 14.0).color(fg))
-                .child(text(zone.name).font(theme::TAB_LABEL).color(fg)),
+                .child(content),
         ));
     }
     pills
@@ -182,20 +266,21 @@ fn close_button(t: &Tokens) -> El {
     )
 }
 
-/// Address / reference capsule, styled like shop field capsules.
+/// Search-style address / reference capsule.
 fn address_capsule(s: &State, t: &Tokens) -> El {
     row()
         .key("location-address")
         .w_full()
-        .h(44.0)
-        .radius(22.0)
+        .h(46.0)
+        .radius(23.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .px(14.0)
-        .gap(8.0)
+        .focus_within_ring(1.5, 0.0, t.accent)
+        .px(15.0)
+        .gap(10.0)
         .center_y()
-        .child(icon(&MAP_PIN_ICON, 16.0).color(t.text_secondary))
+        .child(icon(&MAP_PIN_ICON, 17.0).color(t.text_secondary))
         .child(
             text_input(&s.pickup_address, theme::BODY)
                 .key("location-address-input")
@@ -205,10 +290,9 @@ fn address_capsule(s: &State, t: &Tokens) -> El {
                 .align_y(Align::Center)
                 .grow(1.0)
                 .shrink()
-                .h(38.0)
+                .h(40.0)
                 .on_edit_opt(|state: &mut State| Some(&mut state.pickup_address)),
         )
-        .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary))
 }
 
 /// Selected-zone summary card shown under the map.
@@ -258,17 +342,18 @@ fn zone_summary(zone: &Zone, t: &Tokens) -> El {
         )
 }
 
-/// Location picker modal: address capsule + map + zone pills + summary + apply.
+/// Location picker modal: header, address capsule, map, zone pills, summary
+/// and Cancelar / Usar esta ubicación footer.
 pub fn location_modal(s: &State, t: &Tokens) -> El {
     let header = row()
         .key("location-header")
         .w_full()
-        .h(58.0)
+        .h(60.0)
         .px(18.0)
         .center_y()
         .justify_between()
         .child(
-            col().gap(1.0)
+            col().gap(2.0)
                 .child(text("UBICACIÓN").font(theme::EYEBROW).color(t.accent_text))
                 .child(
                     text("¿Dónde lo quieres?")
@@ -294,11 +379,6 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                 .scroll(ScrollSpec::default())
                 .gap(10.0)
                 .child(address_capsule(s, t))
-                .child(
-                    text("Elige tu zona de entrega en Limón")
-                        .font(theme::BODY)
-                        .color(t.text_secondary),
-                )
                 .child(map_panel(s, t, true))
                 .child(zones_row(s, t))
                 .child(zone_summary(zone, t)),
@@ -356,8 +436,8 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .key("location-dialog")
         .role("dialog")
         .label("Elegir ubicación")
-        .w(620.0)
-        .h(580.0)
+        .w(660.0)
+        .h(620.0)
         .radius(20.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)

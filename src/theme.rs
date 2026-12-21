@@ -28,6 +28,9 @@ pub const CHIP_TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(17.0);
 pub const CHIP_SUB: TextStyle = TextStyle::new(11.5, 500.0).lh(15.0);
 pub const SMALL_BOLD: TextStyle = TextStyle::new(11.5, 600.0).lh(15.0);
 pub const NUMERIC: TextStyle = TextStyle::new(15.0, 700.0).lh(20.0);
+pub const STAT: TextStyle = TextStyle::new(22.0, 700.0).lh(26.0).tracking(-0.3);
+pub const STAT_CAPTION: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+pub const PRICE_BADGE: TextStyle = TextStyle::new(13.5, 700.0).lh(18.0);
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 pub const CAPTION: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
@@ -73,8 +76,12 @@ pub struct Tokens {
     pub canvas: Color,
     /// Floating workspace panels — one shade above the canvas.
     pub panel: Color,
+    /// Slightly raised surface for nested layers inside a panel.
+    pub panel_alt: Color,
     /// Crisp 1px hairline around panels and capsules.
     pub panel_border: Color,
+    /// Hairline divider, slightly softer than `panel_border`.
+    pub divider: Color,
     /// Resting tone of nested capsule controls (tab tracks, input box, chips).
     pub control: Color,
     /// Selected/hovered tone of nested capsule controls.
@@ -84,12 +91,19 @@ pub struct Tokens {
     pub brand: Color,
     pub hover: Color,
     pub press: Color,
+    /// Focus ring colour — matches `accent`.
+    pub focus: Color,
     pub accent: Color,
     pub accent_hover: Color,
     pub accent_press: Color,
     pub accent_text: Color,
     pub accent_soft: Color,
+    /// Accent at low alpha for subtle tinted surfaces (10% dark / 8% light).
+    pub accent_wash: Color,
     pub on_accent: Color,
+    /// Hero wash gradient endpoints (from → panel).
+    pub hero_from: Color,
+    pub hero_to: Color,
     pub success: Color,
     pub success_soft: Color,
     pub warning: Color,
@@ -110,7 +124,9 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
         (ThemeStyle::Mono, true) => Tokens {
             canvas: c("#0A0A0B"),
             panel: c("#141415"),
+            panel_alt: c("#1A1A1D"),
             panel_border: c("#242427"),
+            divider: c("#1E1E21"),
             control: c("#1C1C1E"),
             control_strong: c("#27272A"),
             text: c("#F5F5F5"),
@@ -118,12 +134,16 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#FFFFFF"),
             hover: c("#FFFFFF").alpha(0.05),
             press: c("#FFFFFF").alpha(0.09),
+            focus: c("#F5F5F5"),
             accent: c("#F5F5F5"),
             accent_hover: c("#FFFFFF"),
             accent_press: c("#D4D4D8"),
             accent_text: c("#F5F5F5"),
             accent_soft: c("#FFFFFF").alpha(0.08),
+            accent_wash: c("#F5F5F5").alpha(0.10),
             on_accent: c("#0A0A0B"),
+            hero_from: c("#1A1A1D"),
+            hero_to: c("#141415"),
             success: c("#F5F5F5"),
             success_soft: c("#FFFFFF").alpha(0.10),
             warning: c("#D4D4D8"),
@@ -137,7 +157,9 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
         (ThemeStyle::Mono, false) => Tokens {
             canvas: c("#EFEFEF"),
             panel: c("#FFFFFF"),
+            panel_alt: c("#F8F8FA"),
             panel_border: c("#E2E2E2"),
+            divider: c("#EBEBEB"),
             control: c("#F4F4F4"),
             control_strong: c("#E8E8E8"),
             text: c("#0A0A0B"),
@@ -145,12 +167,16 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#0A0A0B"),
             hover: c("#0A0A0B").alpha(0.04),
             press: c("#0A0A0B").alpha(0.08),
+            focus: c("#0A0A0B"),
             accent: c("#0A0A0B"),
             accent_hover: c("#27272A"),
             accent_press: c("#000000"),
             accent_text: c("#0A0A0B"),
             accent_soft: c("#0A0A0B").alpha(0.06),
+            accent_wash: c("#0A0A0B").alpha(0.08),
             on_accent: c("#FFFFFF"),
+            hero_from: c("#FFFFFF"),
+            hero_to: c("#FFFFFF"),
             success: c("#0A0A0B"),
             success_soft: c("#0A0A0B").alpha(0.06),
             warning: c("#52525B"),
@@ -159,12 +185,14 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             danger_soft: c("#0A0A0B").alpha(0.07),
             info: c("#52525B"),
             info_soft: c("#0A0A0B").alpha(0.05),
-            scrim: c("#0A0D18").alpha(0.50),
+            scrim: c("#0A0A0B").alpha(0.50),
         },
         (ThemeStyle::Color, true) => Tokens {
             canvas: c("#0C1020"),
             panel: c("#161B2E"),
+            panel_alt: c("#1B2136"),
             panel_border: c("#2B3350"),
+            divider: c("#232B44"),
             control: c("#1E2539"),
             control_strong: c("#2C3654"),
             text: c("#F5F5F0"),
@@ -172,12 +200,16 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#FFFFFF"),
             hover: c("#FFFFFF").alpha(0.05),
             press: c("#FFFFFF").alpha(0.09),
+            focus: c("#4166F5"),
             accent: c("#4166F5"),
             accent_hover: c("#5B7CFF"),
             accent_press: c("#3354DB"),
             accent_text: c("#A5B5FF"),
             accent_soft: c("#4166F5").alpha(0.18),
+            accent_wash: c("#4166F5").alpha(0.10),
             on_accent: c("#FFFFFF"),
+            hero_from: c("#1B2340"),
+            hero_to: c("#161B2E"),
             success: c("#34D399"),
             success_soft: c("#34D399").alpha(0.14),
             warning: c("#F59E0B"),
@@ -191,7 +223,9 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
         (ThemeStyle::Color, false) => Tokens {
             canvas: c("#F4F5F8"),
             panel: c("#FFFFFF"),
+            panel_alt: c("#F7F8FC"),
             panel_border: c("#D9DDE7"),
+            divider: c("#E6E9F0"),
             control: c("#EEF0F6"),
             control_strong: c("#E2E7F8"),
             text: c("#111525"),
@@ -199,12 +233,16 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#111525"),
             hover: c("#111525").alpha(0.04),
             press: c("#111525").alpha(0.08),
+            focus: c("#4166F5"),
             accent: c("#4166F5"),
             accent_hover: c("#365BE3"),
             accent_press: c("#2B4CC4"),
             accent_text: c("#365BE3"),
             accent_soft: c("#E8EDFF"),
+            accent_wash: c("#4166F5").alpha(0.08),
             on_accent: c("#FFFFFF"),
+            hero_from: c("#EEF2FF"),
+            hero_to: c("#FFFFFF"),
             success: c("#047857"),
             success_soft: c("#E6F5EE"),
             warning: c("#B45309"),

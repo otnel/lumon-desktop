@@ -1,199 +1,265 @@
-# LUMON Desktop — Design Direction
+# LUMON Desktop — Design Direction (v2)
 
-This is the canonical design specification for the Lumon Desktop app. All
-screens, components, tokens and motion rules live in `src/theme.rs`,
-`src/view.rs` and the feature modules named below. If code and this document
-disagree, fix one of them in the same change.
+The canonical design specification for the open-source Lumon Desktop app. All screens, tokens and motion live in `src/theme.rs`, `view.rs`, `home.rs`, `shop.rs`, `explore.rs`, `deals.rs`, `tracking.rs`, `notifications.rs`, `onboarding.rs`, `location.rs`, `palette.rs`, `roles.rs`, `settings.rs`, `toasts.rs` and `icons.rs`. If code and this document disagree, fix one in the same change.
 
 ## 1. Brand position
 
-LUMON is a contemporary neighborhood marketplace connecting customers, local
-businesses and delivery partners. The desktop app is a **commercial +
-operational** product: warm enough to sell, dense enough to run a business.
+LUMON is a contemporary neighborhood marketplace in Limón, Costa Rica, connecting customers, local businesses and delivery partners. The desktop app must beat delivery apps on clarity and speed: **commercial + operational** at once — warm enough to shop, dense enough to run a business, calm enough to live in all day.
 
-- Brand mark: **B3 Beacon** — two symmetric solid panels, canonical geometry
-  rotated 180° about (256, 256), white on near-black `#0A0A0B` (see
-  `assets/icons/`, `src/icons.rs` `BEACON`).
-- No words inside the mark; no gradients, outlines, or rotation of the mark.
-- Iconography: inline Lucide-geometry stroke icons only, 1.75 stroke,
-  `currentColor`, 11–20 px in UI, 26–56 px for empty-state glyphs.
+- Brand mark: **B3 Beacon** — two symmetric solid panels, canonical geometry rotated 180° about (256, 256), drawn in `t.brand` (white on near-black `#0A0A0B`; black on white). No text inside the mark, no gradients, no outlines, no rotation.
+- Position: a native Rust + Rune window with no webview and no JavaScript; the UI must read as purpose-built software, never as a web template in a frame.
 
 ## 2. Themes
 
-Three user-selectable styles in Ajustes (`src/settings.rs`):
+Three theme styles in Ajustes (`src/settings.rs`) and the onboarding sheet:
 
 | Style | Role |
 |---|---|
-| Monocromo (default) | Main theme. Black/white/grey only, dark and white. |
+| Monocromo (default) | Main theme. Black, white and grey only — dark and white. |
 | Color | Additional theme. Electric Ultramarine `#4166F5` accent on navy / cool neutral. |
 
-Appearance is independent: `Sistema` (follow OS), `Claro`, `Oscuro`. `State`
-holds `theme_style: ThemeStyle` and `appearance: Appearance`; `view.rs` resolves
-`dark` and calls `theme::tokens(dark, style)`.
+Appearance is a separate axis: `Sistema` (follow OS via `cx.system_dark()`), `Claro`, `Oscuro`. `State` holds `theme_style: ThemeStyle` and `appearance: Appearance`; `view.rs` resolves `dark` and calls `theme::tokens(dark, style)`. Never mix dark chrome with light panels.
 
-### 2.1 Monochrome — dark (primary)
+### 2.1 Monochrome — dark (primary) and white
 
-| Token | Value | Use |
+| Token | Dark | White |
 |---|---|---|
-| canvas | `#0A0A0B` | window ground, sidebar |
-| panel | `#141415` | floating panels, modals, toasts |
-| panel_border | `#242427` | 1 px hairline |
-| control | `#1C1C1E` | capsule tracks, chips, inputs |
-| control_strong | `#27272A` | selected/hover capsule tone |
-| text / text_secondary | `#F5F5F5` / `#A1A1A6` | copy hierarchy |
-| accent | `#F5F5F5` | primary fill, selected pill |
-| on_accent | `#0A0A0B` | text on accent |
-| accent_text / accent_soft | `#F5F5F5` / white 8% | active nav, subtle chips |
+| canvas / panel | `#0A0A0B` / `#141415` | `#EFEFEF` / `#FFFFFF` |
+| panel_border / control / control_strong | `#242427` / `#1C1C1E` / `#27272A` | `#E2E2E2` / `#F4F4F4` / `#E8E8E8` |
+| text / text_secondary | `#F5F5F5` / `#A1A1A6` | `#0A0A0B` / `#616161` |
+| brand / hover / press | `#FFFFFF` / white 5% / white 9% | `#0A0A0B` / black 4% / black 8% |
+| accent / accent_hover / accent_press | `#F5F5F5` / `#FFFFFF` / `#D4D4D8` | `#0A0A0B` / `#27272A` / `#000000` |
+| accent_text / accent_soft / on_accent | `#F5F5F5` / white 8% / `#0A0A0B` | `#0A0A0B` / black 6% / `#FFFFFF` |
+| success / success_soft | `#F5F5F5` / white 10% | `#0A0A0B` / black 6% |
+| warning / warning_soft | `#D4D4D8` / white 8% | `#52525B` / black 5% |
+| danger / danger_soft | `#E5E5E5` / white 10% | `#52525B` / black 7% |
+| info / info_soft | `#D4D4D8` / white 8% | `#52525B` / black 5% |
+| scrim | `#000000` 65% | `#0A0A0B` 50% |
 
-### 2.2 Monochrome — white
+Monochrome carries **no hue**: semantic tokens collapse to text/neutral tones; status is conveyed by icon, dot, label and border, never colour alone.
 
-| Token | Value |
-|---|---|
-| canvas / panel | `#EFEFEF` / `#FFFFFF` |
-| panel_border / control / control_strong | `#E2E2E2` / `#F4F4F4` / `#E8E8E8` |
-| text / text_secondary | `#0A0A0B` / `#616161` |
-| accent / on_accent | `#0A0A0B` / `#FFFFFF` |
-| accent_text / accent_soft | `#0A0A0B` / `#0A0A0B` 6% |
-
-### 2.3 Color — dark and light
+### 2.2 Color — dark and light
 
 | Token | Dark | Light |
 |---|---|---|
-| canvas | `#0C1020` | `#F4F5F8` |
-| panel | `#161B2E` | `#FFFFFF` |
-| panel_border | `#2B3350` | `#D9DDE7` |
-| control / control_strong | `#1E2539` / `#2C3654` | `#EEF0F6` / `#E2E7F8` |
-| text / secondary | `#F5F5F0` / `#BCC3D8` | `#111525` / `#5D6374` |
-| accent / hover / press | `#4166F5` / `#5B7CFF` / `#3354DB` | `#4166F5` / `#365BE3` / `#2B4CC4` |
-| accent_text / accent_soft | `#A5B5FF` / blue 18% | `#365BE3` / `#E8EDFF` |
-| success / warning / danger | `#34D399` / `#F59E0B` / `#F87171` | `#047857` / `#B45309` / `#B91C1C` |
-| info | `#60A5FA` | `#2563EB` |
+| canvas / panel | `#0C1020` / `#161B2E` | `#F4F5F8` / `#FFFFFF` |
+| panel_border / control / control_strong | `#2B3350` / `#1E2539` / `#2C3654` | `#D9DDE7` / `#EEF0F6` / `#E2E7F8` |
+| text / text_secondary | `#F5F5F0` / `#BCC3D8` | `#111525` / `#5D6374` |
+| brand / hover / press | `#FFFFFF` / white 5% / white 9% | `#111525` / ink 4% / ink 8% |
+| accent / accent_hover / accent_press | `#4166F5` / `#5B7CFF` / `#3354DB` | `#4166F5` / `#365BE3` / `#2B4CC4` |
+| accent_text / accent_soft / on_accent | `#A5B5FF` / blue 18% / `#FFFFFF` | `#365BE3` / `#E8EDFF` / `#FFFFFF` |
+| success / success_soft | `#34D399` / 14% | `#047857` / `#E6F5EE` |
+| warning / warning_soft | `#F59E0B` / 14% | `#B45309` / 10% |
+| danger / danger_soft | `#F87171` / 14% | `#B91C1C` / 10% |
+| info / info_soft | `#60A5FA` / 14% | `#2563EB` / 10% |
 | scrim | `#05070F` 68% | `#0A0D18` 55% |
 
-Rules: accent only for primary CTA, selected nav/category/tab, active step,
-focus, interactive highlights. Semantic colours only for real status. Depth is
-tonal; **zero drop shadows**.
+**Token rules:** use only the `Tokens` fields listed here. Accent is reserved for the primary CTA, selected nav/category/tab/option, active step, focus, action badges and interactive highlights — never decoration. Semantic colours only for real status (toast, order status, destructive row, favorite heart, rating star). Depth is tonal; **zero drop shadows** everywhere.
 
-## 3. Typography (Inter)
+## 3. Typography (Inter via Rune)
 
 | Style | Size / weight / line | Use |
 |---|---|---|
-| DISPLAY | 34 / 700 / 37, tracking -0.8 | hero headline |
-| PRODUCT_TITLE | 22 / 700 / 27 | product window title |
-| SECTION_TITLE | 17 / 600 / 24 | section headers |
-| PANEL_TITLE | 15 / 600 / 20 | panel titles, card titles in modals |
-| CARD_TITLE | 14 / 600 / 19 | product/business names |
-| PRICE / PRICE_LG | 15/700 · 20/700 | prices, totals |
+| DISPLAY | 34 / 700 / 37, tracking -0.8 | hero headline only |
+| PRODUCT_TITLE | 22 / 700 / 27, tracking -0.3 | product window, onboarding title, confirmation |
+| SECTION_TITLE | 17 / 600 / 24, tracking -0.15 | page/section titles, dialog headers |
+| PANEL_TITLE | 15 / 600 / 20, tracking -0.1 | card titles, dialog section titles |
+| CARD_TITLE | 14 / 600 / 19 | product/business names, rows |
+| PRICE / PRICE_LG | 15/700 · 20/700 | prices, line totals, order totals |
+| NUMERIC | 15 / 700 / 20 | hero stat values, merchant price pills |
 | BUTTON | 14 / 600 / 20 | primary/secondary buttons |
-| BODY | 14 / 400 / 21 | copy |
-| NAV_LABEL / TAB_LABEL | 14/500 · 13/500 | navigation, pills |
-| CHIP_TITLE / CHIP_SUB | 13/500 · 11.5/500 | chips, captions |
-| CAPTION | 12 / 500 / 16 | metadata |
-| EYEBROW | 11 / 700 / 14, tracking +1.3 | uppercase overlines |
+| BODY | 14 / 400 / 21 | copy, descriptions, empty-state body |
+| NAV_LABEL | 14 / 500 / 20 | sidebar nav, toast text, cart button |
+| TAB_LABEL | 13 / 500 / 18 | sort/filter/option/zone pills, small buttons |
+| CHIP_TITLE / CHIP_SUB | 13/500 · 11.5/500 | chip title/sub, profile chip |
+| SMALL_BOLD | 11.5 / 600 / 15 | banner category label |
+| CAPTION | 12 / 500 / 16 | metadata, hints, counters |
+| EYEBROW | 11 / 700 / 14, tracking +1.3 | uppercase overlines only |
+
+No other text style. Uppercase is limited to EYEBROW overlines and card category labels ("EXPLORA", "CERCA DE TI", "DESCUBRE", "PARA TI", "PERSONALIZACIÓN", "CATÁLOGO COMPLETO", "DESTACADO", "SEGUIMIENTO", "AVISOS", "PASO n DE 4", "LISTO", "UBICACIÓN").
 
 ## 4. Layout architecture
 
-- **Titlebar**: 40 px, borderless, no divider. Left: sidebar toggle. Right:
-  command palette button, cart capsule (Cliente), native window controls over
-  the trailing inset. Whole bar is a drag region; buttons opt out.
-- **Sidebar**: ~20% of window width (clamp 220–320), sits on canvas with no
-  card or border. Nav pills 36 px, radius 10, icon 17 + label. Bottom-left:
-  profile chip (48 px capsule, avatar + role name + "Cambiar perfil").
-  Collapsing hides it instantly; panels expand.
-- **Panels**: radius 16, 1 px hairline, padding 14, gap 12; panels row gap 10,
-  outer padding 12. With an active order + Cliente, the temporary
-  customer↔courier chat opens as a second panel (40/40 split) and disappears
-  when the order is gone.
-- **Modals**: centered dialog on `t.scrim`, radius 20, hairline border.
-  Product window 760×520 (photo left 42%, scroll body, footer), checkout
-  640×560, location 620×580, command palette 620×460. Dismiss only on outside
-  click, close button, or Escape.
+- **Titlebar**: 40 px, borderless, no divider, whole bar `window_drag()`. Left: sidebar toggle 28×28 (radius 8). Collapsed sidebar shows Beacon 15 + "LUMON" (CHIP_TITLE) in the freed slot. Cliente right: command capsule, notifications bell, cart capsule, over the native window-control inset; every button calls `no_window_drag()`.
+- **Sidebar**: ~20% of window width (clamp 220–320), directly on canvas with no card or border. Nav pills 38 px, radius 12, icon 17 + NAV_LABEL; active uses `accent_soft`, `accent_text` and a 2×16 px accent indicator at the left edge. Cliente badges: Pedidos = order count, Favoritos = favorites count (h 18, min-w 18, radius 9; accent fill when active). Bottom: profile chip (48 px capsule; 32 px avatar disc + 9 px accent status dot, role label, "Cambiar perfil", chevron) and "v0.1.0 · Hecho para Limón". Collapsing hides it instantly; panels expand.
+- **Panels**: radius 18, 1 px hairline, padding 14, gap 12; panels row gap 10, outer padding 12. With an active order + Cliente, the temporary customer↔courier chat mounts as `panel-right` (40/40 split) and disappears when the order is gone.
+- **Dialogs**: centered on `t.scrim`, radius 20 (onboarding 22), hairline border, `clip_rounded`. Sizes: product 760×520, checkout 640×560, location 660×620, tracking 640×600, onboarding 660×520, command palette 620×460 at top offset 80. Dismiss only on outside click, X button or Escape (`.modal_tx(true, …)`); clicking inside never closes.
+- **Popovers**: notifications pinned top 46 / right 14, 340 wide, max-h 420, radius 16. Toasts pinned bottom 16 / right 24, gap 8.
+- **Scroll**: main panels scroll inside `panel_shell` with `scroll_edge_fade(16.0)`; dialog bodies scroll in their own column.
 
-## 5. Core components
+## 5. Components
 
 ### Hero (Cliente home)
-216 px card: left copy column (accent pill "LUMON · LIMÓN", DISPLAY headline,
-body, Delivery/Recoger chips), right 40% brand photo; ambient radial accent
-glow + slowly rotating conic sheen (`LoopSpec::rotation(12.0)`) clipped by the
-card; subtle diagonal accent wash in Color theme.
+224 px card, radius 18. Left copy: accent_soft pill with 6 px accent dot "LUMON · LIMÓN"; DISPLAY "Lo bueno, a la vuelta."; body "Productos reales de negocios locales, a un toque."; chips "Delivery express" (LOCATE 12) and "Recoger en local"; three 30 px stat tiles (NUMERIC + CHIP_SUB) — Productos, Categorías, Negocios counted live from `catalog.rs`. Right 40% brand photo with a **featured product layer**: 188 px `panel` card radius 14 overlapping the photo's left edge, holding "DESTACADO", the first catalog product with options, its real price and "N opciones". Effects: 2 px accent top hairline, diagonal accent wash, 560 px radial accent glow, 260 px conic sheen rotating 12 s — clipped by the card, never covering copy.
+
+### Top row
+Search capsule 46 px radius 23 (SEARCH 17, input, X clear 26 px circle when non-empty) + location pill 46 px radius 23 (30 px accent_soft MAP_PIN tile, "Ubicación" + current zone, CHEVRON_DOWN 14).
 
 ### Categories
-Derived from the catalog — only categories with ≥1 product. Uniform tiles
-188×84 (5 columns at desktop width), 14 radius, 40 px product-photo thumb,
-name clamp 2 lines, "N productos" caption. Active tile uses accent fill with
-on-accent text. "Todos" pill sits in the section header.
+Section heading = 3×34 px accent rule + EYEBROW + SECTION_TITLE. Tiles derived from the catalog only: categories with ≥1 product, sorted by product count; zero-product categories stay hidden. Tile 188×84, radius 14, 40 px product-photo thumb (radius 12), name TAB_LABEL clamp 2, "N productos" CHIP_SUB. Selected: accent fill, on_accent text, 5 px dot, thumb border on_accent 45%. Header: count pill (h 24, radius 12) + "Todos" pill (h 32, radius 16).
 
 ### Product card
-212×240 fixed. Photo 124 (skeleton shimmer while decoding), favourite heart
-(top-right) and quick-add plus (bottom-right) overlays; name clamp 2 lines,
-business caption, price bottom-left, category bottom-right. Click opens the
-product window; quick-add adds directly when there are no options, otherwise
-opens the product window. Sort pills (Relevancia / Precio ↑ / Precio ↓) live
-in the section header.
+212×240, radius 14, `control` fill, hairline. Photo 124 px with 64 px bottom scrim. Overlays in order: options pill top-left (h 20, radius 10, `panel` + hairline, accent_text "N opciones"; hidden without options), price pill bottom-left (h 24, radius 12, `panel` + hairline, PRICE), favorite heart top-right (26 px circle, `panel` + hairline; HEART 13 `text_secondary` → `danger` when saved), quick-add bottom-right (28 px circle, accent fill, PLUS 14 on_accent — the only accent overlay on a photo). Body pads 10, gap 2: uppercase category eyebrow (accent_text), name CARD_TITLE clamp 2, business CAPTION. Click opens the product window; quick-add adds directly when there are no options (toast) or opens the window when options exist. Sort pills (Relevancia / Precio ↑ / Precio ↓, h 28, radius 14) and the active "Solo {negocio}" chip sit in the section header.
 
 ### Business card
-252 wide. Photo 110 with real-distance pill (from selected zone), name, star
-rating, "category · prep min · distance", address. Click toggles a product
-filter for that business; active state uses accent border and "Filtrando"
-badge. Sorted by real distance to the selected zone.
+252 wide, radius 14, sorted by real haversine distance from the selected zone. Photo 110 + 58 px scrim: distance pill top-left ("1,2 km", CHIP_SUB, `panel` + hairline), product-count pill bottom-left, replaced by the accent "Filtrando" pill while active. Body pads 12, gap 6: name CARD_TITLE + STAR 11 (`warning`) rating "5,0 (12)" or "Nuevo"; category pill (h 20, radius 10, accent_soft) + "prep min · distance"; address + ARROW_RIGHT 14. Click toggles the business filter; active uses `control_strong`, accent border and "Filtrando".
+
+### Picks — "Para ti"
+Horizontal strip (`scroll_x`) of at most 6 picks; 250×84 cards, radius 14, 56 px thumb radius 10; category eyebrow, name clamp 2, price + business. Scoring uses real history only: affinity category +3, favorite +1, already in cart −2. With history the header shows an accent_soft BOLT "Personalizado" pill + "Según tus favoritos y pedidos"; without history it seeds from the two largest catalog categories and says "Lo más pedido del catálogo" — never a fake personalization claim.
+
+### Explore browser
+Full-page Cliente catalog (`explore.rs`): EYEBROW "CATÁLOGO COMPLETO", SECTION_TITLE "Explorar", product count. Filter card (pad 12, radius 14, `control`) with three rows (82 px label: Categorías, Negocios, Ordenar; pills h 28 radius 14, selected accent / unselected `panel` + hairline). Rows 300×92, radius 14, 64 px thumb radius 12, eyebrow + option-count pill (accent_soft) when options exist, name clamp 2, price + business. Empty state: X 34, "Sin resultados", explanation, "Limpiar filtros" accent_soft action. Filters share `State` with home.
 
 ### Product window
-Photo pane + scrollable info: eyebrow category, business, PRODUCT_TITLE name,
-description, option groups from the catalog (required badge, single/multi
-pills with `+₡delta`), quantity stepper, total (including option deltas),
-"Agregar al carrito" (accent primary) or disabled hint "Elige una opción".
-Header: favourite heart + close.
+760×520, radius 20; photo 42% / info 58%. Header 56 px: uppercase category eyebrow (`text_secondary`) + business CAPTION, favorite toggle 30 px (checked = accent_soft + accent border) and close 30 px. Body pads 18, gap 12: PRODUCT_TITLE name; CAPTION "Negocio · Limón"; badge row — category pill (h 22, radius 11, accent_soft) + "N opciones · M min" pill (h 22, `control`, hairline); description BODY; option groups from the catalog — group title CARD_TITLE, "Obligatorio" pill (h 18, radius 9, `control_strong`) or "Hasta N" caption, option pills h 32 radius 16 with "+₡delta"; quantity row + stepper (h 32, radius 16, 26 px minus/plus). Footer: "Total" + PRICE_LG, "Incluye opciones +₡X" when deltas apply, primary "Agregar al carrito" (44 px, radius 22) or disabled "Elige una opción" on `control`.
 
 ### Checkout
-Four visible steps with a 4-segment progress bar: cart (item rows, quantity
-stepper, remove, subtotal) → fulfilment (pill selector: Recoger en el local /
-Delivery express; delivery shows address input, zone pills, OSM map with
-pins) → payment (SINPE Móvil with name/phone/reference fields, Efectivo, and
-Tarjeta shown disabled as "Próximamente") → review (items, fulfilment,
-payment, subtotal/envío/total) → confirmation (check badge, order number,
-summary, map for delivery, next steps). Confirmed orders appear in Pedidos
-with a status timeline and "Volver a pedir"; the active order opens the
-temporary chat.
+640×560, radius 20. Header 62 px: eyebrow "PASO n DE 4" (or "LISTO") + SECTION_TITLE; 4-segment progress bar (h 4, radius 2, gap 4, accent for segments ≤ current, `control_strong` after). Steps:
+
+1. **Tu carrito** — rows pad 10 radius 14 (`control`) with 52 px thumb radius 12, name, "business · price", selected options, stepper, "Quitar" pill (h 26), PRICE line total; footer Subtotal + "Continuar" ("Cerrar" when empty).
+2. **Entrega** — pills "Recoger en el local" / "Delivery express"; pickup lists the businesses to collect from; delivery shows address capsule (46 px radius 23), zone pills, OSM map, "Delivery express · Tarifa ₡0".
+3. **Pago** — pills "SINPE Móvil" / "Efectivo" plus disabled "Tarjeta" pill with "Próximamente" (h 18 radius 9, `control_strong`, no press). SINPE shows Nombre, Teléfono, Referencia fields and the merchant-data note; cash shows the pay-on-receipt note. Never imply card support.
+4. **Confirmar pedido** — items card, Entrega/Pago summary cards, totals card (Subtotal, Envío, Total PRICE_LG).
+5. **Pedido confirmado** — 56 px `text` circle with canvas check 26, PRODUCT_TITLE "¡Pedido confirmado!", "Número LM-0001 · N artículos", Entrega/Pago/Total rows, map for delivery, "Te avisaremos cuando el negocio acepte el pedido.", primary "Volver al inicio".
+
+### Orders, timeline and tracking
+Pedidos cards (radius 14, pad 14, `control`): number + "Confirmado" pill (h 20, radius 10, `control_strong`), 4-stage segmented bar (h 6, radius 3; Confirmado / Preparando / En camino / Entregado; only stage 0 active in accent), up to 3 items + "+N más", "fulfilment · payment · N art." + PRICE, "Volver a pedir" (h 30, radius 15, REPEAT 13). Tracking dialog 640×600: "SEGUIMIENTO", "Pedido LM-0001", success_soft "Confirmado" pill; vertical timeline (12 px dots with 4 px on_accent core on the active step, 2 px rails) with real captions — pickup uses "Listo para retirar"/"Retirado"; then Resumen (items + Total), Entrega (method, address, businesses, map when delivery), Pago (method pill + SINPE note). Inactive stages stay muted; footer "Cerrar" + "Guardado en esta sesión". Never advance a stage without backend data.
+
+### Notifications
+Titlebar bell 30 px circle (`control`, hairline, BELL 15) with unread badge (min-w 14, h 14, radius 7, accent, on_accent, capped "9+") at (18, −3). Popover: "AVISOS" eyebrow + "Marcar leídas" (h 24, radius 12); rows pad 14×10 with 26 px kind circle (Order = accent/accent_soft, Favorite = danger/danger_soft, System = info/info_soft), CARD_TITLE title, CAPTION detail, 6 px accent unread dot; 1 px separators; newest first, max 20. Empty: BELL 28, "Sin avisos", "Los pedidos y novedades aparecerán aquí."
 
 ### Location modal
-OpenStreetMap raster of Limón with business pins (tooltips), selected-zone
-pin with ring, zone pills, address/reference field, coordinate summary and
-"Usar esta ubicación". Attribution "© OpenStreetMap contributors" always
-visible next to the map.
+660×620: eyebrow "UBICACIÓN", "¿Dónde lo quieres?", address capsule 46 px (`focus_within_ring` 1.5 accent), 220 px OSM map (radius 16, `control_strong` frame): city pill top-left (h 26, radius 13, `panel` + hairline), 10 px accent business pins with `.help`, 34 px selected-zone ring (accent 16% fill, 55% border, 1.8 s pulse) + 16 px zone pin (accent, 2 px on_accent border). Zone pills 38 px radius 19 (name + live distance or "Aquí", LOCATE 14 on active); summary card with 34 px accent_soft MAP_PIN tile and coordinates. Footer "Cancelar" + "Usar esta ubicación". "© OpenStreetMap contributors" stays visible beside every map.
 
-### Toasts
-Bottom-right stack, max 4, 2.8 s auto-dismiss, 40 px capsule with semantic
-dot and border (success / info / error). Used for add-to-cart, favourites,
-reorder, location and session actions.
+### Chat panel
+Only for Cliente with an active order (`panel-right`). Header "Chat temporal" + status pill (h 28, radius 14, `control`, hairline, 6 px accent dot, "Cliente ↔ Courier"). Empty: CHAT 34 `t.brand`, "Sin mensajes todavía", explanation. Composer 46 px capsule radius 23 with labelled input. No fake messages or auto-replies.
 
 ### Command palette
-Ctrl/Cmd+K or titlebar "Buscar… Ctrl K". Filtered list: Acciones (go to
-sections, open cart, change location, cycle profile), Categorías, Negocios,
-Productos. 12 rows max; clicking an entry navigates and closes.
+Titlebar capsule (h 30, radius 15, `control`, hairline, COMMAND 14, "Buscar…" CAPTION, "Ctrl K" keycap h 18 px 6 radius 6 `control_strong`). Dialog 620×460: search row 56 px (SEARCH 18 accent_text, input h 38); scrollable groups in fixed order Acciones → Categorías → Negocios → Productos, each only when non-empty. Row 40 px, radius 10, icon 15 accent_text, CARD_TITLE label, CAPTION hint. Actions: Ir a Inicio, Ir a Explorar, Ir a Pedidos, Ir a Favoritos, Ir a Ajustes, Abrir carrito, Cambiar ubicación, Ver introducción, Cambiar perfil. Max 12 rows; empty "Sin resultados"; activating a row runs its action, closes and clears the query.
 
-## 6. Motion (60 Hz)
+### Toasts
+Bottom-right stack, max 4, 2.8 s auto-dismiss via `wake_after`. Pill 44 px, radius 22, `panel` fill, 1 px border in the semantic colour (`success` / `info` / `danger`), 22 px soft status circle with 12 px icon, NAV_LABEL text, X 12. `role("status")`; click dismisses. Copy: "Agregado al carrito", "Guardado en favoritos", "Pedido agregado al carrito", "Filtros restablecidos".
 
-- `interactive(el)` = `motion::SNAPPY` + press curve 50/90 ms ease-out.
-  No delayed hover tweens, no `press_scale` on wide rows, no layout springs on
-  large grids.
-- Hover feedback is colour/overlay only; press feedback ≤ 90 ms.
-- Photo fallbacks use a looping shimmer sweep; hero uses the rotating conic
-  sheen. Neither blocks content visibility in headless snapshots.
-- Modal and toast mounts use opacity transitions (140–180 ms ease-out).
-- Rune honours Reduce Motion; never rely on animation alone to communicate.
+### Onboarding
+First-run dialog 660×520, radius 22. 120 px header band: accent wash, radial glow, conic sheen (14 s rotation), Beacon 30 + "LUMON" eyebrow, PRODUCT_TITLE "Bienvenido a Lumon Desktop", body. Three feature rows (pad 12, radius 14, `control`, 34 px accent_soft icon tile, icon 18): Marketplace local (live counts), Pedidos completos, Hecho para teclado (Ctrl K). Preference pills Tema (Monocromo / Color) and Apariencia (Sistema / Claro / Oscuro) mirror Ajustes and apply immediately. Footer "Ahora no" + primary "Explorar el catálogo". Dismisses on outside click, Escape or either button. Reopen from Ajustes → Introducción or palette "Ver introducción".
 
-## 7. Copy and tone
+### Settings — Personalización
+Header EYEBROW "PERSONALIZACIÓN", SECTION_TITLE "Ajustes". Cards pad 14, radius 14, `control` + hairline; 1 px dividers. **Tema** card: two swatch cards (grow, min-w 170, radius 12), each showing real-token mini panels — dark and light 58 px canvas → panel → accent bar; selected uses `control_strong`, accent border and an 18 px accent_soft check circle. Labels "Monocromo · Oscuro y blanco" / "Color · Acento ultramar"; hint "Monocromo es el tema principal; Color agrega el acento azul." Apariencia: segmented track h 40, radius 20, `control` + hairline, padding 3; pills h 32 radius 16 with MONITOR / SUN / MOON 14, selected accent; hint explains Sistema. Profile card: avatar 40, "Cambiar perfil", Introducción row (40 px `control_strong` COMPASS tile) + "Ver introducción". Session card: rows with 34 px tiles (TRASH row destructive: `danger_soft` tile, `danger` label) — "Restablecer filtros", "Limpiar carrito", "Borrar datos de sesión". Shortcuts card: keycaps h 24 radius 7 `control_strong` for Ctrl K, Esc, Tab, Enter. Data card: 30 px tiles for catalog counts, OSM attribution, Rune/Lumon versions, MIT license.
 
-- Spanish, sentence case, concrete operational verbs ("Agregar al carrito",
-  "Recoger en el local", "Volver a pedir").
-- No hype or AI-magic copy. Prices in CRC with `₡` and dot thousands
-  (`₡1.600`, `₡22.000`).
-- Empty states say what will appear and how to act, never fake content.
+### Role panels (Negocio, Courier admin)
+- **Negocio**: business pills (h 36, radius 18, 22 px photo thumb radius 7), 130 px banner (photo + black scrim, accent category pill, white name/meta, "Solo lectura" pill), 4 KPI tiles (radius 14, `control`, pad 12, 26 px accent_soft icon chip, EYEBROW, PRICE_LG value, CAPTION delta) — Productos, Categorías, Pedidos, Rating from real data; catalog cards 84 px (56 thumb, price pill h 22 radius 11, category); session orders with dot timeline (8 px dots, 2 px segments) and status pill.
+- **Courier admin**: KPI tiles Entregas express, En curso, Zona actual, Valor total; delivery cards (TRUCK, address, meta pills h 22 radius 11 `control_strong`, total, "Ver seguimiento" h 34 radius 17 → tracking modal); "Grupo de couriers" honest empty state ("0 couriers").
 
-## 8. Accessibility and verification
+## 6. Layering and depth
 
-- Every control sets `role`, `label`/text, `focusable(true)`; selected pills
-  use `checked`; modals close on Escape; tooltips via `.help(...)`.
-- Verify each UI change with `cargo test` plus headless snapshots for Mono
-  dark, Mono light, Color dark and Color light, and keep the perf script at
-  `over budget 0`.
+- **Tonal ladder only**: canvas → panel (+1) → control (+2) → control_strong (+3) → accent. Cards, chips, inputs and row tiles sit on `control`; hover/selected use `hover`/`press` overlays or step to `control_strong`; photo overlays and popovers use `panel` + `panel_border`. Never use shadows, blur, glass or a second surface tone inside a panel.
+- **Photo layers (bottom → top)**: image/skeleton → bottom scrim (`panel` 55% → 22% → 0%) → non-interactive pills (options, price, distance, product count) → interactive overlays (heart, quick-add). Quick-add is the only accent-filled element on a photo. Decorative scrims, rings, glows, washes and map frames are `.inert()` so they never steal pointer events.
+- **Overlay order (bottom → top)**: workspace (titlebar + sidebar + panels) → pinned notifications popover → product window → checkout → location → tracking → onboarding → command palette → toasts. New dialogs slot in before the palette; the palette is always above other dialogs; toasts are always last. Each dialog covers the full window with `t.scrim` and carries `.modal_tx(true, …)`.
+- **Inside a card**: content column first; absolute overlays last (later siblings paint above). Overlay offsets are constants derived from card size (photo height − 8 − pill height) — never eyeballed.
+- **Fixed chrome**: titlebar drag region never blocks buttons (`no_window_drag()`); `.help()` tooltips render above panels.
+
+## 7. Personalization
+
+- **Two axes, immediate effect**: `ThemeStyle` (Monocromo default, Color additional) × `Appearance` (Sistema / Claro / Oscuro). Changeable from Ajustes → Tema, the onboarding sheet, and persisted locally (`persistence.rs` stores theme, appearance, zone, sort, Negocio business, favorites and `onboarding_seen`). Switching never reloads the window or resets the section.
+- **Favorites** are real state: heart on each product photo and in the product window adds/removes `State.favorites`; the Favoritos nav item shows the count badge; the panel lists saved product cards with a HEART 34 empty state ("Sin favoritos todavía" + how to save). Duplicate favorites are impossible. Session-local until a backend exists.
+- **Picks ("Para ti")** derive only from favorites and placed orders; the "Personalizado" pill appears only when that history exists. Without history the row is labelled "Lo más pedido del catálogo" and seeded from the two largest real categories — never invented taste profiles or fake "porque te gustó…" reasons.
+- **Profile** chip (and Ajustes) cycles Cliente → Courier admin → Negocio; switching resets section selection, left tab, search and draft. Never mix content between profiles.
+- **Session reset** ("Borrar datos de sesión", destructive row) clears cart, favorites, orders, active order, open modals and toasts, then confirms with an info toast — never a silent clear.
+- **Onboarding** is the first-run personalization moment; skipping sets `onboarding_seen`, and the sheet stays reachable from Ajustes and the palette.
+
+## 8. Iconography
+
+- Source: `src/icons.rs` only — inline SVG, 24×24 viewBox, `stroke-width 1.75`, round caps/joins, `currentColor`. No icon library, no emoji, no filled cartoon icons, no brand logos, no mixed sets. `BEACON` is the only filled glyph and is never stroked or rotated.
+- **Allowed icons** (constants end in `_ICON`): SIDEBAR, HOME, ORDERS, PRODUCTS, CUSTOMERS, SETTINGS, USER, CHEVRON_RIGHT, CHEVRON_LEFT, CHEVRON_DOWN, CHAT, SEARCH, MAP_PIN, ACTIVITY, STORE, X, BAG, MINUS, PLUS, CHECK, HEART, STAR, CLOCK, ARROW_RIGHT, ARROW_UP_DOWN, LOCATE, TRASH, BANKNOTE, CREDIT_CARD, TRUCK, BELL, COMMAND, TAG, INFO, REPEAT, CHECK_CIRCLE, COPY, WALLET, SHIELD, SLIDERS, SUN, MOON, MONITOR, PALETTE, LAYERS, COMPASS, FILTER, SHARE, DOWNLOAD, LOCK, MAIL, PHONE, MESSAGE, SEND, EDIT, EYE, BOOKMARK, FLAME, GIFT, PERCENT, BOLT, CHEVRONS_RIGHT, USER_PLUS, LOADER, GRID, LIST, PIN, GLOBE. Need another? Add it to `icons.rs` first; never inline a second set.
+- **Sizes**: 11–13 inside chips, pills, badges, toasts and notifications; 14–15 in buttons, rows, cards and titlebar capsules; 16–18 in nav, inputs and section headers; 26–36 for empty-state glyphs; 44 for the Beacon placeholder; 30 for the onboarding beacon. Default stroke 1.75; never above 20 in normal UI.
+- **Colour**: inherited from tokens — `text_secondary` neutral, `accent_text` active/leading, `on_accent` on accent fills, `danger` for a saved heart, `warning` for the rating star, semantic colour inside status circles.
+- Icon-only buttons (heart, quick-add, clear, close, bell, toggle, stepper, map pins) always carry `.label()` and `.help()`; every other icon pairs with text. No coloured icon bubbles except semantic status circles (toast 22, notification 26, KPI 26, feature/settings tiles 34–40).
+
+## 9. Motion (60 Hz)
+
+- `interactive(el)` = `motion::SNAPPY` + press tween 0.05 s in / 0.09 s out (ease-out). Fast press feedback ≤ 90 ms on every control.
+- Hover feedback is colour/overlay only (`hover`, `hover_fill`, `hover_border`) — no delayed hover tweens, no `press_scale` on rows or cards, no layout springs on product, category, explore, pick or business grids.
+- Mounts use `Transition::opacity()` with 0.12–0.18 s ease-out: toasts and notifications 0.16/0.12, `panel-right` 0.18/0.12, left-tab content 0.16/0.12. Dialog mounting is instant once opaque.
+- Loops: photo skeleton = 100 px shimmer sweep (`LoopSpec::slide(1.6, …)`); hero sheen = 12 s rotation; onboarding band sheen = 14 s rotation; location selected-zone ring = 1.8 s opacity/scale pulse (0.55→1.0, 0.92→1.12) that rests on its first readable beat under Reduce Motion.
+- Sidebar collapse is instant (width → 0 with `clip_x`); no spring. Rune honours Reduce Motion; never rely on animation alone to convey state.
+
+## 10. Copy and tone
+
+- Spanish (Costa Rica), sentence case, concrete operational verbs: "Agregar al carrito", "Recoger en el local", "Volver a pedir", "Usar esta ubicación", "Ver seguimiento", "Limpiar filtros".
+- Prices in CRC with `₡` and dot thousands (`₡1.600`, `₡22.000`); decimals use the Costa Rican comma (`5,0`, `1,2 km`). Counts use correct singular/plural ("1 producto", "25 categorías", "0 couriers").
+- Honest labels only: "Solo lectura", "Próximamente", "Guardado en esta sesión", "Sin dirección registrada", "Nuevo" for zero reviews. Empty states say what will appear and how to act — never filler content.
+- No hype or AI-magic copy ("10x", "mágico", "revolucionario", "potenciado por IA"), no exclamation marks except the real confirmation "¡Pedido confirmado!", no English UI strings.
+
+## 11. Accessibility
+
+- **Roles**: `.role("button")` on every pressable surface (including cards); `.role("dialog")` + `.label(...)` on product, checkout, location, tracking, onboarding, command palette and notifications popover; `.role("status")` on toasts and the chat status pill; `.role("tab")` on left tabs. `.checked()` reflects selection on every pill/tile/option/toggle (categories, sort, business filter, favorites, theme, appearance, zone, options).
+- **Labels**: every control has `.label(...)` with context — "Guardar en favoritos" / "Quitar de favoritos", "Agregar {producto} al carrito" / "Elegir opciones de {producto}", "Limpiar búsqueda", "Cambiar ubicación, actual: {zona}", "Carrito, {n} artículos", "Avisos, {n} sin leer", "Quitar {producto}". Text inputs are labelled; placeholders never replace labels.
+- **Keyboard map**: `Ctrl/Cmd+K` toggles the command palette (closing clears the query); `Esc` closes the topmost dialog/popover; `Tab` moves focus across `.focusable(true)` controls; `Enter` activates the focused control; outside click closes a dialog, inside click never does.
+- **Focus and inertness**: focus ring `t.accent`; input capsules use `focus_within_ring(1.5, 0.0, t.accent)`; visible in Mono dark, Mono white, Color dark and Color light. Decorative layers are `.inert()`; the titlebar drag region never blocks buttons (`no_window_drag()`); tooltips use `.help()` and `.help_keys(["Ctrl", "K"])`.
+- **Contrast**: body/caption text ≥ 4.5:1 on canvas, panel and control (Mono dark `#F5F5F5` / `#A1A1A6` on `#141415`; Mono white `#0A0A0B` / `#616161` on `#FFFFFF`); on-accent text uses `on_accent` (Mono dark `#0A0A0B` on `#F5F5F5`; Color `#FFFFFF` on `#4166F5`); secondary text on accent fills uses `on_accent` at alpha ≥ 0.72 and only for captions; never place `text_secondary` on `control_strong`; disabled text stays legible (`text_secondary` on `control`). Status is never encoded by colour alone — pair with icon, dot, label or border. Keep stable element keys; tests and automation depend on them.
+
+## 12. Anti-generic checklist — what we never ship
+
+- **Generic stock cards**: placeholder images, lorem copy, invented product names, or cards that ignore their job. Every card has the specified anatomy and real catalog/State data.
+- **Pill spam**: more than one tonal metadata pill plus one semantic pill per row; wrapping every word in a capsule; decorative chips with no data.
+- **Gradient text or gradient buttons; glow shadows; glass blur; neon or purple ambience**; decorative radial backgrounds outside the hero and onboarding band.
+- **Fake data**: fake stats, discounts, reviews, ratings, couriers, activity, stock urgency, countdowns, testimonials or "X personas viendo esto".
+- **Dead controls**: no button that does nothing; card payment is visibly disabled with "Próximamente"; every other control mutates `State` or opens a real surface, and destructive actions are labelled, never hidden.
+- **Mixed roles**: Cliente never sees merchant/courier content; Negocio and Courier admin never see the marketplace or chat; role switching never carries drafts or selection across shells.
+- **Zero-product categories or empty sections without an honest empty state**: categories always derive from products; empty orders, favorites, notifications, search results and couriers explain what will appear and how to act.
+- **Default framework look**: unstyled inputs, default blue links, native checkboxes, default spinners, generic system buttons or unstyled dialogs.
+- **Mixed or borrowed visuals**: emoji icons, mixed icon libraries, filled cartoon icons, 3D illustrations, robot mascots, drop shadows, whole-row `press_scale`, delayed hover tweens, layout springs on large grids.
+- **Fake personalization**: "Para ti" claims without history; "Personalizado" without favorites or orders.
+- **Unlabelled icon buttons; click-inside dismiss bugs; missing Escape.**
+- **Hype or English copy**; prices without `₡` or dot thousands; missing map attribution; missing disabled/empty/loading/error states; hardcoded colours or new tokens/text styles/icons outside the lists above.
+
+## 13. Verification
+
+- Before claiming UI work done: `cargo test`; snapshots for Mono dark, Mono light, Color dark (`--scene color-dark`) and Color light (`--scene color-light`); scenes `product`, `cart`, `payment`, `location`, `palette`, `chat`, `courier`, `merchant`, `favorites`; perf script must report `over budget 0`.
+- Manual checks: Ctrl/Cmd+K opens and filters; Esc closes each dialog; outside click closes and inside click does not; theme and appearance switch live; favorites persist in-session and badge; onboarding reopens from Ajustes; every map shows "© OpenStreetMap contributors".
+- Report any check you could not run. If code and this document disagree, fix one of them in the same change.
+
+## 14. Shaders, light and materials (effects direction)
+
+Effects serve hierarchy and feedback, never decoration noise. Every effect declares a purpose, a duration, a reduced-motion end state and an `El::effect_fallback` — if it cannot name all four, it does not ship. Monochrome themes (main) use luminance only: white-alpha washes and light on dark, black-alpha washes on light, no hue. Color theme uses Electric Ultramarine `#4166F5` as restrained light only — low alpha, never a saturated fill, glow or neon.
+
+### 14.1 Where effects are allowed
+
+| Surface | Effect | Purpose | Duration | Reduce Motion | `effect_fallback` |
+|---|---|---|---|---|---|
+| Hero (Cliente home) | 560 px radial glow + 260 px conic sheen clipped to the card, never over copy | Ambience behind DISPLAY copy and featured layer | 12 s rotation, loop | Static rest pose | `t.accent_soft` wash + 2 px top hairline |
+| Onboarding band | Radial glow + conic sheen inside the 120 px band, behind the Beacon | First-run focus | 14 s rotation, loop | Static rest pose | `t.accent_soft` wash |
+| Photo skeleton | 100 px shimmer sweep | Loading feedback on real photos | 1.6 s slide, loop | Flat `t.control` block | `t.control` fill |
+| Dialogs + palette | Opacity mount transition (`Transition::opacity`) | Layer hierarchy | 0.12–0.18 s ease-out | Instant end state | Opaque `t.scrim` + `t.panel` |
+| Toast | 1 px semantic edge highlight | Status confirmation | 0.16 s in, 2.8 s life | Static solid edge | 1 px semantic border |
+| Order confirmation (Phase E3) | One-shot radial light burst behind the 56 px check circle | Reward the committed order | 0.6 s one-shot | Snap to end pose | Static `t.text` circle + check |
+| Map panel (checkout, location, tracking) | Subtle shimmer on OSM water only, under pins and scrim | Live map signal | 6 s loop | Plain OSM water colour | No overlay |
+| UI hot-swap (theme, appearance, role) | WGSL dissolve or directional wipe over the composed frame | Mask the rebuild | 0.28 s one-shot | Instant cut | Cross-fade to destination frame |
+
+UI hot-swap state still applies immediately per §7; the shader only masks the frame and never blocks input, persistence or key handling.
+
+### 14.2 Where effects are forbidden
+
+- Product photos, dense lists, tables, text blocks and form fields never receive an effect slot; the photo skeleton is the only shader a photo may have.
+- No glassmorphism over data (product, cart, order, KPI, timeline or settings rows); no glow shadows, no neon, no gradient text.
+- No radial or conic background outside the hero and onboarding band; decorative layers are `.inert()` and clipped to their surface.
+
+### 14.3 Glass
+
+- `El::system_material` only on floating chrome and dialogs (titlebar, notifications popover, command palette, toasts, dialog shells) — never on cards, rows or data panels; whole-window `App::window_backdrop` stays off.
+- Fallback ladder: native material → `El::backdrop_blur` with neutral `t.panel` tint → solid `t.panel` when `Cx::blur_allowed()` is false, `Cx::system_reduced_transparency()` is true, or `App::max_native_materials` is reached.
+- Mono glass is neutral grey blur with no hue; Color glass tints toward `panel`, not accent. Glass tint keeps body/caption text ≥ 4.5:1 in all four theme × appearance combinations; never `text_secondary` on glass without the solid tint.
+
+### 14.4 Implementation contract
+
+- `main.rs` wires `App::compositor` (or `App::effect_compositor`); effects enter the tree only through `El::effect(mark)`, `El::effect_data([f32; 4])` (phase/seed), `El::effect_bleed(pt)` (glow reach), `El::effect_backdrop(true)` + `El::effect_backdrop_bounded(true)` when reading the composed frame, and `El::effect_fallback(color)` (+ `effect_fallback_border` for hairlines).
+- `rune-fx` (glow, shimmer, lens) and `rune-light` (emissive, glass) come from the same pinned `rune` rev as `rune` in `Cargo.toml` (`705c95710c6ed650dcb5888081542f3efbd27a1e`) — never a second rev or a crates.io copy.
+- Passes are WGSL full-screen fragment shaders over Rune's drawn frame: no webview, no JavaScript, no CPU pixel loops.
+- Budget: 16.6 ms frame (p95 ≤ 16.7 ms at 60 Hz); present at 120 Hz when the display allows (`App::present_mode`, vsync), with zero added passes at rest. Enable `App::pipeline_cache(true)`, `App::prewarm_effects` and `App::prewarm_shaders` so first use never hitches; intensity-0 slots are culled.
+- Reduced motion (`Cx::is_reduced_motion()`): loops hold at their rest pose and one-shots snap to end pose in the same frame; motion never carries state alone.
+
+### 14.5 Quality tiers (Ajustes)
+
+- Ajustes → Rendimiento exposes three tiers: **Off** (no compositor slots; every effect paints its `effect_fallback`), **Balanced** (default; loops and one-shots at 1× scale, no GI), **High** (full passes, light/glass, 120 Hz target where available).
+- First-run default comes from GPU detection: software/unsupported → Off, integrated → Balanced, discrete/recent → High; an explicit user choice overrides and persists in `persistence.rs` prefs with theme and appearance.
+- Tier changes apply live without reloading the window or resetting cart, section or dialogs; Off renders identically to the fallback snapshot and keeps perf `over budget 0`.

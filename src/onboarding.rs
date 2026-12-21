@@ -1,0 +1,372 @@
+//! First-run welcome overlay — a short tour of the desktop app and a quick
+//! theme / appearance choice. Mounted by the shell while `State::onboarding`
+//! is set; it dismisses on outside click, Escape, "Ahora no" or
+//! "Explorar el catálogo". The personalization pills mirror Ajustes, so the
+//! pick applies immediately without leaving the dialog.
+
+use rune::{El, Icon, LoopSpec, col, el, icon, row, text};
+
+use crate::State;
+use crate::catalog;
+use crate::home;
+use crate::icons::{BEACON, COMMAND_ICON, STORE_ICON, TRUCK_ICON};
+use crate::theme::{self, Appearance, ThemeStyle, Tokens};
+use crate::view::interactive;
+
+/// Centered welcome dialog over the modal scrim.
+pub fn overlay(s: &State, t: &Tokens) -> El {
+    // Counts come from the bundled catalog snapshot, never hardcoded.
+    let categories = home::product_categories().len();
+    let products = catalog::PRODUCTS.len();
+    let businesses = catalog::BUSINESSES.len();
+    let marketplace = format!(
+        "{categories} categorías, {products} productos y {businesses} negocios reales de Limón."
+    );
+
+    let features = col()
+        .key("onboarding-features")
+        .w_full()
+        .gap(10.0)
+        .child(feature_row(
+            "onb-feature-local",
+            &STORE_ICON,
+            "Marketplace local",
+            marketplace,
+            t,
+        ))
+        .child(feature_row(
+            "onb-feature-orders",
+            &TRUCK_ICON,
+            "Pedidos completos",
+            "Carrito, recoger o delivery express, SINPE Móvil o efectivo y seguimiento."
+                .to_string(),
+            t,
+        ))
+        .child(feature_row(
+            "onb-feature-keyboard",
+            &COMMAND_ICON,
+            "Hecho para teclado",
+            "Ctrl K abre cualquier sección, producto o negocio.".to_string(),
+            t,
+        ));
+
+    let prefs = row()
+        .key("onboarding-prefs")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(10.0)
+        .child(
+            row()
+                .key("onb-theme-group")
+                .center_y()
+                .gap(8.0)
+                .child(text("Tema").font(theme::CAPTION).color(t.text_secondary))
+                .child(
+                    row()
+                        .key("onb-theme-pills")
+                        .center_y()
+                        .gap(6.0)
+                        .child(option_pill(
+                            "onb-mono",
+                            "Monocromo",
+                            s.theme_style == ThemeStyle::Mono,
+                            t,
+                            |state: &mut State| state.theme_style = ThemeStyle::Mono,
+                        ))
+                        .child(option_pill(
+                            "onb-color",
+                            "Color",
+                            s.theme_style == ThemeStyle::Color,
+                            t,
+                            |state: &mut State| state.theme_style = ThemeStyle::Color,
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .key("onb-appearance-group")
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("Apariencia")
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    row()
+                        .key("onb-appearance-pills")
+                        .center_y()
+                        .gap(6.0)
+                        .child(option_pill(
+                            "onb-system",
+                            "Sistema",
+                            s.appearance == Appearance::System,
+                            t,
+                            |state: &mut State| state.appearance = Appearance::System,
+                        ))
+                        .child(option_pill(
+                            "onb-light",
+                            "Claro",
+                            s.appearance == Appearance::Light,
+                            t,
+                            |state: &mut State| state.appearance = Appearance::Light,
+                        ))
+                        .child(option_pill(
+                            "onb-dark",
+                            "Oscuro",
+                            s.appearance == Appearance::Dark,
+                            t,
+                            |state: &mut State| state.appearance = Appearance::Dark,
+                        )),
+                ),
+        );
+
+    let body = col()
+        .key("onboarding-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(22.0)
+        .py(14.0)
+        .gap(14.0)
+        .justify_center()
+        .child(features)
+        .child(prefs);
+
+    let skip = interactive(
+        row().key("onboarding-skip")
+            .role("button")
+            .label("Ahora no")
+            .focusable(true)
+            .h(44.0)
+            .px(18.0)
+            .radius(22.0)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| state.onboarding = false)
+            .child(text("Ahora no").font(theme::BUTTON).color(t.text)),
+    );
+
+    let start = interactive(
+        row().key("onboarding-start")
+            .role("button")
+            .label("Explorar el catálogo")
+            .focusable(true)
+            .h(44.0)
+            .px(20.0)
+            .radius(22.0)
+            .center_y()
+            .fill(t.accent)
+            .hover_fill(t.accent_hover)
+            .press_fill(t.accent_press)
+            .on_press(|state: &mut State| state.onboarding = false)
+            .child(
+                text("Explorar el catálogo")
+                    .font(theme::BUTTON)
+                    .color(t.on_accent),
+            ),
+    );
+
+    let footer = row()
+        .key("onboarding-footer")
+        .w_full()
+        .px(22.0)
+        .pt(6.0)
+        .pb(18.0)
+        .gap(10.0)
+        .center_y()
+        .justify_end()
+        .child(skip)
+        .child(start);
+
+    let dialog = col()
+        .key("onboarding-dialog")
+        .role("dialog")
+        .label("Bienvenida a Lumon Desktop")
+        .w(660.0)
+        .h(520.0)
+        .radius(22.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .clip_rounded(22.0)
+        .modal_tx(true, |state: &mut State, _tx| state.onboarding = false)
+        .child(hero_band(t))
+        .child(body)
+        .child(footer);
+
+    row()
+        .key("modal-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(t.scrim)
+        .child(dialog)
+}
+
+/// Layered header band: accent wash, radial glow and a slowly turning conic
+/// sheen behind the brand mark and welcome copy. Clipped to the band's own
+/// rounded box (top corners match the dialog radius) so the layers never spill
+/// into the body; the wash fades to the panel tone before the bottom edge.
+fn hero_band(t: &Tokens) -> El {
+    let wash = el()
+        .key("onb-wash")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .linear_gradient(
+            2.35,
+            [
+                (0.0, t.accent.alpha(0.18)),
+                (0.45, t.panel),
+                (1.0, t.panel),
+            ],
+        );
+
+    let glow = el()
+        .key("onb-glow")
+        .absolute_frac(-0.04, -0.96)
+        .size(340.0, 340.0)
+        .radius(170.0)
+        .radial_gradient(
+            [0.42, 0.5],
+            170.0,
+            [
+                (0.0, t.accent.alpha(0.34)),
+                (0.55, t.accent.alpha(0.10)),
+                (1.0, t.accent.alpha(0.0)),
+            ],
+        );
+
+    let sheen = el()
+        .key("onb-sheen")
+        .absolute_frac(-0.10, -0.85)
+        .size(260.0, 260.0)
+        .radius(130.0)
+        .conic_gradient(
+            [0.5, 0.5],
+            0.0,
+            [
+                (0.0, t.accent.alpha(0.0)),
+                (0.22, t.accent.alpha(0.16)),
+                (0.42, t.accent.alpha(0.0)),
+                (0.75, t.accent.alpha(0.09)),
+                (1.0, t.accent.alpha(0.0)),
+            ],
+        )
+        .looping(LoopSpec::rotation(14.0));
+
+    let content = col()
+        .key("onb-hero-content")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .px(22.0)
+        .gap(4.0)
+        .justify_center()
+        .child(
+            row()
+                .key("onb-brand")
+                .center_y()
+                .gap(8.0)
+                .child(icon(&BEACON, 30.0).color(t.brand))
+                .child(text("LUMON").font(theme::EYEBROW).color(t.accent_text)),
+        )
+        .child(
+            text("Bienvenido a Lumon Desktop")
+                .font(theme::PRODUCT_TITLE)
+                .color(t.text),
+        )
+        .child(
+            text("Tu barrio, tus negocios y tus pedidos en una app de escritorio nativa.")
+                .font(theme::BODY)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+
+    row()
+        .key("onb-hero")
+        .w_full()
+        .h(120.0)
+        .fill(t.panel)
+        .corners([22.0, 22.0, 0.0, 0.0])
+        .clip_rounded(22.0)
+        .child(wash)
+        .child(glow)
+        .child(sheen)
+        .child(content)
+}
+
+/// Feature card row: accent-tinted icon tile, title and a concrete one-line
+/// description. Tonal control surface with a 1px hairline and radius 14.
+fn feature_row(
+    key: &'static str,
+    glyph: &'static Icon,
+    title: &'static str,
+    body: String,
+    t: &Tokens,
+) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .padding(12.0)
+        .gap(10.0)
+        .radius(14.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .center_y()
+        .child(
+            el().size(34.0, 34.0)
+                .radius(10.0)
+                .fill(t.accent_soft)
+                .center()
+                .child(icon(glyph, 18.0).color(t.accent_text)),
+        )
+        .child(
+            col().grow(1.0).min_w(0.0).gap(2.0)
+                .child(text(title).font(theme::PANEL_TITLE).color(t.text))
+                .child(text(body).font(theme::BODY).color(t.text_secondary).wrap()),
+        )
+}
+
+/// Pill toggle shared by the Tema and Apariencia groups; selected uses the
+/// accent fill with on-accent text, unselected sits on the control tone.
+fn option_pill(
+    key: &'static str,
+    label: &'static str,
+    selected: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    interactive(
+        row().key(key)
+            .role("button")
+            .label(label)
+            .checked(selected)
+            .focusable(true)
+            .h(32.0)
+            .px(14.0)
+            .radius(16.0)
+            .center_y()
+            .fill(if selected { t.accent } else { t.control })
+            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(if selected { t.accent_hover } else { t.control_strong })
+            .press_fill(if selected { t.accent_press } else { t.control_strong })
+            .on_press(on_press)
+            .child(
+                text(label)
+                    .font(theme::TAB_LABEL)
+                    .color(if selected { t.on_accent } else { t.text }),
+            ),
+    )
+}
