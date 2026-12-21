@@ -103,6 +103,8 @@ pub struct State {
     pub order_tracking: Option<String>,
     /// Temporary customer↔courier chat messages; never persisted.
     pub chat_messages: Vec<chat::ChatMessage>,
+    /// Only show favorited products in the Cliente home grid.
+    pub only_favorites: bool,
     /// Active slide of the home hero carousel (0..HERO_SLIDES).
     pub hero_slide: usize,
     /// User override: hold decorative loops and motion at their calm pose.
@@ -147,6 +149,7 @@ impl Default for State {
             order_tracking: None,
             chat_messages: Vec::new(),
             hero_slide: 0,
+            only_favorites: false,
             reduce_motion: false,
             recent: Vec::new(),
         }
@@ -1246,5 +1249,23 @@ mod tests {
         press(&mut rt, "hero-featured");
         assert!(rt.state.product_view.is_some());
         assert!(rt.state.recent.contains(&rt.state.product_view.as_ref().unwrap().idx));
+    }
+
+    #[test]
+    fn home_can_filter_to_favorites_only() {
+        let mut rt = Runtime::new(
+            State {
+                favorites: vec![0],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        scroll_home(&mut rt, -500.0);
+        assert!(rt.find("products-fav-filter").is_some());
+        press(&mut rt, "products-fav-filter");
+        assert!(rt.state.only_favorites);
     }
 }

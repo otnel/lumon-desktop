@@ -1002,6 +1002,7 @@ fn products(s: &State, t: &Tokens) -> El {
     let mut visible: Vec<(usize, &Product)> = catalog::PRODUCTS
         .iter()
         .enumerate()
+        .filter(|(idx, _)| !s.only_favorites || s.favorites.contains(idx))
         .filter(|(_, p)| category.as_deref().is_none_or(|name| p.category == name))
         .filter(|(_, p)| business_filter.is_none_or(|name| p.business == name))
         .filter(|(_, p)| {
@@ -1052,7 +1053,40 @@ fn products(s: &State, t: &Tokens) -> El {
     }
     header_right = header_right.child(count_pill(count, t));
 
-    let mut sort_pills = row().key("products-sort").center_y().gap(6.0);
+    let fav_active = s.only_favorites;
+    let fav_toggle = interactive(
+        row().key("products-fav-filter")
+            .role("button")
+            .label("Solo favoritos")
+            .checked(fav_active)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(28.0)
+            .px(10.0)
+            .gap(5.0)
+            .radius(14.0)
+            .center_y()
+            .fill(if fav_active { t.accent } else { t.control })
+            .border(1.0, if fav_active { t.accent } else { t.panel_border })
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(if fav_active { t.accent_hover } else { t.control_strong })
+            .on_press(|state: &mut State| state.only_favorites = !state.only_favorites)
+            .child(icon(&HEART_ICON, 12.0).color(if fav_active {
+                t.on_accent
+            } else {
+                t.text_secondary
+            }))
+            .child(
+                text("Favoritos")
+                    .font(theme::TAB_LABEL)
+                    .color(if fav_active { t.on_accent } else { t.text_secondary }),
+            ),
+    );
+
+    let mut sort_pills = row().key("products-sort").center_y().gap(6.0).child(fav_toggle);
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let active = s.sort == idx;
         sort_pills = sort_pills.child(interactive(
@@ -1154,6 +1188,7 @@ fn products(s: &State, t: &Tokens) -> El {
                         state.category = 0;
                         state.business_filter = None;
                         state.sort = 0;
+                        state.only_favorites = false;
                     })
                     .child(icon(&X_ICON, 12.0).color(t.accent_text))
                     .child(

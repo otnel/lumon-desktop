@@ -640,7 +640,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
     let filters_dirty = !s.search.text.trim().is_empty()
         || s.category != 0
         || s.business_filter.is_some()
-        || s.sort != 0;
+        || s.sort != 0
+        || s.only_favorites;
     let cart_dirty = !s.cart.is_empty();
     let prefs_dirty = s.theme_style != ThemeStyle::Mono
         || s.appearance != Appearance::System
@@ -691,6 +692,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.category = 0;
                     state.business_filter = None;
                     state.sort = 0;
+                    state.only_favorites = false;
                     toasts::push(state, tx, "Filtros restablecidos", toasts::ToastKind::Info);
                 },
             ),
