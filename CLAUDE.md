@@ -84,7 +84,8 @@ rune dev / rune bundle       # with rune-cli installed
 
 Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `payment`, `palette`, `onboarding`, `explore`, `notifications`, `tracking`,
-`color-dark`, `color-light`, `mono-light`, `favorites`.
+`done`, `recent`, `color-dark`, `color-light`, `mono-dark`, `mono-light`,
+`hero-1`, `hero-2`, `settings`, `favorites`.
 
 ## Open-source rules
 

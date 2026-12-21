@@ -69,8 +69,8 @@ cargo run -- --snap target/product.png --scene product
 Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 `--script`, `--theme dark|light`, and scenes `chat`, `courier`, `merchant`,
 `location`, `product`, `cart`, `payment`, `palette`, `onboarding`, `explore`,
-`notifications`, `tracking`, `color-dark`, `color-light`, `mono-light`,
-`favorites`.
+`notifications`, `tracking`, `done`, `recent`, `color-dark`, `color-light`,
+`mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`, `favorites`.
 
 ## Package
 
