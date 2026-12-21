@@ -385,7 +385,38 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                         .center_y()
                         .gap(8.0)
                         .child(icon(&PALETTE_ICON, 15.0).color(t.text_secondary))
-                        .child(text("Tema").font(theme::PANEL_TITLE).color(t.text)),
+                        .child(text("Tema").font(theme::PANEL_TITLE).color(t.text))
+                        .child(
+                            if s.theme_style == ThemeStyle::Mono
+                                && s.appearance == Appearance::System
+                                && !s.reduce_motion
+                            {
+                                el().key("settings-reset-theme").hidden(true)
+                            } else {
+                                pill(
+                                    "settings-reset-theme",
+                                    "Restablecer",
+                                    "Restablecer tema y apariencia",
+                                    Some(&REPEAT_ICON),
+                                    t.text_secondary,
+                                    false,
+                                    true,
+                                    None,
+                                    t,
+                                    |state: &mut State, tx: &mut rune::Tx| {
+                                        state.theme_style = ThemeStyle::Mono;
+                                        state.appearance = Appearance::System;
+                                        state.reduce_motion = false;
+                                        toasts::push(
+                                            state,
+                                            tx,
+                                            "Tema restablecido",
+                                            toasts::ToastKind::Info,
+                                        );
+                                    },
+                                )
+                            },
+                        ),
                 )
                 .child(
                     row()

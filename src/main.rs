@@ -793,6 +793,28 @@ mod tests {
     }
 
     #[test]
+    fn settings_reset_theme_restores_defaults() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                theme_style: theme::ThemeStyle::Color,
+                appearance: theme::Appearance::Dark,
+                reduce_motion: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-reset-theme").is_some());
+        press(&mut rt, "settings-reset-theme");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
+        assert_eq!(rt.state.appearance, theme::Appearance::System);
+        assert!(!rt.state.reduce_motion);
+    }
+
+    #[test]
     fn settings_reduce_motion_toggle_sets_state() {
         let mut rt = Runtime::new(
             State {
