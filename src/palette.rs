@@ -24,7 +24,7 @@ use crate::icons::{
     PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON,
     USER_ICON, X_ICON,
 };
-use crate::shop::{Flow, ProductView};
+use crate::shop::Flow;
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
