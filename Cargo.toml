@@ -1,0 +1,33 @@
+[package]
+name = "lumon-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "LUMON desktop app — native Rust UI built with Rune"
+publish = false
+
+[features]
+hot = ["rune/hot"]
+
+[dependencies]
+# Pre-release; pinned to an immutable dev commit of https://github.com/anomalyco/rune.
+rune = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
+
+[build-dependencies]
+embed-resource = "3.0.8"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.rune-hot]
+inherits = "dev"
+debug = 0
+incremental = true
+
+[profile.rune-hot.package.png]
+opt-level = 3
+
+[profile.rune-hot.package.fdeflate]
+opt-level = 3
