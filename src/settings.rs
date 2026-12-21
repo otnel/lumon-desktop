@@ -120,6 +120,7 @@ fn pill(
     let mut button = if enabled {
         interactive(
             base.focusable(true)
+            .press_on_return()
                 .focus_ring(2.0, 2.0, t.accent)
                 .hover(t.hover)
                 .press(t.press)
@@ -225,6 +226,7 @@ fn theme_swatch(
             .help(help)
             .checked(selected)
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .grow(1.0)
             .min_w(280.0)
@@ -279,6 +281,7 @@ fn motion_pill(
             .help(help)
             .checked(selected)
             .focusable(true)
+            .press_on_return()
             .focus_ring(1.5, 1.0, t.accent)
             .grow(1.0)
             .h(26.0)
@@ -334,6 +337,7 @@ fn appearance_pill(
             .label(format!("Apariencia {label}"))
             .checked(selected)
             .focusable(true)
+            .press_on_return()
             .focus_ring(1.5, 1.0, t.accent)
             .grow(1.0)
             .h(32.0)
