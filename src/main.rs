@@ -988,6 +988,31 @@ mod tests {
     }
 
     #[test]
+    fn notification_row_marks_read_and_navigates() {
+        let mut rt = Runtime::new(
+            State {
+                notifications_open: true,
+                notifications: vec![notifications::Notice {
+                    id: 7,
+                    title: "Pedido confirmado".to_string(),
+                    detail: "LM-0001".to_string(),
+                    kind: notifications::NoticeKind::Order,
+                    read: false,
+                }],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        press(&mut rt, "notif-7");
+        assert!(rt.state.notifications[0].read);
+        assert!(!rt.state.notifications_open);
+        assert_eq!(rt.state.selected, 2, "order notice opens Pedidos");
+    }
+
+    #[test]
     fn tracking_modal_opens_when_order_tracking_is_set() {
         let mut state = State::default();
         apply_scene("tracking", &mut state);

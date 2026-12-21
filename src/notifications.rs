@@ -137,10 +137,17 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
         notice.title,
         notice.detail
     );
+    let notice_id = notice.id;
+    let notice_kind = notice.kind;
     let mut row_el = row()
-        .key(format!("notif-{}", notice.id))
-        .role("listitem")
+        .key(format!("notif-{}", notice_id))
+        .role("button")
         .label(a11y_label)
+        .focusable(true)
+        .focus_ring(1.5, -1.5, t.accent)
+        .hover(t.hover)
+        .press(t.press)
+        .hover_fill(t.control)
         .w_full()
         .px(14.0)
         .py(10.0)
@@ -183,7 +190,17 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
             ),
         );
     }
-    row_el
+    interactive(row_el).on_press(move |state: &mut State| {
+        if let Some(item) = state.notifications.iter_mut().find(|n| n.id == notice_id) {
+            item.read = true;
+        }
+        state.notifications_open = false;
+        state.selected = match notice_kind {
+            NoticeKind::Order => 2,
+            NoticeKind::Favorite => 3,
+            NoticeKind::System => 0,
+        };
+    })
 }
 
 /// Notifications popover: pinned under the titlebar at the top-right, newest
