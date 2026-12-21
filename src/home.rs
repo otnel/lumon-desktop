@@ -397,22 +397,54 @@ fn hero(s: &State, t: &Tokens) -> El {
             ],
         );
 
+    let sweep = el()
+        .key("hero-cta-sheen")
+        .inert()
+        .absolute(0.0, 0.0)
+        .w(110.0)
+        .h_full()
+        .linear_gradient(
+            0.9,
+            [
+                (0.0, t.on_accent.alpha(0.0)),
+                (0.5, t.on_accent.alpha(0.32)),
+                (1.0, t.on_accent.alpha(0.0)),
+            ],
+        )
+        .looping(LoopSpec {
+            delay: 0.4,
+            ..LoopSpec::slide(3.4, [-140.0, 12.0], [320.0, -12.0])
+        });
+
     let cta = interactive(
         row().key("hero-cta")
             .role("button")
             .label(format!("{} {}", slide.cta_eyebrow, slide.cta_label))
             .focusable(true)
-            .h(56.0)
-            .pl(16.0)
-            .pr(10.0)
-            .gap(12.0)
-            .radius(14.0)
+            .h(48.0)
+            .pl(18.0)
+            .pr(16.0)
+            .gap(10.0)
+            .radius(24.0)
             .center_y()
-            .fill(t.accent)
-            .border(1.0, t.accent)
-            .border_layout()
-            .hover_fill(t.accent_hover)
-            .hover_border(t.accent_hover)
+            .clip_rounded(24.0)
+            .linear_gradient(
+                1.35,
+                [
+                    (0.0, t.accent_hover),
+                    (0.5, t.accent),
+                    (1.0, t.accent),
+                ],
+            )
+            .border_linear_gradient(
+                1.0,
+                1.35,
+                [
+                    (0.0, t.on_accent.alpha(0.42)),
+                    (0.45, t.on_accent.alpha(0.06)),
+                    (1.0, t.on_accent.alpha(0.28)),
+                ],
+            )
             .press_fill(t.accent_press)
             .on_press(move |state: &mut State| match active {
                 0 => state.product_view = Some(ProductView::new(slide_idx)),
@@ -426,12 +458,13 @@ fn hero(s: &State, t: &Tokens) -> El {
                     state.category = 0;
                 }
             })
+            .child(sweep)
             .child(
                 col().gap(1.0).min_w(0.0)
                     .child(
                         text(slide.cta_eyebrow)
                             .font(theme::EYEBROW)
-                            .color(t.on_accent.alpha(0.62)),
+                            .color(t.on_accent.alpha(0.60)),
                     )
                     .child(
                         text(slide.cta_label.clone())
@@ -440,14 +473,7 @@ fn hero(s: &State, t: &Tokens) -> El {
                             .truncate(),
                     ),
             )
-            .child(
-                el().size(34.0, 34.0)
-                    .radius(10.0)
-                    .center()
-                    .fill(t.on_accent)
-                    .border_layout()
-                    .child(icon(&ARROW_RIGHT_ICON, 16.0).color(t.accent)),
-            ),
+            .child(icon(&ARROW_RIGHT_ICON, 16.0).color(t.on_accent)),
     );
 
     let secondary = interactive(
@@ -455,28 +481,26 @@ fn hero(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Explorar todo el catálogo")
             .focusable(true)
-            .h(56.0)
-            .pl(12.0)
+            .h(48.0)
+            .pl(16.0)
             .pr(14.0)
             .gap(10.0)
-            .radius(14.0)
+            .radius(24.0)
             .center_y()
             .fill(t.control)
-            .border(1.0, t.panel_border)
-            .border_layout()
+            .border_linear_gradient(
+                1.0,
+                1.35,
+                [
+                    (0.0, t.panel_border),
+                    (0.5, t.panel_border),
+                    (1.0, t.accent.alpha(0.35)),
+                ],
+            )
             .hover(t.hover)
             .press(t.press)
             .hover_fill(t.control_strong)
             .on_press(|state: &mut State| state.selected = 1)
-            .child(
-                el().size(34.0, 34.0)
-                    .radius(10.0)
-                    .center()
-                    .fill(t.panel)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .child(icon(&SEARCH_ICON, 15.0).color(t.text_secondary)),
-            )
             .child(
                 col().gap(1.0)
                     .child(
@@ -485,7 +509,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                             .color(t.text_secondary),
                     )
                     .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
-            ),
+            )
+            .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
     );
 
     let copy = col()
