@@ -17,7 +17,7 @@ use crate::State;
 use crate::catalog::{self, Business, OptionGroup, Product};
 use crate::home::format_price;
 use crate::icons::{
-    ARROW_RIGHT_ICON, BAG_ICON, BANKNOTE_ICON, CHECK_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
+    ARROW_RIGHT_ICON, COPY_ICON, BAG_ICON, BANKNOTE_ICON, CHECK_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
     CLOCK_ICON, CREDIT_CARD_ICON, HEART_ICON, MAP_PIN_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON,
     STORE_ICON, TRUCK_ICON, WALLET_ICON, X_ICON,
 };
@@ -2413,6 +2413,50 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                         .font(theme::BODY)
                         .color(t.text_secondary)
                         .align(Align::Center),
+                )
+                .child(
+                    interactive(
+                        row().key("done-copy")
+                            .role("button")
+                            .label("Copiar número de pedido")
+                            .focusable(true)
+                            .press_on_return()
+                            .focus_ring(2.0, 2.0, t.accent)
+                            .h(30.0)
+                            .px(12.0)
+                            .gap(6.0)
+                            .radius(15.0)
+                            .center_y()
+                            .fill(t.control)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .hover(t.hover)
+                            .hover_fill(t.control_strong)
+                            .press(t.press)
+                            .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                                let Some(number) = state
+                                    .flow
+                                    .as_ref()
+                                    .and_then(|f| f.order.as_ref())
+                                    .map(|o| o.number.clone())
+                                else {
+                                    return;
+                                };
+                                tx.copy(number);
+                                toasts::push(
+                                    state,
+                                    tx,
+                                    "Número copiado",
+                                    toasts::ToastKind::Success,
+                                );
+                            })
+                            .child(icon(&COPY_ICON, 13.0).color(t.text_secondary))
+                            .child(
+                                text("Copiar número")
+                                    .font(theme::TAB_LABEL)
+                                    .color(t.text),
+                            ),
+                    ),
                 ),
         )
         .child(

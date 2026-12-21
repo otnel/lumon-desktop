@@ -1211,4 +1211,18 @@ mod tests {
         let state = State::default();
         assert!(persistence::encode(&state).contains("motion=system"));
     }
+
+    #[test]
+    fn done_step_copies_order_number() {
+        let mut state = State::default();
+        apply_scene("done", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("done-copy").is_some());
+        press(&mut rt, "done-copy");
+        assert!(
+            rt.state.toasts.iter().any(|t| t.text == "Número copiado"),
+            "copy confirmation toast shown"
+        );
+    }
 }
