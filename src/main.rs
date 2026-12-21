@@ -272,6 +272,33 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     }),
     ("mono-light", |s| s.appearance = theme::Appearance::Light),
     ("mono-dark", |s| s.appearance = theme::Appearance::Dark),
+    ("done", |s| {
+        let product = &catalog::PRODUCTS[0];
+        let item = shop::CartItem {
+            product_idx: 0,
+            qty: 1,
+            choices: Vec::new(),
+            unit_price: product.price,
+        };
+        let order = shop::PlacedOrder {
+            number: "LM-0001".to_string(),
+            items: vec![item],
+            fulfillment: shop::Fulfillment::Pickup,
+            payment: shop::Payment::Cash,
+            address: String::new(),
+            payment_note: "Efectivo al retirar".to_string(),
+            subtotal: product.price,
+            fee: 0,
+            total: product.price,
+        };
+        s.orders = vec![order.clone()];
+        s.order_seq = 1;
+        s.active_order = Some(ActiveOrder);
+        let mut flow = shop::Flow::default();
+        flow.step = shop::Step::Done;
+        flow.order = Some(order);
+        s.flow = Some(flow);
+    }),
     ("settings", |s| s.selected = 4),
     ("hero-1", |s| s.hero_slide = 1),
     ("hero-2", |s| s.hero_slide = 2),

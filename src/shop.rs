@@ -9,8 +9,8 @@
 //! rows. Modals dismiss only on outside click, close button, or Escape.
 
 use rune::{
-    Align, Color, El, Icon, ScrollSpec, SurfaceFit, TextEdit, TextStyle, col, el, icon, row,
-    text, text_input,
+    Align, Beat, Color, Easing, El, Icon, ScrollSpec, Sequence, SurfaceFit, TextEdit, TextStyle,
+    col, el, icon, row, text, text_input,
 };
 
 use crate::catalog::{self, Business, OptionGroup, Product};
@@ -27,6 +27,17 @@ use crate::view::{interactive, panel_shell};
 use crate::State;
 
 const DELIVERY_FEE: i64 = 0;
+
+/// One-shot confirmation beats: the outer success ring expands and fades once,
+/// while the check circle pops in. Both hold their calm end pose.
+const DONE_PULSE: &[Beat] = &[
+    Beat::new(0.0).opacity(0.65).scale(0.78),
+    Beat::new(0.9).opacity(0.0).scale(1.28).easing(Easing::EASE_OUT),
+];
+const DONE_POP: &[Beat] = &[
+    Beat::new(0.0).opacity(0.0).scale(0.84),
+    Beat::new(0.34).opacity(1.0).scale(1.0).easing(Easing::EASE_OUT),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -2009,14 +2020,30 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .child(
             col().key("done-hero").w_full().items_center().gap(6.0).pt(6.0)
                 .child(
-                    el().key("done-check")
+                    el().key("done-check-wrap")
                         .size(64.0, 64.0)
-                        .radius(32.0)
-                        .fill(t.success_soft)
-                        .border(1.0, t.success)
-                        .border_layout()
                         .center()
-                        .child(icon(&CHECK_ICON, 28.0).color(t.success)),
+                        .child(
+                            el().key("done-pulse")
+                                .inert()
+                                .absolute(-10.0, -10.0)
+                                .size(84.0, 84.0)
+                                .radius(42.0)
+                                .border(1.5, t.success)
+                                .border_layout()
+                                .sequence(Sequence::new(DONE_PULSE)),
+                        )
+                        .child(
+                            el().key("done-check")
+                                .size(64.0, 64.0)
+                                .radius(32.0)
+                                .fill(t.success_soft)
+                                .border(1.0, t.success)
+                                .border_layout()
+                                .center()
+                                .sequence(Sequence::new(DONE_POP))
+                                .child(icon(&CHECK_ICON, 28.0).color(t.success)),
+                        ),
                 )
                 .child(
                     text("PEDIDO CONFIRMADO")
