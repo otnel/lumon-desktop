@@ -752,6 +752,27 @@ mod tests {
     }
 
     #[test]
+    fn hero_compacts_while_chat_panel_is_open() {
+        let mut open = Runtime::new(
+            State {
+                active_order: Some(ActiveOrder),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        open.frame(0.0);
+        assert!(open.find("hero-photo").is_none(), "photo pane hidden with chat");
+        assert!(open.find("hero-cta").is_some(), "CTA stays visible");
+        assert!(open.find("hero-next").is_some(), "carousel arrows stay visible");
+
+        let mut plain = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        plain.frame(0.0);
+        assert!(plain.find("hero-photo").is_some(), "photo pane shown normally");
+    }
+
+    #[test]
     fn settings_reduce_motion_toggle_sets_state() {
         let mut rt = Runtime::new(
             State {
