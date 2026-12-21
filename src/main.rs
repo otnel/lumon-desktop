@@ -709,6 +709,49 @@ mod tests {
     }
 
     #[test]
+    fn clearing_session_data_resets_recent_chat_and_notices() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                cart: vec![shop::CartItem {
+                    product_idx: 0,
+                    qty: 1,
+                    choices: Vec::new(),
+                    unit_price: catalog::PRODUCTS[0].price,
+                }],
+                favorites: vec![1, 2],
+                orders: vec![shop::PlacedOrder {
+                    number: "LM-0001".to_string(),
+                    items: Vec::new(),
+                    fulfillment: shop::Fulfillment::Pickup,
+                    payment: shop::Payment::Cash,
+                    address: String::new(),
+                    payment_note: String::new(),
+                    subtotal: 0,
+                    fee: 0,
+                    total: 0,
+                }],
+                recent: vec![3, 4],
+                chat_messages: vec![chat::ChatMessage {
+                    from_me: true,
+                    text: "Hola".to_string(),
+                }],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        press(&mut rt, "settings-clear-session");
+        assert!(rt.state.cart.is_empty());
+        assert!(rt.state.favorites.is_empty());
+        assert!(rt.state.orders.is_empty());
+        assert!(rt.state.recent.is_empty());
+        assert!(rt.state.chat_messages.is_empty());
+    }
+
+    #[test]
     fn settings_reduce_motion_toggle_sets_state() {
         let mut rt = Runtime::new(
             State {

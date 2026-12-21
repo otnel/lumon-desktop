@@ -646,6 +646,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.cart.clear();
                     state.favorites.clear();
                     state.orders.clear();
+                    state.recent.clear();
+                    state.chat_messages.clear();
+                    state.notifications.clear();
+                    state.notice_seq = 0;
                     state.active_order = None;
                     state.product_view = None;
                     state.flow = None;
