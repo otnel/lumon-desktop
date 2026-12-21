@@ -38,7 +38,8 @@ Rust with the Rune UI framework (no webview, no JavaScript).
 - **Temporary chat** — customer↔courier panel that opens automatically only
   while an order is active, with quick reply templates and no fake history.
 - **Notifications** — titlebar bell with unread badge (capped "9+"), popover
-  where each row marks itself read, closes and opens the related section.
+  where each row marks itself read, closes and opens the related section;
+  favorite saves push a notice.
 - **Onboarding** — first-run welcome overlay with live catalog counts, theme
   and appearance choices, reopenable from Ajustes or the command palette.
 - **Command palette (Ctrl/Cmd K)** — folded accent-insensitive search with
@@ -67,9 +68,10 @@ Rust with the Rune UI framework (no webview, no JavaScript).
 - 4 px spacing grid, documented type scale, documented component contracts in
   `DESIGN.md`; 31 design rules and roadmap in `ROADMAP.md`; effects research in
   `EFFECTS.md`; hot-swap architecture notes in `AGENT-DESKTOP.md`.
-- 38 headless interaction tests covering navigation, profiles, catalog
+- 42 headless interaction tests covering navigation, profiles, catalog
   filters, product options, checkout flow, palette actions, notifications,
-  tracking, onboarding, settings, persistence and modal dismissal.
+  tracking, onboarding, settings, persistence, recently viewed, favorites and
+  modal dismissal.
 - Frame budget verified with the scripted scroll run: `over budget 0 of 264`
   frames at 60 fps, p99 CPU under 8 ms in the optimized dev profile.
 
