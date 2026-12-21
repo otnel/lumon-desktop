@@ -321,3 +321,18 @@ Any new section must justify why it belongs above or below these anchors; filter
 28. **Persistence contract.** Autosaved prefs live in the user config dir (`prefs.txt`), encode `theme_style`, `appearance`, `zone`, `sort`, `negocio_business`, `favorites`, `onboarding_seen`; corrupt keys are ignored and clamped; snapshots/scripts never read or write prefs.
 29. **Image pipeline.** All catalog photos ship as WebP in `assets/photos/{products,businesses,categories}`; `ImageCache` loads through a waker and `--snap` runs wait for `settle_ready` (max 5 s); missing images render a neutral skeleton, never a broken glyph.
 30. **Verification ritual.** Every change runs: `cargo test` (28+ headless interaction tests), debug snapshots for all scenes/themes, release build, and the frame budget script requiring `over budget 0`; the commit message states what was verified and any check skipped.
+
+### Completed log (2026-12-21)
+
+Shipped in v0.1.0 and verified with headless tests and snapshots:
+
+- Hero carousel (3 real catalog slides) with Pinterest-cadence CTA pair, arrows, dots, `Key::Left/Right`, compact variant under the split chat panel.
+- Scalable single-row category rail (25 categories, built for 1,000+), horizontal business strip sorted by haversine distance.
+- "Para ti" picks with honest fallback captions and session-local "Vistos recientemente" strip (max 8, count pill, `Limpiar`).
+- Product window: catalog options, disabled state reasoning, focus flow across checkout steps, one-shot confirmation ring.
+- Actionable notifications (rows mark read, close, navigate), favorite saves push notices.
+- Command palette: accent-folded scored search, keyboard hints, first-row selection ring, carousel and reduced-motion actions, recent-history clear.
+- Ajustes: real-token theme swatches, `Movimiento Sistema/Reducido` (`cx.reduced_motion`), `Restablecer` theme control, disabled no-op session actions.
+- Rune-native motion: conic hero sheen (`conic_angle` 12 s), onboarding band 14 s, map light sheen, skeleton shimmer everywhere (home, explore, deals, roles), zone pulse, tracking-dot halo.
+- Exploration polish: accent-insensitive query matching, honest "N de M productos" counts, active-filter chips, single-row category/business rails.
+- Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 41 headless tests; scroll perf `over budget 0 of 264`.
