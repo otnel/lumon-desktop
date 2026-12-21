@@ -132,6 +132,11 @@ fn apply_text(state: &mut State, text: &str) {
                 "dark" | "oscuro" => state.appearance = Appearance::Dark,
                 _ => {}
             },
+            "motion" => match lower.as_str() {
+                "reduced" | "reducido" | "reduce" => state.reduce_motion = true,
+                "system" | "sistema" => state.reduce_motion = false,
+                _ => {}
+            },
             "zone" => {
                 if let Ok(v) = value.parse::<usize>() {
                     let max = location::ZONES.len().saturating_sub(1);

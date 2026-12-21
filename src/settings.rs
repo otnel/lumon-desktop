@@ -8,7 +8,7 @@ use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON, MAP_PIN_ICON,
+    ACTIVITY_ICON, BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON, MAP_PIN_ICON,
     MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
     TRASH_ICON, USER_ICON,
 };
@@ -240,6 +240,36 @@ fn theme_swatch(
     )
 }
 
+fn motion_pill(
+    key: &'static str,
+    label: &'static str,
+    selected: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let fg = if selected { t.on_accent } else { t.text_secondary };
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(format!("Movimiento {label}"))
+            .checked(selected)
+            .focusable(true)
+            .grow(1.0)
+            .h(26.0)
+            .radius(13.0)
+            .center()
+            .fill(if selected { t.accent } else { t.control })
+            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(if selected { t.accent_hover } else { t.control_strong })
+            .on_press(on_press)
+            .child(text(label).font(theme::TAB_LABEL).color(fg)),
+    )
+}
+
 fn appearance_pill(
     key: &'static str,
     label: &'static str,
@@ -346,6 +376,47 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                             s.appearance == Appearance::Dark,
                             t,
                             |state: &mut State| state.appearance = Appearance::Dark,
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-motion-row")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(icon(&ACTIVITY_ICON, 14.0).color(t.text_secondary))
+                        .child(text("Movimiento").font(theme::CARD_TITLE).color(t.text)),
+                )
+                .child(
+                    row()
+                        .key("settings-motion-pills")
+                        .w(220.0)
+                        .h(32.0)
+                        .padding(3.0)
+                        .gap(2.0)
+                        .radius(16.0)
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(motion_pill(
+                            "settings-motion-system",
+                            "Sistema",
+                            !s.reduce_motion,
+                            t,
+                            |state: &mut State| state.reduce_motion = false,
+                        ))
+                        .child(motion_pill(
+                            "settings-motion-reduced",
+                            "Reducido",
+                            s.reduce_motion,
+                            t,
+                            |state: &mut State| state.reduce_motion = true,
                         )),
                 ),
         )

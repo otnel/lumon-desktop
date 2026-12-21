@@ -90,7 +90,7 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
   Limón stitched into `assets/photos/map-limon.webp` (attribution
   "© OpenStreetMap contributors" is shown in the UI).
 - Cart, orders, favorites, chat messages and addresses are session-local;
-  preferences (theme, appearance, zone, sort, business, favorites, onboarding)
+  preferences (theme, appearance, motion, zone, sort, business, favorites, onboarding)
   persist locally in a small prefs file. There is no backend connection in
   this repository.
 

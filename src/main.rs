@@ -105,6 +105,8 @@ pub struct State {
     pub chat_messages: Vec<chat::ChatMessage>,
     /// Active slide of the home hero carousel (0..HERO_SLIDES).
     pub hero_slide: usize,
+    /// User override: hold decorative loops and motion at their calm pose.
+    pub reduce_motion: bool,
 }
 
 impl Default for State {
@@ -143,6 +145,7 @@ impl Default for State {
             order_tracking: None,
             chat_messages: Vec::new(),
             hero_slide: 0,
+            reduce_motion: false,
         }
     }
 }
@@ -655,6 +658,26 @@ mod tests {
         assert_eq!(rt.state.hero_slide, 1);
         assert_eq!(rt.state.selected, 0);
         assert!(!rt.state.command_open);
+    }
+
+    #[test]
+    fn settings_reduce_motion_toggle_sets_state() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-motion-reduced").is_some());
+        assert!(!rt.state.reduce_motion);
+        press(&mut rt, "settings-motion-reduced");
+        assert!(rt.state.reduce_motion);
+        press(&mut rt, "settings-motion-system");
+        assert!(!rt.state.reduce_motion);
     }
 
     #[test]

@@ -100,6 +100,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme::Appearance::Dark => true,
     };
     let t = theme::tokens(dark, s.theme_style);
+    if s.reduce_motion {
+        cx.reduced_motion(true);
+    }
     let insets = cx.chrome_insets();
     cx.caption_color(t.text);
 
