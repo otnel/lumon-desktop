@@ -1237,4 +1237,14 @@ mod tests {
         assert!(rt.state.cart.is_empty());
         assert!(rt.state.flow.is_some(), "cart step stays open in empty state");
     }
+
+    #[test]
+    fn hero_featured_card_opens_featured_product() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("hero-featured").is_some());
+        press(&mut rt, "hero-featured");
+        assert!(rt.state.product_view.is_some());
+        assert!(rt.state.recent.contains(&rt.state.product_view.as_ref().unwrap().idx));
+    }
 }

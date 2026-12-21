@@ -525,17 +525,26 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .child(secondary),
         );
 
-    let card = col()
-        .key("hero-featured")
-        .absolute(-64.0, 120.0)
-        .w(200.0)
-        .padding(10.0)
-        .gap(2.0)
-        .radius(14.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(
+    let card = interactive(
+        col()
+            .key("hero-featured")
+            .role("button")
+            .label(format!("{} — {}", slide.card_title, slide.card_meta))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .absolute(-64.0, 120.0)
+            .w(200.0)
+            .padding(10.0)
+            .gap(2.0)
+            .radius(14.0)
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .hover_border(t.accent)
+            .press(t.press)
+            .child(
             text(slide.card_tag)
                 .font(theme::EYEBROW)
                 .color(t.accent_text),
@@ -563,7 +572,20 @@ fn hero(s: &State, t: &Tokens) -> El {
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary),
                 ),
-        );
+        ),
+    )
+    .on_press(move |state: &mut State| match active {
+        0 => state.open_product(slide_idx),
+        1 => {
+            state.category = 1;
+            state.business_filter = None;
+            state.search.replace_text("");
+        }
+        _ => {
+            state.business_filter = Some(slide_idx);
+            state.category = 0;
+        }
+    });
 
     let mut dots = row().center_y().gap(HERO_DOT_GAP - HERO_DOT_HIT_PAD * 2.0);
     for i in 0..HERO_SLIDES {
