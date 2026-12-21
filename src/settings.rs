@@ -638,6 +638,13 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.business_filter.is_some()
         || s.sort != 0;
     let cart_dirty = !s.cart.is_empty();
+    let prefs_dirty = s.theme_style != ThemeStyle::Mono
+        || s.appearance != Appearance::System
+        || s.reduce_motion
+        || s.zone != 0
+        || s.sort != 0
+        || s.negocio_business != 0
+        || s.onboarding;
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
@@ -705,6 +712,42 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 |state: &mut State, tx: &mut rune::Tx| {
                     state.cart.clear();
                     toasts::push(state, tx, "Carrito vaciado", toasts::ToastKind::Info);
+                },
+            ),
+            t,
+        ))
+        .child(hairline("settings-session-divider-prefs", t))
+        .child(session_row(
+            "settings-session-prefs",
+            &REPEAT_ICON,
+            "Restablecer preferencias",
+            false,
+            prefs_dirty,
+            pill(
+                "settings-reset-prefs",
+                "Restablecer",
+                "Restablecer preferencias",
+                None,
+                t.text,
+                false,
+                prefs_dirty,
+                Some("Las preferencias ya están por defecto"),
+                t,
+                |state: &mut State, tx: &mut rune::Tx| {
+                    state.theme_style = ThemeStyle::Mono;
+                    state.appearance = Appearance::System;
+                    state.reduce_motion = false;
+                    state.zone = 0;
+                    state.sort = 0;
+                    state.negocio_business = 0;
+                    state.onboarding = false;
+                    crate::persistence::clear();
+                    toasts::push(
+                        state,
+                        tx,
+                        "Preferencias restablecidas",
+                        toasts::ToastKind::Info,
+                    );
                 },
             ),
             t,
