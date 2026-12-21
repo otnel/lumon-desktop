@@ -11,8 +11,7 @@
 //! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled).
 
 use rune::{
-    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, Transition, col, el, icon, row, text,
-    text_input,
+    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
 };
 
 use crate::catalog::{self, Business, Product};
@@ -455,8 +454,7 @@ fn hero(s: &State, t: &Tokens) -> El {
     );
 
     let copy = col()
-        .key(format!("hero-copy-{active}"))
-        .transition(Transition::opacity())
+        .key("hero-copy")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
@@ -631,8 +629,7 @@ fn hero(s: &State, t: &Tokens) -> El {
         .child(hairline)
         .child(copy)
         .child(
-            el().key(format!("hero-photo-{active}"))
-                .transition(Transition::opacity())
+            el().key("hero-photo")
                 .w_frac(0.38)
                 .h_full()
                 .child(image_el(hero_slide_photo(s, active, slide.slide_idx), t))
