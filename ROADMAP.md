@@ -265,3 +265,26 @@ This section is the contract for every future visual change. If a change cannot 
 6. "Para ti" personalized picks (refreshes from favorites/orders; last because it is discovery, not a filter target).
 
 Any new section must justify why it belongs above or below these anchors; filtering controls must sit directly above the content they filter.
+
+### 11. Twenty obsessive details (next layer)
+
+1. **Optical alignment of pills over photos.** Overlay pills on product, business and hero photos sit 8 px from the photo edge on all sides; the price pill bottom-left and quick-add bottom-right share the same bottom baseline (8 px inset). Pills never touch the photo radius curve.
+2. **Consistent count language.** Every section trailing pill uses the exact same 24 px capsule (`count_pill`): chip sub 11.5/500, control fill, 1 px panel border. Counts are always real: `68 productos`, `25 categorías`, `6 negocios`, singular when 1.
+3. **Header baseline grid.** Section headings use a 3 px × 34 px accent rule + eyebrow (11/700, +1.3 tracking) + title (17/600). The rule height equals eyebrow + title line-height; all section headings align to the same left x-coordinate as the first card.
+4. **Search capsule parity.** Home search and command palette button share capsule geometry (height 46/30, radius half-height, 15 px left padding, 17 px search icon, 10 px icon-to-input gap). Clearing the search shows a 26 px circle clear button that never shifts the input.
+5. **Location pill symmetry.** Location pill height matches search (46 px); 30 px accent-soft pin circle on the left, two-line label (11.5 muted + 13 title), 14 px chevron on the right; all three groups center vertically.
+6. **Empty search state.** When filters return zero products, the empty block spans the panel width, centers vertically with 20 px padding, shows one title (15/600), one sentence (14/400 secondary), and a capsule `Limpiar filtros` that resets search, category, business and sort in one action.
+7. **Favorite feedback loop.** Heart toggles fill/color immediately (danger when saved, secondary when not), push a toast (`Guardado en favoritos` / `Quitado de favoritos`), increment the sidebar Favoritos badge, and update "Para ti" picks on next render.
+8. **Quick-add semantics.** Cards with option groups open the product window (`Elegir opciones` label); cards without options add one unit directly and toast `Agregado al carrito`. The button label always names the product for screen readers.
+9. **Product window focus discipline.** Opening the product window from card, hero CTA, pick or palette always uses the same `ProductView::new(idx)` state; dismissal only happens on outside click, close button, or Escape — never on inner clicks.
+10. **Checkout step symmetry.** The 4-step progress bar uses equal-width segments with 6 px gaps; completed steps show check icons, active step uses accent, future steps use control tone. Step labels stay on one line and truncate before wrapping.
+11. **Payment honesty.** SINPE Móvil and cash are selectable; card is always visible, clearly labeled `Próximamente`, disabled with reduced opacity and no pointer action — never a dead click that looks active.
+12. **Map attribution permanence.** Every map render (location modal, delivery step, tracking modal) includes the `© OpenStreetMap contributors` text in 11.5/500 secondary; pins are 20 px accent dots with 2 px panel ring so they read on any tile color.
+13. **Notification badge math.** Bell badge shows 1–9 as-is and `9+` above 9; opening the popover does not auto-clear unread dots; `Marcar leídas` clears all unread states and the badge in one press.
+14. **Chat presence rule.** The temporary customer↔courier chat panel renders only when `active_order.is_some()`; it never appears as a manual tab. Quick-reply templates fill the composer without sending; send is a visible, explicit action.
+15. **Settings brevity budget.** No settings card contains explanatory prose; each row is icon tile 30 px + 14/600 title + trailing capsule. Copy uses one or two words per action (`Cambiar`, `Ver`, `Restablecer`, `Limpiar`, `Borrar`).
+16. **Theme swatch fidelity.** Theme preview tiles are rendered with the real `theme::tokens(dark, style)` values (canvas, panel, border, accent), not approximations, so Mono and Color differences read before switching.
+17. **Keyboard contract.** Ctrl/Cmd+K toggles palette, Escape closes topmost modal/palette/popover, Tab order matches visual order, Enter activates focused buttons, and every control exposes `role`, `label`, `checked` and `focusable(true)`.
+18. **Motion restraint.** Only press/hover feedback (≤ 50/90 ms), the hero conic sheen (12 s/rev) and skeleton shimmer (1.6 s) animate; no bouncing, no parallax, no layout springs on grids; everything settles to rest when the window is idle.
+19. **Singular/plural grammar.** Every dynamic count has explicit singular and plural branches in Spanish (`1 producto` / `N productos`, `1 categoría` / `N categorías`, `1 favorito` / `N favoritos`); prices never show decimals; distances use comma decimals.
+20. **Snapshot verification matrix.** Before every release: 4 theme combinations × 16 scenes = 64 frames checked for overflow, truncation, contrast, alignment and empty states; `cargo test` green; release build `over budget 0`. Any failed frame blocks the release.
