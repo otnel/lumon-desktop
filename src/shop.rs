@@ -2563,6 +2563,8 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .role("button")
                         .label("Explorar productos")
                         .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, t.accent)
                         .h(36.0)
                         .px(14.0)
                         .radius(18.0)
