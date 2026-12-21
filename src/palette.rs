@@ -19,7 +19,7 @@ use rune::{
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON, COMPASS_ICON,
+    ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON, COMPASS_ICON,
     HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON, ORDERS_ICON, PALETTE_ICON,
     PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
 };
@@ -382,6 +382,27 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             &appearance_caption,
             t,
             move |state: &mut State| state.appearance = appearance_next,
+        );
+    }
+    if "reducir movimiento movimiento reducido animaciones".contains(&query) && query.len() >= 4 {
+        let motion_caption = format!(
+            "Movimiento actual: {}",
+            if s.reduce_motion { "Reducido" } else { "Sistema" }
+        );
+        let motion_label = if s.reduce_motion {
+            "Usar movimiento del sistema"
+        } else {
+            "Reducir movimiento"
+        };
+        push_action(
+            &mut cursor,
+            &mut primary,
+            &mut action_rows,
+            &ACTIVITY_ICON,
+            motion_label,
+            &motion_caption,
+            t,
+            |state: &mut State| state.reduce_motion = !state.reduce_motion,
         );
     }
     if "cambiar perfil".contains(&query) {

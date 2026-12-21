@@ -661,6 +661,25 @@ mod tests {
     }
 
     #[test]
+    fn palette_toggles_reduce_motion() {
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("reducir movimiento");
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some());
+        press(&mut rt, "cmd-0");
+        assert!(rt.state.reduce_motion);
+        assert!(!rt.state.command_open);
+    }
+
+    #[test]
     fn settings_reduce_motion_toggle_sets_state() {
         let mut rt = Runtime::new(
             State {
