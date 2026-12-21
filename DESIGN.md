@@ -119,7 +119,7 @@ Full-page Cliente catalog (`explore.rs`): EYEBROW "CATÁLOGO COMPLETO", SECTION_
 ### Checkout
 640×560, radius 20. Header 62 px: eyebrow "PASO n DE 4" (or "LISTO") + SECTION_TITLE; 4-segment progress bar (h 4, radius 2, gap 4, accent for segments ≤ current, `control_strong` after). Steps:
 
-1. **Tu carrito** — rows pad 10 radius 14 (`control`) with 52 px thumb radius 12, name, "business · price", selected options, stepper, "Quitar" pill (h 26), PRICE line total; footer Subtotal + "Continuar" ("Cerrar" when empty).
+1. **Tu carrito** — rows pad 10 radius 14 (`control`) with 52 px thumb radius 12, name, "business · price", selected options, stepper, "Quitar" pill (h 26), PRICE line total; footer Subtotal + tonal "Vaciar" pill (clears cart, toasts "Carrito vaciado") + primary "Continuar" ("Cerrar" when empty).
 2. **Entrega** — pills "Recoger en el local" / "Delivery express"; pickup lists the businesses to collect from; delivery shows address capsule (46 px radius 23), zone pills, OSM map, "Delivery express · Tarifa ₡0".
 3. **Pago** — pills "SINPE Móvil" / "Efectivo" plus disabled "Tarjeta" pill with "Próximamente" (h 18 radius 9, `control_strong`, no press). SINPE shows Nombre, Teléfono, Referencia fields and the merchant-data note; cash shows the pay-on-receipt note. Never imply card support.
 4. **Confirmar pedido** — items card, Entrega/Pago summary cards, totals card (Subtotal, Envío, Total PRICE_LG).

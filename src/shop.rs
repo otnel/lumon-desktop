@@ -1475,8 +1475,44 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
         )
     } else {
         summary.child(
-            primary_button_with("Continuar", &ARROW_RIGHT_ICON, true, t)
-                .key("cart-next")
+            row().center_y().gap(8.0)
+                .child(
+                    interactive(
+                        row().key("cart-clear")
+                            .role("button")
+                            .label("Vaciar carrito")
+                            .focusable(true)
+                            .press_on_return()
+                            .focus_ring(2.0, 2.0, t.accent)
+                            .h(36.0)
+                            .px(12.0)
+                            .radius(18.0)
+                            .center_y()
+                            .fill(t.panel)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .hover(t.hover)
+                            .hover_fill(t.control_strong)
+                            .press(t.press)
+                            .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                                state.cart.clear();
+                                toasts::push(
+                                    state,
+                                    tx,
+                                    "Carrito vaciado",
+                                    toasts::ToastKind::Info,
+                                );
+                            })
+                            .child(
+                                text("Vaciar")
+                                    .font(theme::TAB_LABEL)
+                                    .color(t.text_secondary),
+                            ),
+                    ),
+                )
+                .child(
+                    primary_button_with("Continuar", &ARROW_RIGHT_ICON, true, t)
+                        .key("cart-next")
                 .default_button()
                 .autofocus()
                 .on_press(|state: &mut State, tx: &mut rune::Tx| {
@@ -1486,6 +1522,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                     let ring = tx.focus_visible();
                     tx.focus_when_shown("ful-next", ring);
                 }),
+                ),
         )
     };
     let footer = row()

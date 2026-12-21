@@ -1225,4 +1225,16 @@ mod tests {
             "copy confirmation toast shown"
         );
     }
+
+    #[test]
+    fn cart_footer_clears_cart() {
+        let mut state = State::default();
+        apply_scene("cart", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("cart-clear").is_some());
+        press(&mut rt, "cart-clear");
+        assert!(rt.state.cart.is_empty());
+        assert!(rt.state.flow.is_some(), "cart step stays open in empty state");
+    }
 }
