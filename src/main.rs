@@ -107,6 +107,8 @@ pub struct State {
     pub hero_slide: usize,
     /// User override: hold decorative loops and motion at their calm pose.
     pub reduce_motion: bool,
+    /// Most recently opened product indices (newest first, max 8, session-local).
+    pub recent: Vec<usize>,
 }
 
 impl Default for State {
@@ -146,6 +148,7 @@ impl Default for State {
             chat_messages: Vec::new(),
             hero_slide: 0,
             reduce_motion: false,
+            recent: Vec::new(),
         }
     }
 }
@@ -153,6 +156,16 @@ impl Default for State {
 impl State {
     pub fn photos_ready(&self) -> bool {
         self.photos.as_ref().is_some_and(|photos| photos.ready())
+    }
+
+    /// Opens the product window and records the product in Recientes.
+    pub fn open_product(&mut self, idx: usize) {
+        if idx < catalog::PRODUCTS.len() {
+            self.recent.retain(|seen| *seen != idx);
+            self.recent.insert(0, idx);
+            self.recent.truncate(8);
+        }
+        self.product_view = Some(ProductView::new(idx));
     }
 }
 
@@ -302,6 +315,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         flow.order = Some(order);
         s.flow = Some(flow);
     }),
+    ("recent", |s| s.recent = vec![42, 5, 0]),
     ("settings", |s| s.selected = 4),
     ("hero-1", |s| s.hero_slide = 1),
     ("hero-2", |s| s.hero_slide = 2),
@@ -677,6 +691,21 @@ mod tests {
         press(&mut rt, "cmd-0");
         assert!(rt.state.reduce_motion);
         assert!(!rt.state.command_open);
+    }
+
+    #[test]
+    fn opening_a_product_records_it_in_recent() {
+        let mut state = State::default();
+        state.open_product(3);
+        assert_eq!(state.product_view.as_ref().map(|v| v.idx), Some(3));
+        assert_eq!(state.recent.first().copied(), Some(3));
+        state.product_view = None;
+        state.open_product(3);
+        assert_eq!(state.recent.len(), 1, "no duplicate entries");
+
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("recent-section").is_some(), "recent section renders");
     }
 
     #[test]

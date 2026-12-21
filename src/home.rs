@@ -67,6 +67,7 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         .child(categories(s, t))
         .child(businesses(s, t))
         .child(products(s, t))
+        .child(crate::deals::recent_section(s, t))
         .child(crate::deals::picks_section(s, t));
 
     panel_shell("panel-left", t).child(content)
@@ -411,7 +412,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
             .on_press(move |state: &mut State| match active {
-                0 => state.product_view = Some(ProductView::new(slide_idx)),
+                0 => state.open_product(slide_idx),
                 1 => {
                     state.category = 1;
                     state.business_filter = None;
@@ -1168,7 +1169,7 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
             .press_scale(0.92)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
                 if has_options {
-                    state.product_view = Some(ProductView::new(idx));
+                    state.open_product(idx);
                 } else {
                     state.cart.push(CartItem {
                         product_idx: idx,
@@ -1200,7 +1201,7 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
             .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.product_view = Some(ProductView::new(idx));
+                state.open_product(idx);
             })
             .child(
                 el().key("product-photo")

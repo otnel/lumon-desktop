@@ -107,6 +107,9 @@ Section heading = 3×34 px accent rule + EYEBROW + SECTION_TITLE. Tiles derived 
 ### Picks — "Para ti"
 Horizontal strip (`scroll_x`) of at most 6 picks; 250×92 cards, radius 14, 56 px thumb radius 10; category eyebrow, name clamp 2, price + business. Scoring uses real history first: affinity category +3, favorite +1, already in cart −2; products outside history in the two largest catalog categories get +1 as a lower-weight fallback. With history the header shows an accent_soft BOLT "Personalizado" pill + "Según tus favoritos y pedidos"; without history it uses the same fallback and says "Lo más pedido del catálogo" — never a fake personalization claim.
 
+### Recientes
+Session-local strip shown after the product grid only when at least one product window has been opened this session (`State::recent`, max 8, newest first, no duplicates). Heading = 3×34 accent rule + EYEBROW "HISTORIAL" + SECTION_TITLE "Vistos recientemente"; horizontal `scroll_x` row of 226×80 cards (radius 14, 56 px thumb radius 10, category eyebrow, 1-line name, `price · business`). Tapping a card reopens the product window and moves it to the front.
+
 ### Explore browser
 Full-page Cliente catalog (`explore.rs`): EYEBROW "CATÁLOGO COMPLETO", SECTION_TITLE "Explorar", product count. Filter card (pad 12, radius 14, `control`) with three rows (82 px label: Categorías, Negocios, Ordenar; pills h 28 radius 14, selected accent / unselected `panel` + hairline). Rows 300×92, radius 14, 64 px thumb radius 12, eyebrow + option-count pill (accent_soft) when options exist, name clamp 2, price + business. Empty state: X 34, "Sin resultados", explanation, "Limpiar filtros" accent_soft action. Filters share `State` with home.
 

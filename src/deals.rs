@@ -230,7 +230,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
             .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.product_view = Some(ProductView::new(idx));
+                state.open_product(idx);
             })
             .child(thumb)
             .child(
@@ -270,4 +270,107 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                     ),
             ),
     )
+}
+
+/// "Recientes" — product windows opened this session, newest first (max 8).
+/// Hidden entirely when nothing has been opened yet; never invents history.
+pub fn recent_section(s: &State, t: &Tokens) -> El {
+    if s.recent.is_empty() {
+        return el().key("recent-section").hidden(true);
+    }
+    let mut strip = row().key("recent-row").w_full().gap(10.0).scroll_x();
+    for idx in &s.recent {
+        let Some(product) = catalog::PRODUCTS.get(*idx) else {
+            continue;
+        };
+        let idx = *idx;
+        let price = home::format_price(product.price);
+        let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
+        strip = strip.child(
+            interactive(
+                row()
+                    .key(format!("recent-{idx}"))
+                    .role("button")
+                    .label(format!(
+                        "{} — {} — {}",
+                        product.name, product.business, price
+                    ))
+                    .focusable(true)
+                    .w(226.0)
+                    .h(80.0)
+                    .py(6.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .radius(14.0)
+                    .center_y()
+                    .fill(t.control)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .clip_rounded(14.0)
+                    .hover(t.hover)
+                    .hover_fill(t.control_strong)
+                    .press(t.press)
+                    .on_press(move |state: &mut State| state.open_product(idx))
+                    .child(
+                        el().key("recent-photo")
+                            .size(56.0, 56.0)
+                            .radius(10.0)
+                            .clip_rounded(10.0)
+                            .fill(t.control_strong)
+                            .border_layout()
+                            .child(home::image_el(photo, t)),
+                    )
+                    .child(
+                        col().grow(1.0).min_w(0.0).gap(1.0)
+                            .child(
+                                text(product.category.to_uppercase())
+                                    .font(theme::EYEBROW)
+                                    .color(t.accent_text)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(product.name)
+                                    .font(theme::CARD_TITLE)
+                                    .color(t.text)
+                                    .wrap()
+                                    .max_lines(1),
+                            )
+                            .child(
+                                text(format!("{price} · {}", product.business))
+                                    .font(theme::CHIP_SUB)
+                                    .color(t.text_secondary)
+                                    .truncate(),
+                            ),
+                    ),
+            ),
+        );
+    }
+    col()
+        .key("recent-section")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .key("recent-header")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    row()
+                        .center_y()
+                        .gap(10.0)
+                        .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
+                        .child(
+                            col()
+                                .gap(1.0)
+                                .child(text("HISTORIAL").font(theme::EYEBROW).color(t.accent_text))
+                                .child(
+                                    text("Vistos recientemente")
+                                        .font(theme::SECTION_TITLE)
+                                        .color(t.text),
+                                ),
+                        ),
+                ),
+        )
+        .child(strip)
 }

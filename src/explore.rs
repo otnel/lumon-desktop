@@ -401,7 +401,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
             .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.product_view = Some(ProductView::new(idx));
+                state.open_product(idx);
             })
             .child(thumb)
             .child(meta),

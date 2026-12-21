@@ -499,7 +499,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 caption,
                 t,
                 move |state: &mut State| {
-                    state.product_view = Some(ProductView::new(idx));
+                    state.open_product(idx);
                 },
             ) {
                 product_rows.push(el);

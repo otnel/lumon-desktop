@@ -43,7 +43,8 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/explore.rs` — Explorar: full-page catalog browser with search,
   category and business filters, and price sort.
 - `src/deals.rs` — "Para ti" picks derived from favorites and orders (honest
-  catalog fallback without history).
+  catalog fallback without history) and the session-local "Vistos
+  recientemente" strip (max 8, hidden when empty).
 - `src/shop.rs` — product virtual window (options from the catalog), cart,
   checkout (pickup / express delivery, SINPE Móvil, cash, disabled card),
   review, confirmation, Pedidos panel.
