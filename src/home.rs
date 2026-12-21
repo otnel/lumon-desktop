@@ -11,7 +11,8 @@
 //! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled).
 
 use rune::{
-    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
+    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, Transition, col, el, icon, row, text,
+    text_input,
 };
 
 use crate::catalog::{self, Business, Product};
@@ -377,7 +378,7 @@ fn hero(s: &State, t: &Tokens) -> El {
                 (1.0, t.accent.alpha(0.0)),
             ],
         )
-        .looping(LoopSpec::rotation(12.0));
+        .looping(LoopSpec::conic_angle(12.0));
 
     let wash = el()
         .key("hero-wash")
@@ -453,7 +454,8 @@ fn hero(s: &State, t: &Tokens) -> El {
     );
 
     let copy = col()
-        .key("hero-copy")
+        .key(format!("hero-copy-{active}"))
+        .transition(Transition::opacity())
         .grow(1.0)
         .min_w(0.0)
         .h_full()
@@ -628,7 +630,8 @@ fn hero(s: &State, t: &Tokens) -> El {
         .child(hairline)
         .child(copy)
         .child(
-            el().key("hero-photo")
+            el().key(format!("hero-photo-{active}"))
+                .transition(Transition::opacity())
                 .w_frac(0.38)
                 .h_full()
                 .child(image_el(hero_slide_photo(s, active, slide.slide_idx), t))
@@ -1553,6 +1556,16 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                 .py(28.0)
                 .center()
                 .gap(8.0)
+                .radius(14.0)
+                .clip_rounded(14.0)
+                .radial_gradient(
+                    [0.5, 0.0],
+                    320.0,
+                    [
+                        (0.0, t.accent.alpha(0.05)),
+                        (1.0, t.accent.alpha(0.0)),
+                    ],
+                )
                 .child(icon(&HEART_ICON, 34.0).color(t.text_secondary))
                 .child(
                     text("Sin favoritos todavía")
