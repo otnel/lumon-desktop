@@ -34,12 +34,17 @@ Rust with the Rune UI framework (no webview, no JavaScript).
   with a one-shot success ring.
 - **Orders and tracking** — Pedidos panel with status stages, reorder and a
   tracking modal (timeline with pulsing active stage, summary, delivery,
-  payment).
+  payment); confirmation exposes "Copiar número" (clipboard + toast) and the
+  cart footer offers "Vaciar".
 - **Temporary chat** — customer↔courier panel that opens automatically only
   while an order is active, with quick reply templates and no fake history.
 - **Notifications** — titlebar bell with unread badge (capped "9+"), popover
   where each row marks itself read, closes and opens the related section;
   favorite saves push a notice.
+- **Hero featured card** is interactive and runs the same action as the slide
+  CTA; **Favoritos** exposes "Limpiar" (panel header) and "Explorar el
+  catálogo" (empty state); **Ajustes** adds "Restablecer preferencias" and a
+  conditional "Restablecer" theme control.
 - **Onboarding** — first-run welcome overlay with live catalog counts, theme
   and appearance choices, reopenable from Ajustes or the command palette.
 - **Command palette (Ctrl/Cmd K)** — folded accent-insensitive search with
@@ -68,7 +73,7 @@ Rust with the Rune UI framework (no webview, no JavaScript).
 - 4 px spacing grid, documented type scale, documented component contracts in
   `DESIGN.md`; 31 design rules and roadmap in `ROADMAP.md`; effects research in
   `EFFECTS.md`; hot-swap architecture notes in `AGENT-DESKTOP.md`.
-- 43 headless interaction tests covering navigation, profiles, catalog
+- 46 headless interaction tests covering navigation, profiles, catalog
   filters, product options, checkout flow, palette actions, notifications,
   tracking, onboarding, settings, persistence, recently viewed, favorites and
   modal dismissal.
