@@ -68,7 +68,7 @@ Rust with the Rune UI framework (no webview, no JavaScript).
 - 4 px spacing grid, documented type scale, documented component contracts in
   `DESIGN.md`; 31 design rules and roadmap in `ROADMAP.md`; effects research in
   `EFFECTS.md`; hot-swap architecture notes in `AGENT-DESKTOP.md`.
-- 42 headless interaction tests covering navigation, profiles, catalog
+- 43 headless interaction tests covering navigation, profiles, catalog
   filters, product options, checkout flow, palette actions, notifications,
   tracking, onboarding, settings, persistence, recently viewed, favorites and
   modal dismissal.
