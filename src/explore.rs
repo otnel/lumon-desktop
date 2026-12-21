@@ -142,7 +142,8 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 t,
                 move |state: &mut State| state.sort = idx,
             )
-            .w(96.0)
+            .w(104.0)
+            .min_w(104.0)
             .justify_center(),
         );
     }
