@@ -1726,6 +1726,30 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                         .font(theme::BODY)
                         .color(t.text_secondary)
                         .align(Align::Center),
+                )
+                .child(
+                    interactive(
+                        row().key("favorites-empty-action")
+                            .role("button")
+                            .label("Explorar el catálogo")
+                            .focusable(true)
+                            .press_on_return()
+                            .focus_ring(2.0, 2.0, t.accent)
+                            .h(34.0)
+                            .px(16.0)
+                            .radius(17.0)
+                            .center_y()
+                            .fill(t.accent_soft)
+                            .hover(t.hover)
+                            .hover_fill(t.control_strong)
+                            .press(t.press)
+                            .on_press(|state: &mut State| state.selected = 1)
+                            .child(
+                                text("Explorar el catálogo")
+                                    .font(theme::TAB_LABEL)
+                                    .color(t.accent_text),
+                            ),
+                    ),
                 ),
         );
     } else {

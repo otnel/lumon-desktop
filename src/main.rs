@@ -936,6 +936,23 @@ mod tests {
     }
 
     #[test]
+    fn favorites_empty_state_opens_explorar() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 3,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("favorites-empty-action").is_some());
+        press(&mut rt, "favorites-empty-action");
+        assert_eq!(rt.state.selected, 1);
+    }
+
+    #[test]
     fn favorites_panel_clears_all_favorites() {
         let mut rt = Runtime::new(
             State {
