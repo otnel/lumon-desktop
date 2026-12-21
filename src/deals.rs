@@ -229,6 +229,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                 product.name, product.business, price
             ))
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, t.accent)
             .w(PICK_CARD_W)
             .h(PICK_CARD_H)
@@ -314,6 +315,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                     product.name, product.business, price
                 ))
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, t.accent)
                 .w(226.0)
                 .h(80.0)
@@ -392,6 +394,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                                 .role("button")
                                 .label("Limpiar vistos recientemente")
                                 .focusable(true)
+                                .press_on_return()
                                 .focus_ring(2.0, 2.0, t.accent)
                                 .h(28.0)
                                 .px(12.0)

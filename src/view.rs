@@ -11,24 +11,24 @@
 use rune::tok::motion;
 use rune::{Align, Curve, Cx, Easing, El, Icon, Transition, col, el, icon, row, spacer, text};
 
+use crate::Role;
 use crate::State;
 use crate::chat;
 use crate::explore;
 use crate::home;
+use crate::icons::{
+    ACTIVITY_ICON, BEACON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON, HOME_ICON,
+    ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
+};
 use crate::notifications;
 use crate::onboarding;
 use crate::palette;
 use crate::roles;
 use crate::settings;
 use crate::shop;
+use crate::theme::{self, Tokens};
 use crate::toasts;
 use crate::tracking;
-use crate::icons::{
-    ACTIVITY_ICON, BEACON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON,
-    HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
-};
-use crate::theme::{self, Tokens};
-use crate::Role;
 
 struct NavItem {
     label: &'static str,
@@ -38,26 +38,82 @@ struct NavItem {
 
 // Each profile has its own navigation and content. Never mix them.
 const CLIENTE_NAV: &[NavItem] = &[
-    NavItem { label: "Inicio", blurb: "Punto de partida de tu espacio de trabajo.", icon: &HOME_ICON },
-    NavItem { label: "Explorar", blurb: "Explora el catálogo completo.", icon: &COMPASS_ICON },
-    NavItem { label: "Pedidos", blurb: "Tus pedidos y entregas en curso.", icon: &ORDERS_ICON },
-    NavItem { label: "Favoritos", blurb: "Productos que guardaste.", icon: &HEART_ICON },
-    NavItem { label: "Ajustes", blurb: "Preferencias de la aplicación.", icon: &SETTINGS_ICON },
+    NavItem {
+        label: "Inicio",
+        blurb: "Punto de partida de tu espacio de trabajo.",
+        icon: &HOME_ICON,
+    },
+    NavItem {
+        label: "Explorar",
+        blurb: "Explora el catálogo completo.",
+        icon: &COMPASS_ICON,
+    },
+    NavItem {
+        label: "Pedidos",
+        blurb: "Tus pedidos y entregas en curso.",
+        icon: &ORDERS_ICON,
+    },
+    NavItem {
+        label: "Favoritos",
+        blurb: "Productos que guardaste.",
+        icon: &HEART_ICON,
+    },
+    NavItem {
+        label: "Ajustes",
+        blurb: "Preferencias de la aplicación.",
+        icon: &SETTINGS_ICON,
+    },
 ];
 
 const COURIER_ADMIN_NAV: &[NavItem] = &[
-    NavItem { label: "Panel", blurb: "Monitoreo del grupo de couriers.", icon: &ACTIVITY_ICON },
-    NavItem { label: "Couriers", blurb: "Estado y ubicación de tu grupo.", icon: &CUSTOMERS_ICON },
-    NavItem { label: "Entregas", blurb: "Entregas activas del turno.", icon: &PRODUCTS_ICON },
-    NavItem { label: "Ajustes", blurb: "Preferencias de la aplicación.", icon: &SETTINGS_ICON },
+    NavItem {
+        label: "Panel",
+        blurb: "Monitoreo del grupo de couriers.",
+        icon: &ACTIVITY_ICON,
+    },
+    NavItem {
+        label: "Couriers",
+        blurb: "Estado y ubicación de tu grupo.",
+        icon: &CUSTOMERS_ICON,
+    },
+    NavItem {
+        label: "Entregas",
+        blurb: "Entregas activas del turno.",
+        icon: &PRODUCTS_ICON,
+    },
+    NavItem {
+        label: "Ajustes",
+        blurb: "Preferencias de la aplicación.",
+        icon: &SETTINGS_ICON,
+    },
 ];
 
 const NEGOCIO_NAV: &[NavItem] = &[
-    NavItem { label: "Panel", blurb: "Resumen de ventas y pedidos del negocio.", icon: &STORE_ICON },
-    NavItem { label: "Pedidos", blurb: "Pedidos entrantes y en preparación.", icon: &ORDERS_ICON },
-    NavItem { label: "Productos", blurb: "Catálogo y disponibilidad.", icon: &PRODUCTS_ICON },
-    NavItem { label: "Clientes", blurb: "Personas y negocios que compran.", icon: &CUSTOMERS_ICON },
-    NavItem { label: "Ajustes", blurb: "Preferencias del negocio.", icon: &SETTINGS_ICON },
+    NavItem {
+        label: "Panel",
+        blurb: "Resumen de ventas y pedidos del negocio.",
+        icon: &STORE_ICON,
+    },
+    NavItem {
+        label: "Pedidos",
+        blurb: "Pedidos entrantes y en preparación.",
+        icon: &ORDERS_ICON,
+    },
+    NavItem {
+        label: "Productos",
+        blurb: "Catálogo y disponibilidad.",
+        icon: &PRODUCTS_ICON,
+    },
+    NavItem {
+        label: "Clientes",
+        blurb: "Personas y negocios que compran.",
+        icon: &CUSTOMERS_ICON,
+    },
+    NavItem {
+        label: "Ajustes",
+        blurb: "Preferencias del negocio.",
+        icon: &SETTINGS_ICON,
+    },
 ];
 
 fn nav_for(role: Role) -> &'static [NavItem] {
@@ -188,6 +244,7 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
             .label(toggle_label)
             .help(toggle_label)
             .focusable(true)
+            .press_on_return()
             .no_window_drag()
             .size(28.0, 28.0)
             .radius(8.0)
@@ -241,7 +298,11 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
     let mut nav = col().key("nav-list").w_full().gap(4.0);
     for (idx, item) in nav_items.iter().enumerate() {
         let active = s.selected == idx;
-        let fg = if active { t.accent_text } else { t.text_secondary };
+        let fg = if active {
+            t.accent_text
+        } else {
+            t.text_secondary
+        };
         let badge = match (s.role, item.label) {
             (Role::Cliente, "Pedidos") => s.orders.len(),
             (Role::Cliente, "Favoritos") => s.favorites.len(),
@@ -257,6 +318,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             })
             .checked(active)
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(NAV_H)
             .px(10.0)
@@ -296,7 +358,11 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                     .child(
                         text(format!("{badge}"))
                             .font(theme::CHIP_SUB)
-                            .color(if active { t.on_accent } else { t.text_secondary }),
+                            .color(if active {
+                                t.on_accent
+                            } else {
+                                t.text_secondary
+                            }),
                     ),
             );
         }
@@ -304,11 +370,13 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
     }
 
     let profile = interactive(
-        row().key("profile-chip")
+        row()
+            .key("profile-chip")
             .role("button")
             .label("Perfil y ajustes")
             .help("Cambiar perfil")
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(48.0)
             .px(8.0)
@@ -332,8 +400,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .child(
                 // Avatar stack: 32px initial disc + 9px accent status dot at
                 // the bottom-right, ringed in the chip tone for separation.
-                el()
-                    .key("profile-avatar")
+                el().key("profile-avatar")
                     .size(32.0, 32.0)
                     .child(
                         el().absolute(0.0, 0.0)
@@ -354,11 +421,16 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                     ),
             )
             .child(
-                col().grow(1.0)
+                col()
+                    .grow(1.0)
                     .min_w(0.0)
                     .gap(1.0)
                     .child(text(s.role.label()).font(theme::CHIP_TITLE).color(t.text))
-                    .child(text("Cambiar perfil").font(theme::CHIP_SUB).color(t.text_secondary)),
+                    .child(
+                        text("Cambiar perfil")
+                            .font(theme::CHIP_SUB)
+                            .color(t.text_secondary),
+                    ),
             )
             .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
     );
@@ -448,11 +520,13 @@ fn left_panel(s: &State, t: &Tokens) -> El {
     for (idx, label) in LEFT_TABS.iter().enumerate() {
         let active = s.left_tab == idx;
         tabs = tabs.child(interactive(
-            row().key(format!("left-tab-{idx}"))
+            row()
+                .key(format!("left-tab-{idx}"))
                 .role("tab")
                 .label(*label)
                 .checked(active)
                 .focusable(true)
+                .press_on_return()
                 .h(28.0)
                 .px(14.0)
                 .radius(14.0)
@@ -474,7 +548,10 @@ fn left_panel(s: &State, t: &Tokens) -> El {
     let (title, body) = if s.left_tab == 0 {
         (section.label, section.blurb)
     } else {
-        ("Sin actividad", "La actividad de tu espacio aparecerá aquí.")
+        (
+            "Sin actividad",
+            "La actividad de tu espacio aparecerá aquí.",
+        )
     };
 
     panel_shell("panel-left", t).child(tabs).child(
