@@ -11,7 +11,6 @@ use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::icons::BOLT_ICON;
-use crate::shop::ProductView;
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 

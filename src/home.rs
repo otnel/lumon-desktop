@@ -20,7 +20,7 @@ use crate::icons::{
     HEART_ICON, MAP_PIN_ICON, PLUS_ICON, SEARCH_ICON, STAR_ICON, STORE_ICON, X_ICON,
 };
 use crate::location;
-use crate::shop::{CartItem, ProductView};
+use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
