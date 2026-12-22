@@ -559,12 +559,30 @@ fn hero(s: &State, t: &Tokens) -> El {
             .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
     );
 
-    let copy = col()
+    // A collapsed chat restores full width, so the photo pane returns; with
+    // the split chat open the hero swaps to a compact, untruncated variant.
+    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    let title_el = if compact {
+        text(slide.title.clone())
+            .font(theme::PRODUCT_TITLE)
+            .color(t.text)
+            .wrap()
+            .max_lines(2)
+            .help_when_truncated(slide.title.clone())
+    } else {
+        text(slide.title.clone())
+            .font(theme::DISPLAY)
+            .color(t.text)
+            .truncate()
+            .help_when_truncated(slide.title.clone())
+    };
+    let mut copy = col()
         .key("hero-copy")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .px(20.0)
+        .pl(20.0)
+        .pr(if compact { 104.0 } else { 20.0 })
         .py(6.0)
         .gap(2.0)
         .justify_center()
@@ -585,29 +603,22 @@ fn hero(s: &State, t: &Tokens) -> El {
                     ),
             ),
         )
-        .child(
-            text(slide.title.clone())
-                .font(theme::DISPLAY)
-                .color(t.text)
-                .truncate()
-                .help_when_truncated(slide.title.clone()),
-        )
-        .child(
+        .child(title_el);
+    if !compact {
+        copy = copy.child(
             text(slide.caption.clone())
                 .font(theme::BODY)
                 .color(t.text_secondary)
                 .max_w(420.0)
                 .truncate()
                 .help_when_truncated(slide.caption.clone()),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .pt(4.0)
-                .child(cta)
-                .child(secondary),
         );
+    }
+    let mut cta_row = row().gap(8.0).center_y().pt(4.0).child(cta);
+    if !compact {
+        cta_row = cta_row.child(secondary);
+    }
+    copy = copy.child(cta_row);
 
     let card = interactive(
         col()
@@ -752,9 +763,7 @@ fn hero(s: &State, t: &Tokens) -> El {
         .child(row().w_full().justify_end().child(dots));
 
     // With the temporary chat panel open the home panel is half width: drop
-    // the photo pane and keep copy + controls legible instead of cramped. A
-    // collapsed chat restores full width, so the photo pane returns.
-    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    // the photo pane and keep copy + controls legible instead of cramped.
     let mut hero = row()
         .key("home-hero")
         .w_full()
