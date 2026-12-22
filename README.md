@@ -6,6 +6,15 @@ with no webview and no JavaScript runtime.
 
 Open-source repository: `github.com/otnel/lumon-desktop`.
 
+## Demo
+
+[![LUMON Desktop — Cliente home](assets/media/lumon-desktop.png)](assets/media/lumon-update-wave.mp4)
+
+[▶ Watch the update transition video (MP4)](assets/media/lumon-update-wave.mp4)
+
+The clip shows the update prompt and the radial refraction wave that reveals
+the interface after accepting an update.
+
 ## Features
 
 - **Three separate profiles** (`Cliente`, `Courier admin`, `Negocio`), each
