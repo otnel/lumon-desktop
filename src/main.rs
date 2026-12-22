@@ -1307,4 +1307,18 @@ mod tests {
             "favorites filter action reachable from palette"
         );
     }
+
+    #[test]
+    fn tracking_footer_copies_order_number() {
+        let mut state = State::default();
+        apply_scene("tracking", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("tracking-copy").is_some());
+        press(&mut rt, "tracking-copy");
+        assert!(
+            rt.state.toasts.iter().any(|t| t.text == "Número copiado"),
+            "copy confirmation toast shown"
+        );
+    }
 }

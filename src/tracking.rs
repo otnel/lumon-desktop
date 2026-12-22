@@ -11,10 +11,11 @@ use rune::{El, LoopSpec, ScrollSpec, col, el, icon, row, text};
 use crate::State;
 use crate::catalog;
 use crate::home::format_price;
-use crate::icons::{STORE_ICON, TRUCK_ICON, X_ICON};
+use crate::icons::{COPY_ICON, STORE_ICON, TRUCK_ICON, X_ICON};
 use crate::location;
 use crate::shop::{Fulfillment, Payment, PlacedOrder};
 use crate::theme::{self, Tokens};
+use crate::toasts;
 use crate::view::interactive;
 
 /// Unique businesses in the order, sorted for a stable list.
@@ -543,7 +544,47 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 .font(theme::CAPTION)
                 .color(t.text_secondary),
         )
-        .child(done_button(t));
+        .child(
+            row().center_y().gap(8.0)
+                .child({
+                    let number = order.number.clone();
+                    interactive(
+                        row().key("tracking-copy")
+                            .role("button")
+                            .label("Copiar número de pedido")
+                            .focusable(true)
+                            .press_on_return()
+                            .focus_ring(2.0, 2.0, t.accent)
+                            .h(40.0)
+                            .px(14.0)
+                            .gap(6.0)
+                            .radius(20.0)
+                            .center_y()
+                            .fill(t.control)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .hover(t.hover)
+                            .hover_fill(t.control_strong)
+                            .press(t.press)
+                            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                                tx.copy(number.clone());
+                                toasts::push(
+                                    state,
+                                    tx,
+                                    "Número copiado",
+                                    toasts::ToastKind::Success,
+                                );
+                            })
+                            .child(icon(&COPY_ICON, 14.0).color(t.text_secondary))
+                            .child(
+                                text("Copiar número")
+                                    .font(theme::TAB_LABEL)
+                                    .color(t.text),
+                            ),
+                    )
+                })
+                .child(done_button(t)),
+        );
 
     let dialog = col()
         .key("tracking-dialog")
