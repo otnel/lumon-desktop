@@ -409,6 +409,23 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             "Ubicación",
             |state: &mut State| state.location_modal = true,
         );
+        if !query.is_empty() {
+            add_candidate(
+                &mut action_candidates,
+                keyword_score(
+                    "Ver solo favoritos",
+                    &["favoritos", "solo favoritos", "filtro"],
+                    &query,
+                ),
+                &HEART_ICON,
+                "Ver solo favoritos",
+                "Inicio · filtro de productos",
+                |state: &mut State| {
+                    state.selected = 0;
+                    state.only_favorites = true;
+                },
+            );
+        }
         // Carousel jumps stay out of the default deck and single-letter noise.
         if query.chars().count() >= 2 {
             add_candidate(

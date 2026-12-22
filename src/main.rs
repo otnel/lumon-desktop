@@ -1274,4 +1274,37 @@ mod tests {
             "unsaved product filtered out"
         );
     }
+
+    #[test]
+    fn palette_enables_favorites_only_filter() {
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                selected: 1,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("solo favoritos");
+        rt.frame(0.0);
+        let mut activated = false;
+        for i in 0..12 {
+            if rt.find(&format!("cmd-{i}")).is_some() {
+                press(&mut rt, &format!("cmd-{i}"));
+                if rt.state.only_favorites {
+                    activated = true;
+                    break;
+                }
+                rt.state.command_open = true;
+                rt.state.command_query.replace_text("solo favoritos");
+                rt.frame(0.0);
+            }
+        }
+        assert!(
+            rt.state.only_favorites || activated,
+            "favorites filter action reachable from palette"
+        );
+    }
 }
