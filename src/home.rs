@@ -16,7 +16,7 @@
 //! search, distances and per-category/business buckets come from `src/index.rs`.
 
 use rune::{
-    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
+    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, spacer, text, text_input,
 };
 
 use crate::catalog::{self, Business, Product};
@@ -171,6 +171,59 @@ pub(crate) fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
                     }),
             ),
     }
+}
+
+/// Real, catalog-backed promo badge with a Rune light sweep. There are no
+/// fabricated discounts in the snapshot: "Combo" marks the catalogue combo
+/// category and "Envío ₡0" is the app-wide zero-fee express delivery.
+pub(crate) fn promo_label(product: &Product) -> &'static str {
+    if product.category == "Combos" {
+        "Combo"
+    } else {
+        "Envío ₡0"
+    }
+}
+
+pub(crate) fn promo_badge(idx: usize, label: &str, t: &Tokens) -> El {
+    let sheen = el()
+        .key("promo-sheen")
+        .inert()
+        .absolute(0.0, 0.0)
+        .h_full()
+        .w(46.0)
+        .linear_gradient(
+            1.2,
+            [
+                (0.0, t.on_accent.alpha(0.0)),
+                (0.5, t.on_accent.alpha(0.34)),
+                (1.0, t.on_accent.alpha(0.0)),
+            ],
+        )
+        .looping(LoopSpec {
+            delay: 0.8,
+            ..LoopSpec::slide(3.0, [-50.0, 0.0], [190.0, 0.0])
+        });
+    row()
+        .key(format!("product-promo-{idx}"))
+        .h(20.0)
+        .px(7.0)
+        .radius(6.0)
+        .center_y()
+        .clip_rounded(6.0)
+        .linear_gradient(
+            1.35,
+            [(0.0, t.accent_hover), (1.0, t.accent)],
+        )
+        .border_linear_gradient(
+            1.0,
+            1.35,
+            [
+                (0.0, t.on_accent.alpha(0.35)),
+                (1.0, t.on_accent.alpha(0.08)),
+            ],
+        )
+        .child(sheen)
+        .child(text(label).font(theme::SMALL_BOLD).color(t.on_accent))
 }
 
 /// Small tonal capsule that reports a real count next to a section title.
@@ -1592,7 +1645,7 @@ fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool
         .press_on_return()
         .focus_ring(2.0, 2.0, t.accent)
         .min_w(0.0)
-        .h(240.0)
+        .h(256.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -1612,10 +1665,11 @@ fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool
                 .clip_rounded(14.0)
                 .child(image_el(photo, t))
                 .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
+                .child(promo_badge(idx, promo_label(p), t).absolute(8.0, 8.0))
                 .child(if has_options {
                     row()
                         .key("product-options-pill")
-                        .absolute(8.0, 8.0)
+                        .absolute(8.0, 32.0)
                         .h(20.0)
                         .px(7.0)
                         .radius(10.0)
@@ -1631,19 +1685,6 @@ fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool
                 } else {
                     el().key("product-options-pill").hidden(true)
                 })
-                .child(
-                    row()
-                        .key("product-price-pill")
-                        .absolute(8.0, PRODUCT_PHOTO_H - 8.0 - 24.0)
-                        .h(24.0)
-                        .px(8.0)
-                        .radius(12.0)
-                        .center_y()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .child(text(price.clone()).font(theme::PRICE).color(t.text)),
-                )
                 .child(heart)
                 .child(quick_add),
         )
@@ -1675,6 +1716,15 @@ fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool
                         .color(t.text_secondary)
                         .truncate()
                         .help_when_truncated(p.business),
+                )
+                .child(spacer())
+                .child(
+                    row().w_full().center_y().justify_between()
+                        .child(
+                            text(price.clone())
+                                .font(theme::PRICE)
+                                .color(t.text),
+                        ),
                 ),
         );
     if !fill {

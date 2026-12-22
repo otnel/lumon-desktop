@@ -12,7 +12,7 @@ use rune::{Align, El, ScrollSpec, col, el, icon, row, spacer, text, text_input};
 
 use crate::State;
 use crate::catalog::{self, Business, Product};
-use crate::home::{format_price, image_el, section_heading};
+use crate::home::{format_price, image_el, promo_badge, promo_label, section_heading};
 use crate::icons::{
     CHEVRON_LEFT_ICON, HEART_ICON, MAP_PIN_ICON, PLUS_ICON, SEARCH_ICON, STAR_ICON, STORE_ICON,
     X_ICON,
@@ -27,7 +27,7 @@ use crate::view::{interactive, panel_shell};
 
 const BANNER_H: f32 = 176.0;
 const PRODUCT_PHOTO_H: f32 = 124.0;
-const PRODUCT_CARD_H: f32 = 240.0;
+const PRODUCT_CARD_H: f32 = 256.0;
 /// Minimum card width for the storefront product grid.
 const GRID_MIN_W: f32 = 220.0;
 
@@ -668,7 +668,8 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
         .w_full()
         .px(8.0)
         .items_start()
-        .gap(6.0);
+        .gap(6.0)
+        .child(promo_badge(idx, promo_label(p), t));
     if has_options {
         top_overlay = top_overlay.child(
             row()
@@ -696,18 +697,6 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
         .px(8.0)
         .items_end()
         .gap(6.0)
-        .child(
-            row()
-                .key("product-price-pill")
-                .h(24.0)
-                .px(8.0)
-                .radius(12.0)
-                .center_y()
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(text(price.clone()).font(theme::PRICE).color(t.text)),
-        )
         .child(spacer())
         .child(quick_add);
 
@@ -777,7 +766,9 @@ fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
                             .color(t.text_secondary)
                             .truncate()
                             .help_when_truncated(caption),
-                    ),
+                    )
+                    .child(spacer())
+                    .child(text(price.clone()).font(theme::PRICE).color(t.text)),
             ),
     )
 }
