@@ -6,6 +6,13 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added — update prompt and transition
+
+- **`src/transition.rs`** — a Rune `Compositor` masks the accepted update with a 1.2 s one-shot full-window WGSL post-process: a single radial refraction wave expands from the update button origin, revealing the sharp interface inside the front while the front refracts UVs, splits RGB locally and carries a subtle LUMON blue rim plus small origin particles. Shell navigation, profile changes, storefront open/back, theme and appearance changes apply immediately with no mask. The compositor captures the previous frame through a full-window inert `El::effect` backdrop slot, compiles the pipeline on a worker through `Frame::gpu_handle` with Rune's pipeline cache, and falls back to Rune's default pass until ready.
+- **Instant fallback and accessibility** — transparent `effect_fallback` gives CPU/no-GPU frames an instant cut; the update cuts under Reduce Motion (`Cx::is_reduced_motion` or the user override). State applies immediately and is never persisted.
+- **Update prompt** — when an update is available (`State::update_available`, set by the update-service hook or `LUMON_UPDATE_AVAILABLE=1` for dev), a top-right popover offers "Actualizar" and "Ahora no"; accepting closes it and plays the radial refraction wave from the button origin. `--scene update` snapshots the prompt.
+- **Tests** — 70 headless interaction/unit tests (update-only swap state machine, inert slot, shell changes not masking, update prompt accept/dismiss, reduce motion and persistence isolation); the scripted scroll/navigation perf check reports `over budget 0`.
+
 ### Changed — information architecture v0.2 (scale-ready)
 
 - **Inicio** rebuilt around discovery: 144 px compact hero carousel, bounded product grid visible on first paint, bounded business strip, "Ver todas / Ver todos" hand-offs to Explorar, "Vuelve a pedir" from real session orders, unified accent-insensitive search mode that lists matching products before businesses and never shows an empty business notice ahead of results.

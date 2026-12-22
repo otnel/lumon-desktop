@@ -67,6 +67,11 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   notifications popover panel.
 - `src/chat.rs` — temporary customer↔courier chat panel (opens only with an
   active order) with quick reply templates.
+- `src/transition.rs` — update-only transition (`SwapKind::Update`, 1.2 s
+  state machine, `HotSwapCompositor` full-window WGSL radial refraction wave,
+  inert backdrop effect slot); update prompt (`update_available`)
+  accept/dismiss; navigation, profile, storefront, theme and appearance
+  changes never mask; transparent fallback and Reduce Motion instant cut.
 - `src/tracking.rs` — order tracking modal (status timeline, item summary,
   delivery, payment).
 - `src/persistence.rs` — local prefs encode / load / autosave; skipped during
@@ -116,8 +121,8 @@ The perf script must report `over budget 0` (details in `scripts/README.md`).
 Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `payment`, `palette`, `onboarding`, `explore`, `notifications`, `tracking`,
 `done`, `recent`, `color-dark`, `color-light`, `mono-dark`, `mono-light`,
-`hero-1`, `hero-2`, `settings`, `favorites`, plus the v0.2 discovery scenes
-`storefront`, `search`, `explore-filters`, `chat-collapsed`.
+`hero-1`, `hero-2`, `settings`, `favorites`, `update`, plus the v0.2 discovery
+scenes `storefront`, `search`, `explore-filters`, `chat-collapsed`.
 
 ## Open-source rules
 

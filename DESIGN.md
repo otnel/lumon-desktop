@@ -239,9 +239,9 @@ Effects serve hierarchy and feedback, never decoration noise. Every effect decla
 | Toast | 1 px semantic edge highlight | Status confirmation | 0.16 s in, 2.8 s life | Static solid edge | 1 px semantic border |
 | Order confirmation (Phase E3) | One-shot radial light burst behind the 56 px check circle | Reward the committed order | 0.6 s one-shot | Snap to end pose | Static `t.text` circle + check |
 | Map panel (checkout, location, tracking) | Subtle shimmer on OSM water only, under pins and scrim | Live map signal | 6 s loop | Plain OSM water colour | No overlay |
-| UI hot-swap (theme, appearance, role) | WGSL dissolve or directional wipe over the composed frame | Mask the rebuild | 0.28 s one-shot | Instant cut | Cross-fade to destination frame |
+| Update accepted (`Actualizar`) | WGSL radial refraction wave expanding from the update action over the composed frame: sharp new surface inside the front, localized UV refraction and RGB split on the front, subtle LUMON blue rim and small origin particles | Celebrate the update hand-off | 1.2 s one-shot (fast expansion, soft deceleration) | Instant cut | Transparent `effect_fallback`; GPU path captures the composed frame and reveals it spatially |
 
-UI hot-swap state still applies immediately per §7; the shader only masks the frame and never blocks input, persistence or key handling.
+The update effect runs **only** when the user accepts the update prompt; profile switches, section navigation, storefront open/back, theme and appearance changes apply immediately with no mask. When an update is available (`State::update_available`), a top-right floating popover offers "Actualizar" and "Ahora no"; accepting closes it and runs the radial wave from the button origin. It is one full-window post-process: no per-component cuts, no crossfade ghosting, and passed regions are immediately sharp. The shader also keeps dissolve, directional wipe, particle dissolve, glitch and morph modes for future surfaces.
 
 ### 14.2 Where effects are forbidden
 
@@ -258,9 +258,10 @@ UI hot-swap state still applies immediately per §7; the shader only masks the f
 ### 14.4 Implementation contract
 
 - `main.rs` wires `App::compositor` (or `App::effect_compositor`); effects enter the tree only through `El::effect(mark)`, `El::effect_data([f32; 4])` (phase/seed), `El::effect_bleed(pt)` (glow reach), `El::effect_backdrop(true)` + `El::effect_backdrop_bounded(true)` when reading the composed frame, and `El::effect_fallback(color)` (+ `effect_fallback_border` for hairlines).
+- `src/transition.rs` owns the hot-swap compositor: `transition::effect_slot` always mounts one inert full-window slot (`effect_backdrop(true)` + `effect_backdrop_bounded(true)`, transparent fallback, data `[progress, mode, seq, direction]`, `-1` when idle). On each drawn frame the compositor copies the composed backdrop into a ping-pong texture (`copy_texture_to_texture`); while a swap runs it blends old → new with the WGSL transition pipeline. Pipelines compile on a worker through `Frame::gpu_handle` with `Frame::pipeline_cache` and are dropped in `release_gpu`; until ready, frames use Rune's default pass and the slot fallback cuts to the destination. Headless `--snap` runs bypass capture so static snapshots stay identical; Reduce Motion mounts no swap data and the compositor cuts.
 - `rune-fx` (glow, shimmer, lens) and `rune-light` (emissive, glass) come from the same pinned `rune` rev as `rune` in `Cargo.toml` (`705c95710c6ed650dcb5888081542f3efbd27a1e`) — never a second rev or a crates.io copy.
 - Passes are WGSL full-screen fragment shaders over Rune's drawn frame: no webview, no JavaScript, no CPU pixel loops.
-- Budget: 16.6 ms frame (p95 ≤ 16.7 ms at 60 Hz); present at 120 Hz when the display allows (`App::present_mode`, vsync), with zero added passes at rest. Enable `App::pipeline_cache(true)`, `App::prewarm_effects` and `App::prewarm_shaders` so first use never hitches; intensity-0 slots are culled.
+- Budget: 16.6 ms frame (p95 ≤ 16.7 ms at 60 Hz); present at 120 Hz when the display allows (`App::present_mode`, vsync). At rest the compositor issues no effect shader pass, only the frame copy used to retain the previous frame for the next swap. Enable `App::pipeline_cache(true)`, `App::prewarm_effects` and `App::prewarm_shaders` so first use never hitches; intensity-0 slots are culled.
 - Reduced motion (`Cx::is_reduced_motion()`): loops hold at their rest pose and one-shots snap to end pose in the same frame; motion never carries state alone.
 
 ### 14.5 Quality tiers (Ajustes)

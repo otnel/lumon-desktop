@@ -543,7 +543,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         &PALETTE_ICON,
         theme_label,
         format!("Tema actual: {}", s.theme_style.label()),
-        move |state: &mut State| state.theme_style = theme_next,
+        move |state: &mut State| state.set_theme_style(theme_next),
     );
     // Resolve the active appearance from the tokens so Sistema follows the OS.
     let is_dark = t.canvas.luminance() < 0.5;
@@ -569,7 +569,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         appearance_glyph,
         appearance_action,
         format!("Apariencia actual: {}", appearance_label(s.appearance)),
-        move |state: &mut State| state.appearance = appearance_next,
+        move |state: &mut State| state.set_appearance(appearance_next),
     );
     // Motion row also stays out of the default deck and single-letter noise.
     if query.chars().count() >= 2 {

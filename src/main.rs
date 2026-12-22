@@ -20,6 +20,7 @@ mod storefront;
 mod theme;
 mod toasts;
 mod tracking;
+mod transition;
 mod view;
 
 use std::time::Duration;
@@ -133,6 +134,15 @@ pub struct State {
     pub storefront_limit: usize,
     /// Session recent search queries for the command palette.
     pub recent_searches: Vec<String>,
+    /// Shell hot-swap mask: kind, progress, start clock and trigger sequence.
+    pub swap_kind: Option<transition::SwapKind>,
+    pub swap_progress: f32,
+    pub swap_started: Option<f64>,
+    pub swap_seq: u32,
+    /// Normalized [x, y] origin of the update wave (near the update button).
+    pub swap_origin: [f32; 2],
+    /// An update is available; the update popover offers the Actualizar action.
+    pub update_available: bool,
 }
 
 impl Default for State {
@@ -185,6 +195,12 @@ impl Default for State {
             storefront_category: 0,
             storefront_limit: 24,
             recent_searches: Vec::new(),
+            swap_kind: None,
+            swap_progress: 0.0,
+            swap_started: None,
+            swap_seq: 0,
+            swap_origin: [0.83, 0.15],
+            update_available: false,
         }
     }
 }
@@ -212,21 +228,49 @@ impl State {
         self.storefront_limit = 24;
     }
 
+    /// Closes the open storefront back to the current section.
+    pub fn close_storefront(&mut self) {
+        self.business_view = None;
+    }
+
     /// Navigates to a Cliente section, leaving any open storefront.
     pub fn go_to(&mut self, section: usize) {
         self.selected = section;
         self.business_view = None;
     }
 
-    /// Cycles the profile, resetting per-profile shell state.
-    pub fn cycle_profile(&mut self) {
-        self.role = self.role.next();
+    /// Switches the active left-panel tab.
+    pub fn set_left_tab(&mut self, tab: usize) {
+        self.left_tab = tab;
+    }
+
+    /// Switches profile and resets per-profile shell state.
+    pub fn set_role(&mut self, role: Role) {
+        if self.role == role {
+            return;
+        }
+        self.role = role;
         self.selected = 0;
         self.left_tab = 0;
         self.business_view = None;
         self.chat_collapsed = false;
         self.search.replace_text("");
         self.draft.replace_text("");
+    }
+
+    /// Cycles the profile, resetting per-profile shell state.
+    pub fn cycle_profile(&mut self) {
+        self.set_role(self.role.next());
+    }
+
+    /// Switches the colour style without restarting or masking the shell.
+    pub fn set_theme_style(&mut self, style: theme::ThemeStyle) {
+        self.theme_style = style;
+    }
+
+    /// Switches the appearance axis without restarting or masking the shell.
+    pub fn set_appearance(&mut self, appearance: theme::Appearance) {
+        self.appearance = appearance;
     }
 }
 
@@ -243,6 +287,9 @@ fn palette_shortcut(s: &mut State, ev: &KeyEvent) -> bool {
 }
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
+    if s.swap_active() {
+        s.finish_swap();
+    }
     palette_shortcut(s, ev)
 }
 
@@ -392,11 +439,18 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings", |s| s.selected = 4),
     ("hero-1", |s| s.hero_slide = 1),
     ("hero-2", |s| s.hero_slide = 2),
+    ("update", |s| s.update_available = true),
     ("favorites", |s| {
         s.favorites = vec![0, 35, 42];
         s.selected = 3;
     }),
 ];
+
+/// Update-service hook: a signed manifest check can set `State::update_available`
+/// before the first frame; the env flag keeps the prompt reproducible in dev.
+fn update_available_on_launch() -> bool {
+    std::env::var_os("LUMON_UPDATE_AVAILABLE").is_some_and(|value| !value.is_empty())
+}
 
 #[cfg(test)]
 fn apply_scene(name: &str, s: &mut State) {
@@ -405,6 +459,7 @@ fn apply_scene(name: &str, s: &mut State) {
         .find(|(scene, _)| *scene == name)
         .unwrap_or_else(|| panic!("unknown scene: {name}"));
     scene(s);
+    s.finish_swap();
 }
 
 fn main() {
@@ -423,11 +478,17 @@ fn main() {
             if !std::env::args().any(|arg| arg == "--snap" || arg == "--script") {
                 persistence::load_into(s);
             }
+            // Scene and saved-preference application never animate on launch.
+            s.finish_swap();
+            if update_available_on_launch() {
+                s.update_available = true;
+            }
         }),
-        poll: Some(|s, _t, _tx| {
+        poll: Some(|s, t, tx| {
             let a = toasts::poll(s);
-            let b = persistence::autosave(s);
-            a || b
+            let b = s.advance_swap(t, tx);
+            let c = persistence::autosave(s);
+            a || b || c
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -435,6 +496,7 @@ fn main() {
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .rest_after(Duration::from_secs(60))
     .titlebar(Titlebar::new(view::TITLEBAR_H))
+    .compositor(transition::HotSwapCompositor::new())
     .run();
 }
 
@@ -459,6 +521,122 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, 1);
         assert!(rt.find("explore-scroll").is_some(), "nav-1 opens Explorar");
+        assert!(!rt.state.swap_active(), "navigation never masks the shell");
+    }
+
+    #[test]
+    fn shell_changes_do_not_start_the_update_swap() {
+        let mut state = State::default();
+        state.set_theme_style(theme::ThemeStyle::Color);
+        assert!(!state.swap_active());
+
+        state.set_appearance(theme::Appearance::Dark);
+        assert!(!state.swap_active());
+
+        state.cycle_profile();
+        assert_eq!(state.role, Role::CourierAdmin);
+        assert!(!state.swap_active());
+
+        state.set_role(Role::Cliente);
+        state.open_storefront(0);
+        assert!(!state.swap_active());
+        state.close_storefront();
+        assert!(!state.swap_active());
+
+        state.set_left_tab(1);
+        assert_eq!(state.left_tab, 1);
+        assert!(!state.swap_active());
+
+        state.go_to(1);
+        assert_eq!(state.selected, 1);
+        assert!(!state.swap_active());
+    }
+
+    #[test]
+    fn hot_swap_effect_slot_is_inert_and_skips_under_reduce_motion() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(
+            rt.find("hot-swap-transition").is_some(),
+            "the compositor slot is always mounted for frame capture"
+        );
+        rt.click("nav-1");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, 1);
+
+        let mut state = State {
+            reduce_motion: true,
+            update_available: true,
+            ..State::default()
+        };
+        state.accept_update();
+        assert!(!state.swap_active(), "Reduce Motion cuts straight to the destination");
+        assert!(!state.update_available);
+    }
+
+    #[test]
+    fn update_popup_accept_plays_the_hot_swap_and_dismiss_hides_it() {
+        let mut rt = Runtime::new(
+            State {
+                update_available: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("update-popup").is_some(), "update prompt pops up");
+        press(&mut rt, "update-button");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.update_available);
+        assert_eq!(rt.state.selected, 0);
+        assert_eq!(rt.state.swap_kind, Some(transition::SwapKind::Update));
+        assert!(rt.state.swap_active());
+
+        let mut dismiss_rt = Runtime::new(
+            State {
+                update_available: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        dismiss_rt.frame(0.0);
+        press(&mut dismiss_rt, "update-dismiss");
+        dismiss_rt.frame(1.0 / 60.0);
+        assert!(!dismiss_rt.state.update_available);
+        assert!(!dismiss_rt.state.swap_active());
+
+        let mut reduced = State {
+            reduce_motion: true,
+            ..State::default()
+        };
+        reduced.trigger_update();
+        assert!(!reduced.swap_active(), "Reduce Motion keeps the cut");
+    }
+
+    #[test]
+    fn update_button_stays_hidden_until_an_update_is_available() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("update-popup").is_none());
+        assert!(rt.find("update-button").is_none());
+    }
+
+    #[test]
+    fn hot_swap_skips_on_a_second_accept_and_ignores_persistence() {
+        let mut state = State {
+            update_available: true,
+            ..State::default()
+        };
+        state.accept_update();
+        assert!(state.swap_active());
+        assert!(!persistence::encode(&state).contains("swap"));
+
+        state.trigger_update();
+        assert!(!state.swap_active(), "a second trigger finishes the running swap");
     }
 
     #[test]

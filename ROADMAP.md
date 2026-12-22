@@ -123,7 +123,7 @@ Grounded in the pinned Rune 0.3 checkout (`705c957`), this track upgrades LUMON 
 **Acceptance criteria**
 - Worst-case overlap (confirmation burst + dissolve + zone ripple) holds ≤ 16.6 ms frame on reference hardware at 1080p, 120 Hz target on capable GPUs, and perf script reports `over budget 0`.
 - First launch never blocks the first frame on shader compile; relaunch loads the pipeline cache; deleting the cache recompiles cleanly; unsupported GPU or failed compile falls back with no error UI.
-- With effects Off, output matches the E2/fallback snapshots byte-for-byte; under Reduce Motion dissolve becomes a crossfade fallback, glitch is suppressed, fire settles to a still ember, ripple draws a static ring; every state still has text/icon/border.
+- With effects Off, output matches the E2/fallback snapshots byte-for-byte; under Reduce Motion dissolve cuts to the destination, glitch is suppressed, fire settles to a still ember, ripple draws a static ring; every state still has text/icon/border.
 
 ### Phase E5 — Platform and delivery
 
@@ -155,7 +155,7 @@ Grounded in the pinned Rune 0.3 checkout (`705c957`), this track upgrades LUMON 
 | Empty-state embers/particles | Favorites, orders, search, notifications, chat empties | `rune-fx` `Fx::sparkles`, `Fx::fire` embers | E3 | `effect_fallback(control)` tint | Low |
 | Map water shimmer | Location modal and checkout delivery map panel | `rune-fx` `Fx::fill(WaveParams)` masked overlay | E3 | Static OSM raster | Low |
 | Hero drifting clouds | Hero background behind featured product layer | `rune-fx` `Fx::fill(MeshGradient/Dither)` or `Fx::aurora` | E3 | `effect_fallback(panel)` | Low–Medium |
-| Dissolve/particle wipe | Profile/section hot-swap; `rune/hot` reload boundary | Custom WGSL compositor + `El::effect` | E4 | Instant cut or 0.12 s opacity | High |
+| Dissolve/particle wipe | Profile/section hot-swap; `rune/hot` reload boundary | Custom WGSL compositor + `El::effect` | E4 | Transparent fallback / instant cut | High |
 | Error-toast glitch/chroma | Danger toasts only (`toasts.rs`) | `DistortParams::ChromaSplit` / custom WGSL | E4 | Normal danger toast | Low |
 | Liquid metal sheen | Premium promo cards (real catalog promos only) | `rune-fx` `LiquidMetalParams` / custom sheen | E4 | `effect_fallback` promo border | Medium |
 | Fire/flame effect | Limited-time drop banner (real catalog promos only) | `rune-fx` `FireParams` + `set_fire_sim` / custom WGSL | E4 | `effect_fallback(warning_soft)` | High |
@@ -337,6 +337,7 @@ Shipped in v0.1.0 and verified with headless tests and snapshots:
 - Exploration polish: accent-insensitive query matching, honest "N de M productos" counts, active-filter chips, single-row category/business rails.
 - Favorites-only filter on Home and Explore (plus palette action), `Vaciar` cart footer, clipboard `Copiar número` in confirmation and tracking, interactive hero overlay card, empty Favorites CTA, reset-preferences row and theme reset control.
 - Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 62 headless tests; scroll perf `over budget 0 of 264`.
+- Update prompt + transition (`src/transition.rs`): top-right "Actualizar"/"Ahora no" prompt when `update_available`; accepting closes it and runs the 1.2 s worker-compiled WGSL radial refraction wave from the button origin (localized RGB split, LUMON blue rim, origin particles, sharp spatial reveal). Navigation, profile, storefront, theme and appearance changes apply immediately with no mask; transparent fallback, Reduce Motion cut, pipeline cache, 70 headless tests, scripted perf `over budget 0`.
 
 ## Information architecture v0.2 (scale-ready marketplace)
 

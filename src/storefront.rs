@@ -277,7 +277,7 @@ fn back_button(t: &Tokens) -> El {
             .hover(t.hover)
             .press(t.press)
             .hover_fill(t.control_strong)
-            .on_press(|state: &mut State| state.business_view = None)
+            .on_press(|state: &mut State| state.close_storefront())
             .child(icon(&CHEVRON_LEFT_ICON, 14.0).color(t.text_secondary))
             .child(text("Volver").font(theme::TAB_LABEL).color(t.text)),
     )

@@ -17,8 +17,9 @@ use crate::chat;
 use crate::explore;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON,
-    HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
+    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON,
+    DOWNLOAD_ICON, HEART_ICON, HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON,
+    SIDEBAR_ICON, STORE_ICON, USER_ICON,
 };
 use crate::notifications;
 use crate::onboarding;
@@ -195,6 +196,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(t.canvas)
+        .on_key_preview(|state: &mut State, _ev, _tx| {
+            if state.swap_active() {
+                state.finish_swap();
+            }
+            false
+        })
         .child(titlebar(s, &t, insets.leading, insets.trailing))
         .child(
             row()
@@ -227,11 +234,129 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.onboarding {
         root = root.child(onboarding::overlay(s, &t));
     }
+    if s.update_available && !s.onboarding {
+        root = root.child(update_popup(&t));
+    }
     if s.notifications_open {
         root = root.child(notifications::panel(s, &t));
     }
     root = root.child(toasts::view(s, &t));
+    let swap_data = if s.swap_active() && !cx.is_reduced_motion() {
+        s.swap_effect_data()
+    } else {
+        [-1.0, 0.0, 0.0, 0.0]
+    };
+    root = root.child(crate::transition::effect_slot(swap_data));
     root
+}
+
+/// Top-right update prompt shown when an update is available. The primary
+/// action accepts the update and plays the hot-swap mask over the shell.
+fn update_popup(t: &Tokens) -> El {
+    let primary = interactive(
+        row()
+            .key("update-button")
+            .role("button")
+            .label("Actualizar")
+            .help("Actualizar la interfaz")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(36.0)
+            .px(14.0)
+            .gap(6.0)
+            .radius(18.0)
+            .center_y()
+            .justify_center()
+            .fill(t.accent)
+            .border(1.0, t.accent)
+            .border_layout()
+            .hover_fill(t.accent_hover)
+            .hover_border(t.accent_hover)
+            .press_fill(t.accent_press)
+            .on_press(|state: &mut State| state.accept_update())
+            .child(icon(&DOWNLOAD_ICON, 14.0).color(t.on_accent))
+            .child(
+                text("Actualizar")
+                    .font(theme::TAB_LABEL)
+                    .color(t.on_accent),
+            ),
+    );
+    let secondary = interactive(
+        row()
+            .key("update-dismiss")
+            .role("button")
+            .label("Ahora no")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(36.0)
+            .px(12.0)
+            .radius(18.0)
+            .center_y()
+            .justify_center()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| state.dismiss_update())
+            .child(
+                text("Ahora no")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text_secondary),
+            ),
+    );
+
+    col()
+        .key("update-popup")
+        .role("dialog")
+        .label("Actualización disponible")
+        .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.dismiss_update())
+        .pin(None, Some(48.0), Some(16.0), None)
+        .w(320.0)
+        .radius(18.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .padding(14.0)
+        .gap(12.0)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.16, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_OUT),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    el().size(30.0, 30.0)
+                        .radius(15.0)
+                        .fill(t.accent_soft)
+                        .center()
+                        .shrink()
+                        .child(icon(&DOWNLOAD_ICON, 15.0).color(t.accent_text)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text("Actualización disponible")
+                                .font(theme::PANEL_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text("Nueva versión lista para instalar")
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary),
+                        ),
+                ),
+        )
+        .child(row().w_full().gap(8.0).child(primary).child(secondary))
 }
 
 /// Borderless, divider-free global titlebar: sidebar toggle at the far left, native
@@ -375,10 +500,9 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.selected = idx;
                 // Leaving a business storefront never keeps the left panel
                 // pinned to it after a sidebar navigation.
-                state.business_view = None;
+                state.go_to(idx);
             });
         if active {
             // Selected pill marker: a 2px accent bar pinned to the pill's left
@@ -442,13 +566,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .on_press(|state: &mut State| {
                 // Pre-auth profile switch: roles are separate shells, so reset
                 // per-role selection and drafts when cycling profiles.
-                state.role = state.role.next();
-                state.selected = 0;
-                state.left_tab = 0;
-                state.business_view = None;
-                state.chat_collapsed = false;
-                state.search.replace_text("");
-                state.draft.replace_text("");
+                state.cycle_profile();
             })
             .child(
                 // Avatar stack: 32px initial disc + 9px accent status dot at
@@ -595,7 +713,7 @@ fn left_panel(s: &State, t: &Tokens) -> El {
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(move |state: &mut State| state.left_tab = idx)
+                .on_press(move |state: &mut State| state.set_left_tab(idx))
                 .child(text(*label).font(theme::TAB_LABEL).color(if active {
                     t.on_accent
                 } else {

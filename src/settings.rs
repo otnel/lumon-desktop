@@ -439,7 +439,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                             &MONITOR_ICON,
                             s.appearance == Appearance::System,
                             t,
-                            |state: &mut State| state.appearance = Appearance::System,
+                            |state: &mut State| state.set_appearance(Appearance::System),
                         ))
                         .child(appearance_pill(
                             "appearance-light",
@@ -447,7 +447,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                             &SUN_ICON,
                             s.appearance == Appearance::Light,
                             t,
-                            |state: &mut State| state.appearance = Appearance::Light,
+                            |state: &mut State| state.set_appearance(Appearance::Light),
                         ))
                         .child(appearance_pill(
                             "appearance-dark",
@@ -455,7 +455,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                             &MOON_ICON,
                             s.appearance == Appearance::Dark,
                             t,
-                            |state: &mut State| state.appearance = Appearance::Dark,
+                            |state: &mut State| state.set_appearance(Appearance::Dark),
                         )),
                 ),
         )
@@ -514,7 +514,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                     ThemeStyle::Mono,
                     s.theme_style == ThemeStyle::Mono,
                     t,
-                    |state: &mut State| state.theme_style = ThemeStyle::Mono,
+                    |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
                 ))
                 .child(theme_swatch(
                     "theme-color",
@@ -522,7 +522,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                     ThemeStyle::Color,
                     s.theme_style == ThemeStyle::Color,
                     t,
-                    |state: &mut State| state.theme_style = ThemeStyle::Color,
+                    |state: &mut State| state.set_theme_style(ThemeStyle::Color),
                 )),
         )
 }

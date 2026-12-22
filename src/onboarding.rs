@@ -83,14 +83,14 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             "Monocromo",
                             s.theme_style == ThemeStyle::Mono,
                             t,
-                            |state: &mut State| state.theme_style = ThemeStyle::Mono,
+                            |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
                         ))
                         .child(option_pill(
                             "onb-color",
                             "Color",
                             s.theme_style == ThemeStyle::Color,
                             t,
-                            |state: &mut State| state.theme_style = ThemeStyle::Color,
+                            |state: &mut State| state.set_theme_style(ThemeStyle::Color),
                         )),
                 ),
         )
@@ -114,21 +114,21 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             "Sistema",
                             s.appearance == Appearance::System,
                             t,
-                            |state: &mut State| state.appearance = Appearance::System,
+                            |state: &mut State| state.set_appearance(Appearance::System),
                         ))
                         .child(option_pill(
                             "onb-light",
                             "Claro",
                             s.appearance == Appearance::Light,
                             t,
-                            |state: &mut State| state.appearance = Appearance::Light,
+                            |state: &mut State| state.set_appearance(Appearance::Light),
                         ))
                         .child(option_pill(
                             "onb-dark",
                             "Oscuro",
                             s.appearance == Appearance::Dark,
                             t,
-                            |state: &mut State| state.appearance = Appearance::Dark,
+                            |state: &mut State| state.set_appearance(Appearance::Dark),
                         )),
                 ),
         );

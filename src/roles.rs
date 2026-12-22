@@ -264,11 +264,8 @@ fn switch_to_cliente_action(key: &'static str, t: &Tokens) -> El {
             .press(t.press)
             .press_fill(t.control_strong)
             .on_press(|state: &mut State| {
-                state.role = crate::Role::Cliente;
-                state.go_to(1);
-                state.left_tab = 0;
-                state.search.replace_text("");
-                state.draft.replace_text("");
+                state.set_role(crate::Role::Cliente);
+                state.selected = 1;
             })
             .child(
                 text("Cambiar a Cliente")
