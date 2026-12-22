@@ -1856,6 +1856,7 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
                     state.category = 0;
                     state.business_filter = None;
                     state.sort = 0;
+                    state.only_favorites = false;
                 })
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
