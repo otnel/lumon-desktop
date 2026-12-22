@@ -1321,4 +1321,24 @@ mod tests {
             "copy confirmation toast shown"
         );
     }
+
+    #[test]
+    fn explore_can_filter_to_favorites_only() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 1,
+                favorites: vec![0],
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("explore-fav-filter").is_some());
+        press(&mut rt, "explore-fav-filter");
+        assert!(rt.state.only_favorites);
+        rt.frame(0.0);
+        assert!(rt.find("explore-product-0").is_some());
+    }
 }

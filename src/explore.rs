@@ -37,6 +37,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     let mut visible: Vec<(usize, &catalog::Product)> = catalog::PRODUCTS
         .iter()
         .enumerate()
+        .filter(|(idx, _)| !s.only_favorites || s.favorites.contains(idx))
         .filter(|(_, p)| {
             selected_category
                 .as_deref()
@@ -52,10 +53,14 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     }
 
     let query_active = !s.search.text.trim().is_empty();
-    let filters_dirty =
-        query_active || s.category != 0 || s.business_filter.is_some() || s.sort != 0;
+    let filters_dirty = query_active
+        || s.category != 0
+        || s.business_filter.is_some()
+        || s.sort != 0
+        || s.only_favorites;
 
-    let count_label = if query_active || s.category != 0 || s.business_filter.is_some() {
+    let count_label =
+        if query_active || s.category != 0 || s.business_filter.is_some() || s.only_favorites {
         format!("{} de {} productos", visible.len(), catalog::PRODUCTS.len())
     } else {
         match visible.len() {
@@ -200,6 +205,14 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     }
 
     let mut sort_pills = row().key("explore-sort").flex_wrap().gap(6.0);
+    sort_pills = sort_pills.child(filter_pill(
+        "explore-fav-filter",
+        "Favoritos",
+        "Solo favoritos",
+        s.only_favorites,
+        t,
+        |state: &mut State| state.only_favorites = !state.only_favorites,
+    ));
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let selected = s.sort == idx;
         sort_pills = sort_pills.child(
@@ -318,6 +331,7 @@ fn clear_filters(state: &mut State) {
     state.category = 0;
     state.business_filter = None;
     state.sort = 0;
+    state.only_favorites = false;
 }
 
 fn filter_pill(
