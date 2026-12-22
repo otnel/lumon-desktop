@@ -422,6 +422,9 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Inicio · filtro de productos",
                 |state: &mut State| {
                     state.selected = 0;
+                    state.category = 0;
+                    state.business_filter = None;
+                    state.search.replace_text("");
                     state.only_favorites = true;
                 },
             );
