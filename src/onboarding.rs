@@ -184,7 +184,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .press_fill(t.accent_press)
             .on_press(|state: &mut State| {
                 state.onboarding = false;
-                state.selected = 1;
+                state.go_to(1);
             })
             .child(
                 text("Explorar el catálogo")

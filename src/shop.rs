@@ -2269,6 +2269,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                         crate::notifications::NoticeKind::Order,
                     );
                     state.active_order = Some(crate::ActiveOrder);
+                    state.chat_collapsed = false;
                     if let Some(flow) = state.flow.as_mut() {
                         flow.order = Some(order);
                         flow.step = Step::Done;
@@ -2526,7 +2527,7 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .default_button()
                 .on_press(|state: &mut State| {
                     state.flow = None;
-                    state.selected = 0;
+                    state.go_to(0);
                 }),
         );
     (body, footer)
@@ -2657,7 +2658,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .hover_fill(t.control_strong)
                         .press(t.press)
                         .press_fill(t.control_strong)
-                        .on_press(|state: &mut State| state.selected = 1)
+                        .on_press(|state: &mut State| state.go_to(1))
                         .child(
                             text("Explorar productos")
                                 .font(theme::TAB_LABEL)

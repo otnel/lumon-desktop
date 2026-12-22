@@ -220,7 +220,7 @@ Compact two-column layout, no prose. Header: SECTION_TITLE "Ajustes" + current s
 
 ## 13. Verification
 
-- Before claiming UI work done: `cargo test`; snapshots for Mono dark, Mono light, Color dark (`--scene color-dark`) and Color light (`--scene color-light`); scenes `product`, `cart`, `payment`, `location`, `palette`, `chat`, `courier`, `merchant`, `favorites`; perf script must report `over budget 0`.
+- Before claiming UI work done: `cargo test`; snapshots for Mono dark, Mono light, Color dark (`--scene color-dark`) and Color light (`--scene color-light`); scenes `product`, `cart`, `payment`, `location`, `palette`, `chat`, `courier`, `merchant`, `favorites`; `cargo run -- --script scripts/perf-scroll.json` must report `over budget 0`.
 - Manual checks: Ctrl/Cmd+K opens and filters; Esc closes each dialog; outside click closes and inside click does not; theme and appearance switch live; favorites persist in-session and badge; onboarding reopens from Ajustes; every map shows "© OpenStreetMap contributors".
 - Report any check you could not run. If code and this document disagree, fix one of them in the same change.
 
@@ -268,3 +268,154 @@ UI hot-swap state still applies immediately per §7; the shader only masks the f
 - Ajustes → Rendimiento exposes three tiers: **Off** (no compositor slots; every effect paints its `effect_fallback`), **Balanced** (default; loops and one-shots at 1× scale, no GI), **High** (full passes, light/glass, 120 Hz target where available).
 - First-run default comes from GPU detection: software/unsupported → Off, integrated → Balanced, discrete/recent → High; an explicit user choice overrides and persists in `persistence.rs` prefs with theme and appearance.
 - Tier changes apply live without reloading the window or resetting cart, section or dialogs; Off renders identically to the fallback snapshot and keeps perf `over budget 0`.
+
+## 15. Information architecture (v0.2)
+
+LUMON's discovery surfaces are designed for hundreds of thousands of
+businesses and millions of products: every section is bounded, every list has
+an explicit way to grow or leave, and filtering happens on the catalog index
+(`src/index.rs`) before elements are built. Visual identity is unchanged —
+monochrome dark/white plus Color, tonal elevation, 1 px hairlines, zero drop
+shadows, 4 px grid.
+
+### Home section order (Cliente Inicio)
+
+Top to bottom inside `home-scroll`:
+
+1. **Compact hero** — one editorial card with a single primary CTA and at most
+   one secondary action; controls stay in the card header instead of a full
+   carousel chrome block.
+2. **Search capsule + location pill** — the global discovery entry point;
+   focusing or typing switches the panel into search mode (below).
+3. **Category rail ("Categorías")** — single horizontal row built from the
+   catalog index, zero-product categories hidden, closed by a "Ver todas"
+   action that opens Explorar with Categories in view.
+4. **"Negocios cerca de ti"** — bounded horizontal strip sorted by real
+   haversine distance from the selected zone; selecting a card opens its
+   storefront; trailing "Ver todos" opens Explorar.
+5. **"Productos" grid** — bounded slice of the real catalog with sort and
+   favorites toggles; closed by "Ver todos" that hands the current filters to
+   Explorar.
+6. **"Para ti"** — bounded strip (max 6 picks) with honest personalization
+   captions and a trailing "Ver todos" path to the full Explore list.
+7. **"Vistos recientemente"** — session-local strip (max 8), shown last only
+   when it has valid products.
+
+Trailing "Ver todos" controls are tonal text/arrow buttons, never a second
+accent fill in the section. Between sections: 18 px; section heading → content:
+8 px. No section may grow unbounded as the catalog grows; its cap is a constant
+and the overflow path is always visible.
+
+### Search-mode behavior
+
+- Search mode is a state of the home panel, not a new profile or route. It
+  starts when the home search capsule receives focus or holds a query and ends
+  on clear, Escape, or selecting a result.
+- **Empty query**: show "Búsquedas recientes" from `State.recent_searches`
+  (session-local, newest first, max 6, trimmed and deduplicated, each row a
+  tonal button with CLOCK 13 and a "Limpiar" action) followed by real category
+  and business suggestions derived from the catalog index. No invented
+  suggestions, no fake trending terms.
+- **Typed query**: results come from `index::search_products` with accent-folded
+  ranking — exact name, name prefix, name word-prefix, name contains, category,
+  business, sector — and stable catalog-order tie-breaks. Rows are 300×92,
+  radius 14, `control` fill with a 64 px photo thumb, 1-line name, sentence-case
+  `business · category`, and right-aligned PRICE. Results are bounded
+  (`explore_limit` rows at a time) with a "Ver todos en Explorar" hand-off that
+  copies the original query into Explorar.
+- Submitting a non-empty query records the original trimmed wording in
+  `recent_searches`; clearing removes the query but keeps history until the
+  user presses "Limpiar".
+- **Empty state**: honest "Sin resultados" with one explanation and a
+  "Limpiar búsqueda" capsule; never dead ends. Typing never fires a privileged
+  action and search never leaves the Cliente profile.
+
+### Business storefront anatomy
+
+Opened from a business card, a product card's business label or "Ver todos"
+on a business; mounted inside the left panel via `State.business_view` while
+the sidebar keeps its selection.
+
+1. **Header band** — 168 px business photo with a bottom-only scrim (no blur),
+   overlaid with a 30 px "Volver" tonal capsule (top-left, CHEVRON_LEFT 14) and
+   the business name in SECTION_TITLE (`on_accent` white over the scrim) with
+   sentence-case metadata beneath: category, rating (`5,0 (12)` or "Nuevo"),
+   prep minutes and distance from the selected zone. No second accent fill.
+2. **Storefront controls** — search capsule `storefront-query` (46 px radius 23)
+   and a single-row category rail derived from this business's products, with
+   "Todas" first (`storefront_category == 0`). Selected chip uses `accent_soft`
+   + `accent_text` + accent hairline, not a filled accent block; the rail is one
+   row and scrolls horizontally.
+3. **Product grid** — the same adaptive product card as the rest of the app
+   (photo-first, 2-line name clamp, real price), filtered by
+   `storefront_query` (accent-folded) and `storefront_category`, sorted by
+   catalog order. Counts read "N de M productos" honestly; the grid starts
+   bounded and grows via a tonal "Cargar más" pill in steps of
+   `explore_limit`.
+4. **Empty state** — when search or category yields nothing: STORE 34, "Sin
+   productos aquí", one sentence, and "Limpiar filtros" resetting both fields.
+
+The storefront scrolls in its own `storefront-scroll` container with the
+16 px edge fade. "Volver" clears `business_view` and restores the previous
+home/Explore state; switching sidebar sections or profile clears it too.
+Storefronts exist only for Cliente — Negocio and Courier admin never mount
+them.
+
+### Explore filter column
+
+Explorar becomes a two-column workspace:
+
+- **Filter column** (left, 236–260 px, radius 14, `control` fill, 12 px pad,
+  hidden when `explore_filters_open == false`): stacked groups with 12 px
+  gaps and 1 px hairline separators. A tonal "Filtros" toggle in the header
+  shows the active filter count when collapsed.
+  - **Categorías** — hierarchical sector headings (CAPTION secondary) with
+    their categories indented beneath, each row showing name + real product
+    count; selected row uses `accent_soft` fill and `accent_text` with a 2 px
+    accent indicator.
+  - **Negocios** — search capsule (`explore_biz_query`) that filters the
+    distance-sorted business list with accent folding; rows show name and
+    distance; selecting toggles the single business filter.
+  - **Precio** — four rows: Todos (₡0), Menos de ₡2.000, ₡2.000 a ₡5.000,
+    Más de ₡5.000.
+  - **Distancia** — three rows: Todas, Hasta 1 km, Hasta 3 km relative to the
+    selected zone.
+  - **Ordenar** — Relevancia, Precio ↑, Precio ↓ (equal-width segmented
+    pills) plus the `Favoritos` toggle.
+- **Results column** (right, grows): header with "Explorar", "N de M
+  productos", active-filter chips (each removable) and "Limpiar filtros"; then
+  the product grid in adaptive columns. Results start at `explore_limit` (24)
+  and append in the same step through "Cargar más", which disables with
+  `text_secondary` once the filtered set is exhausted.
+- All filters combine; changing a filter resets the visible limit to the first
+  page so the user always sees the top of the new result set. Zero results show
+  the full-width empty block with "Limpiar filtros".
+
+### Visual hierarchy rules (v0.2)
+
+- **Fewer capsules.** At most one tonal metadata pill and one semantic/active
+  pill per row or card; metadata that is not state ("25 min", "1,2 km",
+  "15 productos", business name, category) is plain sentence-case caption text,
+  never wrapped in a pill. Remove decorative chips before adding a new one.
+- **Sentence-case metadata.** Card metadata, storefront metadata, filter group
+  labels and counts use sentence case. Uppercase stays limited to the existing
+  EYEBROW overlines; no new uppercase labels are introduced.
+- **Photography prominence.** Photos are the largest element of every
+  product/business card and the storefront banner. Overlays are limited to the
+  price and at most one interaction per corner (heart top-right, quick-add
+  bottom-right); everything else sits below the photo on the card surface.
+  Scrims stay subtle (`panel` 55% → 0%) and never cover the subject.
+- **Adaptive grids.** Product grids compute their column count from available
+  panel width with a 208–220 px minimum card width and a 10 px gap (12 px in
+  storefronts), so rows fill the width, never orphan a lone card, and reflow
+  cleanly when the chat panel or filter column opens or collapses. Fixed-width
+  horizontal rails (categories, businesses, picks) remain single-row.
+- **One accent action per region.** Primary accent fill is reserved for the
+  single main action in a region; selected filters, chips and rows use
+  `accent_soft` + `accent_text` + hairline, and count/sort controls stay tonal.
+  Every surface keeps tonal elevation, 1 px hairlines, 4 px grid and zero drop
+  shadows.
+- **Bounded first paint.** Home, search mode, storefront, Explore and every
+  future section render a capped slice immediately, show the true total in the
+  header, and expose "Ver todos" / "Cargar más" rather than growing the first
+  paint with the catalog.

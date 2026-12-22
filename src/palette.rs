@@ -1,13 +1,17 @@
-//! Command deck — titlebar capsule trigger + `Ctrl K` search surface.
+//! Command deck — titlebar capsule trigger + `Ctrl K` search center.
 //!
 //! Opened from the titlebar (`command_button`) and mounted by the shell over
 //! the workspace (`command_palette`). A 640×520 dialog: 60 px search header
 //! with Enter/arrow/Esc keycaps, then a scrolling list grouped in fixed order —
-//! ACCIONES, CATEGORÍAS, NEGOCIOS, PRODUCTOS — with count badges, filtered by
-//! accent-folded word-prefix matching, ranked per group and capped at 12 rows.
-//! Catalog groups appear once a query is typed, and only in the Cliente
-//! profile; catalog entries come from `src/catalog.rs`. Every action updates
-//! state, closes the deck and clears the query.
+//! BÚSQUEDAS RECIENTES (only while the query is empty), ACCIONES, CATEGORÍAS,
+//! NEGOCIOS, PRODUCTOS — with count badges, filtered by accent-folded
+//! word-prefix matching, ranked per group and capped at 12 rows. Catalog
+//! groups appear once a query is typed, and only in the Cliente profile;
+//! catalog entries come from `src/catalog.rs`. Activating a row or submitting
+//! a non-empty query records the original trimmed query in the session's
+//! recent-search history (dedup, newest first, max 6), and a
+//! "Ver resultados en Explorar" action hands the original query to Explorar.
+//! Every action updates state, closes the deck and clears the query.
 
 use std::rc::Rc;
 
@@ -19,10 +23,10 @@ use rune::{
 use crate::catalog;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, COMMAND_ICON,
-    COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON, ORDERS_ICON,
-    PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON, TAG_ICON,
-    USER_ICON, X_ICON,
+    ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON,
+    COMMAND_ICON, COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON,
+    ORDERS_ICON, PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON,
+    TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::Flow;
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
@@ -30,6 +34,7 @@ use crate::view::interactive;
 use crate::{Role, State};
 
 const MAX_RESULTS: usize = 12;
+const MAX_RECENT_SEARCHES: usize = 6;
 
 /// Lowercases and strips Spanish diacritics so typed queries match accented
 /// catalog names (`panaderia` → `panadería`, `pina` → `piña`).
@@ -46,6 +51,18 @@ fn fold(s: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+/// Moves a non-empty trimmed query to the front of the session's recent-search
+/// history, dropping duplicates and keeping at most six entries.
+pub(crate) fn record_search(state: &mut State, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || state.role != Role::Cliente {
+        return;
+    }
+    state.recent_searches.retain(|entry| entry != trimmed);
+    state.recent_searches.insert(0, trimmed.to_string());
+    state.recent_searches.truncate(MAX_RECENT_SEARCHES);
 }
 
 /// Lower scores rank first: 0 exact, 1 prefix, 2 word-prefix, 3 substring.
@@ -225,6 +242,10 @@ fn result_row(
     *cursor += 1;
     let a11y_label = format!("{label}, {caption}");
     let run: RowAction = Rc::new(move |state: &mut State| {
+        let typed = state.command_query.text.trim().to_string();
+        if !typed.is_empty() {
+            record_search(state, &typed);
+        }
         action(state);
         state.command_open = false;
         state.command_query.replace_text("");
@@ -363,7 +384,8 @@ fn key_hint(key: &'static str, keys: &'static str, caption: &'static str, t: &To
 /// Command deck modal: 60 px search header with key hints over a scrolling,
 /// grouped result list, mounted on a modal scrim.
 pub fn command_palette(s: &State, t: &Tokens) -> El {
-    let query = fold(s.command_query.text.trim());
+    let raw_query = s.command_query.text.trim().to_string();
+    let query = fold(&raw_query);
     let mut cursor = 0usize;
     let mut primary: Option<RowAction> = None;
 
@@ -386,7 +408,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 glyph,
                 label,
                 "Cliente",
-                move |state: &mut State| state.selected = target,
+                move |state: &mut State| state.go_to(target),
             );
         }
         add_candidate(
@@ -421,7 +443,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Ver solo favoritos",
                 "Inicio · filtro de productos",
                 |state: &mut State| {
-                    state.selected = 0;
+                    state.go_to(0);
                     state.category = 0;
                     state.business_filter = None;
                     state.search.replace_text("");
@@ -442,7 +464,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Siguiente destacado",
                 format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
                 |state: &mut State| {
-                    state.selected = 0;
+                    state.go_to(0);
                     state.hero_slide = (state.hero_slide + 1) % 3;
                 },
             );
@@ -457,7 +479,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Anterior destacado",
                 format!("Inicio · {} / 3", (s.hero_slide % 3) + 1),
                 |state: &mut State| {
-                    state.selected = 0;
+                    state.go_to(0);
                     state.hero_slide = (state.hero_slide + 2) % 3;
                 },
             );
@@ -476,6 +498,28 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 |state: &mut State| state.recent.clear(),
             );
         }
+    }
+    // Query hand-off: jump to Explorar with the original (unfolded) wording.
+    if !query.is_empty() && s.role == Role::Cliente {
+        let term = raw_query.clone();
+        add_candidate(
+            &mut action_candidates,
+            Some(4),
+            &SEARCH_ICON,
+            "Ver resultados en Explorar",
+            "Todas las coincidencias",
+            move |state: &mut State| {
+                state.search.replace_text(term.clone());
+                state.category = 0;
+                state.business_filter = None;
+                state.only_favorites = false;
+                state.explore_price = 0;
+                state.explore_distance = 0;
+                state.explore_biz_query.replace_text("");
+                state.explore_limit = 24;
+                state.go_to(1);
+            },
+        );
     }
     add_candidate(
         &mut action_candidates,
@@ -567,15 +611,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         &USER_ICON,
         "Cambiar perfil",
         "Perfil",
-        |state: &mut State| {
-            // Pre-auth profile switch: roles are separate shells, so reset
-            // per-role selection and drafts when cycling profiles.
-            state.role = state.role.next();
-            state.selected = 0;
-            state.left_tab = 0;
-            state.search.replace_text("");
-            state.draft.replace_text("");
-        },
+        |state: &mut State| state.cycle_profile(),
     );
 
     // CATEGORÍAS / NEGOCIOS / PRODUCTOS — catalog search, only while a query
@@ -597,7 +633,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 name,
                 caption,
                 move |state: &mut State| {
-                    state.selected = 0;
+                    state.go_to(0);
                     state.category = idx + 1;
                     state.business_filter = None;
                 },
@@ -615,10 +651,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 &STORE_ICON,
                 business.name,
                 format!("{} min · {}", business.prep_minutes, business.city),
-                move |state: &mut State| {
-                    state.selected = 0;
-                    state.business_filter = Some(idx);
-                },
+                move |state: &mut State| state.open_storefront(idx),
             );
         }
 
@@ -647,15 +680,49 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                     product.business
                 ),
                 move |state: &mut State| {
+                    state.business_view = None;
                     state.open_product(idx);
                 },
             );
         }
     }
 
+    // BÚSQUEDAS RECIENTES — only in the empty-query default deck, newest first.
+    let mut recent_candidates: Vec<Candidate> = Vec::new();
+    if s.role == Role::Cliente && query.is_empty() {
+        for term in s
+            .recent_searches
+            .iter()
+            .filter(|term| !term.trim().is_empty())
+            .take(3)
+        {
+            let term = term.clone();
+            let label = term.clone();
+            add_candidate(
+                &mut recent_candidates,
+                Some(0),
+                &CLOCK_ICON,
+                label,
+                "Búsqueda reciente",
+                move |state: &mut State| {
+                    state.search.replace_text(term.clone());
+                    state.category = 0;
+                    state.business_filter = None;
+                    state.only_favorites = false;
+                    state.explore_price = 0;
+                    state.explore_distance = 0;
+                    state.explore_biz_query.replace_text("");
+                    state.explore_limit = 24;
+                    state.go_to(1);
+                },
+            );
+        }
+    }
+
     // Sort and emit each group before the next so the global 12-row cap keeps
-    // the strongest matches in the fixed Acciones → Categorías → Negocios →
-    // Productos order.
+    // the strongest matches in the fixed Búsquedas recientes → Acciones →
+    // Categorías → Negocios → Productos order.
+    let recent_rows = render_group(recent_candidates, &mut cursor, &mut primary, t);
     let action_rows = render_group(action_candidates, &mut cursor, &mut primary, t);
     let category_rows = render_group(category_candidates, &mut cursor, &mut primary, t);
     let business_rows = render_group(business_candidates, &mut cursor, &mut primary, t);
@@ -677,10 +744,19 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .pt(6.0)
         .pb(12.0);
     if cursor > 0 {
+        let recent_count = recent_rows.len();
         let action_count = action_rows.len();
         let category_count = category_rows.len();
         let business_count = business_rows.len();
         let product_count = product_rows.len();
+        results = add_group(
+            results,
+            "recientes",
+            "BÚSQUEDAS RECIENTES",
+            recent_count,
+            recent_rows,
+            t,
+        );
         results = add_group(
             results,
             "acciones",
@@ -835,6 +911,11 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 .on_submit(move |state: &mut State, _| {
                     if let Some(run) = &primary {
                         run(state);
+                    } else {
+                        let typed = state.command_query.text.trim().to_string();
+                        if !typed.is_empty() {
+                            record_search(state, &typed);
+                        }
                     }
                 }),
         );

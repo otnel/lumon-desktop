@@ -196,11 +196,12 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
             item.read = true;
         }
         state.notifications_open = false;
-        state.selected = match notice_kind {
+        let target = match notice_kind {
             NoticeKind::Order => 2,
             NoticeKind::Favorite => 3,
             NoticeKind::System => 0,
         };
+        state.go_to(target);
     })
 }
 

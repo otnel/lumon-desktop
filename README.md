@@ -15,8 +15,15 @@ Open-source repository: `github.com/otnel/lumon-desktop`.
   "Para ti" picks derived from favorites and orders, sort controls, product
   grid with favorites and quick-add, distance-sorted businesses, Favoritos
   panel.
-- **Explorar**: full-page catalog browser with text search, product-derived
-  category pills, business filters and price sort over the real catalog.
+- **Explorar**: scale-ready discovery workspace with a collapsible filter
+  column (hierarchical categories, searchable business selector, price and
+  distance bands, sort), active-filter chips and incremental "Cargar más"
+  pagination over the real catalog.
+- **Information architecture (v0.2)**: compact bounded home sections with
+  "Ver todos", global search with recent searches and accent-insensitive
+  ranking, dedicated business storefronts, and a collapsible temporary chat
+  panel. Catalog lookups, folded search and geo distances come from a shared
+  `OnceLock` index.
 - **Product virtual window**: bundled photo, description, real option groups
   (required/optional, price deltas), quantity, favorites, add to cart.
 - **Order flow**: cart → pickup or express delivery (OpenStreetMap map of
@@ -64,13 +71,17 @@ cargo run -- --snap target/home.png --theme dark
 cargo run -- --snap target/home-light.png --theme light
 cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
 cargo run -- --snap target/product.png --scene product
+cargo run -- --script scripts/perf-scroll.json   # headless scroll/nav frame timings
 ```
 
+The scripted perf run must report `over budget 0`; see `scripts/README.md`.
 Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
-`--script`, `--theme dark|light`, and scenes `chat`, `courier`, `merchant`,
-`location`, `product`, `cart`, `payment`, `palette`, `onboarding`, `explore`,
-`notifications`, `tracking`, `done`, `recent`, `color-dark`, `color-light`,
-`mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`, `favorites`.
+`--script <json>`, `--theme dark|light`, and scenes `chat`, `courier`,
+`merchant`, `location`, `product`, `cart`, `payment`, `palette`, `onboarding`,
+`explore`, `notifications`, `tracking`, `done`, `recent`, `color-dark`,
+`color-light`, `mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`,
+`favorites`, plus the v0.2 discovery scenes `storefront`, `search`,
+`explore-filters` and `chat-collapsed`.
 
 ## Package
 
@@ -100,7 +111,9 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
 src/main.rs          Role, State, scenes, app icon, setup, poll
 src/view.rs          Titlebar, sidebar, panels, modal mounting, toasts
 src/home.rs          Cliente home, categories, products, businesses, favorites
-src/explore.rs       Explorar full-page catalog browser
+src/explore.rs       Explorar workspace: filter column, active filters, load-more
+src/index.rs         Catalog indexes, accent-folded search, geo distances (OnceLock)
+src/storefront.rs    Business storefront page (banner, search, category chips, products)
 src/deals.rs         "Para ti" personalized picks section
 src/shop.rs          Product window, cart, checkout, orders
 src/location.rs      OSM map panel, zones, distance, location modal

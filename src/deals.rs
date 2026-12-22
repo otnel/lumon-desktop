@@ -19,6 +19,10 @@ const PICK_CARD_W: f32 = 250.0;
 const PICK_CARD_H: f32 = 92.0;
 const PICK_THUMB: f32 = 56.0;
 const MAX_PICKS: usize = 6;
+const REORDER_CARD_W: f32 = 226.0;
+const REORDER_CARD_H: f32 = 80.0;
+const REORDER_THUMB: f32 = 56.0;
+const MAX_REORDER: usize = 8;
 
 /// Small tonal capsule that reports a real count next to a section title.
 fn count_pill(label: String, t: &Tokens) -> El {
@@ -422,6 +426,107 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                                 ),
                         )),
                 ),
+        )
+        .child(strip)
+}
+
+/// "Vuelve a pedir" — products from the customer's real orders, newest order
+/// first, one card per product (max 8). Hidden when there are no valid items.
+pub fn reorder_section(s: &State, t: &Tokens) -> El {
+    let mut items: Vec<usize> = Vec::new();
+    for order in &s.orders {
+        for item in &order.items {
+            let idx = item.product_idx;
+            if catalog::PRODUCTS.get(idx).is_some() && !items.contains(&idx) {
+                items.push(idx);
+                if items.len() == MAX_REORDER {
+                    break;
+                }
+            }
+        }
+        if items.len() == MAX_REORDER {
+            break;
+        }
+    }
+    if items.is_empty() {
+        return el().key("reorder-section").hidden(true);
+    }
+
+    let count_label = product_count_label(items.len());
+    let mut strip = row().key("reorder-row").w_full().gap(10.0).scroll_x();
+    for &idx in &items {
+        let product = &catalog::PRODUCTS[idx];
+        let price = home::format_price(product.price);
+        let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
+        strip = strip.child(interactive(
+            row()
+                .key(format!("reorder-item-{idx}"))
+                .role("button")
+                .label(format!(
+                    "Volver a pedir {} — {} — {}",
+                    product.name, product.business, price
+                ))
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, t.accent)
+                .w(REORDER_CARD_W)
+                .h(REORDER_CARD_H)
+                .py(6.0)
+                .px(10.0)
+                .gap(8.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .clip_rounded(14.0)
+                .hover(t.hover)
+                .hover_fill(t.control_strong)
+                .press(t.press)
+                .on_press(move |state: &mut State| state.open_product(idx))
+                .child(
+                    el().key("reorder-photo")
+                        .size(REORDER_THUMB, REORDER_THUMB)
+                        .radius(10.0)
+                        .clip_rounded(10.0)
+                        .fill(t.control_strong)
+                        .border_layout()
+                        .child(home::image_el(photo, t)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text(product.business.to_uppercase())
+                                .font(theme::EYEBROW)
+                                .color(t.accent_text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(product.name)
+                                .font(theme::CARD_TITLE)
+                                .color(t.text)
+                                .wrap()
+                                .max_lines(1),
+                        )
+                        .child(text(price).font(theme::PRICE).color(t.text)),
+                ),
+        ));
+    }
+    col()
+        .key("reorder-section")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .key("reorder-header")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(home::section_heading("PEDIDOS", "Vuelve a pedir", t))
+                .child(count_pill(count_label, t)),
         )
         .child(strip)
 }

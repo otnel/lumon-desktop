@@ -563,11 +563,7 @@ fn profile_card(s: &State, t: &Tokens) -> El {
                     None,
                     t,
                     |state: &mut State, _tx: &mut rune::Tx| {
-                        state.role = state.role.next();
-                        state.selected = 0;
-                        state.left_tab = 0;
-                        state.search.replace_text("");
-                        state.draft.replace_text("");
+                        state.cycle_profile();
                     },
                 )),
         )
@@ -694,6 +690,13 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.business_filter = None;
                     state.sort = 0;
                     state.only_favorites = false;
+                    state.business_view = None;
+                    state.storefront_query.replace_text("");
+                    state.storefront_category = 0;
+                    state.explore_price = 0;
+                    state.explore_distance = 0;
+                    state.explore_biz_query.replace_text("");
+                    state.explore_limit = 24;
                     toasts::push(state, tx, "Filtros restablecidos", toasts::ToastKind::Info);
                 },
             ),
@@ -748,6 +751,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.sort = 0;
                     state.negocio_business = 0;
                     state.favorites.clear();
+                    state.business_view = None;
+                    state.chat_collapsed = false;
                     state.onboarding = false;
                     crate::persistence::clear();
                     toasts::push(
@@ -786,6 +791,15 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.notifications.clear();
                     state.notice_seq = 0;
                     state.active_order = None;
+                    state.chat_collapsed = false;
+                    state.business_view = None;
+                    state.explore_price = 0;
+                    state.explore_distance = 0;
+                    state.explore_biz_query.replace_text("");
+                    state.explore_limit = 24;
+                    state.storefront_query.replace_text("");
+                    state.storefront_category = 0;
+                    state.storefront_limit = 24;
                     state.product_view = None;
                     state.flow = None;
                     state.location_modal = false;

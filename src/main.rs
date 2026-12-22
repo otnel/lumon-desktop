@@ -6,6 +6,7 @@ mod deals;
 mod explore;
 mod home;
 mod icons;
+mod index;
 mod location;
 mod notifications;
 mod onboarding;
@@ -15,6 +16,7 @@ mod photos;
 mod roles;
 mod settings;
 mod shop;
+mod storefront;
 mod theme;
 mod toasts;
 mod tracking;
@@ -111,6 +113,26 @@ pub struct State {
     pub reduce_motion: bool,
     /// Most recently opened product indices (newest first, max 8, session-local).
     pub recent: Vec<usize>,
+    /// Storefront business index while a business page is open (Cliente).
+    pub business_view: Option<usize>,
+    /// Collapse the temporary chat panel to give the marketplace full width.
+    pub chat_collapsed: bool,
+    /// Explorar filter column visibility.
+    pub explore_filters_open: bool,
+    /// Explorar price interval (0 all, 1 <2000, 2 2000-5000, 3 >5000).
+    pub explore_price: usize,
+    /// Explorar max distance from zone in km (0 all, 1 <=1, 2 <=3).
+    pub explore_distance: usize,
+    /// Explorar business selector search.
+    pub explore_biz_query: TextEdit,
+    /// Explorar incremental page size (cursor-style "load more").
+    pub explore_limit: usize,
+    /// Storefront search, selected category chip and incremental page size.
+    pub storefront_query: TextEdit,
+    pub storefront_category: usize,
+    pub storefront_limit: usize,
+    /// Session recent search queries for the command palette.
+    pub recent_searches: Vec<String>,
 }
 
 impl Default for State {
@@ -152,6 +174,17 @@ impl Default for State {
             only_favorites: false,
             reduce_motion: false,
             recent: Vec::new(),
+            business_view: None,
+            chat_collapsed: false,
+            explore_filters_open: true,
+            explore_price: 0,
+            explore_distance: 0,
+            explore_biz_query: TextEdit::default(),
+            explore_limit: 24,
+            storefront_query: TextEdit::default(),
+            storefront_category: 0,
+            storefront_limit: 24,
+            recent_searches: Vec::new(),
         }
     }
 }
@@ -169,6 +202,31 @@ impl State {
             self.recent.truncate(8);
         }
         self.product_view = Some(ProductView::new(idx));
+    }
+
+    /// Opens a business storefront, resetting its in-store filters.
+    pub fn open_storefront(&mut self, idx: usize) {
+        self.business_view = Some(idx);
+        self.storefront_query.replace_text("");
+        self.storefront_category = 0;
+        self.storefront_limit = 24;
+    }
+
+    /// Navigates to a Cliente section, leaving any open storefront.
+    pub fn go_to(&mut self, section: usize) {
+        self.selected = section;
+        self.business_view = None;
+    }
+
+    /// Cycles the profile, resetting per-profile shell state.
+    pub fn cycle_profile(&mut self) {
+        self.role = self.role.next();
+        self.selected = 0;
+        self.left_tab = 0;
+        self.business_view = None;
+        self.chat_collapsed = false;
+        self.search.replace_text("");
+        self.draft.replace_text("");
     }
 }
 
@@ -319,6 +377,18 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.flow = Some(flow);
     }),
     ("recent", |s| s.recent = vec![42, 5, 0]),
+    ("storefront", |s| s.open_storefront(0)),
+    ("search", |s| s.search.replace_text("pollo")),
+    ("explore-filters", |s| {
+        s.selected = 1;
+        s.explore_price = 2;
+        s.explore_distance = 1;
+        s.explore_limit = 12;
+    }),
+    ("chat-collapsed", |s| {
+        s.active_order = Some(ActiveOrder);
+        s.chat_collapsed = true;
+    }),
     ("settings", |s| s.selected = 4),
     ("hero-1", |s| s.hero_slide = 1),
     ("hero-2", |s| s.hero_slide = 2),
@@ -931,7 +1001,7 @@ mod tests {
         let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert_eq!(rt.state.sort, 0);
-        scroll_home(&mut rt, -500.0);
+        scroll_home(&mut rt, -140.0);
         press(&mut rt, "sort-1");
         assert_eq!(rt.state.sort, 1, "price ascending");
         press(&mut rt, "sort-2");
@@ -946,7 +1016,7 @@ mod tests {
         rt.frame(0.0);
         assert!(!rt.state.favorites.contains(&0));
         assert!(rt.find("fav-0").is_some(), "favorite heart rendered");
-        scroll_home(&mut rt, -500.0);
+        scroll_home(&mut rt, -140.0);
 
         press(&mut rt, "fav-0");
         assert!(rt.state.favorites.contains(&0));
@@ -1265,7 +1335,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        scroll_home(&mut rt, -500.0);
+        scroll_home(&mut rt, -140.0);
         assert!(rt.find("products-fav-filter").is_some());
         press(&mut rt, "products-fav-filter");
         assert!(rt.state.only_favorites);
@@ -1342,5 +1412,96 @@ mod tests {
         assert!(rt.state.only_favorites);
         rt.frame(0.0);
         assert!(rt.find("explore-product-0").is_some());
+    }
+
+    #[test]
+    fn business_card_opens_storefront_and_back_returns_home() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("business-0").is_some());
+        scroll_home(&mut rt, -700.0);
+        press(&mut rt, "business-0");
+        assert_eq!(rt.state.business_view, Some(0));
+        assert!(rt.find("storefront-scroll").is_some());
+        assert!(rt.find("storefront-product-0").is_some());
+        press(&mut rt, "storefront-back");
+        assert!(rt.state.business_view.is_none());
+        assert!(rt.find("home-scroll").is_some());
+    }
+
+    #[test]
+    fn chat_collapse_hides_panel_and_expand_restores_it() {
+        let mut rt = Runtime::new(
+            State {
+                active_order: Some(ActiveOrder),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("composer").is_some());
+        assert!(rt.find("chat-collapse").is_some());
+        press(&mut rt, "chat-collapse");
+        assert!(rt.state.chat_collapsed);
+        assert!(rt.find("chat-expand").is_some());
+        assert!(rt.find("composer").is_none(), "chat panel hidden");
+        rt.frame(0.0);
+        assert!(rt.find("hero-photo").is_some(), "full hero returns");
+        press(&mut rt, "chat-expand");
+        assert!(!rt.state.chat_collapsed);
+        assert!(rt.find("composer").is_some());
+    }
+
+    #[test]
+    fn explore_price_filter_and_load_more() {
+        let mut state = State::default();
+        apply_scene("explore", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert_eq!(rt.state.explore_limit, 24);
+        assert!(rt.find("explore-more").is_some());
+        press(&mut rt, "explore-more");
+        assert_eq!(rt.state.explore_limit, 48, "load more increments page");
+        press(&mut rt, "explore-price-2");
+        assert_eq!(rt.state.explore_price, 2);
+    }
+
+    #[test]
+    fn palette_records_and_reuses_recent_search() {
+        let mut state = State::default();
+        palette::record_search(&mut state, "pollo");
+        assert_eq!(state.recent_searches.first().map(String::as_str), Some("pollo"));
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                ..state
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some());
+        press(&mut rt, "cmd-0");
+        assert_eq!(rt.state.search.text.trim(), "pollo");
+        assert_eq!(rt.state.selected, 1, "recent search opens Explorar");
+        assert!(rt.state.business_view.is_none());
+    }
+
+    #[test]
+    fn home_search_results_skip_empty_business_notice() {
+        let mut state = State::default();
+        state.search.replace_text("nachos");
+        let mut rt = Runtime::new(
+            state,
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("products-header").is_some(), "results shown");
+        assert!(rt.find("empty-state").is_none(), "no empty business error");
     }
 }

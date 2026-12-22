@@ -10,7 +10,7 @@ use rune::{
 };
 
 use crate::State;
-use crate::icons::{CHAT_ICON, INFO_ICON, SEND_ICON};
+use crate::icons::{CHAT_ICON, CHEVRON_RIGHT_ICON, INFO_ICON, SEND_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 
@@ -70,6 +70,31 @@ fn header(t: &Tokens) -> El {
         )
         .child(icon(&CHAT_ICON, 13.0).color(t.text_secondary));
 
+    let collapse = interactive(
+        el().key("chat-collapse")
+            .role("button")
+            .label("Ocultar chat")
+            .help("Ocultar chat")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
+            .size(28.0, 28.0)
+            .radius(8.0)
+            .center()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(t.control_strong)
+            .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                state.chat_collapsed = true;
+                let ring = tx.focus_visible();
+                tx.focus_when_shown("chat-expand", ring);
+            })
+            .child(icon(&CHEVRON_RIGHT_ICON, 15.0).color(t.text_secondary)),
+    );
+
     row()
         .key("right-header")
         .w_full()
@@ -86,7 +111,7 @@ fn header(t: &Tokens) -> El {
                 )
                 .child(text("Chat temporal").font(theme::PANEL_TITLE).color(t.text)),
         )
-        .child(status)
+        .child(row().center_y().gap(6.0).child(status).child(collapse))
 }
 
 fn info_banner(t: &Tokens) -> El {

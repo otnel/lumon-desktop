@@ -4,6 +4,19 @@ All notable changes to Lumon Desktop are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Changed — information architecture v0.2 (scale-ready)
+
+- **Inicio** rebuilt around discovery: 144 px compact hero carousel, bounded product grid visible on first paint, bounded business strip, "Ver todas / Ver todos" hand-offs to Explorar, "Vuelve a pedir" from real session orders, unified accent-insensitive search mode that lists matching products before businesses and never shows an empty business notice ahead of results.
+- **Explorar** rebuilt as a browsing workspace: collapsible filter column (hierarchical categories by sector, searchable business selector with storefront link, price intervals, distance radius, favorites, 5-way sort), adaptive result grid, active-filter chips, and incremental "Cargar más" pagination.
+- **Storefront**: dedicated business page with identity banner, real distance/prep/rating, in-store search, category chips, product grid and load-more; business cards on Inicio open it.
+- **Global search**: command palette records recent searches (Cliente only), shows them on the empty deck, and offers a "Ver resultados en Explorar" hand-off; catalog index adds multi-token and NFD-tolerant accent folding.
+- **Collapsible chat**: collapse button in the chat header, "Mostrar chat" capsule in the titlebar, focus hand-off both ways and automatic re-open on a new order.
+- **Catalog index** (`src/index.rs`): OnceLock-backed categories, business/category product lists, ranked accent-folded search and cached zone distances used before rendering.
+- **Scripts**: `scripts/perf-scroll.json` committed and documented.
+- **Tests**: 62 headless interaction/unit tests (index unit tests included).
+
 ## [0.1.0] — 2026-12-21
 
 First public desktop release of the LUMON neighborhood marketplace, built in
@@ -73,7 +86,7 @@ Rust with the Rune UI framework (no webview, no JavaScript).
 - 4 px spacing grid, documented type scale, documented component contracts in
   `DESIGN.md`; 31 design rules and roadmap in `ROADMAP.md`; effects research in
   `EFFECTS.md`; hot-swap architecture notes in `AGENT-DESKTOP.md`.
-- 50 headless interaction tests covering navigation, profiles, catalog
+- 62 headless interaction tests covering navigation, profiles, catalog
   filters, product options, checkout flow, palette actions, notifications,
   tracking, onboarding, settings, persistence, recently viewed, favorites and
   modal dismissal.

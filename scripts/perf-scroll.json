@@ -1,0 +1,1 @@
+[{"t":0.3,"type":"scroll","key":"home-scroll","dy":-600,"dur":0.6},{"t":1.2,"press":"nav-1"},{"t":1.6,"press":"nav-0"},{"t":2.0,"type":"scroll","key":"home-scroll","dy":-900,"dur":0.6},{"t":2.8,"type":"scroll","key":"home-scroll","dy":1200,"dur":0.6}]

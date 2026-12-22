@@ -30,8 +30,9 @@ Read before changing code or UI:
 
 - **Three profiles never mix**: `Cliente`, `CourierAdmin`, `Negocio`. Each has
   its own sidebar, home and content.
-- **Real data only**: everything shown comes from `src/catalog.rs` or session
-  state (`State`). No fake metrics, discounts, couriers, or testimonials.
+- **Real data only**: everything shown comes from `src/catalog.rs`, catalog
+  indexes in `src/index.rs`, or session state (`State`). No fake metrics,
+  discounts, couriers, or testimonials.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
 - **Orders, cart, chat messages and addresses** are session-local until a
@@ -73,7 +74,8 @@ cargo run -- --snap target/home.png --theme dark
 cargo run -- --snap target/home-light.png --theme light
 cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
 cargo run -- --snap target/product.png --scene product
+cargo run -- --script scripts/perf-scroll.json
 ```
 
-Run the perf check script and require `over budget 0`. Report any check you
-could not run.
+The perf check script (`scripts/perf-scroll.json`, see `scripts/README.md`)
+must report `over budget 0`. Report any check you could not run.

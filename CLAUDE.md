@@ -36,12 +36,23 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   Ajustes for Cliente), profile chip, floating panels, modal mounting, toasts.
 - `src/theme.rs` — `ThemeStyle`, `Appearance`, `tokens(dark, style)`, type
   scale.
-- `src/home.rs` — Cliente marketplace home: hero, search, location trigger,
-  product-derived categories, "Para ti" picks, product grid with
-  sort/favorites/quick-add, businesses sorted by distance, Favoritos panel,
-  role landings.
-- `src/explore.rs` — Explorar: full-page catalog browser with search,
-  category and business filters, and price sort.
+- `src/home.rs` — Cliente marketplace home: compact bounded sections with
+  "Ver todos", hero, global search mode with recent searches, location
+  trigger, category rail, "Para ti" picks, bounded product grid with
+  sort/favorites/quick-add, nearby businesses sorted by distance, Recientes,
+  Favoritos panel, role landings.
+- `src/explore.rs` — Explorar workspace: collapsible filter column
+  (hierarchical categories, searchable business selector, price and distance
+  bands, sort, Favoritos), active-filter chips, honest counts and incremental
+  "Cargar más" pagination.
+- `src/index.rs` — shared catalog index built once with `OnceLock`: categories
+  sorted by count (`CategoryInfo` with `first_idx`/sector), one-based category
+  product lists, per-business product lists, accent-folded search ranking
+  (`search_products`) and per-zone business/product distances +
+  distance-sorted products.
+- `src/storefront.rs` — dedicated business storefront page (`business_view`):
+  banner and real metadata, storefront search and category chips, bounded
+  product grid with load-more, back control restoring the previous section.
 - `src/deals.rs` — "Para ti" picks derived from favorites and orders (honest
   catalog fallback without history) and the session-local "Vistos
   recientemente" strip (max 8, hidden when empty).
@@ -71,6 +82,25 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/view.rs` uses pre-rotated Beacon paths (canonical geometry is rotated
   180° about 256,256; do not drop it).
 
+### State — information architecture (v0.2)
+
+New `State` fields in `src/main.rs` for the scale-ready marketplace:
+
+- `business_view: Option<usize>` — open storefront business index; cleared by
+  the storefront back control, sidebar navigation and profile switch.
+- `chat_collapsed: bool` — temporary chat collapsed to give the marketplace
+  full width; restored from the titlebar `chat-expand` capsule.
+- `explore_filters_open: bool` — Explorar filter column visibility.
+- `explore_price: usize` — price band (0 all, 1 < ₡2.000, 2 ₡2.000–₡5.000,
+  3 > ₡5.000).
+- `explore_distance: usize` — distance band (0 all, 1 ≤ 1 km, 2 ≤ 3 km).
+- `explore_biz_query: TextEdit` — Explorar business selector search.
+- `explore_limit: usize` — incremental page size (default 24, "Cargar más").
+- `storefront_query: TextEdit`, `storefront_category: usize` — storefront
+  search and category chip (`0` = Todas).
+- `recent_searches: Vec<String>` — session-local recent queries (trimmed,
+  deduplicated, newest first, max 6).
+
 ## Commands
 
 ```sh
@@ -78,14 +108,16 @@ cargo run --release          # smooth 60 Hz build
 cargo run                    # optimized dev profile
 cargo test                   # headless interaction tests
 cargo run -- --snap out.png --theme dark --scene product
-cargo run -- --script perf.json     # scripted frame timings
+cargo run -- --script scripts/perf-scroll.json   # scripted scroll/nav timings
 rune dev / rune bundle       # with rune-cli installed
 ```
 
+The perf script must report `over budget 0` (details in `scripts/README.md`).
 Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `payment`, `palette`, `onboarding`, `explore`, `notifications`, `tracking`,
 `done`, `recent`, `color-dark`, `color-light`, `mono-dark`, `mono-light`,
-`hero-1`, `hero-2`, `settings`, `favorites`.
+`hero-1`, `hero-2`, `settings`, `favorites`, plus the v0.2 discovery scenes
+`storefront`, `search`, `explore-filters`, `chat-collapsed`.
 
 ## Open-source rules
 

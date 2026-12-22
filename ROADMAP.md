@@ -336,4 +336,84 @@ Shipped in v0.1.0 and verified with headless tests and snapshots:
 - Rune-native motion: conic hero sheen (`conic_angle` 12 s), onboarding band 14 s, map light sheen, skeleton shimmer everywhere (home, explore, deals, roles), zone pulse, tracking-dot halo.
 - Exploration polish: accent-insensitive query matching, honest "N de M productos" counts, active-filter chips, single-row category/business rails.
 - Favorites-only filter on Home and Explore (plus palette action), `Vaciar` cart footer, clipboard `Copiar número` in confirmation and tracking, interactive hero overlay card, empty Favorites CTA, reset-preferences row and theme reset control.
-- Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 50 headless tests; scroll perf `over budget 0 of 264`.
+- Persistence covers theme, appearance, motion, zone, sort, business, favorites and onboarding; 62 headless tests; scroll perf `over budget 0 of 264`.
+
+## Information architecture v0.2 (scale-ready marketplace)
+
+The bundled snapshot (68 products, 6 businesses) stands in for a catalog of
+hundreds of thousands of businesses and millions of products. v0.2 reorganizes
+Cliente discovery so every surface stays bounded, scannable and fast before
+the catalog moves behind paginated APIs. Visual identity does not change:
+monochrome dark/white plus Color, tonal elevation, 1 px hairlines, zero
+shadows.
+
+**Deliverables**
+
+- **Compact discovery home** — bounded sections (hero, search + location,
+  category rail, "Para ti", nearby businesses, featured products, Recientes)
+  each capped to a readable slice and closed with a visible "Ver todos" path
+  into Explorar, instead of unbounded grids on first paint.
+- **Global search** — the home search opens a search mode backed by
+  `State.recent_searches` (session-local, trimmed, deduplicated, newest first,
+  capped) and accent-insensitive ranking (`src/index.rs::search_products`):
+  exact name → name prefix → name word-prefix → name contains → category →
+  business → sector. Empty query shows recent searches; a submitted query is
+  recorded; zero hits keeps an honest empty state with a clear action.
+- **Explore workspace** — a collapsible filter column (`explore_filters_open`)
+  with hierarchical categories (sector → category), a searchable business
+  selector (`explore_biz_query`), price bands (`explore_price`: all / under
+  ₡2.000 / ₡2.000–₡5.000 / over ₡5.000), distance bands (`explore_distance`:
+  all / ≤ 1 km / ≤ 3 km) and sort. Active filters surface as removable chips
+  beside an honest "N de M productos" count.
+- **Incremental load-more pagination** — result lists render the first
+  `explore_limit` rows (24) and grow in fixed steps through an explicit
+  "Cargar más" control; counts always reflect the full filtered total.
+- **Dedicated business storefronts** — selecting a business opens
+  `src/storefront.rs` via `State.business_view`: real banner, distance,
+  category, prep and rating metadata, storefront search
+  (`storefront_query`), category chips (`storefront_category`, `0` = Todas),
+  the business product grid with load-more and a back control that restores
+  the previous section.
+- **Collapsible chat** — the temporary customer↔courier chat can collapse
+  (`chat_collapsed`) to hand the marketplace full width; a titlebar
+  "Mostrar chat" capsule restores it while an active order still owns the
+  conversation.
+- **Catalog index** — `src/index.rs` builds read-only lookups once with
+  `OnceLock`: categories sorted by product count with `first_idx`/sector,
+  one-based category product lists, per-business product lists, folded search
+  keys, per-zone business and product distances and distance-sorted products.
+  Price, distance and business filters run on indices before any element is
+  rendered.
+- **State** — v0.2 IA fields on `State`: `business_view`, `chat_collapsed`,
+  `explore_filters_open`, `explore_price`, `explore_distance`,
+  `explore_biz_query`, `explore_limit`, `storefront_query`,
+  `storefront_category`, `recent_searches`.
+
+**Acceptance criteria**
+
+- `cargo run -- --script scripts/perf-scroll.json` reports `over budget 0`
+  across home scroll, Explorar navigation and return.
+- No unbounded grid renders on first paint: every discovery section is capped
+  and offers a path to the complete list; storefront and Explore load in
+  increments of `explore_limit`.
+- Folded search finds `panadería` from `panaderia`, `piña` from `pina` and
+  `frappé` from `frappe`; recent searches never store blank duplicates and can
+  be cleared.
+- Category, business, price, distance and text filters combine; counts read
+  "N de M productos" with correct singular/plural; zero results always offer
+  "Limpiar filtros".
+- Storefronts list only that business's products, keep element keys stable and
+  never leak into Courier admin or Negocio; all four theme combinations and
+  the new v0.2 scenes snap without overflow.
+
+**Follow-ups**
+
+- **Full row virtualization** — replace bounded slices and load-more with
+  row-virtualized grids once a result set exceeds a few thousand rows.
+- **Cursor pagination API** — move from local `explore_limit` slicing to
+  server cursors (`cursor`, `limit`, total count) when the catalog API lands.
+- **Lazy bounded image cache** — decode photos on demand under a size/LRU cap
+  instead of eagerly decoding the catalog at startup.
+- **Indexed search service** — move folded search, facets and geo ranking
+  behind a versioned search endpoint once the catalog leaves the bundled
+  snapshot.

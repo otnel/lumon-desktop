@@ -17,8 +17,8 @@ use crate::chat;
 use crate::explore;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, BEACON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON, HOME_ICON,
-    ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
+    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON, HEART_ICON,
+    HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, USER_ICON,
 };
 use crate::notifications;
 use crate::onboarding;
@@ -170,7 +170,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
 
     // The temporary customer↔courier chat opens automatically and only while an
-    // active order exists; otherwise the workspace panel takes the full width.
+    // active order exists; the user can collapse it for full-width browsing.
+    // Without an active order the collapsed flag is ignored so the workspace
+    // panel always takes the full width.
+    let chat_available = s.role == Role::Cliente && s.active_order.is_some();
+    let chat_open = chat_available && !s.chat_collapsed;
     let mut panels = row()
         .key("panels")
         .grow(1.0)
@@ -182,7 +186,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pr(OUTER_PAD)
         .pb(OUTER_PAD)
         .child(left_panel(s, &t));
-    if s.role == Role::Cliente && s.active_order.is_some() {
+    if chat_open {
         panels = panels.child(chat::panel(s, &t));
     }
 
@@ -281,13 +285,55 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
         );
     }
     if s.role == Role::Cliente {
+        bar = bar.child(spacer());
+        // Only offered while an active order owns a chat that the user
+        // collapsed; without one there is nothing to restore.
+        if s.active_order.is_some() && s.chat_collapsed {
+            bar = bar.child(chat_expand_button(t));
+        }
         bar = bar
-            .child(spacer())
             .child(palette::command_button(s, t))
             .child(notifications::bell_button(s, t))
             .child(shop::cart_button(s, t));
     }
     bar
+}
+
+/// Titlebar capsule shown while the temporary chat is collapsed: restores the
+/// split customer↔courier chat beside the marketplace panel.
+fn chat_expand_button(t: &Tokens) -> El {
+    interactive(
+        row()
+            .key("chat-expand")
+            .role("button")
+            .label("Mostrar chat")
+            .help("Mostrar chat")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
+            .no_window_drag()
+            .h(30.0)
+            .px(10.0)
+            .gap(6.0)
+            .center_y()
+            .radius(15.0)
+            .fill(t.accent_soft)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                state.chat_collapsed = false;
+                let ring = tx.focus_visible();
+                tx.focus_when_shown("chat-collapse", ring);
+            })
+            .child(icon(&CHAT_ICON, 15.0).color(t.accent_text))
+            .child(
+                text("Mostrar chat")
+                    .font(theme::NAV_LABEL)
+                    .color(t.accent_text),
+            ),
+    )
 }
 
 /// Persistent collapsible sidebar (~20% width) sitting directly on the base canvas:
@@ -328,7 +374,12 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .fill(if active { t.accent_soft } else { t.canvas })
             .hover(t.hover)
             .press(t.press)
-            .on_press(move |state: &mut State| state.selected = idx);
+            .on_press(move |state: &mut State| {
+                state.selected = idx;
+                // Leaving a business storefront never keeps the left panel
+                // pinned to it after a sidebar navigation.
+                state.business_view = None;
+            });
         if active {
             // Selected pill marker: a 2px accent bar pinned to the pill's left
             // edge, vertically centred (h 16 inside the 38px pill).
@@ -394,6 +445,8 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                 state.role = state.role.next();
                 state.selected = 0;
                 state.left_tab = 0;
+                state.business_view = None;
+                state.chat_collapsed = false;
                 state.search.replace_text("");
                 state.draft.replace_text("");
             })
@@ -485,6 +538,12 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
 }
 
 fn left_panel(s: &State, t: &Tokens) -> El {
+    // A Cliente business storefront takes over the left panel while the
+    // sidebar keeps its current selection; the storefront's own back control
+    // clears `business_view` to return to the underlying section.
+    if let (Role::Cliente, Some(biz)) = (s.role, s.business_view) {
+        return crate::storefront::panel(s, t, biz);
+    }
     if s.selected == 0 {
         return match s.role {
             Role::Cliente => home::home_panel(s, t),
