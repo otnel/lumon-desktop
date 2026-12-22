@@ -204,15 +204,19 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         ));
     }
 
-    let mut sort_pills = row().key("explore-sort").flex_wrap().gap(6.0);
-    sort_pills = sort_pills.child(filter_pill(
-        "explore-fav-filter",
-        "Favoritos",
-        "Solo favoritos",
-        s.only_favorites,
-        t,
-        |state: &mut State| state.only_favorites = !state.only_favorites,
-    ));
+    let mut sort_pills = row().key("explore-sort").w(430.0).gap(6.0);
+    sort_pills = sort_pills.child(
+        filter_pill(
+            "explore-fav-filter",
+            "Favoritos",
+            "Solo favoritos",
+            s.only_favorites,
+            t,
+            |state: &mut State| state.only_favorites = !state.only_favorites,
+        )
+        .grow(1.0)
+        .justify_center(),
+    );
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let selected = s.sort == idx;
         sort_pills = sort_pills.child(
@@ -224,8 +228,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 t,
                 move |state: &mut State| state.sort = idx,
             )
-            .w(104.0)
-            .min_w(104.0)
+            .grow(1.0)
             .justify_center(),
         );
     }
