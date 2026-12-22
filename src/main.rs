@@ -805,6 +805,7 @@ mod tests {
                 reduce_motion: true,
                 zone: 2,
                 sort: 1,
+                favorites: vec![4],
                 ..State::default()
             },
             view::view,
@@ -819,6 +820,7 @@ mod tests {
         assert!(!rt.state.reduce_motion);
         assert_eq!(rt.state.zone, 0);
         assert_eq!(rt.state.sort, 0);
+        assert!(rt.state.favorites.is_empty());
     }
 
     #[test]

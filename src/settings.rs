@@ -649,6 +649,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.zone != 0
         || s.sort != 0
         || s.negocio_business != 0
+        || !s.favorites.is_empty()
         || s.onboarding;
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
@@ -746,6 +747,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.zone = 0;
                     state.sort = 0;
                     state.negocio_business = 0;
+                    state.favorites.clear();
                     state.onboarding = false;
                     crate::persistence::clear();
                     toasts::push(
