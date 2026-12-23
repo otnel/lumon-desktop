@@ -8,12 +8,12 @@ Open-source repository: `github.com/otnel/lumon-desktop`.
 
 ## Demo
 
-[![LUMON Desktop — Cliente home](assets/media/lumon-desktop.png)](assets/media/lumon-update-wave.mp4)
+[![LUMON Desktop — Cliente home](assets/media/lumon-desktop.png)](https://github.com/otnel/lumon-desktop/releases/download/demo-2026-12-22/lumon-update-wave.mp4)
 
-[▶ Watch the update transition video (MP4)](assets/media/lumon-update-wave.mp4)
+https://github.com/otnel/lumon-desktop/releases/download/demo-2026-12-22/lumon-update-wave.mp4
 
-The clip shows the update prompt and the radial refraction wave that reveals
-the interface after accepting an update.
+The clip shows the update prompt and the glass-lens restart sequence that
+reveals the interface after accepting an update.
 
 ## Features
 
