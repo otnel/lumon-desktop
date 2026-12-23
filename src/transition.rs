@@ -1,9 +1,10 @@
 //! One-shot update transition.
 //!
 //! Accepting an available update runs a short WGSL post-process over the
-//! composed frame: one radial refraction wave expands from the update button,
-//! refracting and revealing the sharp interface inside the front with a
-//! localized RGB split, subtle LUMON blue rim and small origin particles.
+//! composed frame: one prismatic refraction wave expands from the update
+//! button with an irregular lens field, front/body/wake regions, localized
+//! chromatic aberration, soft bloom, perimeter light leakage and tiny origin
+//! particles.
 //! Shell navigation, profile switches, storefront opens, theme and appearance
 //! changes apply immediately with no mask. The compositor keeps the previous
 //! frame in an offscreen texture, captures the new frame from Rune's composed
@@ -33,8 +34,10 @@ use rune::wgpu;
 
 use crate::State;
 
-/// Update wave duration: fast radial expansion with a soft deceleration.
-pub const SWAP_SECS: f64 = 1.2;
+/// Update sequence: click/restarting, blackout, glass lens sweep, settle.
+pub const SWAP_SECS: f64 = 1.7;
+/// How long the post-update notice remains visible.
+pub const UPDATE_NOTICE_SECS: f64 = 5.0;
 
 /// Effect-slot mark for the full-window transition mask.
 pub const TRANSITION_MARK: u32 = 0x4C55_4D31;
@@ -101,14 +104,22 @@ impl State {
     /// update prompt; the radial wave stays visible even when the old and new
     /// frames are identical.
     pub fn trigger_update(&mut self) {
+        self.swap_origin = [0.13, 0.86];
         self.begin_swap(SwapKind::Update);
     }
 
-    /// Accepts the available update: closes the update popover and plays the
-    /// hot-swap mask over the shell.
+    /// Accepts the available update: closes the update prompt, sets the lens
+    /// origin at the bottom-left action and plays the restart sequence. Reduce
+    /// Motion cuts to the notice without blackout or lens.
     pub fn accept_update(&mut self) {
         self.update_available = false;
-        self.begin_swap(SwapKind::Update);
+        self.swap_origin = [0.13, 0.86];
+        if self.reduce_motion {
+            self.finish_swap();
+            self.update_notice_pending = true;
+        } else {
+            self.begin_swap(SwapKind::Update);
+        }
     }
 
     /// Dismisses the update prompt without changing the shell.
@@ -121,19 +132,36 @@ impl State {
         self.swap_kind.is_some()
     }
 
-    /// Advances the transition from an unscaled frame clock. Returns `true`
-    /// while state changed so the poll hook redraws; `wake_after(ZERO)` keeps
-    /// the display loop stepping at its own rate until the swap finishes.
+    /// Advances the transition and post-update notice from an unscaled frame
+    /// clock. Returns `true` while state changed so the poll hook redraws;
+    /// `wake_after` keeps the loop stepping until the update settles and the
+    /// notice expires.
     pub fn advance_swap(&mut self, clock: f64, tx: &mut rune::Tx) -> bool {
+        let mut changed = false;
+        if self.update_notice_pending {
+            self.update_notice_pending = false;
+            self.update_notice_until = Some(clock + UPDATE_NOTICE_SECS);
+            tx.wake_after(Duration::from_secs_f64(UPDATE_NOTICE_SECS));
+            changed = true;
+        }
+        if let Some(until) = self.update_notice_until {
+            if clock >= until {
+                self.update_notice_until = None;
+                changed = true;
+            } else {
+                tx.wake_after(Duration::from_secs_f64((until - clock).max(0.001)));
+            }
+        }
         if self.reduce_motion {
             if self.swap_kind.is_some() {
                 self.finish_swap();
-                return true;
+                self.update_notice_pending = true;
+                changed = true;
             }
-            return false;
+            return changed;
         }
         let Some(_kind) = self.swap_kind else {
-            return false;
+            return changed;
         };
         let start = match self.swap_started {
             Some(start) => start,
@@ -148,6 +176,8 @@ impl State {
         self.swap_progress = progress;
         if progress >= 1.0 {
             self.finish_swap();
+            self.update_notice_until = Some(clock + UPDATE_NOTICE_SECS);
+            tx.wake_after(Duration::from_secs_f64(UPDATE_NOTICE_SECS));
         } else {
             tx.wake_after(Duration::ZERO);
         }
@@ -226,6 +256,26 @@ fn wipe_dir() -> vec2<f32> {
     return vec2<f32>(-1.0, 0.0);
 }
 
+fn hsv2rgb(c: vec3<f32>) -> vec3<f32> {
+    let p = abs(fract(c.xxx + vec3<f32>(1.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
+    return c.z * mix(vec3<f32>(1.0), clamp(p - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)), c.y);
+}
+
+fn ease_io(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    return c * c * c * (c * (c * 6.0 - 15.0) + 10.0);
+}
+
+fn lens_rgb(c: vec2<f32>, r: vec2<f32>, b: vec2<f32>) -> vec3<f32> {
+    let lo = vec2<f32>(0.0);
+    let hi = vec2<f32>(1.0);
+    return vec3<f32>(
+        textureSample(new_tex, tex_samp, clamp(r, lo, hi)).r,
+        textureSample(new_tex, tex_samp, clamp(c, lo, hi)).g,
+        textureSample(new_tex, tex_samp, clamp(b, lo, hi)).b,
+    );
+}
+
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
     let uv = clamp(v.uv, vec2<f32>(0.0), vec2<f32>(1.0));
@@ -234,50 +284,125 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     let edge = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
 
     if (u.mode > 5.5) {
-        // Update: one radial refraction wave expands from the update action.
-        // Outside the front the old frame stays; inside it the new frame is
-        // already sharp, so no crossfade ghosting and no per-component cuts.
+        // Update sequence (1700 ms): click/restarting -> blackout with particles
+        // -> spherical glass bubble -> lens sweep with prismatic arc -> settle.
+        // The old frame is not blended after blackout; only the new frame is
+        // spatially transformed through the lens, so there is no ghosting.
         let origin = vec2<f32>(u.origin_x, u.origin_y);
         let p = (uv - origin) * vec2<f32>(u.aspect, 1.0);
-        let r = length(p);
-        let dir = p / max(r, 0.0001);
         let max_r = length(vec2<f32>(u.aspect, 1.0));
-        let eased = 1.0 - pow(1.0 - t, 2.2);
-        let front = eased * (max_r + 0.18);
-        let sigma = 0.085;
-        let d = r - front;
-        let w = exp(-(d * d) / (2.0 * sigma * sigma));
-        let refract = w * 0.007;
-        let chroma = w * 0.0012;
-        let uv_g = clamp(uv + dir * refract, vec2<f32>(0.0), vec2<f32>(1.0));
-        let uv_r = clamp(uv + dir * (refract + chroma), vec2<f32>(0.0), vec2<f32>(1.0));
-        let uv_b = clamp(uv + dir * (refract - chroma), vec2<f32>(0.0), vec2<f32>(1.0));
-        let old_g = textureSample(old_tex, tex_samp, uv_g);
-        let new_g = textureSample(new_tex, tex_samp, uv_g);
-        let old_r = textureSample(old_tex, tex_samp, uv_r).r;
-        let new_r = textureSample(new_tex, tex_samp, uv_r).r;
-        let old_b = textureSample(old_tex, tex_samp, uv_b).b;
-        let new_b = textureSample(new_tex, tex_samp, uv_b).b;
-        let old_col = vec3<f32>(old_r, old_g.g, old_b);
-        let new_col = vec3<f32>(new_r, new_g.g, new_b);
-        let passed = 1.0 - smoothstep(front - sigma * 0.55, front + sigma * 0.55, r);
-        var color = mix(old_col, new_col, passed);
-        let rim = 1.0 - smoothstep(0.0, sigma * 1.7, abs(d));
-        let lumon = vec3<f32>(0.255, 0.400, 0.960);
-        color += lumon * rim * 0.22 * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.88, 1.0, t));
-        // Small particles around the origin during the early burst.
-        let ang = atan2(p.y, p.x);
-        let seg = floor((ang / 6.2831853 + 0.5) * 48.0);
+        let sharp = textureSample(new_tex, tex_samp, uv).rgb;
+
+        let pre_black = 1.0 - smoothstep(0.055, 0.13, t);
+        let outside_visible = smoothstep(0.412, 0.58, t);
+        let form = smoothstep(0.188, 0.412, t);
+        let sweep = ease_io((t - 0.412) / 0.32);
+        let relax = smoothstep(0.65, 0.95, t);
+        let lens_visible = smoothstep(0.185, 0.25, t);
+        let strength = smoothstep(0.188, 0.28, t) * (1.0 - relax);
+
+        let travel = clamp(sweep * 0.85 + relax * 0.35, 0.0, 1.0);
+        let center_uv = mix(origin, vec2<f32>(1.08, -0.04), travel);
+        let lc = (center_uv - origin) * vec2<f32>(u.aspect, 1.0);
+        let radius = form * (0.22 * max_r) + sweep * (0.85 * max_r) + relax * (0.35 * max_r);
+        let lp = p - lc;
+        let dist = length(lp);
+        let ldir = lp / max(dist, 0.0001);
+        let dir_uv = vec2<f32>(ldir.x / max(u.aspect, 0.01), ldir.y);
+        let edge_w = 0.030 + 0.045 * strength;
+        let inside = 1.0 - smoothstep(radius - edge_w, radius + edge_w, dist);
+        let q = clamp(dist / max(radius, 0.001), 0.0, 1.0);
+        let curve = smoothstep(0.10, 1.0, q) * strength;
+
+        // Irregular local warp inside the glass.
+        let n1 = noise(uv * vec2<f32>(6.0 * u.aspect, 6.0) + vec2<f32>(seed, t * 2.0)) - 0.5;
+        let n2 = noise(uv * vec2<f32>(12.0 * u.aspect, 12.0) + vec2<f32>(seed + 5.0, -t * 2.4)) - 0.5;
+        let warp = vec2<f32>(n1, n2) * 0.022 * strength;
+
+        let refract = (0.012 + 0.070 * curve) * strength;
+        let c = uv - dir_uv * refract + warp;
+        let chroma = (0.0008 + 0.0030 * curve) * strength;
+        let roff = dir_uv * chroma;
+        let blur = (0.004 + 0.012 * curve) * strength;
+        let bx = blur * 1.35;
+        let by = blur * 0.75;
+
+        let t0 = lens_rgb(c, c + roff, c - roff);
+        let c1 = c + vec2<f32>(bx, 0.0);
+        let t1 = lens_rgb(c1, c1 + roff, c1 - roff);
+        let c2 = c - vec2<f32>(bx, 0.0);
+        let t2 = lens_rgb(c2, c2 + roff, c2 - roff);
+        let c3 = c + vec2<f32>(0.0, by);
+        let t3 = lens_rgb(c3, c3 + roff, c3 - roff);
+        let c4 = c - vec2<f32>(0.0, by);
+        let t4 = lens_rgb(c4, c4 + roff, c4 - roff);
+        var lens_col = t0 * 0.36 + (t1 + t2 + t3 + t4) * 0.16;
+
+        // Localized cinematic bloom and edge darkening inside the glass.
+        let bright = max(lens_col - vec3<f32>(0.44), vec3<f32>(0.0));
+        lens_col = lens_col * mix(1.0, 0.87, curve) + bright * (0.35 + 0.45 * curve);
+
+        // Blackout canvas with soft glow near the origin.
+        let dark = vec3<f32>(0.034, 0.037, 0.045)
+            + vec3<f32>(0.05, 0.06, 0.08) * exp(-dot(p, p) * 5.0) * 0.5;
+        let outside = mix(dark, sharp, max(pre_black, outside_visible));
+        var color = mix(outside, lens_col, inside * lens_visible);
+
+        // Bright prismatic arc on the glass edge.
+        let rim_w = 0.016 + 0.026 * strength;
+        let rim = exp(-((dist - radius) * (dist - radius)) / (2.0 * rim_w * rim_w));
+        let ang = atan2(lp.y, lp.x);
+        let hue = fract(ang / 6.2831853 + t * 0.35 + q * 0.45);
+        let prism = hsv2rgb(vec3<f32>(hue, 0.58, 1.0));
+        let rim_col = mix(vec3<f32>(0.88, 0.91, 0.97), prism, 0.78);
+        let rim_env = lens_visible * (1.0 - smoothstep(0.92, 0.995, t));
+        color += rim_col * rim * rim_env * (0.30 + 0.55 * strength);
+
+        // Prismatic light leakage around the perimeter during sweep/relax.
+        let leak_env = smoothstep(0.30, 0.48, t) * (1.0 - smoothstep(0.86, 0.99, t));
+        let ax = uv.x * u.aspect;
+        let l1 = exp(-dot(uv - vec2<f32>(0.90, 0.07), uv - vec2<f32>(0.90, 0.07)) * 14.0);
+        let l2 = exp(-dot(vec2<f32>(ax - 0.20, uv.y - 0.92), vec2<f32>(ax - 0.20, uv.y - 0.92)) * 9.0);
+        let l3 = exp(-dot(vec2<f32>(ax - 1.34, uv.y - 0.86), vec2<f32>(ax - 1.34, uv.y - 0.86)) * 12.0);
+        let l4 = exp(-dot(vec2<f32>(ax - 0.75, uv.y - 0.08), vec2<f32>(ax - 0.75, uv.y - 0.08)) * 18.0);
+        let leak = l1 * 0.65 + l2 * 0.50 + l3 * 0.60 + l4 * 0.30;
+        let warm_mix = 0.5 + 0.5 * sin(t * 9.0 + n2 * 6.0);
+        let hue_mix = 0.5 + 0.5 * sin(t * 7.0 + uv.x * 4.0);
+        let leak_col = mix(
+            vec3<f32>(0.24, 0.42, 1.0),
+            mix(vec3<f32>(0.58, 0.30, 1.0), vec3<f32>(1.0, 0.58, 0.36), warm_mix),
+            hue_mix,
+        );
+        color += leak_col * leak * leak_env * 0.26;
+
+        // Prismatic color clings to the window edges while the lens settles.
+        let edge_d = min(
+            min(uv.x, 1.0 - uv.x) * u.aspect,
+            min(uv.y, 1.0 - uv.y),
+        );
+        let edge_w = 0.055 + 0.055 * (1.0 - relax);
+        let edge_mask = 1.0 - smoothstep(0.0, edge_w, edge_d);
+        let edge_env = smoothstep(0.52, 0.72, t) * (1.0 - smoothstep(0.93, 0.995, t));
+        let edge_hue = fract(
+            uv.x * 1.7 + uv.y * 2.2 + t * 0.45 + 0.10 * sin(t * 8.0 + uv.y * 6.0),
+        );
+        let edge_prism = hsv2rgb(vec3<f32>(edge_hue, 0.55, 1.0));
+        let edge_col = mix(vec3<f32>(0.88, 0.91, 0.97), edge_prism, 0.62);
+        color += edge_col * edge_mask * edge_env * (0.12 + 0.06 * edge_mask);
+
+        // Tiny particles around the origin during blackout/bubble.
+        let seg = floor((ang / 6.2831853 + 0.5) * 28.0);
         let h1 = hash21(vec2<f32>(seg, 3.0) + vec2<f32>(seed, 0.0));
         let h2 = hash21(vec2<f32>(seg, 11.0) + vec2<f32>(seed, 0.0));
-        let pa = (seg + 0.5) / 48.0 * 6.2831853 - 3.1415926;
-        let pr = 0.025 + h1 * 0.11 * (0.4 + t * 0.9);
+        let pa = (seg + 0.5) / 28.0 * 6.2831853 - 3.1415926;
+        let pr = (0.018 + h1 * 0.30) * (0.45 + t * 1.25);
         let pc = vec2<f32>(cos(pa), sin(pa)) * pr;
         let pd = length(p - pc);
-        let spark = (1.0 - smoothstep(0.0, 0.004 + h2 * 0.004, pd)) * step(0.45, h2);
-        let twinkle = 0.55 + 0.45 * sin(t * 26.0 + h1 * 40.0);
-        let burst = smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.30, 0.62, t));
-        color += vec3<f32>(0.55, 0.72, 1.0) * spark * twinkle * burst * 0.75;
+        let spark_dot = (1.0 - smoothstep(0.0, 0.0005 + h2 * 0.0008, pd)) * step(0.35, h2);
+        let twinkle = 0.55 + 0.45 * sin(t * 32.0 + h1 * 40.0);
+        let burst = smoothstep(0.03, 0.10, t) * (1.0 - smoothstep(0.55, 0.78, t));
+        color += vec3<f32>(0.86, 0.90, 0.96) * spark_dot * twinkle * burst * 0.60;
+
         return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
     if (u.mode > 4.5) {
@@ -934,6 +1059,13 @@ mod tests {
         assert!(state.advance_swap(10.0 + SWAP_SECS, &mut tx));
         assert!(!state.swap_active());
         assert_eq!(state.swap_progress, 0.0);
+        assert_eq!(
+            state.update_notice_until,
+            Some(10.0 + SWAP_SECS + UPDATE_NOTICE_SECS)
+        );
+
+        assert!(state.advance_swap(10.0 + SWAP_SECS + UPDATE_NOTICE_SECS, &mut tx));
+        assert_eq!(state.update_notice_until, None);
     }
 
     #[test]
@@ -947,6 +1079,11 @@ mod tests {
         assert!(!state.swap_active());
         assert!(!state.update_available);
         assert_eq!(state.swap_progress, 0.0);
+
+        let mut tx = rune::Tx::default();
+        assert!(state.advance_swap(4.0, &mut tx));
+        assert!(!state.update_notice_pending);
+        assert_eq!(state.update_notice_until, Some(4.0 + UPDATE_NOTICE_SECS));
     }
 
     #[test]

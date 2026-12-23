@@ -234,8 +234,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.onboarding {
         root = root.child(onboarding::overlay(s, &t));
     }
-    if s.update_available && !s.onboarding {
-        root = root.child(update_popup(&t));
+    let update_prompt_visible =
+        s.update_available || (s.swap_active() && s.swap_progress < 0.12);
+    if update_prompt_visible && !s.onboarding {
+        root = root.child(update_popup(s, &t));
+    }
+    if s.update_notice_until.is_some() && !s.onboarding {
+        root = root.child(update_notice_card(&t));
     }
     if s.notifications_open {
         root = root.child(notifications::panel(s, &t));
@@ -250,15 +255,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root
 }
 
-/// Top-right update prompt shown when an update is available. The primary
-/// action accepts the update and plays the hot-swap mask over the shell.
-fn update_popup(t: &Tokens) -> El {
+/// Bottom-left update prompt shown when an update is available. The primary
+/// action accepts the update and runs the restart/lens sequence.
+fn update_popup(s: &State, t: &Tokens) -> El {
+    let restarting = s.swap_active();
+    let primary_label = if restarting { "Reiniciando…" } else { "Reiniciar" };
+    let primary_help = if restarting {
+        "Reiniciando la interfaz"
+    } else {
+        "Reiniciar la interfaz"
+    };
     let primary = interactive(
         row()
             .key("update-button")
             .role("button")
-            .label("Actualizar")
-            .help("Actualizar la interfaz")
+            .label(primary_label)
+            .help(primary_help)
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
@@ -274,10 +286,14 @@ fn update_popup(t: &Tokens) -> El {
             .hover_fill(t.accent_hover)
             .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
-            .on_press(|state: &mut State| state.accept_update())
+            .on_press(|state: &mut State| {
+                if !state.swap_active() {
+                    state.accept_update();
+                }
+            })
             .child(icon(&DOWNLOAD_ICON, 14.0).color(t.on_accent))
             .child(
-                text("Actualizar")
+                text(primary_label)
                     .font(theme::TAB_LABEL)
                     .color(t.on_accent),
             ),
@@ -286,7 +302,7 @@ fn update_popup(t: &Tokens) -> El {
         row()
             .key("update-dismiss")
             .role("button")
-            .label("Ahora no")
+            .label("Después")
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
@@ -300,9 +316,13 @@ fn update_popup(t: &Tokens) -> El {
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| state.dismiss_update())
+            .on_press(|state: &mut State| {
+                if !state.swap_active() {
+                    state.dismiss_update();
+                }
+            })
             .child(
-                text("Ahora no")
+                text("Después")
                     .font(theme::TAB_LABEL)
                     .color(t.text_secondary),
             ),
@@ -311,9 +331,13 @@ fn update_popup(t: &Tokens) -> El {
     col()
         .key("update-popup")
         .role("dialog")
-        .label("Actualización disponible")
-        .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.dismiss_update())
-        .pin(None, Some(48.0), Some(16.0), None)
+        .label("Actualización lista")
+        .on_escape(|state: &mut State, _tx: &mut rune::Tx| {
+            if !state.swap_active() {
+                state.dismiss_update();
+            }
+        })
+        .pin(Some(16.0), None, None, Some(92.0))
         .w(320.0)
         .radius(18.0)
         .fill(t.panel)
@@ -345,18 +369,50 @@ fn update_popup(t: &Tokens) -> El {
                         .min_w(0.0)
                         .gap(1.0)
                         .child(
-                            text("Actualización disponible")
+                            text("Actualización lista")
                                 .font(theme::PANEL_TITLE)
                                 .color(t.text),
                         )
                         .child(
-                            text("Nueva versión lista para instalar")
+                            text("Tus sesiones siguen activas mientras LUMON se reinicia.")
                                 .font(theme::CHIP_SUB)
-                                .color(t.text_secondary),
+                                .color(t.text_secondary)
+                                .wrap(),
                         ),
                 ),
         )
         .child(row().w_full().gap(8.0).child(primary).child(secondary))
+}
+
+/// Persistent post-update notice shown bottom-left after the lens settles.
+fn update_notice_card(t: &Tokens) -> El {
+    col()
+        .key("update-notice")
+        .role("status")
+        .label("Interfaz actualizada. Tu sesión sigue activa.")
+        .pin(Some(16.0), None, None, Some(92.0))
+        .w(300.0)
+        .radius(18.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .padding(14.0)
+        .gap(2.0)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.16, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_OUT),
+        )
+        .child(
+            text("Interfaz actualizada")
+                .font(theme::PANEL_TITLE)
+                .color(t.text),
+        )
+        .child(
+            text("Tu sesión sigue activa.")
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        )
 }
 
 /// Borderless, divider-free global titlebar: sidebar toggle at the far left, native

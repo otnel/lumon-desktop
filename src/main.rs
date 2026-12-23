@@ -143,6 +143,10 @@ pub struct State {
     pub swap_origin: [f32; 2],
     /// An update is available; the update popover offers the Actualizar action.
     pub update_available: bool,
+    /// Clock deadline for the post-update notice card; `None` when hidden.
+    pub update_notice_until: Option<f64>,
+    /// Set when Reduce Motion accepts an update so the notice appears next poll.
+    pub update_notice_pending: bool,
 }
 
 impl Default for State {
@@ -199,8 +203,10 @@ impl Default for State {
             swap_progress: 0.0,
             swap_started: None,
             swap_seq: 0,
-            swap_origin: [0.83, 0.15],
+            swap_origin: [0.13, 0.86],
             update_available: false,
+            update_notice_until: None,
+            update_notice_pending: false,
         }
     }
 }
@@ -623,6 +629,42 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("update-popup").is_none());
         assert!(rt.find("update-button").is_none());
+    }
+
+    #[test]
+    fn update_notice_shows_after_settle_and_expires() {
+        let mut state = State {
+            update_available: true,
+            ..State::default()
+        };
+        state.accept_update();
+        let mut tx = rune::Tx::default();
+        assert!(state.advance_swap(0.0, &mut tx));
+        assert!(state.swap_active());
+        state.swap_progress = 0.05;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(
+            rt.find("update-popup").is_some(),
+            "prompt stays during the early Reiniciando frame"
+        );
+
+        assert!(rt.state.advance_swap(transition::SWAP_SECS, &mut tx));
+        assert!(!rt.state.swap_active());
+        assert!(rt.state.update_notice_until.is_some());
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(rt.find("update-notice").is_some());
+        assert!(rt.find("update-popup").is_none());
+
+        let done = transition::SWAP_SECS + transition::UPDATE_NOTICE_SECS;
+        assert!(rt.state.advance_swap(done, &mut tx));
+        assert!(rt.state.update_notice_until.is_none());
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(rt.find("update-notice").is_none());
     }
 
     #[test]

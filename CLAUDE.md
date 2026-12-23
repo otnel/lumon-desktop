@@ -67,11 +67,13 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   notifications popover panel.
 - `src/chat.rs` — temporary customer↔courier chat panel (opens only with an
   active order) with quick reply templates.
-- `src/transition.rs` — update-only transition (`SwapKind::Update`, 1.2 s
-  state machine, `HotSwapCompositor` full-window WGSL radial refraction wave,
-  inert backdrop effect slot); update prompt (`update_available`)
-  accept/dismiss; navigation, profile, storefront, theme and appearance
-  changes never mask; transparent fallback and Reduce Motion instant cut.
+- `src/transition.rs` — update-only transition (`SwapKind::Update`, 1.7 s
+  state machine, `HotSwapCompositor` full-window WGSL restart sequence with
+  blackout/particles, spherical glass lens, local blur/refraction/chromatic
+  aberration/prismatic arc/leaks, inert backdrop effect slot); bottom-left
+  update prompt (`update_available`) accept/dismiss + post-update notice;
+  navigation, profile, storefront, theme and appearance changes never mask;
+  transparent fallback and Reduce Motion instant cut.
 - `src/tracking.rs` — order tracking modal (status timeline, item summary,
   delivery, payment).
 - `src/persistence.rs` — local prefs encode / load / autosave; skipped during
