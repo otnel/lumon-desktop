@@ -36,6 +36,10 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   Ajustes for Cliente), profile chip, floating panels, modal mounting, toasts.
 - `src/theme.rs` — `ThemeStyle`, `Appearance`, `tokens(dark, style)`, type
   scale.
+- `src/auth.rs` — local account auth: sign-in / register / email-code verify
+  screens, role selection (Cliente, Courier admin, Negocio), salted
+  PBKDF2-HMAC-SHA-256 password store, `session.txt`, local `email-outbox.txt`
+  verification preview, sign-out cleanup and account popover.
 - `src/home.rs` — Cliente marketplace home: compact bounded sections with
   "Ver todos", hero, global search mode with recent searches, location
   trigger, category rail, "Para ti" picks, bounded product grid with
@@ -79,9 +83,29 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/persistence.rs` — local prefs encode / load / autosave; skipped during
   `--snap` and `--script` runs.
 - `src/palette.rs` — command palette (button + overlay).
-- `src/roles.rs` — Negocio and Courier admin panels.
+- `src/roles.rs` — Negocio panels (Panel summary, Pedidos, Productos,
+  Clientes) and Courier admin deliveries panel.
+- `src/merchant.rs` — Negocio owns a local business created from the signed-in
+  account, manages its catalog (add/edit/hide/delete local products and
+  categories), and syncs local businesses + available products into the
+  runtime catalog so Cliente can discover and buy them + product form modal.
+- `src/agency.rs` — courier admin agency dashboard bound to the signed-in
+  Courier admin (`bind_owner`), editable agency name, fleet KPI tiles, live
+  OpenStreetMap map refreshed every 5 minutes, courier roster, per-courier
+  metrics (presence, offers accepted/denied/pending, acceptance rate,
+  deliveries), local presence/recording actions, add-courier modal, rename
+  modal and explicit labelled sample fleet.
+- `src/catalog.rs` — bundled snapshot constants (`SNAPSHOT_BUSINESSES`,
+  `SNAPSHOT_PRODUCTS`, never hand-edit) plus the runtime overlay
+  (`products()` / `businesses()` / `set_local()` / `revision()`); the overlay is
+  thread-local so the unified catalog stays isolated per app/test thread.
+- `src/index.rs` — catalog index rebuilt lazily whenever the runtime catalog
+  revision changes.
 - `src/settings.rs` — Ajustes: theme, appearance, profile, session, shortcuts,
   data attribution.
+- `src/auth.rs` — local accounts, email-code verification (local outbox
+  preview), PBKDF2 password digests, role-bound session persistence, sign-out
+  cleanup and blocking auth overlay.
 - `src/toasts.rs` — toast queue, poll, view.
 - `src/photos.rs` — `ImageCache` loading for hero, map and catalog photos.
 - `src/catalog.rs` — generated catalog snapshot (never hand-edit).
@@ -107,6 +131,13 @@ New `State` fields in `src/main.rs` for the scale-ready marketplace:
   search and category chip (`0` = Todas).
 - `recent_searches: Vec<String>` — session-local recent queries (trimmed,
   deduplicated, newest first, max 6).
+- `merchant: merchant::MerchantState` — signed-in Negocio's local business
+  (`local_businesses`, owner email), local catalog products for each business
+  (name, description, category, price, availability), business setup draft and
+  open product form draft.
+- `agency: agency::AgencyState` — owner-bound Courier admin agency name, courier
+  roster, selected courier, 5-minute refresh state (`REFRESH_SECS = 300.0`),
+  manual refresh flag, rename draft and explicit sample-fleet flag.
 
 ## Commands
 
@@ -123,8 +154,10 @@ The perf script must report `over budget 0` (details in `scripts/README.md`).
 Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `payment`, `palette`, `onboarding`, `explore`, `notifications`, `tracking`,
 `done`, `recent`, `color-dark`, `color-light`, `mono-dark`, `mono-light`,
-`hero-1`, `hero-2`, `settings`, `favorites`, `update`, plus the v0.2 discovery
-scenes `storefront`, `search`, `explore-filters`, `chat-collapsed`.
+`hero-1`, `hero-2`, `settings`, `favorites`, `update`, `signin`, `signup`,
+`verify`, plus the v0.2 discovery scenes `storefront`, `search`,
+`explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
+`merchant-setup` and `merchant-catalog`.
 
 ## Open-source rules
 

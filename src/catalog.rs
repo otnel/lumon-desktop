@@ -44,7 +44,7 @@ pub struct Business {
     pub lng: f32,
 }
 
-pub const BUSINESSES: &[Business] = &[
+pub const SNAPSHOT_BUSINESSES: &[Business] = &[
     Business { name: "Adictooss Food", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 3, image: include_bytes!("../assets/photos/businesses/b0.webp"), address: "Avenida Delfín 471", lat: 9.9977537, lng: -83.0479545 },
     Business { name: "Creaciones Roxi", city: "Limón", category: "Bebidas", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b1.webp"), address: "XXR8+9GC", lat: 9.9913897, lng: -83.0348245 },
     Business { name: "Mr. Sabor", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b2.webp"), address: "XXG6+P25", lat: 9.9766767, lng: -83.0410822 },
@@ -77,7 +77,7 @@ pub struct Product {
     pub image: &'static [u8],
 }
 
-pub const PRODUCTS: &[Product] = &[
+pub const SNAPSHOT_PRODUCTS: &[Product] = &[
     Product { name: "Chicharrones", description: "Chicharrón con patacón o yuca, ensalada, frijoles y salsas. Incluye fresco.", price: 4000, business: "Adictooss Food", category: "Chicharrones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p00.webp") },
     Product { name: "Fajitas mixtas", description: "Fajitas de pollo y res con ensalada, salsas y opción de patacón o papas. Incluye fresco.", price: 4000, business: "Adictooss Food", category: "Fajitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p01.webp") },
     Product { name: "Nachos", description: "Nachos con frijoles, carne desmechada, lechuga, pico de gallo y salsas. Incluye fresco.", price: 3500, business: "Adictooss Food", category: "Nachos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p02.webp") },
@@ -147,3 +147,131 @@ pub const PRODUCTS: &[Product] = &[
     Product { name: "Rollitos de crepa", description: "", price: 3500, business: "Sweet's & Fast Food", category: "Crepas y waffles", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p66.webp") },
     Product { name: "Salpi Helado", description: "", price: 2500, business: "Sweet's & Fast Food", category: "Helados", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p67.webp") },
 ];
+
+// ---------------------------------------------------------------------------
+// Runtime catalog overlay
+//
+// The bundled snapshot above stays immutable. Merchants can create their own
+// local businesses and products; those are appended here so every Cliente
+// surface (home, Explorar, storefront, search, product window, cart, checkout
+// and orders) sees and can buy them through the same catalog indices.
+// ---------------------------------------------------------------------------
+
+use std::cell::RefCell;
+
+struct RuntimeCatalog {
+    businesses: &'static [Business],
+    products: &'static [Product],
+    revision: u64,
+}
+
+thread_local! {
+    static RUNTIME: RefCell<RuntimeCatalog> = const {
+        RefCell::new(RuntimeCatalog {
+            businesses: SNAPSHOT_BUSINESSES,
+            products: SNAPSHOT_PRODUCTS,
+            revision: 0,
+        })
+    };
+}
+
+/// Unified businesses: bundled snapshot plus local merchant businesses.
+pub fn businesses() -> &'static [Business] {
+    RUNTIME.with(|cell| cell.borrow().businesses)
+}
+
+/// Unified products: bundled snapshot plus available local merchant products.
+pub fn products() -> &'static [Product] {
+    RUNTIME.with(|cell| cell.borrow().products)
+}
+
+/// Monotonic catalog revision; indexes rebuild when this changes.
+pub fn revision() -> u64 {
+    RUNTIME.with(|cell| cell.borrow().revision)
+}
+
+pub struct LocalBusinessInput {
+    pub name: String,
+    pub category: String,
+    pub address: String,
+    pub prep_minutes: u32,
+    pub lat: f32,
+    pub lng: f32,
+}
+
+pub struct LocalProductInput {
+    pub name: String,
+    pub description: String,
+    pub price: i64,
+    pub business: String,
+    pub category: String,
+}
+
+/// Replace the local overlay and rebuild the unified catalog. Existing
+/// snapshot indices (0..SNAPSHOT_PRODUCTS.len()) never move.
+pub fn set_local(businesses_in: &[LocalBusinessInput], products_in: &[LocalProductInput]) {
+    let mut all_businesses: Vec<Business> = SNAPSHOT_BUSINESSES
+        .iter()
+        .map(|b| Business {
+            name: b.name,
+            city: b.city,
+            category: b.category,
+            prep_minutes: b.prep_minutes,
+            rating: b.rating,
+            rating_count: b.rating_count,
+            image: b.image,
+            address: b.address,
+            lat: b.lat,
+            lng: b.lng,
+        })
+        .collect();
+    for b in businesses_in {
+        all_businesses.push(Business {
+            name: Box::leak(b.name.clone().into_boxed_str()),
+            city: "Limón",
+            category: Box::leak(b.category.clone().into_boxed_str()),
+            prep_minutes: b.prep_minutes,
+            rating: 0.0,
+            rating_count: 0,
+            image: &[],
+            address: Box::leak(b.address.clone().into_boxed_str()),
+            lat: b.lat,
+            lng: b.lng,
+        });
+    }
+
+    let mut all_products: Vec<Product> = SNAPSHOT_PRODUCTS
+        .iter()
+        .map(|p| Product {
+            name: p.name,
+            description: p.description,
+            price: p.price,
+            business: p.business,
+            category: p.category,
+            sector: p.sector,
+            options: p.options,
+            image: p.image,
+        })
+        .collect();
+    for p in products_in {
+        all_products.push(Product {
+            name: Box::leak(p.name.clone().into_boxed_str()),
+            description: Box::leak(p.description.clone().into_boxed_str()),
+            price: p.price,
+            business: Box::leak(p.business.clone().into_boxed_str()),
+            category: Box::leak(p.category.clone().into_boxed_str()),
+            sector: "Varios y Especialidad",
+            options: &[],
+            image: &[],
+        });
+    }
+
+    let businesses: &'static [Business] = Box::leak(all_businesses.into_boxed_slice());
+    let products: &'static [Product] = Box::leak(all_products.into_boxed_slice());
+    RUNTIME.with(|cell| {
+        let mut catalog = cell.borrow_mut();
+        catalog.businesses = businesses;
+        catalog.products = products;
+        catalog.revision += 1;
+    });
+}

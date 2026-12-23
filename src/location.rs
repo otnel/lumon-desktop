@@ -90,7 +90,7 @@ pub fn distance_km(lat1: f32, lng1: f32, lat2: f32, lng2: f32) -> f32 {
 }
 
 /// Project a lat/lng into fractional (x, y) coordinates of the map image.
-fn map_frac(lat: f32, lng: f32) -> (f32, f32) {
+pub(crate) fn map_frac(lat: f32, lng: f32) -> (f32, f32) {
     let x = (lng - LON_WEST) / (LON_EAST - LON_WEST);
     let y = (LAT_NORTH - lat) / (LAT_NORTH - LAT_SOUTH);
     (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))
@@ -170,7 +170,7 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
     );
 
     if show_businesses {
-        for (i, business) in catalog::BUSINESSES.iter().enumerate() {
+        for (i, business) in catalog::businesses().iter().enumerate() {
             let (x, y) = map_frac(business.lat, business.lng);
             map = map.child(
                 el().key(format!("biz-pin-{i}"))
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn map_fractions_stay_inside_visible_margin() {
         let points = ZONES.iter().map(|zone| map_frac(zone.lat, zone.lng)).chain(
-            catalog::BUSINESSES
+            catalog::businesses()
                 .iter()
                 .map(|business| map_frac(business.lat, business.lng)),
         );

@@ -6,6 +6,20 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added — merchant and courier agency profiles
+
+- **Negocio profile (`src/merchant.rs`, `src/roles.rs`, `src/catalog.rs`, `src/index.rs`)** — signed-in Negocio accounts create and own their own business (name, category, address, zone) and manage its editable local catalog with inline validation; wired Panel, Pedidos, Productos, Clientes and Ajustes sections. Owned businesses and available local products are synced into the runtime catalog (with dynamic index rebuilds), so Cliente can discover and buy them through home, Explorar, storefront, search, product window, cart and checkout. Local businesses/products persist in the prefs file.
+- **Courier admin profile (`src/agency.rs`)** — agency-scoped dashboard bound to the signed-in Courier admin account (another account starts a clean agency), editable agency name, fleet KPIs (active, busy, accepted offers + acceptance rate, completed deliveries + pending), a live OpenStreetMap map of active couriers refreshed every 5 minutes (manual refresh included; mandatory OSM attribution), courier roster, add-courier modal, per-courier metrics (presence, offers accepted/denied/pending, acceptance rate, completed deliveries) with local presence and manual offer/delivery recording and wired Panel / Couriers / Entregas / Ajustes sections. Default roster is empty; an explicit "Datos de ejemplo" action loads a labelled sample fleet.
+- **Persistence (`src/persistence.rs`)** — merchant local businesses, products, agency owner/name/sample flag and courier roster round-trip through the local prefs file with sanitization and clamping.
+- **Scenes and tests** — `courier-admin`, `merchant-setup` and `merchant-catalog` scenes; 85 headless tests covering ownership, Client purchase of local merchant products, product CRUD, nav wiring, 5-minute refresh, validation, metrics, agency ownership scoping and persistence round-trip.
+
+### Added — local accounts and verification
+
+- **Authentication (`src/auth.rs`)** — centered auth dialog with sign-in, account registration and email-code verification. Accounts are stored locally in `accounts.txt`; passwords use salted PBKDF2-HMAC-SHA-256 and are never stored or persisted in the clear.
+- **Verification email flow** — registration generates a 6-digit code, writes the verification message to `email-outbox.txt` (local-only transport; no backend/SMTP credentials in the repo), and shows the code as a labeled local delivery preview. Resend and back-to-sign-in actions included.
+- **Role-bound profiles** — registration selects Cliente, Courier admin or Negocio; verification starts a session bound to that role (`session.txt`), signed-in profile chip opens the account popover, and Sign out clears protected UI/session data and returns to auth. Pre-auth/headless scenes keep deterministic profile scenes.
+- **Tests** — 77 headless interaction/unit tests (auth registration, verification, outbox, password hashing, wrong-password/unverified paths, role sessions, account popover and auth screens).
+
 ### Added — update prompt and transition
 
 - **`src/transition.rs`** — a Rune `Compositor` runs the full 1.7 s update sequence: “Reiniciando…” prompt frame, near-black canvas with subtle origin glow and particles, expanding spherical glass lens with local blur/refraction/chromatic aberration/prismatic arc and perimeter leaks, then a sharp spatial reveal. Only the new frame is transformed after blackout, so there is no crossfade ghosting or duplicated checkout/tracking content. Shell navigation, profile changes, storefront open/back, theme and appearance changes apply immediately with no mask. The compositor captures the composed frame through a full-window inert `El::effect` backdrop slot, compiles the pipeline on a worker through `Frame::gpu_handle` with Rune's pipeline cache, and falls back to Rune's default pass until ready.

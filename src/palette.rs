@@ -611,7 +611,13 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         &USER_ICON,
         "Cambiar perfil",
         "Perfil",
-        |state: &mut State| state.cycle_profile(),
+        |state: &mut State| {
+            if state.account.is_some() {
+                crate::auth::sign_out(state);
+            } else {
+                state.cycle_profile();
+            }
+        },
     );
 
     // CATEGORÍAS / NEGOCIOS / PRODUCTOS — catalog search, only while a query
@@ -641,7 +647,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         }
 
         // NEGOCIOS — bundled businesses matched by name or category.
-        for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
+        for (idx, business) in catalog::businesses().iter().enumerate() {
             let name = fold(business.name);
             let category = fold(business.category);
             let score = field_score(&[name.as_str(), category.as_str()], &query);
@@ -657,10 +663,10 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
 
         // PRODUCTOS — score the product name first, then its business name and
         // the business category, so product-name hits outrank business-only hits.
-        for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
+        for (idx, product) in catalog::products().iter().enumerate() {
             let name = fold(product.name);
             let business = fold(product.business);
-            let business_category = catalog::BUSINESSES
+            let business_category = catalog::businesses()
                 .iter()
                 .find(|entry| entry.name == product.business)
                 .map(|entry| fold(entry.category));

@@ -33,7 +33,7 @@ const GRID_MIN_W: f32 = 220.0;
 
 /// Dedicated business storefront rendered in the left panel.
 pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
-    let Some(business) = catalog::BUSINESSES.get(biz_idx) else {
+    let Some(business) = catalog::businesses().get(biz_idx) else {
         return unavailable_panel(t);
     };
 
@@ -73,7 +73,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
         .iter()
         .copied()
         .filter(|idx| {
-            catalog::PRODUCTS.get(*idx).is_some_and(|p| {
+            catalog::products().get(*idx).is_some_and(|p| {
                 query_match(p) && selected_sub.is_none_or(|name| p.category.trim() == name)
             })
         })
@@ -83,7 +83,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
     let all_count = business_products
         .iter()
         .copied()
-        .filter(|idx| catalog::PRODUCTS.get(*idx).is_some_and(|p| query_match(p)))
+        .filter(|idx| catalog::products().get(*idx).is_some_and(|p| query_match(p)))
         .count();
     let sub_counts: Vec<usize> = subcategories
         .iter()
@@ -92,7 +92,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
                 .iter()
                 .copied()
                 .filter(|idx| {
-                    catalog::PRODUCTS
+                    catalog::products()
                         .get(*idx)
                         .is_some_and(|p| p.category.trim() == name.as_str() && query_match(p))
                 })
@@ -140,7 +140,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
             .auto_fill_columns(GRID_MIN_W)
             .gap(10.0);
         for idx in visible.iter().take(limit) {
-            if let Some(product) = catalog::PRODUCTS.get(*idx) {
+            if let Some(product) = catalog::products().get(*idx) {
                 grid = grid.child(product_card(s, *idx, product, t));
             }
         }
@@ -934,7 +934,7 @@ fn clear_filters(state: &mut State) {
 fn business_subcategories(products: &[usize]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for idx in products {
-        let Some(p) = catalog::PRODUCTS.get(*idx) else {
+        let Some(p) = catalog::products().get(*idx) else {
             continue;
         };
         let name = p.category.trim();

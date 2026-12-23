@@ -93,7 +93,7 @@ pub struct ProductView {
 
 impl ProductView {
     pub fn new(idx: usize) -> Self {
-        let product = &catalog::PRODUCTS[idx];
+        let product = &catalog::products()[idx];
         let selection = product
             .options
             .iter()
@@ -209,14 +209,14 @@ pub fn cart_subtotal(s: &State) -> i64 {
 }
 
 fn business_index(name: &str) -> Option<usize> {
-    catalog::BUSINESSES.iter().position(|b| b.name == name)
+    catalog::businesses().iter().position(|b| b.name == name)
 }
 
 /// Unique businesses in an order, sorted for a stable list.
 fn order_business_names(items: &[CartItem]) -> Vec<&'static str> {
     let mut names: Vec<&'static str> = items
         .iter()
-        .filter_map(|i| catalog::PRODUCTS.get(i.product_idx).map(|p| p.business))
+        .filter_map(|i| catalog::products().get(i.product_idx).map(|p| p.business))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -657,7 +657,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
     let Some(view) = s.product_view.as_ref() else {
         return el().key("product-modal-none");
     };
-    let product = &catalog::PRODUCTS[view.idx];
+    let product = &catalog::products()[view.idx];
     let photo = s.photos.as_ref().and_then(|p| p.product(view.idx));
     let unit = view.unit_price(product);
     let valid = view.valid(product);
@@ -674,7 +674,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         })
         .map(|(_, group)| group.name);
     let business: Option<&Business> =
-        business_index(product.business).map(|i| &catalog::BUSINESSES[i]);
+        business_index(product.business).map(|i| &catalog::businesses()[i]);
     let city = business.map(|b| b.city).unwrap_or("Limón");
     let prep = business.map(|b| b.prep_minutes).unwrap_or(25);
     let options_count: usize = product.options.iter().map(|g| g.choices.len()).sum();
@@ -824,7 +824,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                     let Some(view) = state.product_view.as_mut() else {
                         return;
                     };
-                    let groups = &catalog::PRODUCTS[view.idx].options;
+                    let groups = &catalog::products()[view.idx].options;
                     let group: &OptionGroup = &groups[gi];
                     if group.multi {
                         let max = group.max.max(1);
@@ -958,7 +958,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                 .key("add-to-cart")
                 .on_press(|state: &mut State, tx: &mut rune::Tx| {
                     if let Some(view) = state.product_view.take() {
-                        let product = &catalog::PRODUCTS[view.idx];
+                        let product = &catalog::products()[view.idx];
                         let choices = view.choices(product);
                         let unit = view.unit_price(product);
                         state.cart.push(CartItem {
@@ -1032,7 +1032,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                         "Guardado en favoritos",
                         toasts::ToastKind::Success,
                     );
-                    if let Some(product) = catalog::PRODUCTS.get(idx) {
+                    if let Some(product) = catalog::products().get(idx) {
                         crate::notifications::push(
                             state,
                             tx,
@@ -1311,7 +1311,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
             .gap(10.0)
             .pb(6.0);
         for (idx, item) in s.cart.iter().enumerate() {
-            let product = &catalog::PRODUCTS[item.product_idx];
+            let product = &catalog::products()[item.product_idx];
             let photo = s.photos.as_ref().and_then(|p| p.product(item.product_idx));
             let choices = item
                 .choices
@@ -1690,7 +1690,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         }
         for (slot, name) in names.iter().enumerate() {
             if let Some(biz_idx) = business_index(name) {
-                let biz = &catalog::BUSINESSES[biz_idx];
+                let biz = &catalog::businesses()[biz_idx];
                 let photo = s.photos.as_ref().and_then(|p| p.business(biz_idx));
                 cards = cards.child(
                     row()
@@ -2097,7 +2097,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         if idx > 0 {
             items = items.child(el().w_full().h(1.0).fill(t.panel_border));
         }
-        let product = &catalog::PRODUCTS[item.product_idx];
+        let product = &catalog::products()[item.product_idx];
         let choices = item
             .choices
             .iter()
@@ -2673,7 +2673,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
             let count: u32 = order.items.iter().map(|i| i.qty).sum();
             let mut names = col().key("order-names").gap(3.0);
             for item in order.items.iter().take(3) {
-                let product = &catalog::PRODUCTS[item.product_idx];
+                let product = &catalog::products()[item.product_idx];
                 names = names.child(
                     text(format!("{} × {}", item.qty, product.name))
                         .font(theme::BODY)

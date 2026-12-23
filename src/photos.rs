@@ -25,11 +25,11 @@ impl Photos {
         let cache = ImageCache::new(waker);
         let hero = cache.load_scaled(&include_bytes!("../assets/photos/landing-hero.webp")[..], 640.0, 2.0);
         let map = cache.load_scaled(&include_bytes!("../assets/photos/map-limon.webp")[..], 768.0, 2.0);
-        let products = catalog::PRODUCTS
+        let products = catalog::SNAPSHOT_PRODUCTS
             .iter()
             .map(|p| cache.load_scaled(p.image, 220.0, 2.0))
             .collect();
-        let businesses = catalog::BUSINESSES
+        let businesses = catalog::SNAPSHOT_BUSINESSES
             .iter()
             .map(|b| cache.load_scaled(b.image, 260.0, 2.0))
             .collect();

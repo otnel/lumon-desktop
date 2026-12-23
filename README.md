@@ -15,6 +15,10 @@ reveals the interface after accepting an update.
 
 ## Features
 
+- **Local accounts and verification**: sign-in / registration dialog with
+  Cliente, Courier admin and Negocio profiles, 6-digit email verification
+  (local outbox preview; no backend/SMTP in this repo), salted PBKDF2 password
+  storage, session persistence and sign-out cleanup.
 - **Three separate profiles** (`Cliente`, `Courier admin`, `Negocio`), each
   with its own navigation, home and content — never mixed.
 - **Cliente marketplace home**: animated accent hero, search, OpenStreetMap
@@ -45,9 +49,20 @@ reveals the interface after accepting an update.
   appearance choices, reopenable from Ajustes or the command palette.
 - **Local preferences**: theme, appearance, zone, sort, business, favorites
   and onboarding state are saved locally under the user's config directory.
-- **Negocio panel**: business selector, real KPIs, catalog and session orders.
-- **Courier admin panel**: express deliveries, KPIs, courier-group state and
-  per-delivery tracking.
+- **Negocio profile**: signed-in Negocio accounts create and own their own
+  business, then manage its editable catalog (add, edit, hide/show and remove
+  products and categories); wired Panel / Pedidos / Productos / Clientes /
+  Ajustes sections. Local businesses and available products are synced into
+  the runtime catalog, so Cliente can discover and buy them through home,
+  Explorar, storefront, search, product window, cart and checkout.
+- **Courier admin panel**: agency-scoped dashboard (owner-bound to the signed-in
+  Courier admin account, with editable agency name), fleet KPIs, live
+  OpenStreetMap map of active couriers of your own agency refreshed every
+  5 minutes (manual refresh included), courier roster, per-courier presence
+  and metrics (offers accepted / denied / pending, acceptance rate, completed
+  deliveries) with local presence and manual offer/delivery recording,
+  explicit labelled sample fleet, and wired Panel / Couriers / Entregas /
+  Ajustes sections.
 - **Command palette** (Ctrl/Cmd+K), **toasts**, **Ajustes** with theme style
   (Monocromo default / Color) and appearance (Sistema / Claro / Oscuro).
 - Monochrome dark and white themes plus the Color theme, tonal elevation,
@@ -88,7 +103,8 @@ Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 `explore`, `notifications`, `tracking`, `done`, `recent`, `color-dark`,
 `color-light`, `mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`,
 `favorites`, plus the v0.2 discovery scenes `storefront`, `search`,
-`explore-filters` and `chat-collapsed`.
+`explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
+`merchant-setup` and `merchant-catalog`.
 
 ## Package
 
@@ -108,9 +124,11 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
   Limón stitched into `assets/photos/map-limon.webp` (attribution
   "© OpenStreetMap contributors" is shown in the UI).
 - Cart, orders, favorites, chat messages and addresses are session-local;
-  preferences (theme, appearance, motion, zone, sort, business, favorites, onboarding)
-  persist locally in a small prefs file. There is no backend connection in
-  this repository.
+  preferences (theme, appearance, motion, zone, sort, business, favorites,
+  onboarding) persist locally in a small prefs file. Merchant local businesses,
+  local catalog products and the courier agency roster/owner also persist
+  locally. Local products are appended to the runtime catalog and are
+  purchasable by Cliente; there is no backend connection in this repository.
 
 ## Layout
 
@@ -125,7 +143,9 @@ src/deals.rs         "Para ti" personalized picks section
 src/shop.rs          Product window, cart, checkout, orders
 src/location.rs      OSM map panel, zones, distance, location modal
 src/palette.rs       Command palette
-src/roles.rs         Negocio and Courier admin panels
+src/roles.rs         Negocio panels (summary, orders, catalog, customers) and courier deliveries
+src/merchant.rs      Owned business setup, local catalog CRUD, runtime catalog sync + product form
+src/agency.rs        Owner-scoped agency dashboard, live map (5 min refresh), roster and metrics
 src/settings.rs      Ajustes (theme, appearance, profile, session, shortcuts)
 src/onboarding.rs    First-run welcome overlay
 src/notifications.rs Titlebar bell + notifications panel

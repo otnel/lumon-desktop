@@ -528,6 +528,48 @@ fn theme_card(s: &State, t: &Tokens) -> El {
 }
 
 fn profile_card(s: &State, t: &Tokens) -> El {
+    let identity = s
+        .account
+        .as_ref()
+        .map(|account| account.email.clone())
+        .unwrap_or_else(|| s.role.label().to_string());
+    let action = if s.account.is_some() {
+        pill(
+            "settings-role",
+            "Salir",
+            "Cerrar sesión",
+            Some(&REPEAT_ICON),
+            t.text,
+            false,
+            true,
+            None,
+            t,
+            |state: &mut State, tx: &mut rune::Tx| {
+                crate::auth::sign_out(state);
+                toasts::push(
+                    state,
+                    tx,
+                    "Sesión cerrada",
+                    toasts::ToastKind::Info,
+                );
+            },
+        )
+    } else {
+        pill(
+            "settings-role",
+            "Cambiar",
+            "Cambiar perfil",
+            Some(&REPEAT_ICON),
+            t.text,
+            false,
+            true,
+            None,
+            t,
+            |state: &mut State, _tx: &mut rune::Tx| {
+                state.cycle_profile();
+            },
+        )
+    };
     card("settings-profile-card", t)
         .child(card_header(
             "settings-profile-head",
@@ -550,22 +592,14 @@ fn profile_card(s: &State, t: &Tokens) -> El {
                         .center()
                         .child(icon(&USER_ICON, 18.0).color(t.accent_text)),
                 )
-                .child(text(s.role.label()).font(theme::CARD_TITLE).color(t.text))
+                .child(
+                    text(identity)
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .clip_x(),
+                )
                 .child(el().grow(1.0))
-                .child(pill(
-                    "settings-role",
-                    "Cambiar",
-                    "Cambiar perfil",
-                    Some(&REPEAT_ICON),
-                    t.text,
-                    false,
-                    true,
-                    None,
-                    t,
-                    |state: &mut State, _tx: &mut rune::Tx| {
-                        state.cycle_profile();
-                    },
-                )),
+                .child(action),
         )
         .child(hairline("settings-profile-divider", t))
         .child(
@@ -646,7 +680,12 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.sort != 0
         || s.negocio_business != 0
         || !s.favorites.is_empty()
-        || s.onboarding;
+        || s.onboarding
+        || !s.merchant.products.is_empty()
+        || !s.merchant.local_businesses.is_empty()
+        || s.agency.sample
+        || !s.agency.couriers.is_empty()
+        || s.agency.name != "Mi agencia";
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
@@ -660,6 +699,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.order_tracking.is_some()
         || s.command_open
         || s.notifications_open
+        || s.merchant.draft.is_some()
+        || s.agency.add_open
         || !s.command_query.text.trim().is_empty();
     card("settings-session-card", t)
         .child(card_header(
@@ -754,6 +795,9 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.business_view = None;
                     state.chat_collapsed = false;
                     state.onboarding = false;
+                    state.merchant = Default::default();
+                    state.agency = Default::default();
+                    crate::merchant::sync_catalog(state);
                     crate::persistence::clear();
                     toasts::push(
                         state,
@@ -806,6 +850,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.order_tracking = None;
                     state.command_open = false;
                     state.notifications_open = false;
+                    state.merchant.draft = None;
+                    state.agency.add_open = false;
                     state.command_query.replace_text("");
                     state.toasts.clear();
                     toasts::push(
@@ -904,9 +950,9 @@ fn data_card(t: &Tokens) -> El {
             "Catálogo",
             format!(
                 "{} productos · {} categorías · {} negocios",
-                catalog::PRODUCTS.len(),
+                catalog::products().len(),
                 home::product_categories().len(),
-                catalog::BUSINESSES.len()
+                catalog::businesses().len()
             ),
             t,
         ))

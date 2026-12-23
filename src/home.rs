@@ -319,25 +319,25 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         .cloned()
         .unwrap_or_else(|| ("Categorías".to_string(), 0, 0));
 
-    let nearest = (0..catalog::BUSINESSES.len()).min_by(|&a, &b| {
+    let nearest = (0..catalog::businesses().len()).min_by(|&a, &b| {
         index::business_distance(s.zone, a).total_cmp(&index::business_distance(s.zone, b))
     });
 
-    let (featured_idx, featured) = catalog::PRODUCTS
+    let (featured_idx, featured) = catalog::products()
         .iter()
         .enumerate()
         .find(|(_, p)| !p.options.is_empty())
-        .unwrap_or((0, &catalog::PRODUCTS[0]));
+        .unwrap_or((0, &catalog::products()[0]));
     let featured_options: usize = featured.options.iter().map(|g| g.choices.len()).sum();
 
     let (biz_idx, biz, biz_meta) = match nearest {
         Some(idx) => {
-            let b = &catalog::BUSINESSES[idx];
+            let b = &catalog::businesses()[idx];
             let km = index::business_distance(s.zone, idx);
             let dist = format!("{km:.1} km").replace('.', ",");
             (idx, b, format!("{} min · {dist}", b.prep_minutes))
         }
-        None => (0, &catalog::BUSINESSES[0], String::from("cerca de ti")),
+        None => (0, &catalog::businesses()[0], String::from("cerca de ti")),
     };
 
     [
@@ -346,9 +346,9 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             title: "Lo bueno, a la vuelta.".to_string(),
             caption: format!(
                 "{} productos · {} categorías · {} negocios.",
-                catalog::PRODUCTS.len(),
+                catalog::products().len(),
                 listed.len(),
-                catalog::BUSINESSES.len()
+                catalog::businesses().len()
             ),
             cta_label: format!("Ver {}", featured.name),
             card_tag: "DESTACADO",
@@ -1218,10 +1218,10 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
     let category = selected_category(s);
     let business_name = s
         .business_filter
-        .and_then(|idx| catalog::BUSINESSES.get(idx))
+        .and_then(|idx| catalog::businesses().get(idx))
         .map(|b| b.name);
     let passes = |idx: usize| -> bool {
-        let Some(product) = catalog::PRODUCTS.get(idx) else {
+        let Some(product) = catalog::products().get(idx) else {
             return false;
         };
         if s.only_favorites && !s.favorites.contains(&idx) {
@@ -1245,19 +1245,19 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
             .filter(|&idx| passes(idx))
             .collect()
     } else {
-        (0..catalog::PRODUCTS.len())
+        (0..catalog::products().len())
             .filter(|&idx| passes(idx))
             .collect()
     };
 
     match s.sort {
-        1 => hits.sort_by(|&a, &b| catalog::PRODUCTS[a].price.cmp(&catalog::PRODUCTS[b].price)),
-        2 => hits.sort_by(|&a, &b| catalog::PRODUCTS[b].price.cmp(&catalog::PRODUCTS[a].price)),
+        1 => hits.sort_by(|&a, &b| catalog::products()[a].price.cmp(&catalog::products()[b].price)),
+        2 => hits.sort_by(|&a, &b| catalog::products()[b].price.cmp(&catalog::products()[a].price)),
         _ if searching => {
             let folded = index::fold(raw);
             hits.sort_by(|&a, &b| {
-                let tier_a = search_tier(&catalog::PRODUCTS[a], &folded);
-                let tier_b = search_tier(&catalog::PRODUCTS[b], &folded);
+                let tier_a = search_tier(&catalog::products()[a], &folded);
+                let tier_b = search_tier(&catalog::products()[b], &folded);
                 tier_a
                     .cmp(&tier_b)
                     .then_with(|| {
@@ -1280,7 +1280,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
     let category = selected_category(s);
     let business_filter = s
         .business_filter
-        .and_then(|idx| catalog::BUSINESSES.get(idx).map(|b| b.name));
+        .and_then(|idx| catalog::businesses().get(idx).map(|b| b.name));
     let filters_active = s.category != 0 || s.business_filter.is_some() || s.only_favorites;
     let limit = if searching || filters_active {
         HOME_PRODUCTS_FILTERED
@@ -1289,7 +1289,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
     };
     let total = visible.len();
     let count = if searching || filters_active {
-        format!("{total} de {} productos", catalog::PRODUCTS.len())
+        format!("{total} de {} productos", catalog::products().len())
     } else {
         product_count_label(total)
     };
@@ -1365,7 +1365,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
             .auto_fill_columns(PRODUCT_CARD_MIN_W)
             .gap(10.0);
         for &idx in visible.iter().take(limit) {
-            if let Some(product) = catalog::PRODUCTS.get(idx) {
+            if let Some(product) = catalog::products().get(idx) {
                 grid = grid.child(product_card_grid(s, idx, product, t));
             }
         }
@@ -1746,14 +1746,14 @@ fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool
 /// open the business storefront (`business_view`) instead of filtering.
 fn businesses(s: &State, t: &Tokens) -> El {
     let category = selected_category(s);
-    let mut visible: Vec<(usize, &Business, f32)> = catalog::BUSINESSES
+    let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
         .iter()
         .enumerate()
         .filter(|(idx, _)| {
             category.as_deref().is_none_or(|name| {
                 index::business_products(*idx)
                     .iter()
-                    .any(|&p| catalog::PRODUCTS[p].category == name)
+                    .any(|&p| catalog::products()[p].category == name)
             })
         })
         .map(|(idx, b)| (idx, b, index::business_distance(s.zone, idx)))
@@ -1801,7 +1801,7 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
         return None;
     }
     let category = selected_category(s);
-    let mut visible: Vec<(usize, &Business, f32)> = catalog::BUSINESSES
+    let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
         .iter()
         .enumerate()
         .filter(|(idx, b)| {
@@ -1812,7 +1812,7 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
             if let Some(name) = category.as_deref() {
                 if !products
                     .iter()
-                    .any(|&p| catalog::PRODUCTS[p].category == name)
+                    .any(|&p| catalog::products()[p].category == name)
                 {
                     return false;
                 }
@@ -2006,7 +2006,7 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
     let favs: Vec<(usize, &Product)> = s
         .favorites
         .iter()
-        .filter_map(|idx| catalog::PRODUCTS.get(*idx).map(|p| (*idx, p)))
+        .filter_map(|idx| catalog::products().get(*idx).map(|p| (*idx, p)))
         .collect();
     let count = match favs.len() {
         1 => "1 favorito".to_string(),

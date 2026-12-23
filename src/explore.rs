@@ -55,7 +55,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     let query_counts: Option<HashMap<&'static str, usize>> = search_hits.as_ref().map(|hits| {
         let mut counts: HashMap<&'static str, usize> = HashMap::new();
         for &idx in hits {
-            if let Some(product) = catalog::PRODUCTS.get(idx) {
+            if let Some(product) = catalog::products().get(idx) {
                 *counts.entry(product.category).or_insert(0) += 1;
             }
         }
@@ -71,7 +71,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     let invalid_category = s.category != 0 && selected_category_name.is_none();
     let selected_business = s
         .business_filter
-        .and_then(|idx| catalog::BUSINESSES.get(idx));
+        .and_then(|idx| catalog::businesses().get(idx));
     let invalid_business = s.business_filter.is_some() && selected_business.is_none();
     let selected_business_name = selected_business.map(|business| business.name);
 
@@ -89,12 +89,12 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     } else if s.category != 0 {
         index::category_products(s.category).to_vec()
     } else {
-        (0..catalog::PRODUCTS.len()).collect()
+        (0..catalog::products().len()).collect()
     };
 
     let mut visible: Vec<(usize, f32)> = Vec::new();
     for idx in candidates {
-        let Some(product) = catalog::PRODUCTS.get(idx) else {
+        let Some(product) = catalog::products().get(idx) else {
             continue;
         };
         if let Some(name) = selected_category_name {
@@ -126,30 +126,30 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
 
     match sort {
         1 => visible.sort_by(|a, b| {
-            catalog::PRODUCTS[a.0]
+            catalog::products()[a.0]
                 .price
-                .cmp(&catalog::PRODUCTS[b.0].price)
+                .cmp(&catalog::products()[b.0].price)
                 .then_with(|| a.0.cmp(&b.0))
         }),
         2 => visible.sort_by(|a, b| {
-            catalog::PRODUCTS[b.0]
+            catalog::products()[b.0]
                 .price
-                .cmp(&catalog::PRODUCTS[a.0].price)
+                .cmp(&catalog::products()[a.0].price)
                 .then_with(|| a.0.cmp(&b.0))
         }),
         3 => visible.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))),
         4 => {
-            let ratings: HashMap<&str, (f32, u32)> = catalog::BUSINESSES
+            let ratings: HashMap<&str, (f32, u32)> = catalog::businesses()
                 .iter()
                 .map(|business| (business.name, (business.rating, business.rating_count)))
                 .collect();
             visible.sort_by(|a, b| {
                 let (rating_a, count_a) = ratings
-                    .get(catalog::PRODUCTS[a.0].business)
+                    .get(catalog::products()[a.0].business)
                     .copied()
                     .unwrap_or((0.0, 0));
                 let (rating_b, count_b) = ratings
-                    .get(catalog::PRODUCTS[b.0].business)
+                    .get(catalog::products()[b.0].business)
                     .copied()
                     .unwrap_or((0.0, 0));
                 rating_b
@@ -162,7 +162,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     }
 
     let visible_count = visible.len();
-    let total_products = catalog::PRODUCTS.len();
+    let total_products = catalog::products().len();
     let result_filters_active = query_active
         || s.category != 0
         || s.business_filter.is_some()
@@ -195,7 +195,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
     };
 
     let folded_biz_query = index::fold(s.explore_biz_query.text.trim());
-    let mut businesses: Vec<(usize, f32)> = catalog::BUSINESSES
+    let mut businesses: Vec<(usize, f32)> = catalog::businesses()
         .iter()
         .enumerate()
         .filter(|(_, business)| {
@@ -391,7 +391,7 @@ fn categories_group(
             None => info.count,
         }
     };
-    let all_count = matched_query_total.unwrap_or(catalog::PRODUCTS.len());
+    let all_count = matched_query_total.unwrap_or(catalog::products().len());
     let all_selected = s.category == 0;
 
     let mut list = col()
@@ -559,7 +559,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
 
     let chosen = s
         .business_filter
-        .filter(|idx| catalog::BUSINESSES.get(*idx).is_some());
+        .filter(|idx| catalog::businesses().get(*idx).is_some());
     let list_h = if chosen.is_some() {
         BIZ_OPEN_LIST_H
     } else {
@@ -603,7 +603,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
         ));
 
     for &(idx, distance) in businesses.iter().take(BIZ_LIMIT) {
-        let Some(business) = catalog::BUSINESSES.get(idx) else {
+        let Some(business) = catalog::businesses().get(idx) else {
             continue;
         };
         let selected = s.business_filter == Some(idx);
@@ -1056,7 +1056,7 @@ fn active_filters_row(
     }
     if let Some(business) = s
         .business_filter
-        .and_then(|idx| catalog::BUSINESSES.get(idx))
+        .and_then(|idx| catalog::businesses().get(idx))
     {
         chips = chips.child(active_chip(
             "explore-active-biz",
@@ -1218,7 +1218,7 @@ fn results_pane(s: &State, t: &Tokens, visible: &[(usize, f32)]) -> El {
         .auto_fit_columns(CARD_MIN_W)
         .gap(10.0);
     for &(idx, _) in visible.iter().take(shown) {
-        if let Some(product) = catalog::PRODUCTS.get(idx) {
+        if let Some(product) = catalog::products().get(idx) {
             grid = grid.child(product_row(s, idx, product, t));
         }
     }

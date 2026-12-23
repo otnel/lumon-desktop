@@ -7,7 +7,7 @@
 //! per-zone distance ordering.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::catalog;
 use crate::location::{ZONES, distance_km};
@@ -54,109 +54,185 @@ pub struct CategoryInfo {
     pub sector: &'static str,
 }
 
-struct CategoryIndex {
-    infos: Vec<CategoryInfo>,
-    products: Vec<Vec<usize>>,
+struct CatalogIndex {
+    revision: u64,
+    infos: &'static [CategoryInfo],
+    category_products: &'static [Vec<usize>],
+    business_products: &'static [Vec<usize>],
+    search: &'static [ProductKey],
+    product_business: &'static [Option<usize>],
+    distance_order: &'static [Vec<usize>],
 }
 
-static CATEGORY_INDEX: OnceLock<CategoryIndex> = OnceLock::new();
+static INDEX: OnceLock<Mutex<Option<CatalogIndex>>> = OnceLock::new();
 
-fn category_index() -> &'static CategoryIndex {
-    CATEGORY_INDEX.get_or_init(|| {
-        // One pass in catalog order: each bucket keeps ascending product
-        // indices, and `first_idx` / `sector` come from the first product seen
-        // for that category.
-        let mut names: Vec<(&'static str, &'static str)> = Vec::new();
-        let mut buckets: Vec<Vec<usize>> = Vec::new();
-        let mut lookup: HashMap<&'static str, usize> = HashMap::new();
-        for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
-            let name = product.category;
-            if name.trim().is_empty() {
-                continue;
+fn build_index() -> CatalogIndex {
+    let products = catalog::products();
+    let businesses = catalog::businesses();
+
+    // Categories in catalog order.
+    let mut names: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut buckets: Vec<Vec<usize>> = Vec::new();
+    let mut category_lookup: HashMap<&'static str, usize> = HashMap::new();
+    for (idx, product) in products.iter().enumerate() {
+        let name = product.category;
+        if name.trim().is_empty() {
+            continue;
+        }
+        let slot = match category_lookup.get(name) {
+            Some(&slot) => slot,
+            None => {
+                let slot = buckets.len();
+                category_lookup.insert(name, slot);
+                names.push((name, product.sector));
+                buckets.push(Vec::new());
+                slot
             }
-            let slot = match lookup.get(name) {
-                Some(&slot) => slot,
-                None => {
-                    let slot = buckets.len();
-                    lookup.insert(name, slot);
-                    names.push((name, product.sector));
-                    buckets.push(Vec::new());
-                    slot
-                }
-            };
-            buckets[slot].push(idx);
-        }
-
-        let mut order: Vec<usize> = (0..buckets.len()).collect();
-        order.sort_by(|&a, &b| {
-            buckets[b]
-                .len()
-                .cmp(&buckets[a].len())
-                .then_with(|| names[a].0.cmp(names[b].0))
+        };
+        buckets[slot].push(idx);
+    }
+    let mut order: Vec<usize> = (0..buckets.len()).collect();
+    order.sort_by(|&a, &b| {
+        buckets[b]
+            .len()
+            .cmp(&buckets[a].len())
+            .then_with(|| names[a].0.cmp(names[b].0))
+    });
+    let mut infos = Vec::with_capacity(order.len());
+    let mut category_products = Vec::with_capacity(order.len());
+    for pos in order {
+        let indices = std::mem::take(&mut buckets[pos]);
+        infos.push(CategoryInfo {
+            name: names[pos].0,
+            count: indices.len(),
+            first_idx: indices[0],
+            sector: names[pos].1,
         });
+        category_products.push(indices);
+    }
 
-        let mut infos = Vec::with_capacity(order.len());
-        let mut products = Vec::with_capacity(order.len());
-        for pos in order {
-            let indices = std::mem::take(&mut buckets[pos]);
-            infos.push(CategoryInfo {
-                name: names[pos].0,
-                count: indices.len(),
-                first_idx: indices[0],
-                sector: names[pos].1,
-            });
-            products.push(indices);
+    // Per-business product lists.
+    let mut business_lookup: HashMap<&'static str, usize> = HashMap::with_capacity(businesses.len());
+    for (idx, business) in businesses.iter().enumerate() {
+        business_lookup.entry(business.name).or_insert(idx);
+    }
+    let mut business_products: Vec<Vec<usize>> = vec![Vec::new(); businesses.len()];
+    let mut product_business: Vec<Option<usize>> = Vec::with_capacity(products.len());
+    for (idx, product) in products.iter().enumerate() {
+        let biz_idx = business_lookup.get(product.business).copied();
+        product_business.push(biz_idx);
+        if let Some(biz_idx) = biz_idx {
+            business_products[biz_idx].push(idx);
         }
-        CategoryIndex { infos, products }
-    })
+    }
+
+    // Accent-folded search keys.
+    let search: Vec<ProductKey> = products
+        .iter()
+        .map(|product| {
+            let name = fold(product.name);
+            let name_words = name
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_owned)
+                .collect();
+            ProductKey {
+                name,
+                name_words,
+                category: fold(product.category),
+                business: fold(product.business),
+                sector: fold(product.sector),
+            }
+        })
+        .collect();
+
+    // Distance ordering per zone.
+    let zone_count = ZONES.len().max(1);
+    let mut distance_order: Vec<Vec<usize>> = Vec::with_capacity(zone_count);
+    for zone in 0..zone_count {
+        let origin = ZONES.get(clamped_zone(zone));
+        let business_distances: Vec<f32> = businesses
+            .iter()
+            .map(|biz| match origin {
+                Some(origin) => distance_km(origin.lat, origin.lng, biz.lat, biz.lng),
+                None => f32::INFINITY,
+            })
+            .collect();
+        let distance_of = |product_idx: usize| {
+            product_business
+                .get(product_idx)
+                .copied()
+                .flatten()
+                .and_then(|biz_idx| business_distances.get(biz_idx).copied())
+                .unwrap_or(f32::INFINITY)
+        };
+        let mut order: Vec<usize> = (0..products.len()).collect();
+        order.sort_by(|&a, &b| {
+            distance_of(a)
+                .total_cmp(&distance_of(b))
+                .then_with(|| a.cmp(&b))
+        });
+        distance_order.push(order);
+    }
+
+    CatalogIndex {
+        revision: catalog::revision(),
+        infos: Box::leak(infos.into_boxed_slice()),
+        category_products: Box::leak(category_products.into_boxed_slice()),
+        business_products: Box::leak(business_products.into_boxed_slice()),
+        search: Box::leak(search.into_boxed_slice()),
+        product_business: Box::leak(product_business.into_boxed_slice()),
+        distance_order: Box::leak(distance_order.into_boxed_slice()),
+    }
+}
+
+fn ensure_index() -> MutexGuard<'static, Option<CatalogIndex>> {
+    INDEX
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Ensure the cached index matches the current runtime catalog revision.
+fn with_index<R>(read: impl FnOnce(&CatalogIndex) -> R) -> R {
+    let mut guard = ensure_index();
+    let stale = guard
+        .as_ref()
+        .is_none_or(|index| index.revision != catalog::revision());
+    if stale {
+        *guard = Some(build_index());
+    }
+    read(guard.as_ref().expect("index initialized"))
 }
 
 /// Categories with at least one product, ordered by product count (descending)
 /// then name.
 pub fn categories() -> &'static [CategoryInfo] {
-    category_index().infos.as_slice()
+    with_index(|index| index.infos)
 }
 
 /// Product indices for a one-based category position in [`categories`] order.
 /// `0` and out-of-range positions return an empty slice.
 pub fn category_products(one_based: usize) -> &'static [usize] {
-    match one_based
-        .checked_sub(1)
-        .and_then(|pos| category_index().products.get(pos))
-    {
-        Some(products) => products.as_slice(),
-        None => &[],
-    }
-}
-
-static BUSINESS_PRODUCTS: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
-
-fn business_product_index() -> &'static [Vec<usize>] {
-    BUSINESS_PRODUCTS
-        .get_or_init(|| {
-            let mut lookup: HashMap<&'static str, usize> =
-                HashMap::with_capacity(catalog::BUSINESSES.len());
-            for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
-                lookup.entry(business.name).or_insert(idx);
-            }
-            let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); catalog::BUSINESSES.len()];
-            for (idx, product) in catalog::PRODUCTS.iter().enumerate() {
-                if let Some(&biz_idx) = lookup.get(product.business) {
-                    buckets[biz_idx].push(idx);
-                }
-            }
-            buckets
-        })
-        .as_slice()
+    with_index(|index| {
+        one_based
+            .checked_sub(1)
+            .and_then(|pos| index.category_products.get(pos))
+            .map(|products| products.as_slice())
+            .unwrap_or(&[])
+    })
 }
 
 /// Product indices sold by the business at `biz_idx` (catalog order). Unknown
 /// business indices return an empty slice.
 pub fn business_products(biz_idx: usize) -> &'static [usize] {
-    match business_product_index().get(biz_idx) {
-        Some(products) => products.as_slice(),
-        None => &[],
-    }
+    with_index(|index| {
+        index
+            .business_products
+            .get(biz_idx)
+            .map(|products| products.as_slice())
+            .unwrap_or(&[])
+    })
 }
 
 struct ProductKey {
@@ -165,33 +241,6 @@ struct ProductKey {
     category: String,
     business: String,
     sector: String,
-}
-
-static SEARCH_INDEX: OnceLock<Vec<ProductKey>> = OnceLock::new();
-
-fn search_index() -> &'static [ProductKey] {
-    SEARCH_INDEX
-        .get_or_init(|| {
-            catalog::PRODUCTS
-                .iter()
-                .map(|product| {
-                    let name = fold(product.name);
-                    let name_words = name
-                        .split(|c: char| !c.is_alphanumeric())
-                        .filter(|word| !word.is_empty())
-                        .map(str::to_owned)
-                        .collect();
-                    ProductKey {
-                        name,
-                        name_words,
-                        category: fold(product.category),
-                        business: fold(product.business),
-                        sector: fold(product.sector),
-                    }
-                })
-                .collect()
-        })
-        .as_slice()
 }
 
 /// Lower ranks sort first: exact name, name prefix, name word-prefix, name
@@ -258,11 +307,14 @@ pub fn search_products(query: &str) -> Vec<usize> {
     if folded.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<(u8, usize)> = search_index()
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, key)| search_rank(key, &folded).map(|rank| (rank, idx)))
-        .collect();
+    let mut hits: Vec<(u8, usize)> = with_index(|index| {
+        index
+            .search
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, key)| search_rank(key, &folded).map(|rank| (rank, idx)))
+            .collect()
+    });
     hits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     hits.into_iter().map(|(_, idx)| idx).collect()
 }
@@ -278,72 +330,33 @@ pub fn business_distance(zone: usize, biz_idx: usize) -> f32 {
     let Some(origin) = ZONES.get(clamped_zone(zone)) else {
         return f32::INFINITY;
     };
-    let Some(business) = catalog::BUSINESSES.get(biz_idx) else {
+    let Some(business) = catalog::businesses().get(biz_idx) else {
         return f32::INFINITY;
     };
     distance_km(origin.lat, origin.lng, business.lat, business.lng)
 }
 
-static PRODUCT_BUSINESS: OnceLock<Vec<Option<usize>>> = OnceLock::new();
-
-fn product_business_index() -> &'static [Option<usize>] {
-    PRODUCT_BUSINESS
-        .get_or_init(|| {
-            let mut lookup: HashMap<&'static str, usize> =
-                HashMap::with_capacity(catalog::BUSINESSES.len());
-            for (idx, business) in catalog::BUSINESSES.iter().enumerate() {
-                lookup.entry(business.name).or_insert(idx);
-            }
-            catalog::PRODUCTS
-                .iter()
-                .map(|product| lookup.get(product.business).copied())
-                .collect()
-        })
-        .as_slice()
-}
-
 /// Distance in kilometres from the selected zone to the business that sells a
 /// product. Unknown products or businesses return infinity.
 pub fn product_distance(zone: usize, product_idx: usize) -> f32 {
-    match product_business_index().get(product_idx).copied().flatten() {
+    let biz_idx = with_index(|index| index.product_business.get(product_idx).copied().flatten());
+    match biz_idx {
         Some(biz_idx) => business_distance(zone, biz_idx),
         None => f32::INFINITY,
     }
 }
 
-static DISTANCE_ORDER: OnceLock<Vec<OnceLock<Vec<usize>>>> = OnceLock::new();
-
 /// All product indices ordered for the selected zone: by business distance
 /// from the zone, then original catalog index. Cached per zone.
 pub fn sorted_products_by_distance(zone: usize) -> &'static [usize] {
-    let zone_count = ZONES.len().max(1);
     let zone = clamped_zone(zone);
-    let cache = DISTANCE_ORDER.get_or_init(|| (0..zone_count).map(|_| OnceLock::new()).collect());
-    let Some(slot) = cache.get(zone) else {
-        return &[];
-    };
-    slot.get_or_init(|| {
-        let business_distances: Vec<f32> = (0..catalog::BUSINESSES.len())
-            .map(|biz_idx| business_distance(zone, biz_idx))
-            .collect();
-        let product_business = product_business_index();
-        let distance_of = |product_idx: usize| {
-            product_business
-                .get(product_idx)
-                .copied()
-                .flatten()
-                .and_then(|biz_idx| business_distances.get(biz_idx).copied())
-                .unwrap_or(f32::INFINITY)
-        };
-        let mut order: Vec<usize> = (0..catalog::PRODUCTS.len()).collect();
-        order.sort_by(|&a, &b| {
-            distance_of(a)
-                .total_cmp(&distance_of(b))
-                .then_with(|| a.cmp(&b))
-        });
-        order
+    with_index(|index| {
+        index
+            .distance_order
+            .get(zone)
+            .map(|order| order.as_slice())
+            .unwrap_or(&[])
     })
-    .as_slice()
 }
 
 #[cfg(test)]
@@ -368,18 +381,18 @@ mod tests {
         let listed = categories();
         assert!(!listed.is_empty());
         let total: usize = listed.iter().map(|category| category.count).sum();
-        assert_eq!(total, catalog::PRODUCTS.len());
+        assert_eq!(total, catalog::products().len());
 
         for (pos, category) in listed.iter().enumerate() {
             assert!(category.count > 0, "{} must have products", category.name);
             let products = category_products(pos + 1);
             assert_eq!(products.len(), category.count);
             assert_eq!(products.first().copied(), Some(category.first_idx));
-            let first = &catalog::PRODUCTS[category.first_idx];
+            let first = &catalog::products()[category.first_idx];
             assert_eq!(first.category, category.name);
             assert_eq!(first.sector, category.sector);
             for &idx in products {
-                assert_eq!(catalog::PRODUCTS[idx].category, category.name);
+                assert_eq!(catalog::products()[idx].category, category.name);
             }
             if pos > 0 {
                 let previous = &listed[pos - 1];
@@ -397,9 +410,9 @@ mod tests {
 
     #[test]
     fn business_products_lists_every_product_for_its_business() {
-        for (biz_idx, business) in catalog::BUSINESSES.iter().enumerate() {
+        for (biz_idx, business) in catalog::businesses().iter().enumerate() {
             let listed = business_products(biz_idx);
-            let expected: Vec<usize> = catalog::PRODUCTS
+            let expected: Vec<usize> = catalog::products()
                 .iter()
                 .enumerate()
                 .filter(|(_, product)| product.business == business.name)
@@ -408,19 +421,19 @@ mod tests {
             assert_eq!(listed, expected.as_slice());
             assert!(!listed.is_empty(), "{} must have products", business.name);
         }
-        assert!(business_products(catalog::BUSINESSES.len()).is_empty());
+        assert!(business_products(catalog::businesses().len()).is_empty());
     }
 
     #[test]
     fn search_is_accent_insensitive_and_finds_nachos() {
         let nachos = search_products("Nachos");
-        let nachos_idx = catalog::PRODUCTS
+        let nachos_idx = catalog::products()
             .iter()
             .position(|product| product.name == "Nachos")
             .expect("catalog includes Nachos");
         assert_eq!(nachos.first().copied(), Some(nachos_idx));
 
-        let mut seen = vec![false; catalog::PRODUCTS.len()];
+        let mut seen = vec![false; catalog::products().len()];
         for &idx in &nachos {
             assert!(idx < seen.len());
             assert!(!seen[idx], "search results must not repeat products");
@@ -437,14 +450,14 @@ mod tests {
         assert!(
             panaderia
                 .iter()
-                .any(|&idx| catalog::PRODUCTS[idx].business == "Panadería y cafetería BM")
+                .any(|&idx| catalog::products()[idx].business == "Panadería y cafetería BM")
         );
 
         let pina = search_products("pina");
         assert!(!pina.is_empty());
         assert!(
             pina.iter()
-                .any(|&idx| catalog::PRODUCTS[idx].name.contains("piña"))
+                .any(|&idx| catalog::products()[idx].name.contains("piña"))
         );
 
         let fresa = search_products("fresa");
@@ -452,20 +465,20 @@ mod tests {
         assert!(
             fresa
                 .iter()
-                .any(|&idx| fold(catalog::PRODUCTS[idx].name).contains("fresa"))
+                .any(|&idx| fold(catalog::products()[idx].name).contains("fresa"))
         );
     }
 
     #[test]
     fn search_ranks_names_before_category_and_business() {
         let tacos = search_products("tacos");
-        assert_eq!(catalog::PRODUCTS[tacos[0]].name, "Tacos");
+        assert_eq!(catalog::products()[tacos[0]].name, "Tacos");
 
         let hits = search_products("pollo");
         assert!(!hits.is_empty());
         let pos_of = |predicate: fn(&catalog::Product) -> bool| {
             hits.iter()
-                .position(|&idx| predicate(&catalog::PRODUCTS[idx]))
+                .position(|&idx| predicate(&catalog::products()[idx]))
                 .expect("expected match in search results")
         };
 
@@ -487,33 +500,33 @@ mod tests {
     #[test]
     fn distances_use_zone_haversine_and_clamp_zone() {
         let zone = &ZONES[0];
-        let business = &catalog::BUSINESSES[0];
+        let business = &catalog::businesses()[0];
         let expected = distance_km(zone.lat, zone.lng, business.lat, business.lng);
         assert!((business_distance(0, 0) - expected).abs() < 1e-4);
 
         let last = ZONES.len().saturating_sub(1);
         assert_eq!(business_distance(usize::MAX, 0), business_distance(last, 0));
-        assert!(business_distance(0, catalog::BUSINESSES.len()).is_infinite());
+        assert!(business_distance(0, catalog::businesses().len()).is_infinite());
 
-        let nachos_idx = catalog::PRODUCTS
+        let nachos_idx = catalog::products()
             .iter()
             .position(|product| product.name == "Nachos")
             .unwrap();
-        let nachos_business = catalog::BUSINESSES
+        let nachos_business = catalog::businesses()
             .iter()
-            .position(|biz| biz.name == catalog::PRODUCTS[nachos_idx].business)
+            .position(|biz| biz.name == catalog::products()[nachos_idx].business)
             .unwrap();
         assert_eq!(
             product_distance(0, nachos_idx),
             business_distance(0, nachos_business)
         );
-        assert!(product_distance(0, catalog::PRODUCTS.len()).is_infinite());
+        assert!(product_distance(0, catalog::products().len()).is_infinite());
 
         // Products from the same business share one distance for every zone.
-        let same_business = catalog::PRODUCTS
+        let same_business = catalog::products()
             .iter()
             .enumerate()
-            .filter(|(_, product)| product.business == catalog::PRODUCTS[nachos_idx].business)
+            .filter(|(_, product)| product.business == catalog::products()[nachos_idx].business)
             .map(|(idx, _)| idx);
         let last_zone = ZONES.len().saturating_sub(1);
         for idx in same_business {
@@ -528,9 +541,9 @@ mod tests {
     fn sorted_products_by_distance_orders_by_distance_then_index() {
         for zone in 0..ZONES.len() {
             let sorted = sorted_products_by_distance(zone);
-            assert_eq!(sorted.len(), catalog::PRODUCTS.len());
+            assert_eq!(sorted.len(), catalog::products().len());
 
-            let mut seen = vec![false; catalog::PRODUCTS.len()];
+            let mut seen = vec![false; catalog::products().len()];
             for &idx in sorted {
                 assert!(idx < seen.len());
                 assert!(!seen[idx]);
@@ -546,12 +559,12 @@ mod tests {
                 }
             }
 
-            let nearest = (0..catalog::BUSINESSES.len())
+            let nearest = (0..catalog::businesses().len())
                 .min_by(|&a, &b| business_distance(zone, a).total_cmp(&business_distance(zone, b)))
                 .unwrap();
             assert_eq!(
-                catalog::PRODUCTS[sorted[0]].business,
-                catalog::BUSINESSES[nearest].name
+                catalog::products()[sorted[0]].business,
+                catalog::businesses()[nearest].name
             );
 
             assert_eq!(

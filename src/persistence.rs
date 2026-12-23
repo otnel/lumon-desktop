@@ -10,9 +10,42 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::State;
+use crate::agency;
 use crate::catalog;
 use crate::location;
+use crate::merchant;
 use crate::theme::{Appearance, ThemeStyle};
+
+fn hex_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 2);
+    for byte in value.as_bytes() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn hex_decode(value: &str) -> Option<String> {
+    if !value.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(value.len() / 2);
+    let raw = value.as_bytes();
+    for pair in raw.as_chunks::<2>().0 {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        bytes.push(((hi << 4) | lo) as u8);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn safe_text(value: &str, max_chars: usize) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect();
+    cleaned.trim().to_string()
+}
 
 /// Last text written by [`autosave`] (or primed after [`load_into`]), so the
 /// poll loop does not rewrite the file when nothing changed.
@@ -91,11 +124,59 @@ pub fn encode(s: &State) -> String {
     ));
     out.push_str(&format!("zone={}\n", s.zone));
     out.push_str(&format!("sort={}\n", s.sort));
+    for business in &s.merchant.local_businesses {
+        out.push_str(&format!(
+            "merchant_business={}|{}|{}|{}|{}|{}|{}\n",
+            business.id,
+            hex_encode(&business.owner_email),
+            hex_encode(&business.name),
+            hex_encode(&business.category),
+            hex_encode(&business.address),
+            business.zone_idx,
+            business.prep_minutes
+        ));
+    }
+    for product in &s.merchant.products {
+        out.push_str(&format!(
+            "merchant_product={}|{}|{}|{}|{}|{}|{}\n",
+            product.id,
+            product.business_idx,
+            hex_encode(&product.name),
+            hex_encode(&product.description),
+            hex_encode(&product.category),
+            product.price.max(1),
+            if product.available { 1 } else { 0 }
+        ));
+    }
     out.push_str(&format!("negocio_business={}\n", s.negocio_business));
     out.push_str(&format!("favorites={favorites}\n"));
     out.push_str(&format!("onboarding_seen={seen}\n"));
     if !seen {
         out.push_str("first_run=1\n");
+    }
+    if let Some(owner) = &s.agency.owner {
+        out.push_str(&format!("agency_owner={}\n", hex_encode(owner)));
+    }
+    if s.agency.name != "Mi agencia" || s.agency.sample {
+        out.push_str(&format!("agency_name={}\n", hex_encode(&s.agency.name)));
+    }
+    if s.agency.sample {
+        out.push_str("agency_sample=1\n");
+    }
+    for courier in &s.agency.couriers {
+        out.push_str(&format!(
+            "agency_courier={}|{}|{}|{}|{}|{}|{}|{}|{:.6}|{:.6}\n",
+            courier.id,
+            hex_encode(&courier.name),
+            courier.zone_idx,
+            courier.presence.code(),
+            courier.offers_accepted,
+            courier.offers_denied,
+            courier.offers_pending,
+            courier.deliveries_completed,
+            courier.lat,
+            courier.lng
+        ));
     }
     out
 }
@@ -152,9 +233,62 @@ fn apply_text(state: &mut State, text: &str) {
                     state.sort = v.min(2);
                 }
             }
+            "merchant_business" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 7 && state.merchant.local_businesses.len() < 32 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let owner = hex_decode(parts[1]).map(|v| safe_text(&v, 120));
+                    let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
+                    let category = hex_decode(parts[3]).map(|v| safe_text(&v, 40));
+                    let address = hex_decode(parts[4]).map(|v| safe_text(&v, 100));
+                    let zone_idx = parts[5].parse::<usize>().ok();
+                    let prep_minutes = parts[6].parse::<u32>().ok();
+                    if let (Some(id), Some(owner), Some(name), Some(category), Some(address), Some(zone_idx), Some(prep_minutes)) = (
+                        id,
+                        owner,
+                        name,
+                        category,
+                        address,
+                        zone_idx,
+                        prep_minutes,
+                    ) {
+                        let valid = !name.is_empty()
+                            && !owner.is_empty()
+                            && zone_idx < location::ZONES.len()
+                            && state
+                                .merchant
+                                .local_businesses
+                                .iter()
+                                .all(|b| b.id != id);
+                        if valid {
+                            let category = if category.is_empty() {
+                                "Comercios locales".to_string()
+                            } else {
+                                category
+                            };
+                            state.merchant.local_businesses.push(merchant::LocalBusiness {
+                                id,
+                                owner_email: owner.to_ascii_lowercase(),
+                                name,
+                                category,
+                                address,
+                                zone_idx,
+                                prep_minutes: prep_minutes.clamp(5, 180),
+                            });
+                            state.merchant.next_business_id = state
+                                .merchant
+                                .next_business_id
+                                .max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
             "negocio_business" => {
                 if let Ok(v) = value.parse::<usize>() {
-                    let max = catalog::BUSINESSES.len().saturating_sub(1);
+                    let max = catalog::SNAPSHOT_BUSINESSES
+                        .len()
+                        .saturating_add(state.merchant.local_businesses.len())
+                        .saturating_sub(1);
                     state.negocio_business = v.min(max);
                 }
             }
@@ -168,7 +302,7 @@ fn apply_text(state: &mut State, text: &str) {
                     let Ok(idx) = token.parse::<usize>() else {
                         continue;
                     };
-                    if idx >= catalog::PRODUCTS.len() {
+                    if idx >= catalog::SNAPSHOT_PRODUCTS.len() + state.merchant.products.len() {
                         continue;
                     }
                     if favorites.len() >= 64 {
@@ -179,6 +313,140 @@ fn apply_text(state: &mut State, text: &str) {
                     }
                 }
                 state.favorites = favorites;
+            }
+            "merchant_product" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 7 && state.merchant.products.len() < 256 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok();
+                    let name = hex_decode(parts[2]).map(|v| safe_text(&v, 80));
+                    let description = hex_decode(parts[3]).map(|v| safe_text(&v, 400));
+                    let category = hex_decode(parts[4]).map(|v| safe_text(&v, 60));
+                    let price = parts[5].parse::<i64>().ok();
+                    let available = parse_bool(parts[6]);
+                    if let (Some(id), Some(business_idx), Some(name), Some(description), Some(category), Some(price), Some(available)) = (
+                        id,
+                        business_idx,
+                        name,
+                        description,
+                        category,
+                        price,
+                        available,
+                    ) {
+                        let max_business = catalog::SNAPSHOT_BUSINESSES
+                            .len()
+                            .saturating_add(state.merchant.local_businesses.len());
+                        let valid = !name.is_empty()
+                            && price > 0
+                            && business_idx < max_business
+                            && state.merchant.products.iter().all(|p| p.id != id);
+                        if valid {
+                            let category = if category.is_empty() {
+                                "Varios".to_string()
+                            } else {
+                                category
+                            };
+                            state.merchant.products.push(merchant::MerchantProduct {
+                                id,
+                                business_idx,
+                                name,
+                                description,
+                                category,
+                                price,
+                                available,
+                            });
+                            state.merchant.next_id = state
+                                .merchant
+                                .next_id
+                                .max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
+            "agency_owner" => {
+                if let Some(owner) = hex_decode(value) {
+                    let owner = safe_text(&owner, 120).to_ascii_lowercase();
+                    if !owner.is_empty() {
+                        state.agency.owner = Some(owner);
+                    }
+                }
+            }
+            "agency_name" => {
+                if let Some(name) = hex_decode(value) {
+                    let name = safe_text(&name, 80);
+                    if !name.is_empty() {
+                        state.agency.name = name;
+                    }
+                }
+            }
+            "agency_sample" => {
+                if let Some(sample) = parse_bool(&lower) {
+                    state.agency.sample = sample;
+                }
+            }
+            "agency_courier" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 10 && state.agency.couriers.len() < 64 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let name = hex_decode(parts[1]).map(|v| safe_text(&v, 60));
+                    let zone_idx = parts[2].parse::<usize>().ok();
+                    let presence = agency::Presence::from_code(parts[3]);
+                    let accepted = parts[4].parse::<u32>().ok();
+                    let denied = parts[5].parse::<u32>().ok();
+                    let pending = parts[6].parse::<u32>().ok();
+                    let deliveries = parts[7].parse::<u32>().ok();
+                    let lat = parts[8].parse::<f32>().ok();
+                    let lng = parts[9].parse::<f32>().ok();
+                    if let (
+                        Some(id),
+                        Some(name),
+                        Some(zone_idx),
+                        Some(presence),
+                        Some(accepted),
+                        Some(denied),
+                        Some(pending),
+                        Some(deliveries),
+                        Some(lat),
+                        Some(lng),
+                    ) = (
+                        id,
+                        name,
+                        zone_idx,
+                        presence,
+                        accepted,
+                        denied,
+                        pending,
+                        deliveries,
+                        lat,
+                        lng,
+                    ) {
+                        let valid = !name.is_empty()
+                            && zone_idx < location::ZONES.len()
+                            && state.agency.couriers.iter().all(|c| c.id != id);
+                        if valid {
+                            let zone = &location::ZONES[zone_idx];
+                            let lat = if lat.is_finite() { lat } else { zone.lat };
+                            let lng = if lng.is_finite() { lng } else { zone.lng };
+                            state.agency.couriers.push(agency::Courier {
+                                id,
+                                name,
+                                zone_idx,
+                                presence,
+                                lat,
+                                lng,
+                                last_fix: None,
+                                offers_accepted: accepted.min(1_000_000),
+                                offers_denied: denied.min(1_000_000),
+                                offers_pending: pending.min(1_000_000),
+                                deliveries_completed: deliveries.min(1_000_000),
+                            });
+                            state.agency.next_id = state
+                                .agency
+                                .next_id
+                                .max(id.saturating_add(1));
+                        }
+                    }
+                }
             }
             "onboarding_seen" => onboarding_seen = parse_bool(&lower),
             "first_run" => first_run = parse_bool(&lower) == Some(true),
@@ -192,6 +460,10 @@ fn apply_text(state: &mut State, text: &str) {
     if onboarding_seen == Some(false) && first_run {
         state.onboarding = true;
     }
+    if state.agency.selected.is_none() {
+        state.agency.selected = state.agency.couriers.first().map(|c| c.id);
+    }
+    merchant::sync_catalog(state);
 }
 
 /// Remember the current state as the last-saved text so the next [`autosave`]
@@ -275,7 +547,7 @@ mod tests {
         assert_eq!(state.appearance, Appearance::Dark);
         assert_eq!(state.zone, location::ZONES.len() - 1);
         assert_eq!(state.sort, 2);
-        assert_eq!(state.negocio_business, catalog::BUSINESSES.len() - 1);
+        assert_eq!(state.negocio_business, catalog::businesses().len() - 1);
         assert_eq!(state.favorites, vec![3, 7]);
         assert!(!state.onboarding, "no first_run key means no auto-open");
     }
@@ -318,6 +590,67 @@ mod tests {
         apply_text(&mut bogus, "motion=warp
 ");
         assert!(!bogus.reduce_motion, "invalid value ignored");
+    }
+
+    #[test]
+    fn merchant_catalog_and_agency_roster_round_trip() {
+        let mut state = State::default();
+        state.merchant.products.push(merchant::MerchantProduct {
+            id: 3,
+            business_idx: 2,
+            name: "Casado \"especial\"\n".to_string(),
+            description: "Con plátano maduro".to_string(),
+            category: "Casados".to_string(),
+            price: 4200,
+            available: false,
+        });
+        state.merchant.next_id = 4;
+        state.merchant.local_businesses.push(merchant::LocalBusiness {
+            id: 7,
+            owner_email: "duena@lumon.cr".to_string(),
+            name: "Panadería La Marina".to_string(),
+            category: "Panadería".to_string(),
+            address: "Avenida 2".to_string(),
+            zone_idx: 1,
+            prep_minutes: 30,
+        });
+        state.merchant.next_business_id = 8;
+        state.role = crate::Role::CourierAdmin;
+        agency::load_sample(&mut state);
+        state.agency.name = "Agencia Limón".to_string();
+        state.agency.owner = Some("courier@lumon.cr".to_string());
+
+        let encoded = encode(&state);
+        let mut loaded = State::default();
+        apply_text(&mut loaded, &encoded);
+
+        assert_eq!(loaded.merchant.products.len(), 1);
+        let product = &loaded.merchant.products[0];
+        assert_eq!(product.id, 3);
+        assert_eq!(product.business_idx, 2);
+        assert_eq!(product.name, "Casado \"especial\"");
+        assert_eq!(product.price, 4200);
+        assert!(!product.available);
+        assert_eq!(loaded.merchant.next_id, 4);
+
+        assert_eq!(loaded.merchant.local_businesses.len(), 1);
+        let business = &loaded.merchant.local_businesses[0];
+        assert_eq!(business.id, 7);
+        assert_eq!(business.owner_email, "duena@lumon.cr");
+        assert_eq!(business.name, "Panadería La Marina");
+        assert_eq!(business.zone_idx, 1);
+        assert_eq!(loaded.merchant.next_business_id, 8);
+        assert_eq!(catalog::businesses().len(), catalog::SNAPSHOT_BUSINESSES.len() + 1);
+
+        assert_eq!(loaded.agency.owner.as_deref(), Some("courier@lumon.cr"));
+        assert_eq!(loaded.agency.name, "Agencia Limón");
+        assert!(loaded.agency.sample);
+        assert_eq!(loaded.agency.couriers.len(), 4);
+        assert_eq!(loaded.agency.couriers[0].name, "Ana Rojas");
+        assert_eq!(loaded.agency.couriers[0].offers_accepted, 18);
+        assert_eq!(loaded.agency.couriers[2].presence, agency::Presence::Offline);
+        assert_eq!(loaded.agency.selected, Some(1));
+        assert_eq!(loaded.agency.next_id, 5);
     }
 
     #[test]

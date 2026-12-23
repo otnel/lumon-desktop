@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod agency;
+mod auth;
 mod catalog;
 mod chat;
 mod deals;
@@ -8,6 +10,7 @@ mod home;
 mod icons;
 mod index;
 mod location;
+mod merchant;
 mod notifications;
 mod onboarding;
 mod palette;
@@ -88,7 +91,7 @@ pub struct State {
     pub sort: usize,
     pub command_open: bool,
     pub command_query: TextEdit,
-    /// Selected business on the Negocio panel (index into `catalog::BUSINESSES`).
+    /// Selected business on the Negocio panel (index into `catalog::businesses()`).
     pub negocio_business: usize,
     /// Address / reference typed in the location modal.
     pub pickup_address: TextEdit,
@@ -143,6 +146,14 @@ pub struct State {
     pub swap_origin: [f32; 2],
     /// An update is available; the update popover offers the Actualizar action.
     pub update_available: bool,
+    /// Merchant-owned local catalog products (session-local / persisted).
+    pub merchant: merchant::MerchantState,
+    /// Courier admin agency roster, metrics and 5-minute refresh state.
+    pub agency: agency::AgencyState,
+    /// Local account authentication overlay and active session.
+    pub auth: auth::AuthState,
+    pub account: Option<auth::Session>,
+    pub account_menu_open: bool,
     /// Clock deadline for the post-update notice card; `None` when hidden.
     pub update_notice_until: Option<f64>,
     /// Set when Reduce Motion accepts an update so the notice appears next poll.
@@ -205,6 +216,11 @@ impl Default for State {
             swap_seq: 0,
             swap_origin: [0.13, 0.86],
             update_available: false,
+            merchant: merchant::MerchantState::default(),
+            agency: agency::AgencyState::default(),
+            auth: auth::AuthState::default(),
+            account: None,
+            account_menu_open: false,
             update_notice_until: None,
             update_notice_pending: false,
         }
@@ -218,7 +234,7 @@ impl State {
 
     /// Opens the product window and records the product in Recientes.
     pub fn open_product(&mut self, idx: usize) {
-        if idx < catalog::PRODUCTS.len() {
+        if idx < catalog::products().len() {
             self.recent.retain(|seen| *seen != idx);
             self.recent.insert(0, idx);
             self.recent.truncate(8);
@@ -293,6 +309,9 @@ fn palette_shortcut(s: &mut State, ev: &KeyEvent) -> bool {
 }
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
+    if s.auth.open {
+        return false;
+    }
     if s.swap_active() {
         s.finish_swap();
     }
@@ -303,7 +322,22 @@ fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
 const SCENES: &[(&str, fn(&mut State))] = &[
     ("chat", |s| s.active_order = Some(ActiveOrder)),
     ("courier", |s| s.role = Role::CourierAdmin),
+    ("courier-admin", |s| {
+        s.role = Role::CourierAdmin;
+        agency::load_sample(s);
+    }),
     ("merchant", |s| s.role = Role::Negocio),
+    ("merchant-setup", |s| {
+        s.role = Role::Negocio;
+        s.account = Some(auth::Session {
+            email: "negocio@lumon.cr".to_string(),
+            role: Role::Negocio,
+        });
+    }),
+    ("merchant-catalog", |s| {
+        s.role = Role::Negocio;
+        s.selected = 2;
+    }),
     ("location", |s| s.location_modal = true),
     ("product", |s| s.product_view = Some(ProductView::new(42))),
     ("cart", |s| {
@@ -312,13 +346,13 @@ const SCENES: &[(&str, fn(&mut State))] = &[
                 product_idx: 0,
                 qty: 2,
                 choices: Vec::new(),
-                unit_price: catalog::PRODUCTS[0].price,
+                unit_price: catalog::products()[0].price,
             },
             CartItem {
                 product_idx: 42,
                 qty: 1,
                 choices: vec![("Pollo".to_string(), 400)],
-                unit_price: catalog::PRODUCTS[42].price + 400,
+                unit_price: catalog::products()[42].price + 400,
             },
         ];
         s.flow = Some(Flow::default());
@@ -328,7 +362,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
             product_idx: 0,
             qty: 1,
             choices: Vec::new(),
-            unit_price: catalog::PRODUCTS[0].price,
+            unit_price: catalog::products()[0].price,
         }];
         let mut flow = Flow::default();
         flow.step = shop::Step::Payment;
@@ -343,11 +377,11 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.notifications = vec![
             notifications::Notice {
                 id: 3,
-                title: format!("{} confirmado", catalog::PRODUCTS[0].name),
+                title: format!("{} confirmado", catalog::products()[0].name),
                 detail: format!(
                     "{} · {}",
-                    catalog::PRODUCTS[0].business,
-                    home::format_price(catalog::PRODUCTS[0].price)
+                    catalog::products()[0].business,
+                    home::format_price(catalog::products()[0].price)
                 ),
                 kind: notifications::NoticeKind::Order,
                 read: false,
@@ -357,7 +391,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
                 title: "Guardado en favoritos".to_string(),
                 detail: format!(
                     "{} · {}",
-                    catalog::PRODUCTS[35].name, catalog::PRODUCTS[35].business
+                    catalog::products()[35].name, catalog::products()[35].business
                 ),
                 kind: notifications::NoticeKind::Favorite,
                 read: false,
@@ -376,7 +410,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
             product_idx: 0,
             qty: 1,
             choices: Vec::new(),
-            unit_price: catalog::PRODUCTS[0].price,
+            unit_price: catalog::products()[0].price,
         };
         s.orders = vec![PlacedOrder {
             number: "LM-0001".to_string(),
@@ -403,7 +437,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("mono-light", |s| s.appearance = theme::Appearance::Light),
     ("mono-dark", |s| s.appearance = theme::Appearance::Dark),
     ("done", |s| {
-        let product = &catalog::PRODUCTS[0];
+        let product = &catalog::products()[0];
         let item = shop::CartItem {
             product_idx: 0,
             qty: 1,
@@ -446,6 +480,25 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("hero-1", |s| s.hero_slide = 1),
     ("hero-2", |s| s.hero_slide = 2),
     ("update", |s| s.update_available = true),
+    ("signin", |s| {
+        s.auth.open = true;
+        s.auth.screen = auth::Screen::SignIn;
+    }),
+    ("signup", |s| {
+        s.auth.open = true;
+        s.auth.screen = auth::Screen::Register;
+        s.auth.email.replace_text("cliente@lumon.cr");
+        s.auth.role = Role::Cliente;
+    }),
+    ("verify", |s| {
+        s.auth.open = true;
+        s.auth.screen = auth::Screen::Verify;
+        s.auth.email.replace_text("cliente@lumon.cr");
+        s.auth.pending_email = Some("cliente@lumon.cr".to_string());
+        s.auth.local_code = Some("482913".to_string());
+        s.auth.notice =
+            Some("Enviamos un código de verificación a cliente@lumon.cr.".to_string());
+    }),
     ("favorites", |s| {
         s.favorites = vec![0, 35, 42];
         s.selected = 3;
@@ -484,6 +537,11 @@ fn main() {
             if !std::env::args().any(|arg| arg == "--snap" || arg == "--script") {
                 persistence::load_into(s);
             }
+            // Interactive launches require an authenticated local account;
+            // headless snapshots/scripts keep deterministic scene state.
+            if !rune::is_headless() {
+                auth::load_into(s);
+            }
             // Scene and saved-preference application never animate on launch.
             s.finish_swap();
             if update_available_on_launch() {
@@ -493,8 +551,9 @@ fn main() {
         poll: Some(|s, t, tx| {
             let a = toasts::poll(s);
             let b = s.advance_swap(t, tx);
-            let c = persistence::autosave(s);
-            a || b || c
+            let c = agency::advance(s, t, tx);
+            let d = persistence::autosave(s);
+            a || b || c || d
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -691,7 +750,7 @@ mod tests {
         let cats = home::product_categories();
         assert_eq!(cats.len(), 25);
         assert!(cats.iter().all(|(_, count, _)| *count > 0));
-        assert_eq!(cats.iter().map(|(_, c, _)| *c).sum::<usize>(), catalog::PRODUCTS.len());
+        assert_eq!(cats.iter().map(|(_, c, _)| *c).sum::<usize>(), catalog::products().len());
 
         let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env);
         rt.frame(0.0);
@@ -789,7 +848,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.product_view.is_none());
         assert_eq!(rt.state.cart.len(), 1);
-        assert_eq!(rt.state.cart[0].unit_price, catalog::PRODUCTS[42].price + 400);
+        assert_eq!(rt.state.cart[0].unit_price, catalog::products()[42].price + 400);
 
         let press = |rt: &mut Runtime<State>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} not found"));
@@ -865,8 +924,8 @@ mod tests {
         assert_eq!(rt.state.selected, 0);
         assert!(rt.find("business-0").is_none(), "no marketplace in Courier admin");
         assert!(
-            rt.find("courier-scroll").is_some(),
-            "Courier admin monitoring panel"
+            rt.find("agency-scroll").is_some(),
+            "Courier admin agency dashboard"
         );
 
         // Courier admin has 4 sections (Panel, Couriers, Entregas, Ajustes).
@@ -1030,7 +1089,7 @@ mod tests {
                     product_idx: 0,
                     qty: 1,
                     choices: Vec::new(),
-                    unit_price: catalog::PRODUCTS[0].price,
+                    unit_price: catalog::products()[0].price,
                 }],
                 favorites: vec![1, 2],
                 orders: vec![shop::PlacedOrder {
@@ -1211,9 +1270,322 @@ mod tests {
         };
         let mut rt = Runtime::new(rt_state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
+        assert!(rt.find("agency-scroll").is_some());
+        assert!(rt.find("agency-empty").is_some(), "no seeded fake couriers");
+        assert!(rt.find("agency-map").is_none(), "map waits for a roster");
+
+        press(&mut rt, "nav-1");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-roster-empty").is_some());
+
+        press(&mut rt, "nav-2");
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("courier-scroll").is_some());
         assert!(rt.find("courier-kpis").is_some());
         assert!(rt.find("deliveries-section").is_some());
+    }
+
+    #[test]
+    fn merchant_creates_edits_hides_and_deletes_local_products() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::Negocio,
+                selected: 2,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("merchant-catalog-scroll").is_some());
+        assert!(rt.find("mcatalog-grid").is_some(), "bundled catalog kept");
+
+        press(&mut rt, "merchant-add-product-page");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.merchant.draft.is_some());
+        press(&mut rt, "merchant-product-save");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.merchant.draft.is_some());
+        assert!(rt.state.merchant.draft.as_ref().unwrap().error.is_some());
+        assert!(rt.find("merchant-product-error").is_some());
+
+        if let Some(draft) = rt.state.merchant.draft.as_mut() {
+            draft.name.replace_text("Casado local");
+            draft.price.replace_text("4500");
+            draft.category.replace_text("Casados");
+            draft.description.replace_text("Porción de la casa");
+        }
+        press(&mut rt, "merchant-product-save");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.merchant.draft.is_none());
+        assert_eq!(rt.state.merchant.products.len(), 1);
+        assert_eq!(rt.state.merchant.products[0].price, 4500);
+        assert!(rt.find("merchant-local-product-1").is_some());
+
+        press(&mut rt, "merchant-edit-1");
+        rt.frame(1.0 / 60.0);
+        if let Some(draft) = rt.state.merchant.draft.as_mut() {
+            draft.price.replace_text("5000");
+        }
+        press(&mut rt, "merchant-product-save");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.products[0].price, 5000);
+
+        press(&mut rt, "merchant-toggle-1");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.merchant.products[0].available);
+
+        press(&mut rt, "merchant-delete-1");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.merchant.products.is_empty());
+    }
+
+    #[test]
+    fn merchant_setup_owns_business_and_client_buys_local_product() {
+        let mut state = State {
+            role: Role::Negocio,
+            account: Some(auth::Session {
+                email: "duena@lumon.cr".to_string(),
+                role: Role::Negocio,
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("business-setup").is_some(), "Negocio owns a business first");
+        assert!(rt.find("negocio-scroll").is_none());
+
+        rt.state
+            .merchant
+            .business_draft
+            .name
+            .replace_text("Panadería La Marina");
+        rt.state
+            .merchant
+            .business_draft
+            .category
+            .replace_text("Panadería");
+        rt.state
+            .merchant
+            .business_draft
+            .address
+            .replace_text("Avenida 2, Limón centro");
+        press(&mut rt, "business-create");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("business-setup").is_none());
+        assert!(rt.find("negocio-scroll").is_some());
+        assert_eq!(rt.state.merchant.local_businesses.len(), 1);
+        let local_biz = merchant::owned_business_index(&rt.state).expect("owned business");
+        assert_eq!(local_biz, catalog::SNAPSHOT_BUSINESSES.len());
+        assert_eq!(
+            catalog::businesses().len(),
+            catalog::SNAPSHOT_BUSINESSES.len() + 1
+        );
+        assert_eq!(
+            catalog::businesses()[local_biz].name,
+            "Panadería La Marina"
+        );
+        assert_eq!(catalog::businesses()[local_biz].rating_count, 0);
+
+        press(&mut rt, "nav-2");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-catalog-scroll").is_some());
+        press(&mut rt, "merchant-add-product-page");
+        rt.frame(1.0 / 60.0);
+        if let Some(draft) = rt.state.merchant.draft.as_mut() {
+            draft.name.replace_text("Pan artesanal");
+            draft.price.replace_text("2500");
+            draft.category.replace_text("Panadería");
+        }
+        press(&mut rt, "merchant-product-save");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.products.len(), 1);
+
+        let local_idx = catalog::SNAPSHOT_PRODUCTS.len();
+        assert_eq!(catalog::products().len(), local_idx + 1);
+        assert_eq!(catalog::products()[local_idx].name, "Pan artesanal");
+        assert_eq!(
+            catalog::products()[local_idx].business,
+            "Panadería La Marina"
+        );
+        assert!(index::search_products("pan artesanal").contains(&local_idx));
+        assert!(index::business_products(local_biz).contains(&local_idx));
+        assert_eq!(catalog::products()[local_idx].price, 2500);
+
+        // Client sees the same runtime catalog index and can add it to cart.
+        let mut client = rt.state;
+        client.role = Role::Cliente;
+        client.account = Some(auth::Session {
+            email: "cliente@lumon.cr".to_string(),
+            role: Role::Cliente,
+        });
+        client.product_view = Some(ProductView::new(local_idx));
+        let mut crt = Runtime::new(client, view::view, (1280.0, 800.0), env_dark());
+        crt.frame(0.0);
+        assert!(crt.find("product-dialog").is_some());
+        press(&mut crt, "add-to-cart");
+        crt.frame(1.0 / 60.0);
+        assert_eq!(crt.state.cart.len(), 1);
+        assert_eq!(crt.state.cart[0].product_idx, local_idx);
+        assert_eq!(crt.state.cart[0].unit_price, 2500);
+        assert_eq!(
+            catalog::products()[crt.state.cart[0].product_idx].name,
+            "Pan artesanal"
+        );
+    }
+
+    #[test]
+    fn agency_binding_scopes_fleet_to_the_signed_in_admin() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        state.agency.owner = Some("ana@lumon.cr".to_string());
+        assert_eq!(state.agency.couriers.len(), 4);
+        agency::bind_owner(&mut state, "ana@lumon.cr");
+        assert_eq!(state.agency.couriers.len(), 4, "same owner keeps agency");
+        agency::bind_owner(&mut state, "otro@lumon.cr");
+        assert_eq!(state.agency.owner.as_deref(), Some("otro@lumon.cr"));
+        assert!(state.agency.couriers.is_empty(), "other agency starts clean");
+        assert!(!state.agency.sample);
+    }
+
+    #[test]
+    fn negocio_nav_sections_are_wired() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::Negocio,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        press(&mut rt, "nav-1");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("negocio-orders-scroll").is_some());
+        press(&mut rt, "nav-2");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-catalog-scroll").is_some());
+        press(&mut rt, "nav-3");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("negocio-customers-scroll").is_some());
+        press(&mut rt, "nav-4");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-scroll").is_some());
+    }
+
+    #[test]
+    fn agency_sample_roster_refreshes_every_five_minutes() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        assert!(state.agency.couriers.is_empty());
+        agency::load_sample(&mut state);
+        assert_eq!(state.agency.couriers.len(), 4);
+        assert!(state.agency.sample);
+        let m = agency::metrics(&state);
+        assert_eq!(m.total, 4);
+        assert_eq!(m.active, 3, "one courier is off shift");
+        assert_eq!(m.busy, 2);
+        assert_eq!(m.accepted, 62);
+        assert_eq!(m.denied, 10);
+        assert_eq!(m.pending, 6);
+        let rate = m.acceptance_rate().expect("decided offers");
+        assert!((rate - 62.0 / 72.0).abs() < 0.001);
+
+        let mut tx = rune::Tx::default();
+        assert!(agency::advance(&mut state, 0.0, &mut tx));
+        assert_eq!(state.agency.last_refresh, Some(0.0));
+        assert!(state.agency.couriers[0].last_fix.is_some());
+        let first_pos = (state.agency.couriers[0].lat, state.agency.couriers[0].lng);
+
+        assert!(!agency::advance(&mut state, 299.0, &mut tx));
+        assert!(agency::advance(&mut state, 300.0, &mut tx));
+        assert_eq!(state.agency.last_refresh, Some(300.0));
+        let second_pos = (state.agency.couriers[0].lat, state.agency.couriers[0].lng);
+        assert_ne!(first_pos, second_pos, "active courier moved on refresh");
+    }
+
+    #[test]
+    fn agency_add_courier_validates_and_computes_metrics() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::open_add(&mut state);
+        agency::add_courier(&mut state);
+        assert!(state.agency.couriers.is_empty());
+        assert!(state.agency.add.error.is_some());
+
+        state.agency.add.name.replace_text("Sofía Méndez");
+        state.agency.add.zone = 1;
+        agency::add_courier(&mut state);
+        assert_eq!(state.agency.couriers.len(), 1);
+        assert!(!state.agency.add_open);
+        let c = &state.agency.couriers[0];
+        assert_eq!(c.zone_idx, 1);
+        assert_eq!(c.presence, agency::Presence::Available);
+        assert_eq!(agency::acceptance_rate(c), None, "no decided offers yet");
+        assert_eq!(agency::metrics(&state).acceptance_rate(), None);
+
+        let id = c.id;
+        agency::set_presence(&mut state, id, agency::Presence::Busy);
+        agency::record_offer_accepted(&mut state, id);
+        agency::record_offer_denied(&mut state, id);
+        agency::record_delivery(&mut state, id);
+        let c = &state.agency.couriers[0];
+        assert_eq!(c.presence, agency::Presence::Busy);
+        assert_eq!(c.offers_accepted, 1);
+        assert_eq!(c.offers_denied, 1);
+        assert_eq!(c.deliveries_completed, 1);
+        assert_eq!(agency::acceptance_rate(c), Some(0.5));
+
+        // Adding a real courier to the labelled sample roster replaces the
+        // demo fleet instead of mixing it with real agency data.
+        agency::load_sample(&mut state);
+        agency::open_add(&mut state);
+        state.agency.add.name.replace_text("Courier real");
+        agency::add_courier(&mut state);
+        assert_eq!(state.agency.couriers.len(), 1);
+        assert!(!state.agency.sample);
+        assert_eq!(state.agency.name, "Mi agencia");
+        assert_eq!(state.agency.couriers[0].name, "Courier real");
+    }
+
+    #[test]
+    fn courier_admin_sample_scene_renders_map_and_roster() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::CourierAdmin,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        press(&mut rt, "agency-load-sample");
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-kpis").is_some());
+        assert!(rt.find("agency-map").is_some());
+        assert!(rt.find("agency-pin-1").is_some());
+        assert!(rt.find("agency-refresh").is_some());
+        assert!(rt.find("agency-detail-1").is_some());
+
+        press(&mut rt, "nav-1");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-roster-list").is_some());
+        assert!(rt.find("agency-courier-1").is_some());
+
+        press(&mut rt, "agency-add-courier");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-add-form").is_some());
     }
 
     #[test]
@@ -1723,5 +2095,244 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("products-header").is_some(), "results shown");
         assert!(rt.find("empty-state").is_none(), "no empty business error");
+    }
+
+    fn test_auth_store(name: &str) -> (auth::Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lumon-auth-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        (auth::Store::at(dir.clone()), dir)
+    }
+
+    #[test]
+    fn auth_register_verify_session_and_sign_out() {
+        let (store, dir) = test_auth_store("register");
+        let mut state = State::default();
+        state.auth.screen = auth::Screen::Register;
+        state.auth.email.replace_text("  Cliente@Lumon.cr ");
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto123");
+        state.auth.role = Role::Cliente;
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        assert!(state.account.is_none(), "sign-in waits for email verification");
+        let code = state.auth.local_code.clone().expect("local verification code");
+        assert_eq!(code.len(), 6);
+
+        let outbox = std::fs::read_to_string(dir.join("email-outbox.txt")).expect("outbox");
+        assert!(outbox.contains("cliente@lumon.cr"));
+        assert!(outbox.contains(&format!("Código: {code}")));
+        let accounts = std::fs::read_to_string(dir.join("accounts.txt")).expect("accounts");
+        assert!(accounts.contains("cliente@lumon.cr"));
+        assert!(!accounts.contains("secreto123"), "password is never stored plain");
+
+        state.auth.code.replace_text("000000");
+        auth::verify_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        assert!(state.auth.error.is_some());
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert!(!state.auth.open);
+        assert_eq!(
+            state.account.as_ref().map(|a| a.email.as_str()),
+            Some("cliente@lumon.cr")
+        );
+        assert_eq!(state.role, Role::Cliente);
+
+        let mut restored = State::default();
+        auth::load_into_store(&mut restored, &store);
+        assert!(!restored.auth.open);
+        assert_eq!(restored.role, Role::Cliente);
+        assert_eq!(
+            restored.account.as_ref().map(|a| a.email.as_str()),
+            Some("cliente@lumon.cr")
+        );
+
+        state.favorites = vec![0, 2];
+        state.search.replace_text("nachos");
+        auth::sign_out_in(&mut state, &store);
+        assert!(state.account.is_none());
+        assert!(state.auth.open);
+        assert_eq!(state.auth.screen, auth::Screen::SignIn);
+        assert_eq!(state.role, Role::Cliente);
+        assert!(state.favorites.is_empty());
+        assert!(state.search.text.is_empty());
+        assert!(!dir.join("session.txt").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auth_merchant_and_courier_sign_in_and_unverified_flow() {
+        let (store, dir) = test_auth_store("roles");
+        let mut state = State::default();
+        state.auth.screen = auth::Screen::Register;
+        state.auth.email.replace_text("negocio@lumon.cr");
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto123");
+        state.auth.role = Role::Negocio;
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+
+        // Attempt to sign in before verifying -> verify screen with fresh code.
+        state.auth.password.replace_text("secreto123");
+        auth::sign_in_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        assert!(state.account.is_none());
+        let code = state.auth.local_code.clone().expect("resent code");
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert_eq!(state.role, Role::Negocio);
+        assert_eq!(
+            state.account.as_ref().map(|a| a.role),
+            Some(Role::Negocio)
+        );
+
+        auth::sign_out_in(&mut state, &store);
+        state.auth.password.replace_text("incorrecta");
+        auth::sign_in_in(&mut state, &store);
+        assert!(state.auth.error.is_some());
+        assert!(state.account.is_none());
+        state.auth.password.replace_text("secreto123");
+        auth::sign_in_in(&mut state, &store);
+        assert_eq!(state.role, Role::Negocio);
+
+        // Second account: Courier admin.
+        auth::sign_out_in(&mut state, &store);
+        state.auth.email.replace_text("courier@lumon.cr");
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto123");
+        state.auth.role = Role::CourierAdmin;
+        state.auth.screen = auth::Screen::Register;
+        auth::register_in(&mut state, &store);
+        let code = state.auth.local_code.clone().expect("courier code");
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert_eq!(state.role, Role::CourierAdmin);
+        assert_eq!(
+            state.account.as_ref().map(|a| a.role),
+            Some(Role::CourierAdmin)
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auth_screens_and_account_menu_render() {
+        let mut rt = Runtime::new(
+            State {
+                auth: auth::AuthState {
+                    open: true,
+                    screen: auth::Screen::SignIn,
+                    ..auth::AuthState::default()
+                },
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("auth-dialog").is_some());
+        assert!(rt.find("auth-email").is_some());
+        assert!(rt.find("auth-password").is_some());
+        assert!(rt.find("auth-submit").is_some());
+        rt.click("nav-1");
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.selected, 0,
+            "auth modal blocks clicks on the shell underneath"
+        );
+        assert!(rt.state.auth.open);
+        press(&mut rt, "auth-go-register");
+        rt.frame(0.0);
+        assert_eq!(rt.state.auth.screen, auth::Screen::Register);
+        assert!(rt.find("auth-confirm").is_some());
+        assert!(rt.find("auth-role-cliente").is_some());
+        press(&mut rt, "auth-role-negocio");
+        rt.frame(0.0);
+        assert_eq!(rt.state.auth.role, Role::Negocio);
+
+        let verify = State {
+            auth: auth::AuthState {
+                open: true,
+                screen: auth::Screen::Verify,
+                pending_email: Some("cliente@lumon.cr".to_string()),
+                local_code: Some("482913".to_string()),
+                ..auth::AuthState::default()
+            },
+            ..State::default()
+        };
+        let mut rt_verify = Runtime::new(verify, view::view, (1280.0, 800.0), env_dark());
+        rt_verify.frame(0.0);
+        assert!(rt_verify.find("auth-code").is_some());
+        assert!(rt_verify.find("auth-local-code").is_some());
+        assert!(rt_verify.find("auth-resend").is_some());
+        assert!(rt_verify.find("auth-back").is_some());
+
+        let mut rt_account = Runtime::new(
+            State {
+                role: Role::Negocio,
+                account: Some(auth::Session {
+                    email: "negocio@lumon.cr".to_string(),
+                    role: Role::Negocio,
+                }),
+                account_menu_open: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt_account.frame(0.0);
+        assert!(rt_account.find("account-menu").is_some());
+        assert!(rt_account.find("account-sign-out").is_some());
+        assert!(rt_account.find("auth-dialog").is_none());
+    }
+
+    #[test]
+    fn auth_registration_validation() {
+        let (store, dir) = test_auth_store("validation");
+        let mut state = State::default();
+        state.auth.screen = auth::Screen::Register;
+        state.auth.email.replace_text("no-es-correo");
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto123");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ingresa un correo válido.")
+        );
+
+        state.auth.email.replace_text("cliente@lumon.cr");
+        state.auth.password.replace_text("short");
+        state.auth.confirm.replace_text("short");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("La contraseña debe tener al menos 8 caracteres.")
+        );
+
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("otra12345");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Las contraseñas no coinciden.")
+        );
+
+        state.auth.confirm.replace_text("secreto123");
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+
+        state.auth.screen = auth::Screen::Register;
+        state.auth.password.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto123");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ya existe una cuenta con ese correo.")
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

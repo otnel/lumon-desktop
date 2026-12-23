@@ -17,8 +17,8 @@ use crate::view::interactive;
 pub fn overlay(s: &State, t: &Tokens) -> El {
     // Counts come from the bundled catalog snapshot, never hardcoded.
     let categories = home::product_categories().len();
-    let products = catalog::PRODUCTS.len();
-    let businesses = catalog::BUSINESSES.len();
+    let products = catalog::products().len();
+    let businesses = catalog::businesses().len();
     let marketplace = format!(
         "{categories} categorías, {products} productos y {businesses} negocios reales de Limón."
     );

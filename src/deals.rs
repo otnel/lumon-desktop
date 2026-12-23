@@ -50,7 +50,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     let mut affinity: Vec<&'static str> = Vec::new();
     let mut has_favorites = false;
     for idx in &s.favorites {
-        if let Some(product) = catalog::PRODUCTS.get(*idx) {
+        if let Some(product) = catalog::products().get(*idx) {
             has_favorites = true;
             affinity.push(product.category);
         }
@@ -58,7 +58,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     let mut has_orders = false;
     for order in &s.orders {
         for item in &order.items {
-            if let Some(product) = catalog::PRODUCTS.get(item.product_idx) {
+            if let Some(product) = catalog::products().get(item.product_idx) {
                 has_orders = true;
                 affinity.push(product.category);
             }
@@ -79,7 +79,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     // Score every product: affinity category +3, favorite +1, already in cart
     // -2, fallback category +1. Keep all products; the top six by score win
     // (ties keep catalog order).
-    let mut scored: Vec<(usize, i32)> = catalog::PRODUCTS
+    let mut scored: Vec<(usize, i32)> = catalog::products()
         .iter()
         .enumerate()
         .map(|(idx, product)| {
@@ -175,7 +175,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
 }
 
 fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
-    let product = &catalog::PRODUCTS[idx];
+    let product = &catalog::products()[idx];
     let price = home::format_price(product.price);
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
 
@@ -299,7 +299,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
         .recent
         .iter()
         .copied()
-        .filter(|idx| catalog::PRODUCTS.get(*idx).is_some())
+        .filter(|idx| catalog::products().get(*idx).is_some())
         .collect();
     if items.is_empty() {
         return el().key("recent-section").hidden(true);
@@ -307,7 +307,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
     let count_label = product_count_label(items.len());
     let mut strip = row().key("recent-row").w_full().gap(10.0).scroll_x();
     for &idx in &items {
-        let product = &catalog::PRODUCTS[idx];
+        let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
         let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
         strip = strip.child(interactive(
@@ -437,7 +437,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     for order in &s.orders {
         for item in &order.items {
             let idx = item.product_idx;
-            if catalog::PRODUCTS.get(idx).is_some() && !items.contains(&idx) {
+            if catalog::products().get(idx).is_some() && !items.contains(&idx) {
                 items.push(idx);
                 if items.len() == MAX_REORDER {
                     break;
@@ -455,7 +455,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     let count_label = product_count_label(items.len());
     let mut strip = row().key("reorder-row").w_full().gap(10.0).scroll_x();
     for &idx in &items {
-        let product = &catalog::PRODUCTS[idx];
+        let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
         let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
         strip = strip.child(interactive(

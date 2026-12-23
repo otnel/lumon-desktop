@@ -30,14 +30,19 @@ Read before changing code or UI:
 
 - **Three profiles never mix**: `Cliente`, `CourierAdmin`, `Negocio`. Each has
   its own sidebar, home and content.
-- **Real data only**: everything shown comes from `src/catalog.rs`, catalog
-  indexes in `src/index.rs`, or session state (`State`). No fake metrics,
-  discounts, couriers, or testimonials.
+- **Real data only**: everything shown comes from the bundled snapshot plus
+  merchant-created local businesses/products in the runtime catalog
+  (`src/catalog.rs`), catalog indexes in `src/index.rs`, or session/account
+  state (`State`). No fake metrics, discounts, couriers, or testimonials.
+  Local merchant products are owned by the signed-in Negocio account and are
+  purchasable by Cliente; courier agencies are owner-scoped to the signed-in
+  Courier admin.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
 - **Orders, cart, chat messages and addresses** are session-local until a
   backend connection is added. Preferences (theme, appearance, zone, sort,
-  business, favorites, onboarding) persist locally in the user config dir.
+  business, favorites, onboarding), merchant local catalog products and the
+  local courier agency roster persist locally in the user config dir.
 - **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
   visible wherever the map is rendered.
 

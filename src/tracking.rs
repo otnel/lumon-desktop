@@ -23,7 +23,7 @@ fn order_businesses(order: &PlacedOrder) -> Vec<&'static str> {
     let mut names: Vec<&'static str> = order
         .items
         .iter()
-        .map(|item| catalog::PRODUCTS[item.product_idx].business)
+        .map(|item| catalog::products()[item.product_idx].business)
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -284,7 +284,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
     // 2. Resumen ------------------------------------------------------------
     let mut items = col().key("tracking-items").w_full().gap(8.0);
     for (idx, item) in order.items.iter().enumerate() {
-        let product = &catalog::PRODUCTS[item.product_idx];
+        let product = &catalog::products()[item.product_idx];
         let mut info = col()
             .key("tracking-item-info")
             .grow(1.0)

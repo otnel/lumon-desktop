@@ -228,6 +228,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.order_tracking.is_some() {
         root = root.child(tracking::detail_modal(s, &t));
     }
+    if s.role == Role::Negocio && s.merchant.draft.is_some() {
+        root = root.child(crate::merchant::product_form(s, &t));
+    }
+    if s.role == Role::CourierAdmin && s.agency.add_open {
+        root = root.child(crate::agency::add_courier_modal(s, &t));
+    }
+    if s.role == Role::CourierAdmin && s.agency.rename_open {
+        root = root.child(crate::agency::rename_modal(s, &t));
+    }
     if s.command_open {
         root = root.child(palette::command_palette(s, &t));
     }
@@ -245,6 +254,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.notifications_open {
         root = root.child(notifications::panel(s, &t));
     }
+    if s.account_menu_open && s.account.is_some() && !s.auth.open {
+        root = root.child(account_menu(s, &t));
+    }
+    if s.auth.open && !s.onboarding {
+        root = root.child(crate::auth::overlay(s, &t));
+    }
     root = root.child(toasts::view(s, &t));
     let swap_data = if s.swap_active() && !cx.is_reduced_motion() {
         s.swap_effect_data()
@@ -253,6 +268,89 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     root = root.child(crate::transition::effect_slot(swap_data));
     root
+}
+
+/// Account popover for a signed-in local session.
+fn account_menu(s: &State, t: &Tokens) -> El {
+    let Some(account) = &s.account else {
+        return col();
+    };
+    let sign_out = interactive(
+        row()
+            .key("account-sign-out")
+            .role("button")
+            .label("Cerrar sesión")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(36.0)
+            .px(14.0)
+            .radius(18.0)
+            .center_y()
+            .justify_center()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| crate::auth::sign_out(state))
+            .child(
+                text("Cerrar sesión")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text),
+            ),
+    );
+    let close = interactive(
+        row()
+            .key("account-menu-close")
+            .role("button")
+            .label("Cancelar")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(36.0)
+            .px(12.0)
+            .radius(18.0)
+            .center_y()
+            .justify_center()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| state.account_menu_open = false)
+            .child(
+                text("Cancelar")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text_secondary),
+            ),
+    );
+
+    col()
+        .key("account-menu")
+        .role("dialog")
+        .label("Cuenta y perfil")
+        .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.account_menu_open = false)
+        .pin(Some(16.0), None, None, Some(92.0))
+        .w(300.0)
+        .radius(18.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .padding(14.0)
+        .gap(10.0)
+        .child(
+            text(account.email.clone())
+                .font(theme::CARD_TITLE)
+                .color(t.text)
+                .clip_x(),
+        )
+        .child(
+            text(format!("{} · Sesión activa", account.role.label()))
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        )
+        .child(row().w_full().gap(8.0).child(sign_out).child(close))
 }
 
 /// Bottom-left update prompt shown when an update is available. The primary
@@ -600,12 +698,22 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
         nav = nav.child(entry);
     }
 
+    let profile_title = s.role.label();
+    let profile_subtitle = s
+        .account
+        .as_ref()
+        .map(|account| account.email.clone())
+        .unwrap_or_else(|| "Cambiar perfil".to_string());
     let profile = interactive(
         row()
             .key("profile-chip")
             .role("button")
-            .label("Perfil y ajustes")
-            .help("Cambiar perfil")
+            .label("Cuenta y perfil")
+            .help(if s.account.is_some() {
+                "Abrir cuenta"
+            } else {
+                "Cambiar perfil"
+            })
             .focusable(true)
             .press_on_return()
             .w_full()
@@ -620,9 +728,13 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .hover(t.hover)
             .press(t.press)
             .on_press(|state: &mut State| {
-                // Pre-auth profile switch: roles are separate shells, so reset
-                // per-role selection and drafts when cycling profiles.
-                state.cycle_profile();
+                if state.account.is_some() {
+                    state.account_menu_open = !state.account_menu_open;
+                } else {
+                    // Pre-auth profile switch: roles are separate shells, so
+                    // reset per-role selection and drafts when cycling profiles.
+                    state.cycle_profile();
+                }
             })
             .child(
                 // Avatar stack: 32px initial disc + 9px accent status dot at
@@ -652,11 +764,12 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(1.0)
-                    .child(text(s.role.label()).font(theme::CHIP_TITLE).color(t.text))
+                    .child(text(profile_title).font(theme::CHIP_TITLE).color(t.text))
                     .child(
-                        text("Cambiar perfil")
+                        text(profile_subtitle)
                             .font(theme::CHIP_SUB)
-                            .color(t.text_secondary),
+                            .color(t.text_secondary)
+                            .clip_x(),
                     ),
             )
             .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)),
@@ -717,6 +830,36 @@ fn left_panel(s: &State, t: &Tokens) -> El {
     // clears `business_view` to return to the underlying section.
     if let (Role::Cliente, Some(biz)) = (s.role, s.business_view) {
         return crate::storefront::panel(s, t, biz);
+    }
+    if s.role == Role::Negocio {
+        if s.account
+            .as_ref()
+            .is_some_and(|a| a.role == Role::Negocio)
+            && crate::merchant::owned_business_index(s).is_none()
+        {
+            return if s.selected == 4 {
+                settings::settings_panel(s, t)
+            } else {
+                crate::merchant::business_setup_panel(s, t)
+            };
+        }
+        return match s.selected {
+            0 => roles::negocio_panel(s, t),
+            1 => roles::negocio_orders_panel(s, t),
+            2 => roles::negocio_catalog_panel(s, t),
+            3 => roles::negocio_customers_panel(s, t),
+            4 => settings::settings_panel(s, t),
+            _ => roles::negocio_panel(s, t),
+        };
+    }
+    if s.role == Role::CourierAdmin {
+        return match s.selected {
+            0 => crate::agency::dashboard_panel(s, t),
+            1 => crate::agency::couriers_panel(s, t),
+            2 => roles::courier_deliveries_panel(s, t),
+            3 => settings::settings_panel(s, t),
+            _ => crate::agency::dashboard_panel(s, t),
+        };
     }
     if s.selected == 0 {
         return match s.role {
