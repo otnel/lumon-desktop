@@ -8,9 +8,9 @@ Open-source repository: `github.com/otnel/lumon-desktop`.
 
 ## Demo
 
-[![LUMON Desktop — Cliente home](assets/media/lumon-desktop.png)](https://github.com/otnel/lumon-desktop/releases/download/demo-2026-12-22/lumon-update-wave.mp4)
+[![LUMON Desktop — Cliente home](assets/media/lumon-desktop.png)](https://github.com/user-attachments/assets/db6ce976-74db-44ad-a38f-89b44e2130c8)
 
-https://github.com/otnel/lumon-desktop/releases/download/demo-2026-12-22/lumon-update-wave.mp4
+https://github.com/user-attachments/assets/db6ce976-74db-44ad-a38f-89b44e2130c8
 
 The clip shows the update prompt and the glass-lens restart sequence that
 reveals the interface after accepting an update.
