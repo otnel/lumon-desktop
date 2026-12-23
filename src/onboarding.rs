@@ -61,15 +61,14 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             t,
         ));
 
-    let prefs = row()
+    let prefs = col()
         .key("onboarding-prefs")
         .w_full()
-        .center_y()
-        .justify_between()
         .gap(10.0)
         .child(
             row()
                 .key("onb-theme-group")
+                .w_full()
                 .center_y()
                 .gap(8.0)
                 .child(text("Tema").font(theme::CAPTION).color(t.text_secondary))
@@ -77,26 +76,49 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     row()
                         .key("onb-theme-pills")
                         .center_y()
+                        .flex_wrap()
                         .gap(6.0)
                         .child(option_pill(
                             "onb-mono",
-                            "Monocromo",
+                            "Mono",
                             s.theme_style == ThemeStyle::Mono,
                             t,
                             |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
                         ))
                         .child(option_pill(
                             "onb-color",
-                            "Color",
+                            "Ultramar",
                             s.theme_style == ThemeStyle::Color,
                             t,
                             |state: &mut State| state.set_theme_style(ThemeStyle::Color),
+                        ))
+                        .child(option_pill(
+                            "onb-emerald",
+                            "Esmeralda",
+                            s.theme_style == ThemeStyle::Emerald,
+                            t,
+                            |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
+                        ))
+                        .child(option_pill(
+                            "onb-sunset",
+                            "Atardecer",
+                            s.theme_style == ThemeStyle::Sunset,
+                            t,
+                            |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
+                        ))
+                        .child(option_pill(
+                            "onb-violet",
+                            "Violeta",
+                            s.theme_style == ThemeStyle::Violet,
+                            t,
+                            |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
                         )),
                 ),
         )
         .child(
             row()
                 .key("onb-appearance-group")
+                .w_full()
                 .center_y()
                 .gap(8.0)
                 .child(

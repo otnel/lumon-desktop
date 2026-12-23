@@ -3,6 +3,7 @@
 mod agency;
 mod auth;
 mod catalog;
+mod cloud;
 mod chat;
 mod deals;
 mod explore;
@@ -11,6 +12,7 @@ mod icons;
 mod index;
 mod location;
 mod merchant;
+mod merchant_ui;
 mod notifications;
 mod onboarding;
 mod palette;
@@ -154,6 +156,9 @@ pub struct State {
     pub auth: auth::AuthState,
     pub account: Option<auth::Session>,
     pub account_menu_open: bool,
+    /// Cloudflare Worker connectivity and Better Auth backend state.
+    pub cloud: cloud::CloudState,
+    pub cloud_user_name: Option<String>,
     /// Clock deadline for the post-update notice card; `None` when hidden.
     pub update_notice_until: Option<f64>,
     /// Set when Reduce Motion accepts an update so the notice appears next poll.
@@ -221,6 +226,8 @@ impl Default for State {
             auth: auth::AuthState::default(),
             account: None,
             account_menu_open: false,
+            cloud: cloud::CloudState::default(),
+            cloud_user_name: None,
             update_notice_until: None,
             update_notice_pending: false,
         }
@@ -338,6 +345,41 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.role = Role::Negocio;
         s.selected = 2;
     }),
+    ("merchant-promos", |s| {
+        s.role = Role::Negocio;
+        s.selected = 3;
+        merchant::open_new_promo(s, 0);
+        if let Some(draft) = s.merchant.promo_draft.as_mut() {
+            draft.code.replace_text("BARRIO10");
+            draft.value.replace_text("10");
+            draft.min_order.replace_text("5000");
+        }
+        merchant::save_promo(s);
+    }),
+    ("merchant-hours", |s| {
+        s.role = Role::Negocio;
+        s.selected = 5;
+        merchant::ensure_hours(s, 0);
+        merchant::toggle_day(s, 0, 0);
+    }),
+    ("merchant-locations", |s| {
+        s.role = Role::Negocio;
+        s.selected = 6;
+    }),
+    ("merchant-team", |s| {
+        s.role = Role::Negocio;
+        s.selected = 7;
+        merchant::open_team_form(s);
+        if let Some(draft) = s.merchant.team_draft.as_mut() {
+            draft.name.replace_text("María Fernández");
+            draft.role = merchant::TeamRole::Manager;
+        }
+        merchant::save_team_member(s, 0);
+    }),
+    ("merchant-analytics", |s| {
+        s.role = Role::Negocio;
+        s.selected = 8;
+    }),
     ("location", |s| s.location_modal = true),
     ("product", |s| s.product_view = Some(ProductView::new(42))),
     ("cart", |s| {
@@ -434,6 +476,30 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.theme_style = theme::ThemeStyle::Color;
         s.appearance = theme::Appearance::Light;
     }),
+    ("emerald-dark", |s| {
+        s.theme_style = theme::ThemeStyle::Emerald;
+        s.appearance = theme::Appearance::Dark;
+    }),
+    ("emerald-light", |s| {
+        s.theme_style = theme::ThemeStyle::Emerald;
+        s.appearance = theme::Appearance::Light;
+    }),
+    ("sunset-dark", |s| {
+        s.theme_style = theme::ThemeStyle::Sunset;
+        s.appearance = theme::Appearance::Dark;
+    }),
+    ("sunset-light", |s| {
+        s.theme_style = theme::ThemeStyle::Sunset;
+        s.appearance = theme::Appearance::Light;
+    }),
+    ("violet-dark", |s| {
+        s.theme_style = theme::ThemeStyle::Violet;
+        s.appearance = theme::Appearance::Dark;
+    }),
+    ("violet-light", |s| {
+        s.theme_style = theme::ThemeStyle::Violet;
+        s.appearance = theme::Appearance::Light;
+    }),
     ("mono-light", |s| s.appearance = theme::Appearance::Light),
     ("mono-dark", |s| s.appearance = theme::Appearance::Dark),
     ("done", |s| {
@@ -484,6 +550,18 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.auth.open = true;
         s.auth.screen = auth::Screen::SignIn;
     }),
+    ("signin-cloud", |s| {
+        s.auth.open = true;
+        s.auth.screen = auth::Screen::SignIn;
+        s.cloud.enabled = true;
+        s.cloud.providers_loaded = true;
+        s.cloud.providers = cloud::Providers {
+            apple: true,
+            google: true,
+            passkey: true,
+            passkey_rp: "lumon.sh".to_string(),
+        };
+    }),
     ("signup", |s| {
         s.auth.open = true;
         s.auth.screen = auth::Screen::Register;
@@ -527,7 +605,14 @@ fn main() {
     #[cfg(not(target_os = "windows"))]
     let _ = rune::set_app_icon(include_bytes!("../assets/icons/lumon-app-icon-512.png").to_vec());
 
-    rune::App::new(AppSpec::<State> {
+    if !rune::is_headless() {
+        rune::url_schemes(["pymeshub"]);
+        if !rune::single_instance("lumon-desktop") {
+            return;
+        }
+    }
+
+    let app = rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
         scenes: SCENES,
         setup: Some(|s, waker| {
@@ -537,10 +622,13 @@ fn main() {
             if !std::env::args().any(|arg| arg == "--snap" || arg == "--script") {
                 persistence::load_into(s);
             }
-            // Interactive launches require an authenticated local account;
-            // headless snapshots/scripts keep deterministic scene state.
+            // Interactive launches require an authenticated account; headless
+            // snapshots/scripts keep deterministic scene state. Interactive runs
+            // also connect to the Cloudflare Worker backend.
             if !rune::is_headless() {
+                s.cloud.enable();
                 auth::load_into(s);
+                cloud::startup(s);
             }
             // Scene and saved-preference application never animate on launch.
             s.finish_swap();
@@ -552,8 +640,10 @@ fn main() {
             let a = toasts::poll(s);
             let b = s.advance_swap(t, tx);
             let c = agency::advance(s, t, tx);
-            let d = persistence::autosave(s);
-            a || b || c || d
+            let d = cloud::poll(s, tx);
+            cloud::ensure_map(s);
+            let e = persistence::autosave(s);
+            a || b || c || d || e
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -562,7 +652,18 @@ fn main() {
     .rest_after(Duration::from_secs(60))
     .titlebar(Titlebar::new(view::TITLEBAR_H))
     .compositor(transition::HotSwapCompositor::new())
-    .run();
+    .on_open_url(cloud::on_open_url);
+    if rune::is_headless() {
+        app.run();
+    } else {
+        let handle = app.handle();
+        app.on_ready(move |_| {
+            // Register the deep-link handler for this executable so the browser's
+            // OAuth/passkey return reaches the running app on Windows.
+            let _ = handle.register_url_scheme("pymeshub");
+        })
+        .run();
+    }
 }
 
 #[cfg(test)]
@@ -1243,6 +1344,50 @@ mod tests {
     }
 
     #[test]
+    fn extra_color_themes_render_cycle_and_persist() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        for key in ["theme-emerald", "theme-sunset", "theme-violet"] {
+            assert!(rt.find(key).is_some(), "{key} swatch rendered");
+        }
+        press(&mut rt, "theme-emerald");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Emerald);
+        press(&mut rt, "theme-sunset");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Sunset);
+        press(&mut rt, "theme-violet");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
+        assert_eq!(theme::ThemeStyle::Mono.next(), theme::ThemeStyle::Color);
+        assert_eq!(theme::ThemeStyle::Color.next(), theme::ThemeStyle::Emerald);
+        assert_eq!(theme::ThemeStyle::Emerald.next(), theme::ThemeStyle::Sunset);
+        assert_eq!(theme::ThemeStyle::Sunset.next(), theme::ThemeStyle::Violet);
+        assert_eq!(theme::ThemeStyle::Violet.next(), theme::ThemeStyle::Mono);
+
+        let encoded = persistence::encode(&rt.state);
+        assert!(encoded.contains("theme_style=violet"));
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.theme_style, theme::ThemeStyle::Violet);
+        for (alias, expected) in [
+            ("theme_style=emerald", theme::ThemeStyle::Emerald),
+            ("theme_style=atardecer", theme::ThemeStyle::Sunset),
+            ("theme_style=esmeralda", theme::ThemeStyle::Emerald),
+            ("theme_style=color", theme::ThemeStyle::Color),
+        ] {
+            let mut state = State::default();
+            persistence::apply_text(&mut state, alias);
+            assert_eq!(state.theme_style, expected, "{alias}");
+        }
+    }
+
+    #[test]
     fn negocio_role_renders_merchant_panel() {
         let mut rt = Runtime::new(
             State {
@@ -1323,6 +1468,11 @@ mod tests {
         assert_eq!(rt.state.merchant.products[0].price, 4500);
         assert!(rt.find("merchant-local-product-1").is_some());
 
+        rt.set_wheel_glide(false);
+        rt.wheel(640.0, 400.0, -900.0);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
         press(&mut rt, "merchant-edit-1");
         rt.frame(1.0 / 60.0);
         if let Some(draft) = rt.state.merchant.draft.as_mut() {
@@ -1371,6 +1521,16 @@ mod tests {
             .business_draft
             .address
             .replace_text("Avenida 2, Limón centro");
+        rt.state
+            .merchant
+            .business_draft
+            .lat
+            .replace_text("9.987654");
+        rt.state
+            .merchant
+            .business_draft
+            .lng
+            .replace_text("-83.041234");
         press(&mut rt, "business-create");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("business-setup").is_none());
@@ -1436,6 +1596,63 @@ mod tests {
     }
 
     #[test]
+    fn cloud_auth_dialog_offers_google_apple_and_passkey() {
+        let mut cloud = cloud::CloudState::default();
+        cloud.enabled = true;
+        cloud.providers_loaded = true;
+        cloud.providers = cloud::Providers {
+            apple: true,
+            google: true,
+            passkey: true,
+            passkey_rp: "lumon.sh".to_string(),
+        };
+        let mut rt = Runtime::new(
+            State {
+                auth: auth::AuthState {
+                    open: true,
+                    screen: auth::Screen::SignIn,
+                    ..auth::AuthState::default()
+                },
+                cloud,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("auth-google").is_some());
+        assert!(rt.find("auth-apple").is_some());
+        assert!(rt.find("auth-passkey").is_some());
+        press(&mut rt, "auth-passkey");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.cloud.desktop_attempt.is_some(),
+            "passkey starts a browser handoff attempt"
+        );
+        assert!(
+            rt.state.auth.notice.as_deref().is_some_and(|n| n.contains("Passkey")),
+            "passkey opens the browser sign-in page"
+        );
+        rt.state.cloud.busy = false;
+        press(&mut rt, "auth-apple");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.cloud.desktop_attempt.is_some(),
+            "apple starts a browser handoff attempt"
+        );
+        assert!(
+            rt.state.auth.notice.as_deref().is_some_and(|n| n.contains("Apple")),
+            "apple opens the public site sign-in"
+        );
+        press(&mut rt, "auth-go-register");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("auth-name").is_some());
+        assert!(rt.find("auth-terms").is_some());
+        assert!(rt.find("auth-age").is_some());
+    }
+
+    #[test]
     fn agency_binding_scopes_fleet_to_the_signed_in_admin() {
         let mut state = State {
             role: Role::CourierAdmin,
@@ -1470,12 +1687,265 @@ mod tests {
         press(&mut rt, "nav-2");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("merchant-catalog-scroll").is_some());
+        press(&mut rt, "nav-1");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("negocio-orders-scroll").is_some());
+        press(&mut rt, "nav-2");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-catalog-scroll").is_some());
         press(&mut rt, "nav-3");
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("negocio-customers-scroll").is_some());
+        assert!(rt.find("merchant-promos-scroll").is_some());
         press(&mut rt, "nav-4");
         rt.frame(1.0 / 60.0);
+        assert!(rt.find("negocio-customers-scroll").is_some());
+        press(&mut rt, "nav-5");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-hours-scroll").is_some());
+        press(&mut rt, "nav-6");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-locations-scroll").is_some());
+        press(&mut rt, "nav-7");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-team-scroll").is_some());
+        press(&mut rt, "nav-8");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("merchant-analytics-scroll").is_some());
+        press(&mut rt, "nav-9");
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("settings-scroll").is_some());
+    }
+
+    #[test]
+    fn merchant_operations_promos_hours_team_orders_and_persistence() {
+        let mut state = State::default();
+        merchant::ensure_hours(&mut state, 0);
+        merchant::toggle_day(&mut state, 0, 0);
+        merchant::open_hours_edit(&mut state, 0, 0);
+        if let Some(draft) = state.merchant.hours_draft.as_mut() {
+            draft.from.replace_text("08:30");
+            draft.to.replace_text("20:00");
+        }
+        merchant::save_hours_edit(&mut state);
+        assert_eq!(merchant::hours_for(&state, 0)[0].from, "08:30");
+
+        merchant::open_new_promo(&mut state, 0);
+        if let Some(draft) = state.merchant.promo_draft.as_mut() {
+            draft.code.replace_text("barrio10");
+            draft.value.replace_text("10");
+            draft.min_order.replace_text("5000");
+        }
+        merchant::save_promo(&mut state);
+        assert_eq!(state.merchant.promotions.len(), 1);
+        assert_eq!(state.merchant.promotions[0].code, "BARRIO10");
+        merchant::toggle_promo(&mut state, 1);
+        assert!(!state.merchant.promotions[0].active);
+
+        merchant::open_team_form(&mut state);
+        if let Some(draft) = state.merchant.team_draft.as_mut() {
+            draft.name.replace_text("María Fernández");
+            draft.role = merchant::TeamRole::Manager;
+        }
+        merchant::save_team_member(&mut state, 0);
+        assert_eq!(state.merchant.team.len(), 1);
+        assert_eq!(state.merchant.team[0].role, merchant::TeamRole::Manager);
+
+        merchant::advance_order_stage(&mut state, "LM-0001");
+        merchant::advance_order_stage(&mut state, "LM-0001");
+        assert_eq!(merchant::order_stage(&state, "LM-0001"), 2);
+
+        let encoded = persistence::encode(&state);
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.merchant.promotions.len(), 1);
+        assert!(!loaded.merchant.promotions[0].active);
+        assert_eq!(loaded.merchant.hours.len(), 7);
+        assert_eq!(loaded.merchant.team.len(), 1);
+        assert_eq!(merchant::order_stage(&loaded, "LM-0001"), 2);
+    }
+
+    #[test]
+    fn merchant_categories_stock_and_featured_round_trip() {
+        let mut state = State::default();
+        merchant::open_new_category(&mut state, 0);
+        if let Some(draft) = state.merchant.category_draft.as_mut() {
+            draft.name.replace_text("Casados");
+        }
+        merchant::save_category(&mut state);
+        assert_eq!(state.merchant.categories.len(), 1);
+
+        merchant::open_new(&mut state, 0);
+        if let Some(draft) = state.merchant.draft.as_mut() {
+            draft.name.replace_text("Casado de la casa");
+            draft.price.replace_text("4500");
+            draft.category.replace_text("Casados");
+            draft.sku.replace_text("CAS-01");
+            draft.track_stock = true;
+            draft.stock.replace_text("0");
+            draft.featured = true;
+        }
+        merchant::save(&mut state);
+        assert_eq!(state.merchant.products[0].sku, "CAS-01");
+        assert!(state.merchant.products[0].track_stock);
+        assert!(state.merchant.products[0].featured);
+        let base = catalog::SNAPSHOT_PRODUCTS.len();
+        assert_eq!(catalog::products().len(), base, "sold-out local product hidden from Client catalog");
+        if let Some(draft) = state.merchant.draft.as_mut() {
+            let _ = draft;
+        }
+        merchant::open_edit(&mut state, 1);
+        if let Some(draft) = state.merchant.draft.as_mut() {
+            draft.stock.replace_text("4");
+        }
+        merchant::save(&mut state);
+        assert_eq!(catalog::products().len(), base + 1, "stocked product published");
+
+        if let Some(cat) = state.merchant.categories.get_mut(0) {
+            cat.name = "Casados".to_string();
+        }
+        merchant::open_edit_category(&mut state, 1);
+        if let Some(draft) = state.merchant.category_draft.as_mut() {
+            draft.name.replace_text("Platos fuertes");
+        }
+        merchant::save_category(&mut state);
+        assert_eq!(state.merchant.products[0].category, "Platos fuertes");
+
+        let encoded = persistence::encode(&state);
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.merchant.products[0].sku, "CAS-01");
+        assert_eq!(loaded.merchant.products[0].stock, 4);
+        assert!(loaded.merchant.products[0].featured);
+        assert_eq!(loaded.merchant.categories[0].name, "Platos fuertes");
+
+        merchant::delete_category(&mut state, 1);
+        assert_eq!(state.merchant.products[0].category, "Varios");
+    }
+
+    #[test]
+    fn local_business_uses_real_coordinates_and_remote_image_urls() {
+        let mut state = State::default();
+        state.merchant.local_businesses.push(merchant::LocalBusiness {
+            id: 1,
+            owner_email: "duena@lumon.cr".to_string(),
+            cloud_id: Some("biz_demo".to_string()),
+            name: "Soda Real".to_string(),
+            category: "Restaurantes".to_string(),
+            address: "Calle 1, Limón".to_string(),
+            prep_minutes: 20,
+            paused: false,
+            rating_avg: 4.7,
+            rating_count: 12,
+            lat: 9.987_654,
+            lng: -83.041_234,
+            image_url: "https://api.pymeshub.lat/files/cover".to_string(),
+        });
+        state.merchant.products.push(merchant::MerchantProduct {
+            id: 1,
+            business_idx: catalog::SNAPSHOT_BUSINESSES.len(),
+            name: "Casado".to_string(),
+            description: String::new(),
+            category: "Casados".to_string(),
+            price: 3500,
+            available: true,
+            sku: String::new(),
+            track_stock: false,
+            stock: 0,
+            featured: false,
+            image_url: "https://api.pymeshub.lat/files/product".to_string(),
+        });
+        merchant::sync_catalog(&state);
+        let biz_idx = catalog::SNAPSHOT_BUSINESSES.len();
+        let product_idx = catalog::SNAPSHOT_PRODUCTS.len();
+        let business = &catalog::businesses()[biz_idx];
+        assert!((business.lat - 9.987_654).abs() < 0.000_01);
+        assert!((business.lng + 83.041_234).abs() < 0.000_01);
+        assert_eq!(business.rating_count, 12);
+        assert_eq!(
+            catalog::business_image_url(biz_idx).as_deref(),
+            Some("https://api.pymeshub.lat/files/cover")
+        );
+        assert_eq!(
+            catalog::product_image_url(product_idx).as_deref(),
+            Some("https://api.pymeshub.lat/files/product")
+        );
+        state.role = Role::Negocio;
+        state.account = Some(auth::Session {
+            email: "duena@lumon.cr".to_string(),
+            role: Role::Negocio,
+        });
+        let (lat, lng) = location::map_focus(&state);
+        assert!((lat - 9.987_654).abs() < 0.000_01);
+        assert!((lng + 83.041_234).abs() < 0.000_01);
+    }
+
+    #[test]
+    fn merchant_can_click_and_drag_the_map_to_pick_location() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::Negocio,
+                account: Some(auth::Session {
+                    email: "duena@lumon.cr".to_string(),
+                    role: Role::Negocio,
+                }),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        let (mx, my) = rt.find("osm-map").expect("map rendered");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        for _ in 0..2 {
+            rt.frame(1.0 / 60.0);
+        }
+        let lat: f32 = rt.state.merchant.business_draft.lat.text.parse().expect("lat picked");
+        let lng: f32 = rt.state.merchant.business_draft.lng.text.parse().expect("lng picked");
+        assert!((-90.0..=90.0).contains(&lat));
+        assert!((-180.0..=180.0).contains(&lng));
+        let picked = (lat, lng);
+
+        let before_drag = rt.state.merchant.map_center;
+        rt.pointer_down(mx, my);
+        rt.pointer_move(mx + 50.0, my + 10.0);
+        rt.frame(1.0 / 60.0);
+        let live_center = rt.state.merchant.map_center;
+        assert!(
+            live_center.is_some() && live_center != before_drag,
+            "map pans live while dragging"
+        );
+        rt.pointer_up(mx + 50.0, my + 10.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.merchant.map_center, live_center,
+            "releasing keeps the panned center without snapping back"
+        );
+        let lat_after: f32 = rt.state.merchant.business_draft.lat.text.parse().unwrap();
+        let lng_after: f32 = rt.state.merchant.business_draft.lng.text.parse().unwrap();
+        assert_eq!((lat_after, lng_after), picked, "dragging does not overwrite the picked point");
+        assert!(rt.find("map-zoom-in").is_some());
+        assert!(rt.find("map-zoom-out").is_some());
+
+        let zoom_before = rt.state.merchant.map_zoom;
+        rt.wheel_event(rune::WheelEvent::new(0.0, 20.0).at(mx, my));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.map_zoom, zoom_before, "plain wheel does not zoom");
+        rt.wheel_event(
+            rune::WheelEvent::new(0.0, -40.0)
+                .at(mx, my)
+                .mods(rune::Mods::CTRL),
+        );
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.map_zoom, (zoom_before + 1).min(18));
+        rt.wheel_event(
+            rune::WheelEvent::new(0.0, 40.0)
+                .at(mx, my)
+                .mods(rune::Mods::CTRL),
+        );
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.map_zoom, zoom_before);
     }
 
     #[test]

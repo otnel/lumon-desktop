@@ -1,14 +1,16 @@
 import json
-
 import os
+import tempfile
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace(chr(92), '/')
 DESK = ROOT
+EXPORT_DIR = os.environ.get('LUMON_EXPORT_DIR') or tempfile.gettempdir()
 
-cats = json.load(open(os.environ.get('LUMON_EXPORT_DIR', r'C:/Users/lejze/AppData/Local/Temp') + '/roots.json', encoding='utf-8'))[0]['results']
-products = json.load(open(os.environ.get('LUMON_EXPORT_DIR', r'C:/Users/lejze/AppData/Local/Temp') + '/products_full.json', encoding='utf-8'))[0]['results']
-businesses = json.load(open(os.environ.get('LUMON_EXPORT_DIR', r'C:/Users/lejze/AppData/Local/Temp') + '/businesses_full.json', encoding='utf-8'))[0]['results']
-groups = json.load(open(os.environ.get('LUMON_EXPORT_DIR', r'C:/Users/lejze/AppData/Local/Temp') + '/optgroups.json', encoding='utf-8'))[0]['results']
-options = json.load(open(os.environ.get('LUMON_EXPORT_DIR', r'C:/Users/lejze/AppData/Local/Temp') + '/optrows.json', encoding='utf-8'))[0]['results']
+cats = json.load(open(EXPORT_DIR + '/roots.json', encoding='utf-8'))[0]['results']
+products = json.load(open(EXPORT_DIR + '/products_full.json', encoding='utf-8'))[0]['results']
+businesses = json.load(open(EXPORT_DIR + '/businesses_full.json', encoding='utf-8'))[0]['results']
+groups = json.load(open(EXPORT_DIR + '/optgroups.json', encoding='utf-8'))[0]['results']
+options = json.load(open(EXPORT_DIR + '/optrows.json', encoding='utf-8'))[0]['results']
 
 cat_files = {
     'automotive': 'automotive',

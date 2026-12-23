@@ -6,6 +6,50 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed — social and passkey authentication
+
+- **Google return** — interactive launches now register the `pymeshub` URL scheme for the running executable (`register_url_scheme`), so the browser's `pymeshub://auth/google` return reaches `on_open_url` and completes the existing ticket exchange on Windows.
+- **Apple** — replaced the dead native-sheet message with the public site's Better Auth Apple OAuth flow: the desktop calls `/auth/desktop/start` through the browser, the Worker's `/auth/desktop/handoff` turns the first-party web session into a one-time attempt-bound ticket, and `pymeshub://auth/desktop?ticket=…` exchanges it at `/auth/desktop/exchange` for a normal bearer session.
+- **Passkey** — `Iniciar con Passkey` opens the public site's sign-in page on the WebAuthn RP host (`lumon.sh`) so Windows Hello / passkey prompt completes the ceremony; it returns through the same ticket handoff. Signed-in accounts get **Passkeys y seguridad** (`account-passkeys`) in the account popover to create/list/manage passkeys in the browser (backend already reports passkey enabled with RP `lumon.sh`).
+- **Cloud Worker handoff** — added `desktop-auth.ts` and `/auth/desktop/start|handoff|exchange` routes to the API Worker; tickets live in D1 `verification` for two minutes, bind the 256-bit attempt secret, and are single-use. No secrets or tokens are placed in URLs.
+- **Tests** — desktop suite 96 passing (+ desktop handoff parser coverage); Worker typecheck and Apple/passkey auth tests pass; live `/auth/desktop/start|handoff|exchange` probes verified.
+
+### Changed — Color theme refinement
+
+- **Color palette (`src/theme.rs`)** — deeper ink-navy dark ladder (`#070B16` canvas → `#10172A` panel → `#18223A` control → `#243457` control_strong) with stronger hairline/border separation, brighter `#C2CEFF` accent text, richer Electric Ultramarine soft tint and clearer success/warning/danger/info tones. Light Color moved to a crisper cool canvas (`#EEF2FA`) with cleaner control steps, darker semantic tones and a stronger accent text `#2F53DD`. Token set and semantic rules unchanged; Monochrome untouched.
+- **New colourways** — added `Emerald` (Esmeralda, mint/forest), `Sunset` (Atardecer, coral/terracotta) and `Violet` (Violeta) styles with dark + light token ladders. Ajustes now shows five swatch cards (`theme-mono`, `theme-color`, `theme-emerald`, `theme-sunset`, `theme-violet`), onboarding exposes compact theme pills, the command palette cycles through all styles, and persistence stores/reads `emerald`, `sunset`, `violet` (plus Spanish aliases). New snapshot scenes: `emerald-dark/light`, `sunset-dark/light`, `violet-dark/light`.
+
+### Changed — merchant console visual refresh
+
+- **Merchant UI system (`src/merchant_ui.rs`)** — shared Negocio primitives: 22 px page rhythm, 16 px radius-16 tonal cards, one product-title page header per screen, quieter section bars, `STAT` metric grid, semantic status chips, meta chips, info notes, hairline dividers, 44/38/34 px buttons and 42 px fields with consistent focus rings. Accent is limited to primary CTA, selection, active state and focus; zero shadows/glass/neon.
+- **Negocio screens** — Panel now has a 176 px hero banner with status/actions, business switcher pills, 4+3 quick-action deck and responsive catalog/orders workspace split; Pedidos unifies local/cloud order cards with a 4-column stage stepper and line prices; Productos uses photo-first catalog cards, local product cards with metadata chips and an action footer; Promociones/Equipo are card grids; Horario is one weekly schedule card with divider-separated rows; Ubicaciones has a cover/profile card with real metadata grid and map card; Analíticas adds ranked revenue bars; Clientes gets a rating hero card. Modals use a shared icon/eyebrow header with scrollable body and footer divider. Existing keys, handlers, data and honest empty states are preserved.
+
+### Changed — merchant data loaded from Cloudflare API
+
+- **Negocio remote load** — after sign-in/startup with a Negocio session, `cloud.rs` loads `business.myBusinesses`, `business.settings`, `business.staff`, `products.list`, `products.merchantCategories`, `promotions.list`, `reviews.listForBusiness` and `orders.queue` from the Worker and maps them into State: real business identity/address/zone/rating/hours/status, API catalog products, merchant categories, promotions, weekly hours, team roster, online orders (Pedidos + Panel preview), reviews (Clientes) and API order totals (Analíticas). Hardcoded Negocio fallback remains only for headless scenes/tests and offline local mode.
+- **Remote images + real map** — API business/product image URLs are downloaded off-thread and loaded into `Photos` remote cache (`catalog::business_image_url` / `product_image_url`). The OSM map now fetches real raster tiles around `location::map_focus` (Negocio uses real business lat/lng from `business.settings`), projects pins with Web Mercator, and keeps the bundled Limón raster only as offline/headless fallback. Business coordinates use the API lat/lng instead of zone-offset mock positions.
+- **Real business location configuration** — removed the hardcoded delivery-zone picker from business setup/edit. Negocio configures a real address (Nominatim search) or lat/lng, previews the real OSM map, and saves via `cloud::push_business_update` (`business.update`) for cloud-loaded businesses. LocalBusiness persists real lat/lng and image URL; the map focus follows the draft coordinates while configuring.
+- **Interactive map** — dragging pans the OSM tile map live with a continuously updated center (no snap-back) and incrementally fetches only missing tiles with a one-tile prefetch margin, +/− controls zoom 11–18, Ctrl+scroll over the map zooms in/out without scrolling the panel, and click/tap in setup/edit converts local map coordinates to lat/lng and fills the business location fields. Removed generic white snapshot business pins; only one focus marker (panel fill + accent ring/dot) remains. Removed the pulsing zone ring and the moving white map sheen so the map stays static except for user pan/zoom/pick.
+
+### Added — Cloudflare backend auth bridge
+
+- **Worker client (`src/cloud.rs`)** — connects interactive launches to `https://api.pymeshub.lat` (`LUMON_API_URL` override) using reqwest + rustls on worker threads with UI-thread polling. Supports Better Auth email/password sign-in, registration with name/age/terms consent and account role mapping (`customer` / `business` / `courier`), 6-digit email verification/resend, session bearer storage in the config directory, `users.me` role resolution, sign-out and a live `catalog.feed` connectivity probe. Headless snapshots/tests keep deterministic local auth.
+- **Auth methods** — auth dialog exposes `Continuar con Google` (OAuth start + `pymeshub://auth/google` deep link and attempt/ticket exchange; `pymeshub` scheme registered for desktop with single-instance URL handoff), `Continuar con Apple` (public-site Apple OAuth handoff) and `Iniciar con Passkey` (public-site passkey/Windows Hello sign-in handoff). Account popover shows server connection status and **Passkeys y seguridad** for browser passkey management.
+- **Dependencies** — added `reqwest` (blocking/json/rustls-no-provider), `rustls` (ring) and `serde_json`; no unsafe code added.
+
+### Added — merchant operations console
+
+- **Negocio profile expansion (`src/merchant.rs`, `src/roles.rs`, `src/view.rs`)** — sidebar now mirrors the web/mobile merchant console: Panel, Pedidos, Productos, Promociones, Clientes, Horario, Ubicaciones, Equipo, Analíticas, Ajustes.
+- **Productos / categorías** — local product form adds SKU, inventory tracking, stock, featured and availability; sold-out tracked products are hidden from the public runtime catalog. Local category manager supports create/rename/delete with automatic reassignment to Varios.
+- **Promociones** — local coupon CRUD with code validation, percent/fixed/free-delivery kinds, minimum order, active/paused toggle and modal form.
+- **Pedidos** — stage tabs (Todos/Nuevos/Preparando/Listos/Entregados), stage-aware timeline and advance action per order.
+- **Horario** — seven weekday rows with open toggle, opening/closing time modal and validation.
+- **Ubicaciones** — business identity card, pause/resume orders, edit business modal (name/category/address/zone) and OSM map.
+- **Equipo** — local team roster with roles (Propietario/Gerente/Personal), active toggle, remove and add modal.
+- **Analíticas** — real session KPIs (orders, revenue, average ticket, local catalog/promos/open days) and top-selling products.
+- **Clientes/Reseñas** — session KPIs plus real rating summary card; no invented reviews.
+- **Persistence** — local business paused flag, promotions, weekly hours, team and order stages round-trip through the prefs file. New scenes: `merchant-promos`, `merchant-hours`, `merchant-locations`, `merchant-team`, `merchant-analytics`.
+
 ### Added — merchant and courier agency profiles
 
 - **Negocio profile (`src/merchant.rs`, `src/roles.rs`, `src/catalog.rs`, `src/index.rs`)** — signed-in Negocio accounts create and own their own business (name, category, address, zone) and manage its editable local catalog with inline validation; wired Panel, Pedidos, Productos, Clientes and Ajustes sections. Owned businesses and available local products are synced into the runtime catalog (with dynamic index rebuilds), so Cliente can discover and buy them through home, Explorar, storefront, search, product window, cart and checkout. Local businesses/products persist in the prefs file.

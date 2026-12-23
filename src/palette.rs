@@ -529,19 +529,17 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         "Guía rápida",
         |state: &mut State| state.onboarding = true,
     );
-    let theme_next = match s.theme_style {
-        ThemeStyle::Mono => ThemeStyle::Color,
-        ThemeStyle::Color => ThemeStyle::Mono,
-    };
-    let theme_label = match theme_next {
-        ThemeStyle::Color => "Cambiar tema a Color",
-        ThemeStyle::Mono => "Cambiar tema a Monocromo",
-    };
+    let theme_next = s.theme_style.next();
+    let theme_label = format!("Cambiar tema a {}", theme_next.label());
     add_candidate(
         &mut action_candidates,
-        keyword_score(theme_label, &["tema", "color", "monocromo"], &query),
+        keyword_score(
+            &theme_label,
+            &["tema", "color", "monocromo", "esmeralda", "atardecer", "violeta", "ultramar"],
+            &query,
+        ),
         &PALETTE_ICON,
-        theme_label,
+        theme_label.clone(),
         format!("Tema actual: {}", s.theme_style.label()),
         move |state: &mut State| state.set_theme_style(theme_next),
     );

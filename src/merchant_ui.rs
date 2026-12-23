@@ -1,0 +1,584 @@
+//! Shared visual primitives for the Negocio (merchant) workspace.
+//!
+//! Keeps every merchant screen on the same spacing rhythm, card anatomy,
+//! type hierarchy and control sizing. Uses only LUMON theme tokens: tonal
+//! depth, hairline borders, no shadows and accent reserved for primary
+//! actions, selection, focus and active states.
+
+use rune::{Align, El, Icon, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::TextEdit;
+
+use crate::State;
+use crate::theme::{self, Tokens};
+use crate::view::interactive;
+
+pub const PAGE_GAP: f32 = 22.0;
+pub const CARD_PAD: f32 = 16.0;
+pub const CARD_RADIUS: f32 = 16.0;
+pub const GRID_GAP: f32 = 12.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Success,
+    Warning,
+    Accent,
+    Danger,
+}
+
+pub fn page_scroll(key: &'static str) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(20.0)
+        .gap(PAGE_GAP)
+        .px(4.0)
+        .pt(4.0)
+        .pb(8.0)
+}
+
+pub fn surface(key: &'static str, t: &Tokens) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .padding(CARD_PAD)
+        .gap(12.0)
+        .radius(CARD_RADIUS)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+}
+
+pub fn page_header(
+    key: &'static str,
+    eyebrow: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    actions: Option<El>,
+    t: &Tokens,
+) -> El {
+    let title = title.into();
+    let subtitle = subtitle.into();
+    let mut left = col()
+        .grow(1.0)
+        .min_w(240.0)
+        .gap(3.0)
+        .child(
+            text(eyebrow)
+                .font(theme::EYEBROW)
+                .color(t.text_secondary),
+        )
+        .child(
+            text(title.clone())
+                .font(theme::PRODUCT_TITLE)
+                .color(t.text)
+                .wrap()
+                .max_lines(2)
+                .help_when_truncated(title),
+        );
+    if !subtitle.is_empty() {
+        left = left.child(
+            text(subtitle)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap()
+                .max_lines(2),
+        );
+    }
+    let mut header = row()
+        .key(key)
+        .w_full()
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .gap(14.0)
+        .child(left);
+    if let Some(actions) = actions {
+        header = header.child(
+            row()
+                .flex_wrap()
+                .center_y()
+                .gap(8.0)
+                .child(actions),
+        );
+    }
+    header
+}
+
+pub fn section_bar(
+    key: &'static str,
+    title: &'static str,
+    count: String,
+    action: Option<El>,
+    t: &Tokens,
+) -> El {
+    let mut left = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .gap(10.0)
+        .child(
+            text(title)
+                .font(theme::PANEL_TITLE)
+                .color(t.text)
+                .truncate(),
+        );
+    if !count.is_empty() {
+        left = left.child(
+            text(count)
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate(),
+        );
+    }
+    let mut bar = row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .child(left);
+    if let Some(action) = action {
+        bar = bar.child(action);
+    }
+    bar
+}
+
+pub fn icon_tile(glyph: &'static Icon, size: f32, t: &Tokens) -> El {
+    el()
+        .size(size, size)
+        .radius((size * 0.32).round())
+        .center()
+        .shrink()
+        .fill(t.accent_soft)
+        .child(icon(glyph, (size * 0.46).round()).color(t.accent_text))
+}
+
+pub fn badge(label: impl Into<String>, tone: Tone, t: &Tokens) -> El {
+    let (fill, fg, dot) = match tone {
+        Tone::Neutral => (t.control_strong, t.text_secondary, t.text_secondary),
+        Tone::Success => (t.success_soft, t.success, t.success),
+        Tone::Warning => (t.warning_soft, t.warning, t.warning),
+        Tone::Accent => (t.accent_soft, t.accent_text, t.accent),
+        Tone::Danger => (t.danger_soft, t.danger, t.danger),
+    };
+    row()
+        .h(24.0)
+        .px(9.0)
+        .radius(12.0)
+        .center_y()
+        .gap(5.0)
+        .shrink()
+        .fill(fill)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
+        .child(
+            text(label.into())
+                .font(theme::CHIP_SUB)
+                .color(fg)
+                .truncate(),
+        )
+}
+
+pub fn meta_chip(glyph: &'static Icon, label: impl Into<String>, t: &Tokens) -> El {
+    row()
+        .h(24.0)
+        .px(9.0)
+        .radius(12.0)
+        .center_y()
+        .gap(5.0)
+        .shrink()
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(icon(glyph, 12.0).color(t.text_secondary))
+        .child(
+            text(label.into())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate(),
+        )
+}
+
+pub fn info_note(copy: impl Into<String>, t: &Tokens) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(9.0)
+        .padding(12.0)
+        .radius(12.0)
+        .fill(t.panel_alt)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.text_secondary).shrink())
+        .child(
+            text(copy.into())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+}
+
+pub fn divider(t: &Tokens) -> El {
+    el().w_full().h(1.0).fill(t.divider)
+}
+
+pub fn empty_state(
+    key: &'static str,
+    glyph: &'static Icon,
+    title: &'static str,
+    body: &'static str,
+    action: Option<El>,
+    t: &Tokens,
+) -> El {
+    let mut card = col()
+        .key(key)
+        .w_full()
+        .px(20.0)
+        .py(34.0)
+        .center()
+        .gap(8.0)
+        .radius(CARD_RADIUS)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            el().size(48.0, 48.0)
+                .radius(16.0)
+                .center()
+                .fill(t.accent_soft)
+                .child(icon(glyph, 22.0).color(t.accent_text)),
+        )
+        .child(
+            text(title)
+                .font(theme::PANEL_TITLE)
+                .color(t.text)
+                .align(Align::Center),
+        )
+        .child(
+            text(body)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .max_w(400.0)
+                .wrap()
+                .align(Align::Center),
+        );
+    if let Some(action) = action {
+        card = card.child(action);
+    }
+    card
+}
+
+pub fn button<K: Into<String> + rune::IntoMemoKey>(
+    key: K,
+    label: impl Into<String>,
+    glyph: Option<&'static Icon>,
+    primary: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    let mut button = interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(if primary { 44.0 } else { 38.0 })
+            .px(if primary { 18.0 } else { 14.0 })
+            .gap(6.0)
+            .radius(if primary { 22.0 } else { 19.0 })
+            .center_y()
+            .shrink()
+            .fill(if primary { t.accent } else { t.panel })
+            .border(1.0, if primary { t.accent } else { t.panel_border })
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(if primary { t.accent_hover } else { t.control_strong })
+            .press_fill(if primary {
+                t.accent_press
+            } else {
+                t.control_strong
+            })
+            .on_press(move |state: &mut State| on_press(state)),
+    );
+    if let Some(glyph) = glyph {
+        button = button.child(icon(glyph, 14.0).color(if primary {
+            t.on_accent
+        } else {
+            t.text_secondary
+        }));
+    }
+    button.child(
+        text(label)
+            .font(if primary {
+                theme::BUTTON
+            } else {
+                theme::TAB_LABEL
+            })
+            .color(if primary { t.on_accent } else { t.text }),
+    )
+}
+
+pub fn icon_button<K: Into<String> + rune::IntoMemoKey>(
+    key: K,
+    label: impl Into<String>,
+    glyph: &'static Icon,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .size(34.0, 34.0)
+            .radius(17.0)
+            .center()
+            .shrink()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State| on_press(state))
+            .child(icon(glyph, 14.0).color(t.text_secondary)),
+    )
+}
+
+pub fn field(
+    key: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    edit: &TextEdit,
+    bind: fn(&mut State) -> Option<&mut TextEdit>,
+    multiline: bool,
+    t: &Tokens,
+) -> El {
+    let mut input = text_input(edit, theme::BODY)
+        .key(key)
+        .label(label)
+        .placeholder(placeholder, t.text_secondary)
+        .color(t.text)
+        .align_y(Align::Center)
+        .grow(1.0)
+        .shrink()
+        .h(if multiline { 84.0 } else { 42.0 })
+        .on_edit_opt(bind);
+    if !multiline {
+        input = input.single_line();
+    }
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(7.0)
+        .child(text(label).font(theme::CARD_TITLE).color(t.text))
+        .child(
+            row()
+                .w_full()
+                .radius(14.0)
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .focus_within_ring(1.5, 0.0, t.accent)
+                .px(14.0)
+                .py(if multiline { 10.0 } else { 4.0 })
+                .child(input),
+        )
+}
+
+pub fn modal_shell(
+    key: &'static str,
+    eyebrow: &'static str,
+    title: &'static str,
+    glyph: &'static Icon,
+    width: f32,
+    close_key: &'static str,
+    close_fn: fn(&mut State),
+    t: &Tokens,
+) -> El {
+    col()
+        .key(key)
+        .role("dialog")
+        .label(title)
+        .w(width)
+        .max_w(640.0)
+        .radius(22.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .clip_rounded(22.0)
+        .modal_tx(true, move |state: &mut State, _tx| close_fn(state))
+        .on_escape(move |state: &mut State, _tx| close_fn(state))
+        .padding(22.0)
+        .gap(16.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .center_y()
+                        .gap(12.0)
+                        .child(icon_tile(glyph, 36.0, t))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(
+                                    text(eyebrow)
+                                        .font(theme::EYEBROW)
+                                        .color(t.accent_text)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(title)
+                                        .font(theme::SECTION_TITLE)
+                                        .color(t.text)
+                                        .truncate(),
+                                ),
+                        ),
+                )
+                .child(icon_button(
+                    close_key,
+                    "Cerrar",
+                    &crate::icons::X_ICON,
+                    t,
+                    move |state| close_fn(state),
+                )),
+        )
+}
+
+pub fn modal_error(key: &'static str, error: &str, t: &Tokens) -> El {
+    row()
+        .key(key)
+        .role("alert")
+        .w_full()
+        .px(13.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(t.danger_soft)
+        .border(1.0, t.danger)
+        .border_layout()
+        .child(
+            text(error.to_string())
+                .font(theme::CHIP_TITLE)
+                .color(t.danger)
+                .wrap(),
+        )
+}
+
+pub fn modal_actions(
+    cancel_key: &'static str,
+    cancel_label: &'static str,
+    cancel: impl Fn(&mut State) + 'static,
+    save_key: &'static str,
+    save_label: &'static str,
+    save: impl Fn(&mut State) + 'static,
+    t: &Tokens,
+) -> El {
+    col()
+        .w_full()
+        .gap(14.0)
+        .child(divider(t))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_end()
+                .flex_wrap()
+                .gap(8.0)
+                .child(button(
+                    cancel_key,
+                    cancel_label,
+                    None,
+                    false,
+                    t,
+                    cancel,
+                ))
+                .child(button(
+                    save_key,
+                    save_label,
+                    None,
+                    true,
+                    t,
+                    save,
+                )),
+        )
+}
+
+pub struct Metric {
+    pub key: &'static str,
+    pub eyebrow: &'static str,
+    pub value: String,
+    pub detail: String,
+    pub icon: &'static Icon,
+}
+
+pub fn metric_grid(key: &'static str, tiles: [Metric; 4], t: &Tokens) -> El {
+    let mut out = el().key(key).w_full().auto_fit_columns(230.0).gap(GRID_GAP);
+    for tile in tiles {
+        out = out.child(metric_tile(tile, t));
+    }
+    out
+}
+
+fn metric_tile(metric: Metric, t: &Tokens) -> El {
+    col()
+        .key(metric.key)
+        .min_w(0.0)
+        .min_h(116.0)
+        .padding(14.0)
+        .gap(8.0)
+        .radius(CARD_RADIUS)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    text(metric.eyebrow)
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(icon_tile(metric.icon, 30.0, t)),
+        )
+        .child(
+            text(metric.value)
+                .font(theme::STAT)
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            text(metric.detail)
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate(),
+        )
+}

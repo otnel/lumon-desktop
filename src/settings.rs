@@ -215,7 +215,10 @@ fn theme_swatch(
 
     let help = match style {
         ThemeStyle::Mono => "Oscuro y blanco",
-        ThemeStyle::Color => "Acento azul",
+        ThemeStyle::Color => "Ultramar",
+        ThemeStyle::Emerald => "Verde esmeralda",
+        ThemeStyle::Sunset => "Coral y ámbar",
+        ThemeStyle::Violet => "Violeta",
     };
 
     interactive(
@@ -518,11 +521,35 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                 ))
                 .child(theme_swatch(
                     "theme-color",
-                    "Color",
+                    "Ultramar",
                     ThemeStyle::Color,
                     s.theme_style == ThemeStyle::Color,
                     t,
                     |state: &mut State| state.set_theme_style(ThemeStyle::Color),
+                ))
+                .child(theme_swatch(
+                    "theme-emerald",
+                    "Esmeralda",
+                    ThemeStyle::Emerald,
+                    s.theme_style == ThemeStyle::Emerald,
+                    t,
+                    |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
+                ))
+                .child(theme_swatch(
+                    "theme-sunset",
+                    "Atardecer",
+                    ThemeStyle::Sunset,
+                    s.theme_style == ThemeStyle::Sunset,
+                    t,
+                    |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
+                ))
+                .child(theme_swatch(
+                    "theme-violet",
+                    "Violeta",
+                    ThemeStyle::Violet,
+                    s.theme_style == ThemeStyle::Violet,
+                    t,
+                    |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
                 )),
         )
 }
@@ -683,6 +710,9 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.onboarding
         || !s.merchant.products.is_empty()
         || !s.merchant.local_businesses.is_empty()
+        || !s.merchant.promotions.is_empty()
+        || !s.merchant.team.is_empty()
+        || !s.merchant.hours.is_empty()
         || s.agency.sample
         || !s.agency.couriers.is_empty()
         || s.agency.name != "Mi agencia";

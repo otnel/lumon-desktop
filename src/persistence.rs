@@ -101,6 +101,9 @@ pub fn encode(s: &State) -> String {
     let style = match s.theme_style {
         ThemeStyle::Mono => "mono",
         ThemeStyle::Color => "color",
+        ThemeStyle::Emerald => "emerald",
+        ThemeStyle::Sunset => "sunset",
+        ThemeStyle::Violet => "violet",
     };
     let appearance = match s.appearance {
         Appearance::System => "system",
@@ -126,26 +129,82 @@ pub fn encode(s: &State) -> String {
     out.push_str(&format!("sort={}\n", s.sort));
     for business in &s.merchant.local_businesses {
         out.push_str(&format!(
-            "merchant_business={}|{}|{}|{}|{}|{}|{}\n",
+            "merchant_business={}|{}|{}|{}|{}|{}|{}|{}|{:.6}|{:.6}|{}\n",
             business.id,
             hex_encode(&business.owner_email),
             hex_encode(&business.name),
             hex_encode(&business.category),
             hex_encode(&business.address),
-            business.zone_idx,
-            business.prep_minutes
+            0,
+            business.prep_minutes,
+            if business.paused { 1 } else { 0 },
+            business.lat,
+            business.lng,
+            hex_encode(&business.image_url)
+        ));
+    }
+    for promo in &s.merchant.promotions {
+        out.push_str(&format!(
+            "merchant_promo={}|{}|{}|{}|{}|{}|{}\n",
+            promo.id,
+            promo.business_idx,
+            hex_encode(&promo.code),
+            promo.kind.code(),
+            promo.value,
+            promo.min_order,
+            if promo.active { 1 } else { 0 }
+        ));
+    }
+    for hours in &s.merchant.hours {
+        out.push_str(&format!(
+            "merchant_hours={}|{}|{}|{}|{}\n",
+            hours.business_idx,
+            hours.day,
+            if hours.open { 1 } else { 0 },
+            hex_encode(&hours.from),
+            hex_encode(&hours.to)
+        ));
+    }
+    for member in &s.merchant.team {
+        out.push_str(&format!(
+            "merchant_team={}|{}|{}|{}|{}\n",
+            member.id,
+            member.business_idx,
+            hex_encode(&member.name),
+            member.role.code(),
+            if member.active { 1 } else { 0 }
+        ));
+    }
+    for (number, stage) in &s.merchant.order_stages {
+        out.push_str(&format!(
+            "merchant_order_stage={}|{}\n",
+            hex_encode(number),
+            stage
         ));
     }
     for product in &s.merchant.products {
         out.push_str(&format!(
-            "merchant_product={}|{}|{}|{}|{}|{}|{}\n",
+            "merchant_product={}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
             product.id,
             product.business_idx,
             hex_encode(&product.name),
             hex_encode(&product.description),
             hex_encode(&product.category),
             product.price.max(1),
-            if product.available { 1 } else { 0 }
+            if product.available { 1 } else { 0 },
+            hex_encode(&product.sku),
+            if product.track_stock { 1 } else { 0 },
+            product.stock,
+            if product.featured { 1 } else { 0 },
+            hex_encode(&product.image_url)
+        ));
+    }
+    for cat in &s.merchant.categories {
+        out.push_str(&format!(
+            "merchant_category={}|{}|{}\n",
+            cat.id,
+            cat.business_idx,
+            hex_encode(&cat.name)
         ));
     }
     out.push_str(&format!("negocio_business={}\n", s.negocio_business));
@@ -189,7 +248,7 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
-fn apply_text(state: &mut State, text: &str) {
+pub(crate) fn apply_text(state: &mut State, text: &str) {
     let mut onboarding_seen: Option<bool> = None;
     let mut first_run = false;
 
@@ -208,7 +267,10 @@ fn apply_text(state: &mut State, text: &str) {
         match key {
             "theme_style" => match lower.as_str() {
                 "mono" | "monocromo" => state.theme_style = ThemeStyle::Mono,
-                "color" => state.theme_style = ThemeStyle::Color,
+                "color" | "ultramar" | "azul" => state.theme_style = ThemeStyle::Color,
+                "emerald" | "esmeralda" | "verde" => state.theme_style = ThemeStyle::Emerald,
+                "sunset" | "atardecer" | "coral" => state.theme_style = ThemeStyle::Sunset,
+                "violet" | "violeta" | "purple" => state.theme_style = ThemeStyle::Violet,
                 _ => {}
             },
             "appearance" => match lower.as_str() {
@@ -235,26 +297,36 @@ fn apply_text(state: &mut State, text: &str) {
             }
             "merchant_business" => {
                 let parts: Vec<&str> = value.split('|').collect();
-                if parts.len() == 7 && state.merchant.local_businesses.len() < 32 {
+                if (7..=11).contains(&parts.len()) && state.merchant.local_businesses.len() < 32 {
                     let id = parts[0].parse::<u32>().ok();
                     let owner = hex_decode(parts[1]).map(|v| safe_text(&v, 120));
                     let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
                     let category = hex_decode(parts[3]).map(|v| safe_text(&v, 40));
                     let address = hex_decode(parts[4]).map(|v| safe_text(&v, 100));
-                    let zone_idx = parts[5].parse::<usize>().ok();
                     let prep_minutes = parts[6].parse::<u32>().ok();
-                    if let (Some(id), Some(owner), Some(name), Some(category), Some(address), Some(zone_idx), Some(prep_minutes)) = (
+                    let lat = parts
+                        .get(8)
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    let lng = parts
+                        .get(9)
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    let image_url = parts
+                        .get(10)
+                        .and_then(|v| hex_decode(v))
+                        .map(|v| safe_text(&v, 500))
+                        .unwrap_or_default();
+                    if let (Some(id), Some(owner), Some(name), Some(category), Some(address), Some(prep_minutes)) = (
                         id,
                         owner,
                         name,
                         category,
                         address,
-                        zone_idx,
                         prep_minutes,
                     ) {
                         let valid = !name.is_empty()
                             && !owner.is_empty()
-                            && zone_idx < location::ZONES.len()
                             && state
                                 .merchant
                                 .local_businesses
@@ -269,11 +341,17 @@ fn apply_text(state: &mut State, text: &str) {
                             state.merchant.local_businesses.push(merchant::LocalBusiness {
                                 id,
                                 owner_email: owner.to_ascii_lowercase(),
+                                cloud_id: None,
                                 name,
                                 category,
                                 address,
-                                zone_idx,
                                 prep_minutes: prep_minutes.clamp(5, 180),
+                                paused: parts.get(7).is_some_and(|v| *v == "1"),
+                                rating_avg: 0.0,
+                                rating_count: 0,
+                                lat: if lat.is_finite() { lat } else { 0.0 },
+                                lng: if lng.is_finite() { lng } else { 0.0 },
+                                image_url,
                             });
                             state.merchant.next_business_id = state
                                 .merchant
@@ -316,7 +394,7 @@ fn apply_text(state: &mut State, text: &str) {
             }
             "merchant_product" => {
                 let parts: Vec<&str> = value.split('|').collect();
-                if parts.len() == 7 && state.merchant.products.len() < 256 {
+                if (7..=12).contains(&parts.len()) && state.merchant.products.len() < 256 {
                     let id = parts[0].parse::<u32>().ok();
                     let business_idx = parts[1].parse::<usize>().ok();
                     let name = hex_decode(parts[2]).map(|v| safe_text(&v, 80));
@@ -324,6 +402,23 @@ fn apply_text(state: &mut State, text: &str) {
                     let category = hex_decode(parts[4]).map(|v| safe_text(&v, 60));
                     let price = parts[5].parse::<i64>().ok();
                     let available = parse_bool(parts[6]);
+                    let sku = parts
+                        .get(7)
+                        .and_then(|v| hex_decode(v))
+                        .map(|v| safe_text(&v, 40))
+                        .unwrap_or_default();
+                    let track_stock = parts.get(8).is_some_and(|v| *v == "1");
+                    let stock = parts
+                        .get(9)
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0)
+                        .min(1_000_000);
+                    let featured = parts.get(10).is_some_and(|v| *v == "1");
+                    let image_url = parts
+                        .get(11)
+                        .and_then(|v| hex_decode(v))
+                        .map(|v| safe_text(&v, 500))
+                        .unwrap_or_default();
                     if let (Some(id), Some(business_idx), Some(name), Some(description), Some(category), Some(price), Some(available)) = (
                         id,
                         business_idx,
@@ -354,11 +449,171 @@ fn apply_text(state: &mut State, text: &str) {
                                 category,
                                 price,
                                 available,
+                                sku,
+                                track_stock,
+                                stock,
+                                featured,
+                                image_url,
                             });
                             state.merchant.next_id = state
                                 .merchant
                                 .next_id
                                 .max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
+            "merchant_category" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 3 && state.merchant.categories.len() < 64 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok();
+                    let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
+                    if let (Some(id), Some(business_idx), Some(name)) = (id, business_idx, name) {
+                        let max_business = catalog::SNAPSHOT_BUSINESSES
+                            .len()
+                            .saturating_add(state.merchant.local_businesses.len());
+                        if !name.is_empty()
+                            && business_idx < max_business
+                            && state.merchant.categories.iter().all(|c| c.id != id)
+                        {
+                            state.merchant.categories.push(merchant::MerchantCategory {
+                                id,
+                                business_idx,
+                                name,
+                            });
+                            state.merchant.next_category_id =
+                                state.merchant.next_category_id.max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
+            "merchant_promo" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 7 && state.merchant.promotions.len() < 128 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok();
+                    let code = hex_decode(parts[2]).map(|v| safe_text(&v, 20));
+                    let kind = merchant::PromoKind::from_code(parts[3]);
+                    let value = parts[4].parse::<i64>().ok();
+                    let min_order = parts[5].parse::<i64>().ok();
+                    let active = parse_bool(parts[6]);
+                    if let (
+                        Some(id),
+                        Some(business_idx),
+                        Some(code),
+                        Some(kind),
+                        Some(value),
+                        Some(min_order),
+                        Some(active),
+                    ) = (id, business_idx, code, kind, value, min_order, active)
+                    {
+                        let max_business = catalog::SNAPSHOT_BUSINESSES
+                            .len()
+                            .saturating_add(state.merchant.local_businesses.len());
+                        let valid = code.len() >= 3
+                            && value >= 0
+                            && min_order >= 0
+                            && business_idx < max_business
+                            && state.merchant.promotions.iter().all(|p| p.id != id);
+                        if valid {
+                            state.merchant.promotions.push(merchant::MerchantPromotion {
+                                id,
+                                business_idx,
+                                code,
+                                kind,
+                                value,
+                                min_order,
+                                active,
+                            });
+                            state.merchant.next_promo_id = state
+                                .merchant
+                                .next_promo_id
+                                .max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
+            "merchant_hours" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 5 && state.merchant.hours.len() < 64 {
+                    let business_idx = parts[0].parse::<usize>().ok();
+                    let day = parts[1].parse::<u8>().ok();
+                    let open = parse_bool(parts[2]);
+                    let from = hex_decode(parts[3]).map(|v| safe_text(&v, 5));
+                    let to = hex_decode(parts[4]).map(|v| safe_text(&v, 5));
+                    if let (Some(business_idx), Some(day), Some(open), Some(from), Some(to)) =
+                        (business_idx, day, open, from, to)
+                    {
+                        let max_business = catalog::SNAPSHOT_BUSINESSES
+                            .len()
+                            .saturating_add(state.merchant.local_businesses.len());
+                        if day < 7
+                            && business_idx < max_business
+                            && state
+                                .merchant
+                                .hours
+                                .iter()
+                                .all(|h| h.business_idx != business_idx || h.day != day)
+                        {
+                            state.merchant.hours.push(merchant::DayHours {
+                                business_idx,
+                                day,
+                                open,
+                                from: if from.is_empty() { "09:00".to_string() } else { from },
+                                to: if to.is_empty() { "18:00".to_string() } else { to },
+                            });
+                        }
+                    }
+                }
+            }
+            "merchant_team" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 5 && state.merchant.team.len() < 64 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok();
+                    let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
+                    let role = merchant::TeamRole::from_code(parts[3]);
+                    let active = parse_bool(parts[4]);
+                    if let (Some(id), Some(business_idx), Some(name), Some(role), Some(active)) =
+                        (id, business_idx, name, role, active)
+                    {
+                        let max_business = catalog::SNAPSHOT_BUSINESSES
+                            .len()
+                            .saturating_add(state.merchant.local_businesses.len());
+                        if !name.is_empty()
+                            && business_idx < max_business
+                            && state.merchant.team.iter().all(|m| m.id != id)
+                        {
+                            state.merchant.team.push(merchant::TeamMember {
+                                id,
+                                business_idx,
+                                name,
+                                role,
+                                active,
+                            });
+                            state.merchant.next_team_id =
+                                state.merchant.next_team_id.max(id.saturating_add(1));
+                        }
+                    }
+                }
+            }
+            "merchant_order_stage" => {
+                if let Some((number_hex, stage)) = value.split_once('|')
+                    && let Some(number) = hex_decode(number_hex)
+                    && let Ok(stage) = stage.parse::<u8>()
+                {
+                    let number = safe_text(&number, 40);
+                    if !number.is_empty() && state.merchant.order_stages.len() < 512 {
+                        if let Some(entry) = state
+                            .merchant
+                            .order_stages
+                            .iter_mut()
+                            .find(|(n, _)| n == &number)
+                        {
+                            entry.1 = stage.min(3);
+                        } else {
+                            state.merchant.order_stages.push((number, stage.min(3)));
                         }
                     }
                 }
@@ -603,16 +858,27 @@ mod tests {
             category: "Casados".to_string(),
             price: 4200,
             available: false,
+            sku: "CAS-001".to_string(),
+            track_stock: true,
+            stock: 5,
+            featured: true,
+            image_url: String::new(),
         });
         state.merchant.next_id = 4;
         state.merchant.local_businesses.push(merchant::LocalBusiness {
             id: 7,
             owner_email: "duena@lumon.cr".to_string(),
+            cloud_id: None,
             name: "Panadería La Marina".to_string(),
             category: "Panadería".to_string(),
             address: "Avenida 2".to_string(),
-            zone_idx: 1,
             prep_minutes: 30,
+            paused: false,
+            rating_avg: 0.0,
+            rating_count: 0,
+            lat: 0.0,
+            lng: 0.0,
+            image_url: String::new(),
         });
         state.merchant.next_business_id = 8;
         state.role = crate::Role::CourierAdmin;
@@ -638,7 +904,7 @@ mod tests {
         assert_eq!(business.id, 7);
         assert_eq!(business.owner_email, "duena@lumon.cr");
         assert_eq!(business.name, "Panadería La Marina");
-        assert_eq!(business.zone_idx, 1);
+        assert_eq!(business.prep_minutes, 30);
         assert_eq!(loaded.merchant.next_business_id, 8);
         assert_eq!(catalog::businesses().len(), catalog::SNAPSHOT_BUSINESSES.len() + 1);
 

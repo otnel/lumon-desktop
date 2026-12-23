@@ -162,6 +162,8 @@ use std::cell::RefCell;
 struct RuntimeCatalog {
     businesses: &'static [Business],
     products: &'static [Product],
+    business_images: Vec<Option<String>>,
+    product_images: Vec<Option<String>>,
     revision: u64,
 }
 
@@ -170,6 +172,8 @@ thread_local! {
         RefCell::new(RuntimeCatalog {
             businesses: SNAPSHOT_BUSINESSES,
             products: SNAPSHOT_PRODUCTS,
+            business_images: Vec::new(),
+            product_images: Vec::new(),
             revision: 0,
         })
     };
@@ -190,13 +194,26 @@ pub fn revision() -> u64 {
     RUNTIME.with(|cell| cell.borrow().revision)
 }
 
+/// Remote image URL for a runtime business, when one was loaded from the API.
+pub fn business_image_url(idx: usize) -> Option<String> {
+    RUNTIME.with(|cell| cell.borrow().business_images.get(idx).cloned().flatten())
+}
+
+/// Remote image URL for a runtime product, when one was loaded from the API.
+pub fn product_image_url(idx: usize) -> Option<String> {
+    RUNTIME.with(|cell| cell.borrow().product_images.get(idx).cloned().flatten())
+}
+
 pub struct LocalBusinessInput {
     pub name: String,
     pub category: String,
     pub address: String,
     pub prep_minutes: u32,
+    pub rating_avg: f32,
+    pub rating_count: u32,
     pub lat: f32,
     pub lng: f32,
+    pub image_url: Option<String>,
 }
 
 pub struct LocalProductInput {
@@ -205,6 +222,7 @@ pub struct LocalProductInput {
     pub price: i64,
     pub business: String,
     pub category: String,
+    pub image_url: Option<String>,
 }
 
 /// Replace the local overlay and rebuild the unified catalog. Existing
@@ -231,8 +249,8 @@ pub fn set_local(businesses_in: &[LocalBusinessInput], products_in: &[LocalProdu
             city: "Limón",
             category: Box::leak(b.category.clone().into_boxed_str()),
             prep_minutes: b.prep_minutes,
-            rating: 0.0,
-            rating_count: 0,
+            rating: b.rating_avg,
+            rating_count: b.rating_count,
             image: &[],
             address: Box::leak(b.address.clone().into_boxed_str()),
             lat: b.lat,
@@ -268,10 +286,24 @@ pub fn set_local(businesses_in: &[LocalBusinessInput], products_in: &[LocalProdu
 
     let businesses: &'static [Business] = Box::leak(all_businesses.into_boxed_slice());
     let products: &'static [Product] = Box::leak(all_products.into_boxed_slice());
+    let mut business_images: Vec<Option<String>> =
+        vec![None; SNAPSHOT_BUSINESSES.len() + businesses_in.len()];
+    for (i, b) in businesses_in.iter().enumerate() {
+        business_images[SNAPSHOT_BUSINESSES.len() + i] =
+            b.image_url.clone().filter(|u| !u.trim().is_empty());
+    }
+    let mut product_images: Vec<Option<String>> =
+        vec![None; SNAPSHOT_PRODUCTS.len() + products_in.len()];
+    for (i, p) in products_in.iter().enumerate() {
+        product_images[SNAPSHOT_PRODUCTS.len() + i] =
+            p.image_url.clone().filter(|u| !u.trim().is_empty());
+    }
     RUNTIME.with(|cell| {
         let mut catalog = cell.borrow_mut();
         catalog.businesses = businesses;
         catalog.products = products;
+        catalog.business_images = business_images;
+        catalog.product_images = product_images;
         catalog.revision += 1;
     });
 }

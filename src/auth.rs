@@ -14,10 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{
-    Align, Autofill, El, Icon, InputMode, TextEdit, col, icon, row, text, text_input,
+    Align, Autofill, El, Icon, InputMode, ScrollSpec, TextEdit, col, el, icon, row, text,
+    text_input,
 };
 
-use crate::icons::{BEACON, LOCK_ICON, MAIL_ICON, STORE_ICON, TRUCK_ICON, USER_ICON};
+use crate::icons::{BEACON, CHECK_ICON, LOCK_ICON, MAIL_ICON, STORE_ICON, TRUCK_ICON, USER_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
@@ -43,6 +44,10 @@ pub struct AuthState {
     pub email: TextEdit,
     pub password: TextEdit,
     pub confirm: TextEdit,
+    pub name: TextEdit,
+    pub cedula: TextEdit,
+    pub terms_accepted: bool,
+    pub age_confirmed: bool,
     pub code: TextEdit,
     pub role: Role,
     pub error: Option<String>,
@@ -59,6 +64,10 @@ impl Default for AuthState {
             email: TextEdit::default(),
             password: TextEdit::default(),
             confirm: TextEdit::default(),
+            name: TextEdit::default(),
+            cedula: TextEdit::default(),
+            terms_accepted: false,
+            age_confirmed: false,
             code: TextEdit::default(),
             role: Role::Cliente,
             error: None,
@@ -153,8 +162,17 @@ impl Store {
     }
 
     fn read_session(&self) -> Option<Session> {
-        let email = fs::read_to_string(self.session_path()).ok()?;
-        let email = email.trim().to_ascii_lowercase();
+        let text = fs::read_to_string(self.session_path()).ok()?;
+        let line = text.lines().next()?.trim();
+        if let Some((email, role)) = line.split_once('\t') {
+            let email = email.trim().to_ascii_lowercase();
+            if !email.is_empty()
+                && let Some(role) = parse_role(role)
+            {
+                return Some(Session { email, role });
+            }
+        }
+        let email = line.to_ascii_lowercase();
         let account = self
             .load_accounts()
             .into_iter()
@@ -163,6 +181,17 @@ impl Store {
             email: account.email,
             role: account.role,
         })
+    }
+
+    fn write_cloud_session(&self, email: &str, role: Role) -> bool {
+        if fs::create_dir_all(&self.dir).is_err() {
+            return false;
+        }
+        fs::write(
+            self.session_path(),
+            format!("{}\t{}\n", email.trim().to_ascii_lowercase(), role_code(role)).as_bytes(),
+        )
+        .is_ok()
     }
 
     fn write_session(&self, email: &str) -> bool {
@@ -245,6 +274,22 @@ pub fn load_into_store(state: &mut State, store: &Store) {
         state.auth.screen = Screen::SignIn;
         state.account = None;
     }
+}
+
+/// Complete a Cloudflare-backed sign-in: persist the role-bound session alongside
+/// the bearer and enter the app. Called from `cloud::poll` on the UI thread.
+pub(crate) fn apply_cloud_session(state: &mut State, email: &str, role: Role) {
+    let store = Store::config();
+    store.write_cloud_session(email, role);
+    apply_session(
+        state,
+        Session {
+            email: email.trim().to_ascii_lowercase(),
+            role,
+        },
+    );
+    state.cloud.busy = false;
+    state.cloud.status = crate::cloud::CloudStatus::Online;
 }
 
 fn apply_session(state: &mut State, session: Session) {
@@ -507,6 +552,9 @@ pub fn sign_out(state: &mut State) {
 
 pub fn sign_out_in(state: &mut State, store: &Store) {
     store.clear_session();
+    if state.cloud.enabled {
+        crate::cloud::sign_out(state);
+    }
     state.account = None;
     state.role = Role::Cliente;
     state.account_menu_open = false;
@@ -717,6 +765,167 @@ fn go_sign_in(state: &mut State) {
     state.auth.local_code = None;
 }
 
+fn submit_primary(state: &mut State) {
+    if state.cloud.enabled {
+        crate::cloud::submit_auth(state);
+    } else {
+        submit(state);
+    }
+}
+
+fn resend_action(state: &mut State) {
+    if state.cloud.enabled {
+        crate::cloud::resend_code(state);
+    } else {
+        resend_code(state);
+    }
+}
+
+fn check_row(
+    key: &'static str,
+    label: &'static str,
+    checked: bool,
+    t: &Tokens,
+    on_press: fn(&mut State),
+) -> El {
+    interactive(
+        row()
+            .key(key)
+            .role("checkbox")
+            .label(label)
+            .checked(checked)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .w_full()
+            .h(34.0)
+            .px(10.0)
+            .gap(8.0)
+            .center_y()
+            .radius(12.0)
+            .fill(t.control)
+            .border(1.0, if checked { t.accent } else { t.panel_border })
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State| on_press(state))
+            .child(
+                el().size(16.0, 16.0)
+                    .radius(5.0)
+                    .center()
+                    .fill(if checked { t.accent } else { t.control_strong })
+                    .child(if checked {
+                        icon(&CHECK_ICON, 10.0).color(t.on_accent)
+                    } else {
+                        el()
+                    }),
+            )
+            .child(
+                text(label)
+                    .font(theme::CHIP_TITLE)
+                    .color(t.text)
+                    .wrap(),
+            ),
+    )
+}
+
+fn social_button(
+    key: &'static str,
+    label: &'static str,
+    t: &Tokens,
+    on_press: fn(&mut State, &mut rune::Tx),
+) -> El {
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .w_full()
+            .h(40.0)
+            .radius(20.0)
+            .center()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State, tx: &mut rune::Tx| on_press(state, tx))
+            .child(text(label).font(theme::TAB_LABEL).color(t.text)),
+    )
+}
+
+fn google_action(state: &mut State, _tx: &mut rune::Tx) {
+    if state.cloud.busy {
+        return;
+    }
+    crate::cloud::start_google(state);
+}
+
+fn apple_action(state: &mut State, _tx: &mut rune::Tx) {
+    crate::cloud::start_apple(state);
+}
+
+fn passkey_action(state: &mut State, _tx: &mut rune::Tx) {
+    crate::cloud::start_passkey(state);
+}
+
+fn toggle_terms(state: &mut State) {
+    state.auth.terms_accepted = !state.auth.terms_accepted;
+}
+
+fn toggle_age(state: &mut State) {
+    state.auth.age_confirmed = !state.auth.age_confirmed;
+}
+
+fn social_section(s: &State, t: &Tokens) -> Option<El> {
+    if !s.cloud.enabled {
+        return None;
+    }
+    let show_google = s.cloud.providers.google || !s.cloud.providers_loaded;
+    let show_apple = s.cloud.providers.apple;
+    let show_passkey = s.cloud.providers.passkey;
+    if !show_google && !show_apple && !show_passkey {
+        return None;
+    }
+    let mut col = col()
+        .key("auth-social")
+        .w_full()
+        .gap(8.0)
+        .child(
+            text("o continúa con")
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        );
+    if show_google {
+        col = col.child(social_button(
+            "auth-google",
+            "Continuar con Google",
+            t,
+            google_action,
+        ));
+    }
+    if show_apple {
+        col = col.child(social_button(
+            "auth-apple",
+            "Continuar con Apple",
+            t,
+            apple_action,
+        ));
+    }
+    if show_passkey {
+        col = col.child(social_button(
+            "auth-passkey",
+            "Iniciar con Passkey",
+            t,
+            passkey_action,
+        ));
+    }
+    Some(col)
+}
+
 pub fn overlay(s: &State, t: &Tokens) -> El {
     let screen = s.auth.screen;
     let (eyebrow, title, body) = match screen {
@@ -837,7 +1046,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                         .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(primary_button("auth-submit", "Iniciar sesión", t, sign_in))
+                        .child(primary_button("auth-submit", "Iniciar sesión", t, submit_primary))
                         .child(secondary_button(
                             "auth-go-register",
                             "Crear cuenta",
@@ -845,9 +1054,24 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             go_register,
                         )),
                 );
+            if let Some(social) = social_section(s, t) {
+                form = form.child(social);
+            }
         }
         Screen::Register => {
             form = form
+                .child(field(
+                    "auth-name",
+                    "Nombre completo",
+                    "Como en tu cédula",
+                    t,
+                    &s.auth.name,
+                    Some(&USER_ICON),
+                    false,
+                    Some(Autofill::Name),
+                    None,
+                    |state| Some(&mut state.auth.name),
+                ))
                 .child(field(
                     "auth-email",
                     "Correo electrónico",
@@ -908,12 +1132,26 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                                 .child(role_pill(s, Role::Negocio, "auth-role-negocio", t)),
                         ),
                 )
+                .child(check_row(
+                    "auth-age",
+                    "Confirmo que tengo 18 años o más",
+                    s.auth.age_confirmed,
+                    t,
+                    toggle_age,
+                ))
+                .child(check_row(
+                    "auth-terms",
+                    "Acepto los Términos de Servicio",
+                    s.auth.terms_accepted,
+                    t,
+                    toggle_terms,
+                ))
                 .child(
                     row()
                         .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(primary_button("auth-submit", "Crear cuenta", t, register))
+                        .child(primary_button("auth-submit", "Crear cuenta", t, submit_primary))
                         .child(secondary_button(
                             "auth-go-signin",
                             "Ya tengo cuenta",
@@ -921,6 +1159,9 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             go_sign_in,
                         )),
                 );
+            if let Some(social) = social_section(s, t) {
+                form = form.child(social);
+            }
         }
         Screen::Verify => {
             form = form.child(field(
@@ -971,23 +1212,30 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(primary_button("auth-submit", "Verificar", t, verify))
+                    .child(primary_button("auth-submit", "Verificar", t, submit_primary))
                     .child(secondary_button(
                         "auth-resend",
                         "Reenviar código",
                         t,
-                        resend_code,
+                        resend_action,
                     ))
                     .child(secondary_button("auth-back", "Volver", t, go_sign_in)),
             );
         }
     }
 
+    let form = col()
+        .w_full()
+        .max_h(600.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(12.0)
+        .child(form);
+
     let dialog = col()
         .key("auth-dialog")
         .role("dialog")
         .label(title)
-        .w(460.0)
+        .w(480.0)
         .radius(22.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)

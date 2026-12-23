@@ -17,9 +17,9 @@ use crate::chat;
 use crate::explore;
 use crate::home;
 use crate::icons::{
-    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, COMPASS_ICON, CUSTOMERS_ICON,
-    DOWNLOAD_ICON, HEART_ICON, HOME_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON,
-    SIDEBAR_ICON, STORE_ICON, USER_ICON,
+    ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, COMPASS_ICON,
+    CUSTOMERS_ICON, DOWNLOAD_ICON, HEART_ICON, HOME_ICON, MAP_PIN_ICON, ORDERS_ICON,
+    PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, TAG_ICON, USER_ICON,
 };
 use crate::notifications;
 use crate::onboarding;
@@ -102,13 +102,38 @@ const NEGOCIO_NAV: &[NavItem] = &[
     },
     NavItem {
         label: "Productos",
-        blurb: "Catálogo y disponibilidad.",
+        blurb: "Catálogo, categorías y disponibilidad.",
         icon: &PRODUCTS_ICON,
     },
     NavItem {
+        label: "Promociones",
+        blurb: "Cupones y descuentos del negocio.",
+        icon: &TAG_ICON,
+    },
+    NavItem {
         label: "Clientes",
-        blurb: "Personas y negocios que compran.",
+        blurb: "Personas que compran y reseñas.",
         icon: &CUSTOMERS_ICON,
+    },
+    NavItem {
+        label: "Horario",
+        blurb: "Días y horas de atención.",
+        icon: &CLOCK_ICON,
+    },
+    NavItem {
+        label: "Ubicaciones",
+        blurb: "Dirección, mapa y pausa de pedidos.",
+        icon: &MAP_PIN_ICON,
+    },
+    NavItem {
+        label: "Equipo",
+        blurb: "Personal y roles de tu negocio.",
+        icon: &USER_ICON,
+    },
+    NavItem {
+        label: "Analíticas",
+        blurb: "Ventas y productos más vendidos.",
+        icon: &ACTIVITY_ICON,
     },
     NavItem {
         label: "Ajustes",
@@ -231,6 +256,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::Negocio && s.merchant.draft.is_some() {
         root = root.child(crate::merchant::product_form(s, &t));
     }
+    if s.role == Role::Negocio && s.merchant.promo_draft.is_some() {
+        root = root.child(crate::merchant::promo_form(s, &t));
+    }
+    if s.role == Role::Negocio && s.merchant.hours_draft.is_some() {
+        root = root.child(crate::merchant::hours_form(s, &t));
+    }
+    if s.role == Role::Negocio && s.merchant.team_draft.is_some() {
+        root = root.child(crate::merchant::team_form(s, &t));
+    }
+    if s.role == Role::Negocio && s.merchant.business_edit_open {
+        root = root.child(crate::merchant::business_edit_form(s, &t));
+    }
+    if s.role == Role::Negocio && s.merchant.category_draft.is_some() {
+        root = root.child(crate::merchant::category_form(s, &t));
+    }
     if s.role == Role::CourierAdmin && s.agency.add_open {
         root = root.child(crate::agency::add_courier_modal(s, &t));
     }
@@ -326,7 +366,7 @@ fn account_menu(s: &State, t: &Tokens) -> El {
             ),
     );
 
-    col()
+    let mut menu = col()
         .key("account-menu")
         .role("dialog")
         .label("Cuenta y perfil")
@@ -350,7 +390,56 @@ fn account_menu(s: &State, t: &Tokens) -> El {
                 .font(theme::CHIP_SUB)
                 .color(t.text_secondary),
         )
-        .child(row().w_full().gap(8.0).child(sign_out).child(close))
+        .child(
+            text(match &s.cloud.status {
+                crate::cloud::CloudStatus::Online => "Servidor conectado",
+                crate::cloud::CloudStatus::Connecting => "Conectando al servidor…",
+                crate::cloud::CloudStatus::Error(_) => "Sin conexión con el servidor",
+                crate::cloud::CloudStatus::Disabled => "Sesión local",
+            })
+            .font(theme::CHIP_SUB)
+            .color(t.text_secondary),
+        );
+    if s.cloud.enabled && s.cloud.providers.passkey {
+        menu = menu.child(interactive(
+            row()
+                .key("account-passkeys")
+                .role("button")
+                .label("Passkeys y seguridad")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.accent)
+                .w_full()
+                .h(36.0)
+                .px(12.0)
+                .gap(8.0)
+                .radius(18.0)
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                    state.account_menu_open = false;
+                    if let Err(err) = tx.open_url(&crate::cloud::passkey_setup_url()) {
+                        crate::toasts::push(
+                            state,
+                            tx,
+                            format!("No se pudo abrir el navegador: {err}"),
+                            crate::toasts::ToastKind::Error,
+                        );
+                    }
+                })
+                .child(icon(&SETTINGS_ICON, 14.0).color(t.text_secondary))
+                .child(
+                    text("Passkeys y seguridad")
+                        .font(theme::TAB_LABEL)
+                        .color(t.text),
+                ),
+        ));
+    }
+    menu.child(row().w_full().gap(8.0).child(sign_out).child(close))
 }
 
 /// Bottom-left update prompt shown when an update is available. The primary
@@ -837,7 +926,7 @@ fn left_panel(s: &State, t: &Tokens) -> El {
             .is_some_and(|a| a.role == Role::Negocio)
             && crate::merchant::owned_business_index(s).is_none()
         {
-            return if s.selected == 4 {
+            return if s.selected == 9 {
                 settings::settings_panel(s, t)
             } else {
                 crate::merchant::business_setup_panel(s, t)
@@ -847,8 +936,13 @@ fn left_panel(s: &State, t: &Tokens) -> El {
             0 => roles::negocio_panel(s, t),
             1 => roles::negocio_orders_panel(s, t),
             2 => roles::negocio_catalog_panel(s, t),
-            3 => roles::negocio_customers_panel(s, t),
-            4 => settings::settings_panel(s, t),
+            3 => crate::merchant::promotions_panel(s, t),
+            4 => roles::negocio_customers_panel(s, t),
+            5 => crate::merchant::hours_panel(s, t),
+            6 => crate::merchant::locations_panel(s, t),
+            7 => crate::merchant::team_panel(s, t),
+            8 => crate::merchant::analytics_panel(s, t),
+            9 => settings::settings_panel(s, t),
             _ => roles::negocio_panel(s, t),
         };
     }

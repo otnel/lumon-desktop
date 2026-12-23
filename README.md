@@ -15,10 +15,19 @@ reveals the interface after accepting an update.
 
 ## Features
 
-- **Local accounts and verification**: sign-in / registration dialog with
-  Cliente, Courier admin and Negocio profiles, 6-digit email verification
-  (local outbox preview; no backend/SMTP in this repo), salted PBKDF2 password
-  storage, session persistence and sign-out cleanup.
+- **Cloudflare backend authentication**: interactive launches connect to the
+  LUMON Cloudflare Worker (`api.pymeshub.lat`, override with `LUMON_API_URL`)
+  for email/password sign-in, registration with terms/age consent, 6-digit
+  email verification, session bearer storage, sign-out and user/role resolution
+  via `users.me`. The dialog also exposes the backend's Google, Apple and
+  Passkey methods: Google opens Google OAuth and returns through the registered
+  `pymeshub://auth/google` deep link; Apple opens the public site's Apple OAuth
+  handoff; Passkey opens the public site sign-in page on the Windows Hello /
+  WebAuthn origin. Both handoffs return through `pymeshub://auth/desktop` and
+  exchange a short-lived ticket for a bearer session. Signed-in accounts get
+  **Passkeys y seguridad** in the account menu to create or manage passkeys in
+  the browser. Headless snapshots/scripts and tests keep the deterministic local
+  account store (`auth.rs`).
 - **Three separate profiles** (`Cliente`, `Courier admin`, `Negocio`), each
   with its own navigation, home and content — never mixed.
 - **Cliente marketplace home**: animated accent hero, search, OpenStreetMap
@@ -50,11 +59,31 @@ reveals the interface after accepting an update.
 - **Local preferences**: theme, appearance, zone, sort, business, favorites
   and onboarding state are saved locally under the user's config directory.
 - **Negocio profile**: signed-in Negocio accounts create and own their own
-  business, then manage its editable catalog (add, edit, hide/show and remove
-  products and categories); wired Panel / Pedidos / Productos / Clientes /
-  Ajustes sections. Local businesses and available products are synced into
-  the runtime catalog, so Cliente can discover and buy them through home,
-  Explorar, storefront, search, product window, cart and checkout.
+  business, then manage an operations console matching the web/mobile merchant
+  app: Panel (identity, shortcuts, KPIs, catalog, queue preview), Pedidos
+  (stage tabs + advance actions; signed-in accounts load real `orders.queue`
+  orders), Productos (API `products.list` catalog, merchant categories,
+  SKU/stock/featured/availability, sold-out products hidden from the public
+  runtime catalog), Promociones (`promotions.list`), Horario (`settings.hours`),
+  Ubicaciones (`business.settings` identity/map), Equipo (`business.staff`),
+  Clientes + `reviews.listForBusiness` reviews, Analíticas (API order totals +
+  local session detail), Ajustes. Business identity, catalog, categories,
+  promotions, hours, team, orders and reviews are loaded from the Cloudflare
+  Worker for the signed-in Negocio account. Remote product/business images are
+  fetched and decoded by the image cache; the map uses real OpenStreetMap raster
+  tiles centered on the business's real API coordinates (fallback bundled map
+  only when offline/headless). The hardcoded delivery-zone picker was removed
+  from Negocio: business setup/edit now configures a real address or lat/lng
+  (Nominatim geocoding), previews an interactive OSM map (drag to pan, zoom +/−,
+  click/tap to set the business point) and saves the location through
+  `business.update` for cloud businesses. Generic white business pins and
+  snapshot markers were removed from the map.
+  (local coupon CRUD), Clientes + reseñas summary, Horario (weekly schedule),
+  Ubicaciones (map, pause/resume, edit business), Equipo (staff roles),
+  Analíticas (real session sales/top products) and Ajustes. Local businesses
+  and available products are synced into the runtime catalog, so Cliente can
+  discover and buy them through home, Explorar, storefront, search, product
+  window, cart and checkout.
 - **Courier admin panel**: agency-scoped dashboard (owner-bound to the signed-in
   Courier admin account, with editable agency name), fleet KPIs, live
   OpenStreetMap map of active couriers of your own agency refreshed every
@@ -65,7 +94,8 @@ reveals the interface after accepting an update.
   Ajustes sections.
 - **Command palette** (Ctrl/Cmd+K), **toasts**, **Ajustes** with theme style
   (Monocromo default / Color) and appearance (Sistema / Claro / Oscuro).
-- Monochrome dark and white themes plus the Color theme, tonal elevation,
+- Monochrome dark and white themes plus Ultramar, Esmeralda, Atardecer and
+  Violeta color themes, tonal elevation,
   60 Hz SNAPPY micro-interactions, and an animated conic light in the hero.
   See `DESIGN.md`.
 
@@ -104,7 +134,9 @@ Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 `color-light`, `mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`,
 `favorites`, plus the v0.2 discovery scenes `storefront`, `search`,
 `explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
-`merchant-setup` and `merchant-catalog`.
+`merchant-setup`, `merchant-catalog`, `merchant-promos`, `merchant-hours`,
+`merchant-locations`, `merchant-team`, `merchant-analytics` and
+`signin-cloud` (auth method buttons).
 
 ## Package
 
@@ -128,7 +160,10 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
   onboarding) persist locally in a small prefs file. Merchant local businesses,
   local catalog products and the courier agency roster/owner also persist
   locally. Local products are appended to the runtime catalog and are
-  purchasable by Cliente; there is no backend connection in this repository.
+  purchasable by Cliente. Interactive runs use the Cloudflare Worker for auth
+  and probe the public catalog; the bundled snapshot remains the offline
+  marketplace fallback and no write API for orders/merchant catalogs is wired
+  yet.
 
 ## Layout
 
@@ -145,7 +180,10 @@ src/location.rs      OSM map panel, zones, distance, location modal
 src/palette.rs       Command palette
 src/roles.rs         Negocio panels (summary, orders, catalog, customers) and courier deliveries
 src/merchant.rs      Owned business setup, local catalog CRUD, runtime catalog sync + product form
+src/merchant_ui.rs   Shared Negocio visual primitives: page header, cards, metrics, buttons, fields, modals
 src/agency.rs        Owner-scoped agency dashboard, live map (5 min refresh), roster and metrics
+src/auth.rs          Auth overlay, local fallback accounts, cloud session apply
+src/cloud.rs         Cloudflare Worker HTTP/tRPC client, Better Auth + Google deep link, capabilities
 src/settings.rs      Ajustes (theme, appearance, profile, session, shortcuts)
 src/onboarding.rs    First-run welcome overlay
 src/notifications.rs Titlebar bell + notifications panel

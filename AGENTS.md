@@ -39,10 +39,13 @@ Read before changing code or UI:
   Courier admin.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
-- **Orders, cart, chat messages and addresses** are session-local until a
-  backend connection is added. Preferences (theme, appearance, zone, sort,
-  business, favorites, onboarding), merchant local catalog products and the
-  local courier agency roster persist locally in the user config dir.
+- **Orders, cart, chat messages and addresses** are session-local until the
+  order/merchant write APIs are wired. Interactive auth uses the Cloudflare
+  Worker (`api.pymeshub.lat`); headless snapshots/scripts keep the local auth
+  fallback. Preferences (theme, appearance, zone, sort, business, favorites,
+  onboarding), merchant local catalog products and the local courier agency
+  roster persist locally in the user config dir. Never commit tokens, OAuth
+  secrets, or account data.
 - **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
   visible wherever the map is rendered.
 

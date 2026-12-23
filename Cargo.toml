@@ -11,6 +11,9 @@ hot = ["rune/hot"]
 [dependencies]
 # Pre-release; pinned to an immutable dev commit of https://github.com/anomalyco/rune.
 rune = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
+reqwest = { version = "0.13.2", default-features = false, features = ["blocking", "json", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1.0.157"
 
 [build-dependencies]
 embed-resource = "3.0.8"

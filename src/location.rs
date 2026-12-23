@@ -5,8 +5,8 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, El, ScrollSpec, Sequence, SurfaceFit, Transition, col, el,
-    icon, row, text, text_input,
+    Align, Color, Curve, Easing, El, ScrollSpec, SurfaceFit, Transition, col, el, icon, row,
+    text, text_input,
 };
 
 use crate::State;
@@ -47,36 +47,6 @@ const LAT_NORTH: f32 = 10.00072;
 
 const MAP_RADIUS: f32 = 16.0;
 
-/// Slow ring pulse around the selected zone pin. Opacity stays readable at
-/// rest (first beat) and under Reduce Motion, which holds that first pose.
-const ZONE_PULSE: &[Beat] = &[
-    Beat::new(0.0).opacity(0.55).scale(0.92),
-    Beat::new(0.9)
-        .opacity(1.0)
-        .scale(1.12)
-        .easing(Easing::EASE_IN_OUT),
-    Beat::new(1.8)
-        .opacity(0.55)
-        .scale(0.92)
-        .easing(Easing::EASE_IN_OUT),
-];
-
-/// Slow "living map" sheen: a 150 px diagonal band sweeping from fully
-/// off-left (-150 px) to past the 624 px map (+630 px) over 7 s. Beats are in
-/// points; the transparent first beat is the Reduce Motion rest pose (no
-/// overlay, DESIGN.md §14.1) rather than a band frozen mid-map.
-const MAP_SHEEN: &[Beat] = &[
-    Beat::new(0.0).opacity(0.0).translate(-150.0, 0.0),
-    Beat::new(0.05)
-        .opacity(1.0)
-        .translate(-150.0, 0.0)
-        .easing(Easing::LINEAR),
-    Beat::new(7.0)
-        .opacity(1.0)
-        .translate(630.0, 0.0)
-        .easing(Easing::EASE_IN_OUT),
-];
-
 /// Great-circle distance in kilometres between two WGS84 points (haversine).
 pub fn distance_km(lat1: f32, lng1: f32, lat2: f32, lng2: f32) -> f32 {
     const EARTH_RADIUS_KM: f64 = 6371.0;
@@ -100,6 +70,70 @@ fn zone_index(s: &State) -> usize {
     s.zone.min(ZONES.len() - 1)
 }
 
+/// Real map focus point: the signed-in Negocio's actual business coordinates when
+/// available, otherwise the selected delivery zone center.
+pub fn map_focus(s: &State) -> (f32, f32) {
+    let parse = |raw: &str| -> Option<f32> {
+        raw.trim()
+            .replace(',', ".")
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    if let (Some(lat), Some(lng)) = (
+        parse(&s.merchant.business_draft.lat.text),
+        parse(&s.merchant.business_draft.lng.text),
+    ) {
+        if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) && (lat != 0.0 || lng != 0.0) {
+            return (lat, lng);
+        }
+    }
+    if s.role == crate::Role::Negocio
+        && let Some(idx) = crate::merchant::owned_business_index(s)
+        && let Some(business) = catalog::businesses().get(idx)
+        && (business.lat != 0.0 || business.lng != 0.0)
+    {
+        return (business.lat, business.lng);
+    }
+    let zone = &ZONES[zone_index(s)];
+    (zone.lat, zone.lng)
+}
+
+pub fn focus_px(lat: f32, lng: f32, z: u8) -> (f64, f64) {
+    let scale = (1u64 << z) as f64 * 256.0;
+    let x = (lng as f64 + 180.0) / 360.0 * scale;
+    let lat_rad = (lat as f64).clamp(-85.0511, 85.0511).to_radians();
+    let y = (1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / std::f64::consts::PI) / 2.0
+        * scale;
+    (x, y)
+}
+
+fn lat_lng_from_px(x: f64, y: f64, z: u8) -> (f32, f32) {
+    let scale = (1u64 << z) as f64 * 256.0;
+    let lng = x / scale * 360.0 - 180.0;
+    let n = std::f64::consts::PI - 2.0 * std::f64::consts::PI * y / scale;
+    let lat = n.sinh().atan().to_degrees();
+    (lat as f32, lng as f32)
+}
+
+/// Center of the currently displayed map viewport (after pan/zoom), independent from
+/// the selected point.
+pub fn map_view_center(s: &State) -> (f32, f32) {
+    if s.role == crate::Role::Negocio
+        && let Some(center) = s.merchant.map_center
+    {
+        return center;
+    }
+    map_focus(s)
+}
+
+/// Whether the map is in merchant location-picking mode (business setup or edit).
+pub fn map_picking(s: &State) -> bool {
+    s.role == crate::Role::Negocio
+        && (s.merchant.business_edit_open
+            || crate::merchant::owned_business_index(s).is_none())
+}
+
 /// Real distance between two zones, formatted for Costa Rican Spanish ("1,6 km").
 fn distance_label(from: &Zone, to: &Zone) -> String {
     let km = distance_km(from.lat, from.lng, to.lat, to.lng);
@@ -114,7 +148,55 @@ fn contrast_ratio(a: Color, b: Color) -> f32 {
 
 /// Map card: OSM raster + city pill + business pins + selected-zone pin with a
 /// pulsing ring + hairline frame + attribution row.
-pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
+pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
+    let (focus_lat, focus_lng) = map_focus(s);
+    let (view_lat, view_lng) = map_view_center(s);
+    let draft_coords = map_picking(s);
+    let owned_business = s.role == crate::Role::Negocio
+        && crate::merchant::owned_business_index(s).is_some_and(|idx| {
+            catalog::businesses()
+                .get(idx)
+                .is_some_and(|b| b.lat != 0.0 || b.lng != 0.0)
+        }) || draft_coords;
+    let focus_is_business = owned_business;
+    let focus_name = if owned_business {
+        if draft_coords {
+            let name = s.merchant.business_draft.name.text.trim();
+            if name.is_empty() {
+                "Ubicación del negocio".to_string()
+            } else {
+                name.to_string()
+            }
+        } else {
+            crate::merchant::owned_business_index(s)
+                .and_then(|idx| catalog::businesses().get(idx))
+                .map(|b| b.name.to_string())
+                .unwrap_or_else(|| "Negocio".to_string())
+        }
+    } else {
+        format!("Zona: {}", ZONES[zone_index(s)].name)
+    };
+    let z = if s.role == crate::Role::Negocio {
+        s.merchant.map_zoom.clamp(11, 18)
+    } else {
+        15u8
+    };
+    let (cx, cy) = focus_px(view_lat, view_lng, z);
+    let start_x = cx - 768.0 / 2.0;
+    let start_y = cy - 310.0 / 2.0;
+    let min_x = start_x.div_euclid(256.0) as i32;
+    let max_x = (start_x + 768.0).div_euclid(256.0) as i32;
+    let min_y = start_y.div_euclid(256.0) as i32;
+    let max_y = (start_y + 310.0).div_euclid(256.0) as i32;
+    let tile_mode = s.photos.as_ref().is_some_and(|photos| photos.has_tiles());
+    let project = |lat: f32, lng: f32| -> (f32, f32) {
+        let (wx, wy) = focus_px(lat, lng, z);
+        (
+            ((wx - start_x) / 768.0) as f32,
+            ((wy - start_y) / 310.0) as f32,
+        )
+    };
+
     let mut map = el()
         .key("osm-map")
         .w_full()
@@ -123,86 +205,70 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
         .clip_rounded(MAP_RADIUS)
         .fill(t.control_strong);
 
-    map = map.child(match s.photos.as_ref() {
-        Some(photos) => el()
-            .key("map-img")
-            .w_full()
-            .h_full()
-            .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
-        None => el().key("map-img").w_full().h_full(),
-    });
-
-    // Slow "living map" light sweep: inert diagonal sheen clipped to the
-    // map frame, under pins and labels so it never steals hover. Its
-    // transparent first beat keeps Reduce Motion free of any overlay.
-    map = map.child(
-        el().key("map-sheen")
-            .inert()
-            .absolute(0.0, 0.0)
-            .w(150.0)
-            .h_full()
-            .linear_gradient(
-                0.7,
-                [
-                    (0.0, t.accent.alpha(0.0)),
-                    (0.5, t.accent.alpha(0.10)),
-                    (1.0, t.accent.alpha(0.0)),
-                ],
-            )
-            .sequence(Sequence::new(MAP_SHEEN).repeating().delay(0.6)),
-    );
-
-    let zone = &ZONES[zone_index(s)];
-    let (zx, zy) = map_frac(zone.lat, zone.lng);
-    // The selected-zone pin paints under the business pins so coincident
-    // business `.help` rects stay the topmost hover target; the pulsing
-    // `zone-ring-edge` below stays inert and paints above them.
-    map = map.child(
-        el().key("zone-pin")
-            .absolute_frac(zx, zy)
-            .offset(-8.0, -8.0)
-            .size(16.0, 16.0)
-            .radius(8.0)
-            .fill(t.accent)
-            .border(2.0, t.on_accent)
-            .label(format!("Zona seleccionada · {}", zone.name))
-            .help(format!("Zona seleccionada · {}", zone.name)),
-    );
-
-    if show_businesses {
-        for (i, business) in catalog::businesses().iter().enumerate() {
-            let (x, y) = map_frac(business.lat, business.lng);
-            map = map.child(
-                el().key(format!("biz-pin-{i}"))
-                    .absolute_frac(x, y)
-                    .offset(-5.0, -5.0)
-                    .size(10.0, 10.0)
-                    .radius(5.0)
-                    .fill(t.accent)
-                    .border(1.0, t.panel)
-                    .label(format!("{} · {}", business.name, business.address))
-                    .help(format!("{} · {}", business.name, business.address)),
-            );
+    if tile_mode {
+        if let Some(photos) = s.photos.as_ref() {
+            for ty in min_y..=max_y {
+                for tx in min_x..=max_x {
+                    if tx < 0 || ty < 0 || tx >= (1 << z) || ty >= (1 << z) {
+                        continue;
+                    }
+                    if let Some(tile) = photos.tile(z, tx as u32, ty as u32) {
+                        let fx = ((tx as f64 * 256.0 - start_x) / 768.0) as f32;
+                        let fy = ((ty as f64 * 256.0 - start_y) / 310.0) as f32;
+                        map = map.child(
+                            el().key(format!("map-tile-{tx}-{ty}"))
+                                .inert()
+                                .absolute_frac(fx, fy)
+                                .w_frac(256.0 / 768.0)
+                                .h_frac(256.0 / 310.0)
+                                .child(
+                                    el().key("map-tile-img")
+                                        .w_full()
+                                        .h_full()
+                                        .pixels_fit(tile.pixels(), SurfaceFit::Fill),
+                                ),
+                        );
+                    }
+                }
+            }
         }
+    } else {
+        map = map.child(match s.photos.as_ref() {
+            Some(photos) => el()
+                .key("map-img")
+                .inert()
+                .w_full()
+                .h_full()
+                .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
+            None => el().key("map-img").inert().w_full().h_full(),
+        });
     }
 
+    let zone = &ZONES[zone_index(s)];
+    let (pin_lat, pin_lng) = if focus_is_business {
+        (focus_lat, focus_lng)
+    } else {
+        (zone.lat, zone.lng)
+    };
+    let (zx, zy) = project(pin_lat, pin_lng);
+    let pin_label = if focus_is_business {
+        format!("Ubicación real · {focus_name}")
+    } else {
+        format!("Zona seleccionada · {}", zone.name)
+    };
     map = map.child(
-        el().key("zone-ring-edge")
-            .absolute_frac(zx, zy)
-            .offset(-18.0, -18.0)
-            .size(36.0, 36.0)
-            .radius(18.0)
-            .border(1.0, t.panel)
-            .center()
-            .sequence(Sequence::new(ZONE_PULSE).repeating())
+        el().key("zone-pin")
             .inert()
-            .child(
-                el().key("zone-ring")
-                    .size(34.0, 34.0)
-                    .radius(17.0)
-                    .fill(t.accent.alpha(0.16))
-                    .border(1.0, t.accent.alpha(0.55)),
-            ),
+            .absolute_frac(zx, zy)
+            .offset(-11.0, -11.0)
+            .size(22.0, 22.0)
+            .radius(11.0)
+            .center()
+            .fill(t.panel)
+            .border(2.0, t.accent)
+            .label(pin_label.clone())
+            .help(pin_label)
+            .child(el().size(8.0, 8.0).radius(4.0).fill(t.accent)),
     );
 
     // City label and hairline frame sit over the raster but never steal hover
@@ -219,9 +285,17 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
         .border_layout()
         .inert()
         .child(
-            text("Limón, Costa Rica")
-                .font(theme::CHIP_SUB)
-                .color(t.text),
+            text(if focus_is_business {
+                if map_picking(s) {
+                    "Toca el mapa para fijar tu negocio"
+                } else {
+                    "Ubicación real"
+                }
+            } else {
+                "Limón, Costa Rica"
+            })
+            .font(theme::CHIP_SUB)
+            .color(t.text),
         );
 
     let frame = el()
@@ -242,16 +316,162 @@ pub fn map_panel(s: &State, t: &Tokens, show_businesses: bool) -> El {
                 .color(t.text_secondary),
         )
         .child(
-            text(format!("Zona: {}", zone.name))
+            text(focus_name)
                 .font(theme::CHIP_SUB)
                 .color(t.text_secondary),
         );
+
+    let map = map
+        .child(city_pill)
+        .child(frame)
+        .touch_drags_at_once()
+        .on_wheel(
+            |state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx| -> bool {
+                if state.role != crate::Role::Negocio || !(e.mods.ctrl || e.mods.cmd) {
+                    return false;
+                }
+                if e.dy < 0.0 {
+                    state.merchant.map_zoom = (state.merchant.map_zoom + 1).min(18);
+                } else if e.dy > 0.0 {
+                    state.merchant.map_zoom = state.merchant.map_zoom.saturating_sub(1).max(11);
+                } else {
+                    return false;
+                }
+                crate::cloud::ensure_map(state);
+                true
+            },
+        )
+        .on_drag(
+        |state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+            if state.role != crate::Role::Negocio {
+                return;
+            }
+            let z = state.merchant.map_zoom.clamp(11, 18);
+            match d.phase {
+                rune::Phase::Down => {
+                    let (view_lat, view_lng) = map_view_center(state);
+                    let (cx, cy) = focus_px(view_lat, view_lng, z);
+                    state.merchant.map_drag_start = Some((cx, cy));
+                    state.merchant.map_pan = (0.0, 0.0);
+                }
+                rune::Phase::Move => {
+                    if d.w > 0.0
+                        && d.h > 0.0
+                        && let Some((start_cx, start_cy)) = state.merchant.map_drag_start
+                    {
+                        let dx = (d.dx / d.w) as f64 * 768.0;
+                        let dy = (d.dy / d.h) as f64 * 310.0;
+                        let (lat, lng) = lat_lng_from_px(start_cx - dx, start_cy - dy, z);
+                        state.merchant.map_center = Some((lat, lng));
+                        crate::cloud::ensure_map(state);
+                    }
+                }
+                rune::Phase::Up => {
+                    let start = state.merchant.map_drag_start;
+                    if d.cancelled() {
+                        if let Some((start_cx, start_cy)) = start {
+                            let (lat, lng) = lat_lng_from_px(start_cx, start_cy, z);
+                            state.merchant.map_center = Some((lat, lng));
+                        }
+                        state.merchant.map_pan = (0.0, 0.0);
+                        state.merchant.map_drag_start = None;
+                        crate::cloud::ensure_map(state);
+                        return;
+                    }
+                    let moved = d.dx.abs() + d.dy.abs();
+                    if moved < 6.0 {
+                        if map_picking(state) && d.w > 0.0 && d.h > 0.0 {
+                            let (view_lat, view_lng) = map_view_center(state);
+                            let (cx, cy) = focus_px(view_lat, view_lng, z);
+                            let wx = cx + ((d.x / d.w) as f64 - 0.5) * 768.0;
+                            let wy = cy + ((d.y / d.h) as f64 - 0.5) * 310.0;
+                            let (lat, lng) = lat_lng_from_px(wx, wy, z);
+                            state
+                                .merchant
+                                .business_draft
+                                .lat
+                                .replace_text(format!("{lat:.6}"));
+                            state
+                                .merchant
+                                .business_draft
+                                .lng
+                                .replace_text(format!("{lng:.6}"));
+                            state.merchant.business_draft.error = None;
+                            state.merchant.map_center = Some((view_lat, view_lng));
+                        }
+                    }
+                    state.merchant.map_pan = (0.0, 0.0);
+                    state.merchant.map_drag_start = None;
+                    crate::cloud::ensure_map(state);
+                }
+            }
+        },
+    );
+
+    let controls = if s.role == crate::Role::Negocio {
+        Some(
+            col()
+                .key("map-zoom-controls")
+                .absolute_frac(0.94, 0.12)
+                .gap(6.0)
+                .child(interactive(
+                    row()
+                        .key("map-zoom-in")
+                        .role("button")
+                        .label("Acercar mapa")
+                        .focusable(true)
+                        .press_on_return()
+                        .size(30.0, 30.0)
+                        .radius(15.0)
+                        .center()
+                        .fill(t.panel)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .hover(t.hover)
+                        .press(t.press)
+                        .on_press(|state: &mut State| {
+                            state.merchant.map_zoom =
+                                (state.merchant.map_zoom + 1).min(18);
+                            crate::cloud::ensure_map(state);
+                        })
+                        .child(text("+").font(theme::NUMERIC).color(t.text)),
+                ))
+                .child(interactive(
+                    row()
+                        .key("map-zoom-out")
+                        .role("button")
+                        .label("Alejar mapa")
+                        .focusable(true)
+                        .press_on_return()
+                        .size(30.0, 30.0)
+                        .radius(15.0)
+                        .center()
+                        .fill(t.panel)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .hover(t.hover)
+                        .press(t.press)
+                        .on_press(|state: &mut State| {
+                            state.merchant.map_zoom =
+                                state.merchant.map_zoom.saturating_sub(1).max(11);
+                            crate::cloud::ensure_map(state);
+                        })
+                        .child(text("−").font(theme::NUMERIC).color(t.text)),
+                )),
+        )
+    } else {
+        None
+    };
+    let mut map_final = map;
+    if let Some(controls) = controls {
+        map_final = map_final.child(controls);
+    }
 
     col()
         .key("map-panel")
         .w_full()
         .gap(6.0)
-        .child(map.child(city_pill).child(frame))
+        .child(map_final)
         .child(caption)
 }
 

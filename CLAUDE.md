@@ -18,8 +18,9 @@ We are obsessively, professionally UI/UX-driven. Every change must be
 commercial **and** operational, 60 Hz smooth, with Rune micro-interactions
 that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 
-- Themes: Monochrome dark and white are the primary themes; Color is the
-  additional theme. Appearance: Sistema / Claro / Oscuro in Ajustes.
+- Themes: Monochrome dark and white are the primary themes; Ultramar (`Color`),
+  Esmeralda, Atardecer and Violeta are additional color themes. Appearance:
+  Sistema / Claro / Oscuro in Ajustes.
 - Layout: borderless titlebar, collapsible sidebar (~20%) on the canvas, two
   floating panels split ~40/40 only when the temporary customer↔courier chat
   has an active order, otherwise one panel.
@@ -86,9 +87,12 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/roles.rs` — Negocio panels (Panel summary, Pedidos, Productos,
   Clientes) and Courier admin deliveries panel.
 - `src/merchant.rs` — Negocio owns a local business created from the signed-in
-  account, manages its catalog (add/edit/hide/delete local products and
-  categories), and syncs local businesses + available products into the
-  runtime catalog so Cliente can discover and buy them + product form modal.
+  account and manages the merchant operations console: catalog CRUD and runtime
+  catalog sync, promotions CRUD, weekly hours, locations/pause/edit business,
+  team roles, order stages, analytics, and their form modals.
+- `src/merchant_ui.rs` — shared Negocio visual system: page header, section
+  bars, tonal cards, metric grid, badges, meta chips, info notes, buttons,
+  fields and modal shell.
 - `src/agency.rs` — courier admin agency dashboard bound to the signed-in
   Courier admin (`bind_owner`), editable agency name, fleet KPI tiles, live
   OpenStreetMap map refreshed every 5 minutes, courier roster, per-courier
@@ -103,9 +107,17 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   revision changes.
 - `src/settings.rs` — Ajustes: theme, appearance, profile, session, shortcuts,
   data attribution.
-- `src/auth.rs` — local accounts, email-code verification (local outbox
-  preview), PBKDF2 password digests, role-bound session persistence, sign-out
-  cleanup and blocking auth overlay.
+- `src/auth.rs` — auth overlay and local fallback accounts (headless/tests),
+  email-code verification, PBKDF2 password digests, role-bound session
+  persistence, sign-out cleanup and blocking auth overlay.
+- `src/cloud.rs` — Cloudflare Worker client (`https://api.pymeshub.lat`,
+  `LUMON_API_URL` override): reqwest + rustls blocking HTTP on worker threads,
+  Better Auth email/password/sign-up/verify/resend/sign-out, `users.me` role
+  resolution, Google OAuth deep link (`pymeshub://auth/google`), Apple/passkey
+  browser handoff (`pymeshub://auth/desktop?ticket=…` exchanged at
+  `/auth/desktop/exchange`) and passkey capability probe. Worker polling drains
+  results; bearer token is stored outside the repo in the config directory.
+  `LUMON_WEB_URL` overrides the public site origin (`https://lumon.sh`).
 - `src/toasts.rs` — toast queue, poll, view.
 - `src/photos.rs` — `ImageCache` loading for hero, map and catalog photos.
 - `src/catalog.rs` — generated catalog snapshot (never hand-edit).
@@ -157,7 +169,8 @@ Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `hero-1`, `hero-2`, `settings`, `favorites`, `update`, `signin`, `signup`,
 `verify`, plus the v0.2 discovery scenes `storefront`, `search`,
 `explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
-`merchant-setup` and `merchant-catalog`.
+`merchant-setup`, `merchant-catalog`, `merchant-promos`, `merchant-hours`,
+`merchant-locations`, `merchant-team`, `merchant-analytics` and `signin-cloud`.
 
 ## Open-source rules
 
