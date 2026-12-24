@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::catalog;
-use crate::location::{ZONES, distance_km};
+use crate::location::distance_km;
 
 /// Lowercases and strips Spanish diacritics (`áéíóúüñ`, plus other Latin-1
 /// accents) so typed queries match accented catalog names:
@@ -61,7 +61,6 @@ struct CatalogIndex {
     business_products: &'static [Vec<usize>],
     search: &'static [ProductKey],
     product_business: &'static [Option<usize>],
-    distance_order: &'static [Vec<usize>],
 }
 
 static INDEX: OnceLock<Mutex<Option<CatalogIndex>>> = OnceLock::new();
@@ -146,35 +145,6 @@ fn build_index() -> CatalogIndex {
         })
         .collect();
 
-    // Distance ordering per zone.
-    let zone_count = ZONES.len().max(1);
-    let mut distance_order: Vec<Vec<usize>> = Vec::with_capacity(zone_count);
-    for zone in 0..zone_count {
-        let origin = ZONES.get(clamped_zone(zone));
-        let business_distances: Vec<f32> = businesses
-            .iter()
-            .map(|biz| match origin {
-                Some(origin) => distance_km(origin.lat, origin.lng, biz.lat, biz.lng),
-                None => f32::INFINITY,
-            })
-            .collect();
-        let distance_of = |product_idx: usize| {
-            product_business
-                .get(product_idx)
-                .copied()
-                .flatten()
-                .and_then(|biz_idx| business_distances.get(biz_idx).copied())
-                .unwrap_or(f32::INFINITY)
-        };
-        let mut order: Vec<usize> = (0..products.len()).collect();
-        order.sort_by(|&a, &b| {
-            distance_of(a)
-                .total_cmp(&distance_of(b))
-                .then_with(|| a.cmp(&b))
-        });
-        distance_order.push(order);
-    }
-
     CatalogIndex {
         revision: catalog::revision(),
         infos: Box::leak(infos.into_boxed_slice()),
@@ -182,7 +152,6 @@ fn build_index() -> CatalogIndex {
         business_products: Box::leak(business_products.into_boxed_slice()),
         search: Box::leak(search.into_boxed_slice()),
         product_business: Box::leak(product_business.into_boxed_slice()),
-        distance_order: Box::leak(distance_order.into_boxed_slice()),
     }
 }
 
@@ -319,44 +288,26 @@ pub fn search_products(query: &str) -> Vec<usize> {
     hits.into_iter().map(|(_, idx)| idx).collect()
 }
 
-fn clamped_zone(zone: usize) -> usize {
-    zone.min(ZONES.len().saturating_sub(1))
-}
-
-/// Distance in kilometres (haversine) from the selected zone to a business.
-/// Unknown zones clamp to the last configured zone; unknown businesses return
-/// infinity so they sort last.
-pub fn business_distance(zone: usize, biz_idx: usize) -> f32 {
-    let Some(origin) = ZONES.get(clamped_zone(zone)) else {
+/// Distance in kilometres (haversine) from the user's location to a business.
+/// Missing location or unknown business returns infinity so they sort last.
+pub fn business_distance(origin: Option<(f32, f32)>, biz_idx: usize) -> f32 {
+    let Some((lat, lng)) = origin else {
         return f32::INFINITY;
     };
     let Some(business) = catalog::businesses().get(biz_idx) else {
         return f32::INFINITY;
     };
-    distance_km(origin.lat, origin.lng, business.lat, business.lng)
+    distance_km(lat, lng, business.lat, business.lng)
 }
 
-/// Distance in kilometres from the selected zone to the business that sells a
+/// Distance in kilometres from the user's location to the business that sells a
 /// product. Unknown products or businesses return infinity.
-pub fn product_distance(zone: usize, product_idx: usize) -> f32 {
+pub fn product_distance(origin: Option<(f32, f32)>, product_idx: usize) -> f32 {
     let biz_idx = with_index(|index| index.product_business.get(product_idx).copied().flatten());
     match biz_idx {
-        Some(biz_idx) => business_distance(zone, biz_idx),
+        Some(biz_idx) => business_distance(origin, biz_idx),
         None => f32::INFINITY,
     }
-}
-
-/// All product indices ordered for the selected zone: by business distance
-/// from the zone, then original catalog index. Cached per zone.
-pub fn sorted_products_by_distance(zone: usize) -> &'static [usize] {
-    let zone = clamped_zone(zone);
-    with_index(|index| {
-        index
-            .distance_order
-            .get(zone)
-            .map(|order| order.as_slice())
-            .unwrap_or(&[])
-    })
 }
 
 #[cfg(test)]
@@ -498,15 +449,13 @@ mod tests {
     }
 
     #[test]
-    fn distances_use_zone_haversine_and_clamp_zone() {
-        let zone = &ZONES[0];
+    fn distances_use_user_point_haversine() {
+        let origin = (9.9907_f32, -83.0359_f32);
         let business = &catalog::businesses()[0];
-        let expected = distance_km(zone.lat, zone.lng, business.lat, business.lng);
-        assert!((business_distance(0, 0) - expected).abs() < 1e-4);
-
-        let last = ZONES.len().saturating_sub(1);
-        assert_eq!(business_distance(usize::MAX, 0), business_distance(last, 0));
-        assert!(business_distance(0, catalog::businesses().len()).is_infinite());
+        let expected = distance_km(origin.0, origin.1, business.lat, business.lng);
+        assert!((business_distance(Some(origin), 0) - expected).abs() < 1e-4);
+        assert!(business_distance(None, 0).is_infinite());
+        assert!(business_distance(Some(origin), catalog::businesses().len()).is_infinite());
 
         let nachos_idx = catalog::products()
             .iter()
@@ -517,67 +466,21 @@ mod tests {
             .position(|biz| biz.name == catalog::products()[nachos_idx].business)
             .unwrap();
         assert_eq!(
-            product_distance(0, nachos_idx),
-            business_distance(0, nachos_business)
+            product_distance(Some(origin), nachos_idx),
+            business_distance(Some(origin), nachos_business)
         );
-        assert!(product_distance(0, catalog::products().len()).is_infinite());
+        assert!(product_distance(Some(origin), catalog::products().len()).is_infinite());
 
-        // Products from the same business share one distance for every zone.
         let same_business = catalog::products()
             .iter()
             .enumerate()
             .filter(|(_, product)| product.business == catalog::products()[nachos_idx].business)
             .map(|(idx, _)| idx);
-        let last_zone = ZONES.len().saturating_sub(1);
         for idx in same_business {
             assert_eq!(
-                product_distance(last_zone, idx),
-                product_distance(last_zone, nachos_idx)
+                product_distance(Some(origin), idx),
+                product_distance(Some(origin), nachos_idx)
             );
         }
-    }
-
-    #[test]
-    fn sorted_products_by_distance_orders_by_distance_then_index() {
-        for zone in 0..ZONES.len() {
-            let sorted = sorted_products_by_distance(zone);
-            assert_eq!(sorted.len(), catalog::products().len());
-
-            let mut seen = vec![false; catalog::products().len()];
-            for &idx in sorted {
-                assert!(idx < seen.len());
-                assert!(!seen[idx]);
-                seen[idx] = true;
-            }
-
-            for pair in sorted.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                let (da, db) = (product_distance(zone, a), product_distance(zone, b));
-                assert!(da <= db, "distance order violated in zone {zone}");
-                if da == db {
-                    assert!(a < b, "equal distances must keep catalog order");
-                }
-            }
-
-            let nearest = (0..catalog::businesses().len())
-                .min_by(|&a, &b| business_distance(zone, a).total_cmp(&business_distance(zone, b)))
-                .unwrap();
-            assert_eq!(
-                catalog::products()[sorted[0]].business,
-                catalog::businesses()[nearest].name
-            );
-
-            assert_eq!(
-                sorted.as_ptr(),
-                sorted_products_by_distance(zone).as_ptr(),
-                "zone order must be cached"
-            );
-        }
-
-        let last = ZONES.len().saturating_sub(1);
-        assert_eq!(
-            sorted_products_by_distance(usize::MAX).as_ptr(),
-            sorted_products_by_distance(last).as_ptr()
-        );
     }
 }

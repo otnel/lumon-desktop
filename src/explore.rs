@@ -23,6 +23,7 @@ use crate::catalog;
 use crate::home;
 use crate::icons::{FILTER_ICON, HEART_ICON, SEARCH_ICON, STORE_ICON, X_ICON};
 use crate::index;
+use crate::location;
 use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
 
@@ -114,7 +115,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
             continue;
         }
         let distance = if need_distance {
-            index::product_distance(s.zone, idx)
+            index::product_distance(location::user_point(s), idx)
         } else {
             0.0
         };
@@ -201,7 +202,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .filter(|(_, business)| {
             folded_biz_query.is_empty() || index::fold(business.name).contains(&folded_biz_query)
         })
-        .map(|(idx, _)| (idx, index::business_distance(s.zone, idx)))
+        .map(|(idx, _)| (idx, index::business_distance(location::user_point(s), idx)))
         .collect();
     businesses.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 

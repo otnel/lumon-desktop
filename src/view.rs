@@ -18,8 +18,9 @@ use crate::explore;
 use crate::home;
 use crate::icons::{
     ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, COMPASS_ICON,
-    CUSTOMERS_ICON, DOWNLOAD_ICON, HEART_ICON, HOME_ICON, MAP_PIN_ICON, ORDERS_ICON,
-    PRODUCTS_ICON, SETTINGS_ICON, SIDEBAR_ICON, STORE_ICON, TAG_ICON, USER_ICON,
+    CUSTOMERS_ICON, DOWNLOAD_ICON, HEART_ICON, HOME_ICON, LOCK_ICON, MAIL_ICON, MAP_PIN_ICON,
+    ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SHIELD_ICON, SIDEBAR_ICON, STORE_ICON, TAG_ICON,
+    USER_ICON,
 };
 use crate::notifications;
 use crate::onboarding;
@@ -69,18 +70,38 @@ const CLIENTE_NAV: &[NavItem] = &[
 const COURIER_ADMIN_NAV: &[NavItem] = &[
     NavItem {
         label: "Panel",
-        blurb: "Monitoreo del grupo de couriers.",
+        blurb: "Métricas reales del Fleet Node.",
         icon: &ACTIVITY_ICON,
     },
     NavItem {
         label: "Couriers",
-        blurb: "Estado y ubicación de tu grupo.",
+        blurb: "Couriers vinculados por invitación.",
         icon: &CUSTOMERS_ICON,
     },
     NavItem {
         label: "Entregas",
         blurb: "Entregas activas del turno.",
         icon: &PRODUCTS_ICON,
+    },
+    NavItem {
+        label: "Invitaciones",
+        blurb: "Invitaciones QR y código del Fleet Node.",
+        icon: &MAIL_ICON,
+    },
+    NavItem {
+        label: "Incidentes",
+        blurb: "Triage de incidentes.",
+        icon: &SHIELD_ICON,
+    },
+    NavItem {
+        label: "Reportes",
+        blurb: "CSV al portapapeles.",
+        icon: &DOWNLOAD_ICON,
+    },
+    NavItem {
+        label: "Administración",
+        blurb: "Nodo, permisos, retención y auditoría.",
+        icon: &LOCK_ICON,
     },
     NavItem {
         label: "Ajustes",
@@ -247,7 +268,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::Cliente && s.flow.is_some() {
         root = root.child(shop::checkout_modal(s, &t));
     }
-    if s.role == Role::Cliente && s.location_modal {
+    if matches!(s.role, Role::Cliente | Role::CourierAdmin) && s.location_modal {
         root = root.child(crate::location::location_modal(s, &t));
     }
     if s.order_tracking.is_some() {
@@ -271,11 +292,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::Negocio && s.merchant.category_draft.is_some() {
         root = root.child(crate::merchant::category_form(s, &t));
     }
-    if s.role == Role::CourierAdmin && s.agency.add_open {
-        root = root.child(crate::agency::add_courier_modal(s, &t));
-    }
     if s.role == Role::CourierAdmin && s.agency.rename_open {
         root = root.child(crate::agency::rename_modal(s, &t));
+    }
+    if s.role == Role::CourierAdmin && s.agency.invite_modal.is_some() {
+        root = root.child(crate::agency_ops::invite_modal(s, &t));
+    }
+    if s.role == Role::CourierAdmin && s.agency.incident_modal.is_some() {
+        root = root.child(crate::agency_ops::incident_modal(s, &t));
+    }
+    if s.role == Role::CourierAdmin && s.agency.confirm_modal.is_some() {
+        root = root.child(crate::agency_ops::confirm_modal(s, &t));
     }
     if s.command_open {
         root = root.child(palette::command_palette(s, &t));
@@ -951,7 +978,11 @@ fn left_panel(s: &State, t: &Tokens) -> El {
             0 => crate::agency::dashboard_panel(s, t),
             1 => crate::agency::couriers_panel(s, t),
             2 => roles::courier_deliveries_panel(s, t),
-            3 => settings::settings_panel(s, t),
+            3 => crate::agency_ops::invites_panel(s, t),
+            4 => crate::agency_ops::incidents_panel(s, t),
+            5 => crate::agency_ops::reports_panel(s, t),
+            6 => crate::agency_ops::administration_panel(s, t),
+            7 => settings::settings_panel(s, t),
             _ => crate::agency::dashboard_panel(s, t),
         };
     }

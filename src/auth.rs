@@ -19,6 +19,7 @@ use rune::{
 };
 
 use crate::icons::{BEACON, CHECK_ICON, LOCK_ICON, MAIL_ICON, STORE_ICON, TRUCK_ICON, USER_ICON};
+use crate::auth_validate;
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
@@ -44,10 +45,14 @@ pub struct AuthState {
     pub email: TextEdit,
     pub password: TextEdit,
     pub confirm: TextEdit,
-    pub name: TextEdit,
+    pub first_name: TextEdit,
+    pub middle_name: TextEdit,
+    pub last_name: TextEdit,
+    pub second_last_name: TextEdit,
     pub cedula: TextEdit,
     pub terms_accepted: bool,
     pub age_confirmed: bool,
+    pub privacy_accepted: bool,
     pub code: TextEdit,
     pub role: Role,
     pub error: Option<String>,
@@ -64,10 +69,14 @@ impl Default for AuthState {
             email: TextEdit::default(),
             password: TextEdit::default(),
             confirm: TextEdit::default(),
-            name: TextEdit::default(),
+            first_name: TextEdit::default(),
+            middle_name: TextEdit::default(),
+            last_name: TextEdit::default(),
+            second_last_name: TextEdit::default(),
             cedula: TextEdit::default(),
             terms_accepted: false,
             age_confirmed: false,
+            privacy_accepted: false,
             code: TextEdit::default(),
             role: Role::Cliente,
             error: None,
@@ -296,8 +305,11 @@ fn apply_session(state: &mut State, session: Session) {
     state.role = session.role;
     let email = session.email.clone();
     state.account = Some(session);
+    state.agency.role_view = crate::agency_ops::FleetRole::Owner;
+    state.fleet.clear_secret();
     if state.role == Role::CourierAdmin {
         crate::agency::bind_owner(state, &email);
+        crate::agency_ops::close_all_modals(state);
     }
     state.auth.open = false;
     state.auth.error = None;
@@ -319,15 +331,7 @@ fn normalize_email(raw: &str) -> String {
 }
 
 fn valid_email(email: &str) -> bool {
-    let Some((local, domain)) = email.split_once('@') else {
-        return false;
-    };
-    !local.is_empty()
-        && !domain.is_empty()
-        && domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
-        && !email.chars().any(|c| c.is_whitespace())
+    auth_validate::valid_signup_email(email)
 }
 
 fn fresh_salt() -> [u8; 16] {
@@ -423,18 +427,56 @@ pub fn register_in(state: &mut State, store: &Store) {
     let email = normalize_email(&state.auth.email.text);
     let password = state.auth.password.text.clone();
     let confirm = state.auth.confirm.text.clone();
+    let first = state.auth.first_name.text.trim().to_string();
+    let middle = state.auth.middle_name.text.trim().to_string();
+    let last = state.auth.last_name.text.trim().to_string();
+    let second_last = state.auth.second_last_name.text.trim().to_string();
+    let cedula = state.auth.cedula.text.trim().to_string();
     state.auth.error = None;
     state.auth.notice = None;
+    if !auth_validate::valid_name_part(&first) {
+        state.auth.error = Some("Ingresa tu primer nombre (2–60 caracteres).".to_string());
+        return;
+    }
+    if !auth_validate::valid_middle_name(&middle) {
+        state.auth.error = Some("El segundo nombre admite hasta 60 caracteres.".to_string());
+        return;
+    }
+    if !auth_validate::valid_name_part(&last) {
+        state.auth.error = Some("Ingresa tu primer apellido (2–60 caracteres).".to_string());
+        return;
+    }
+    if !auth_validate::valid_name_part(&second_last) {
+        state.auth.error = Some("Ingresa tu segundo apellido (2–60 caracteres).".to_string());
+        return;
+    }
     if !valid_email(&email) {
         state.auth.error = Some("Ingresa un correo válido.".to_string());
         return;
     }
-    if password.len() < 8 {
-        state.auth.error = Some("La contraseña debe tener al menos 8 caracteres.".to_string());
+    if !auth_validate::valid_password(&password) {
+        state.auth.error = Some("La contraseña debe tener al menos 12 caracteres.".to_string());
         return;
     }
     if password != confirm {
         state.auth.error = Some("Las contraseñas no coinciden.".to_string());
+        return;
+    }
+    if !auth_validate::valid_cedula(&cedula) {
+        state.auth.error = Some("Ingresa tu cédula (ej.: 1-0260-0953 o 102600953).".to_string());
+        return;
+    }
+    if !state.auth.age_confirmed {
+        state.auth.error = Some("Debes confirmar que tienes 18 años o más.".to_string());
+        return;
+    }
+    if !state.auth.terms_accepted {
+        state.auth.error = Some("Debes aceptar los Términos de Servicio.".to_string());
+        return;
+    }
+    if !state.auth.privacy_accepted {
+        state.auth.error =
+            Some("Debes autorizar el uso de tus datos según la Política de Privacidad.".to_string());
         return;
     }
     let mut accounts = store.load_accounts();
@@ -566,7 +608,9 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.flow = None;
     state.order_tracking = None;
     state.merchant.draft = None;
-    state.agency.add_open = false;
+    state.agency.role_view = crate::agency_ops::FleetRole::Owner;
+    state.fleet.clear_secret();
+    crate::agency_ops::close_all_modals(state);
     state.location_modal = false;
     state.command_open = false;
     state.notifications_open = false;
@@ -634,7 +678,7 @@ fn field(
         .h(38.0)
         .single_line()
         .on_edit_opt(bind)
-        .on_submit(|state: &mut State, _tx: &mut rune::Tx| submit(state));
+        .on_submit(|state: &mut State, _tx: &mut rune::Tx| submit_active(state));
     if secure {
         input = input.secure();
     }
@@ -765,12 +809,16 @@ fn go_sign_in(state: &mut State) {
     state.auth.local_code = None;
 }
 
-fn submit_primary(state: &mut State) {
+pub(crate) fn submit_active(state: &mut State) {
     if state.cloud.enabled {
         crate::cloud::submit_auth(state);
     } else {
         submit(state);
     }
+}
+
+fn submit_primary(state: &mut State) {
+    submit_active(state);
 }
 
 fn resend_action(state: &mut State) {
@@ -878,6 +926,10 @@ fn toggle_terms(state: &mut State) {
 
 fn toggle_age(state: &mut State) {
     state.auth.age_confirmed = !state.auth.age_confirmed;
+}
+
+fn toggle_privacy(state: &mut State) {
+    state.auth.privacy_accepted = !state.auth.privacy_accepted;
 }
 
 fn social_section(s: &State, t: &Tokens) -> Option<El> {
@@ -1062,15 +1114,51 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             form = form
                 .child(field(
                     "auth-name",
-                    "Nombre completo",
-                    "Como en tu cédula",
+                    "Primer nombre",
+                    "Ej. Ana",
                     t,
-                    &s.auth.name,
+                    &s.auth.first_name,
                     Some(&USER_ICON),
+                    false,
+                    Some(Autofill::GivenName),
+                    None,
+                    |state| Some(&mut state.auth.first_name),
+                ))
+                .child(field(
+                    "auth-middle-name",
+                    "Segundo nombre (opcional)",
+                    "Ej. María",
+                    t,
+                    &s.auth.middle_name,
+                    None,
                     false,
                     Some(Autofill::Name),
                     None,
-                    |state| Some(&mut state.auth.name),
+                    |state| Some(&mut state.auth.middle_name),
+                ))
+                .child(field(
+                    "auth-last-name",
+                    "Primer apellido",
+                    "Ej. Rojas",
+                    t,
+                    &s.auth.last_name,
+                    None,
+                    false,
+                    Some(Autofill::FamilyName),
+                    None,
+                    |state| Some(&mut state.auth.last_name),
+                ))
+                .child(field(
+                    "auth-second-last-name",
+                    "Segundo apellido",
+                    "Ej. Solís",
+                    t,
+                    &s.auth.second_last_name,
+                    None,
+                    false,
+                    Some(Autofill::FamilyName),
+                    None,
+                    |state| Some(&mut state.auth.second_last_name),
                 ))
                 .child(field(
                     "auth-email",
@@ -1087,7 +1175,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                 .child(field(
                     "auth-password",
                     "Contraseña",
-                    "Mínimo 8 caracteres",
+                    "Al menos 12 caracteres",
                     t,
                     &s.auth.password,
                     Some(&LOCK_ICON),
@@ -1107,6 +1195,18 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     Some(Autofill::NewPassword),
                     None,
                     |state| Some(&mut state.auth.confirm),
+                ))
+                .child(field(
+                    "auth-cedula",
+                    "Cédula de Costa Rica",
+                    "1-2345-6789",
+                    t,
+                    &s.auth.cedula,
+                    None,
+                    false,
+                    Some(Autofill::Off),
+                    None,
+                    |state| Some(&mut state.auth.cedula),
                 ))
                 .child(
                     col()
@@ -1145,6 +1245,13 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     s.auth.terms_accepted,
                     t,
                     toggle_terms,
+                ))
+                .child(check_row(
+                    "auth-privacy",
+                    "Autorizo el uso de mis datos según la Política de Privacidad",
+                    s.auth.privacy_accepted,
+                    t,
+                    toggle_privacy,
                 ))
                 .child(
                     row()
@@ -1225,6 +1332,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
     }
 
     let form = col()
+        .key("auth-form-scroll")
         .w_full()
         .max_h(600.0)
         .scroll(ScrollSpec::default())

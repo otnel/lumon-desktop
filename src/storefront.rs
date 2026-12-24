@@ -37,11 +37,8 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
         return unavailable_panel(t);
     };
 
-    let zone_idx = s.zone.min(location::ZONES.len().saturating_sub(1));
-    let zone_name = location::ZONES
-        .get(zone_idx)
-        .map_or("Limón", |zone| zone.name);
-    let distance = index::business_distance(zone_idx, biz_idx);
+    let zone_name = location::user_label(s);
+    let distance = index::business_distance(location::user_point(s), biz_idx);
 
     let business_products = index::business_products(biz_idx);
     let total = business_products.len();
@@ -205,9 +202,9 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
         .gap(14.0)
-        .child(toolbar(zone_name, t))
+        .child(toolbar(&zone_name, t))
         .child(identity_banner(
-            s, t, biz_idx, business, distance, zone_name,
+            s, t, biz_idx, business, distance, &zone_name,
         ))
         .child(controls)
         .child(products_section);
@@ -245,7 +242,7 @@ fn toolbar(zone_name: &str, t: &Tokens) -> El {
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(t.control_strong)
-                .on_press(|state: &mut State| state.location_modal = true)
+                .on_press(|state: &mut State| location::open_modal(state))
                 .child(icon(&MAP_PIN_ICON, 12.0).color(t.accent_text))
                 .child(
                     text(zone_name.to_string())
@@ -298,13 +295,21 @@ fn identity_banner(
         .photos
         .as_ref()
         .and_then(|photos| photos.business(biz_idx));
-    let distance = format!("{distance_km:.1} km").replace('.', ",");
+    let distance = if distance_km.is_finite() {
+        format!("{distance_km:.1} km").replace('.', ",")
+    } else {
+        "—".to_string()
+    };
     let rating = format_rating(business.rating, business.rating_count);
     let address = display_address(business);
-    let reach = format!(
-        "{distance} desde {zone_name} · {} min",
-        business.prep_minutes
-    );
+    let reach = if distance_km.is_finite() {
+        format!(
+            "{distance} desde {zone_name} · {} min",
+            business.prep_minutes
+        )
+    } else {
+        format!("{} min · ubicación no definida", business.prep_minutes)
+    };
 
     let scrim = el()
         .key("storefront-banner-scrim")

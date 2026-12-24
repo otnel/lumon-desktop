@@ -429,7 +429,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             &MAP_PIN_ICON,
             "Cambiar ubicación",
             "Ubicación",
-            |state: &mut State| state.location_modal = true,
+            |state: &mut State| crate::location::open_modal(state),
         );
         if !query.is_empty() {
             add_candidate(

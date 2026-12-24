@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::Role;
 use crate::State;
+use crate::auth_validate;
 
 const DEFAULT_API_URL: &str = "https://api.pymeshub.lat";
 const CLIENT_KIND: &str = "desktop";
@@ -90,6 +91,17 @@ pub enum CloudEvent {
         lng: f32,
         label: String,
     },
+    UserGeocodeResult {
+        lat: f32,
+        lng: f32,
+        label: String,
+    },
+    UserGeocodeError(String),
+    DeviceLocationResult {
+        lat: f32,
+        lng: f32,
+    },
+    DeviceLocationError(String),
     Toast(String),
 }
 
@@ -200,6 +212,17 @@ impl Default for CloudState {
             tx,
         }
     }
+}
+
+/// Public LUMON API base URL (default production, overridable by LUMON_API_URL).
+pub(crate) fn api_base_url() -> String {
+    if let Ok(url) = std::env::var("LUMON_API_URL") {
+        let trimmed = url.trim().trim_end_matches('/');
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            return trimmed.to_string();
+        }
+    }
+    DEFAULT_API_URL.to_string()
 }
 
 impl CloudState {
@@ -1202,25 +1225,50 @@ fn sign_up(s: &mut State) {
     let email = s.auth.email.text.trim().to_ascii_lowercase();
     let password = s.auth.password.text.clone();
     let confirm = s.auth.confirm.text.clone();
-    let name = s.auth.name.text.trim().to_string();
+    let first_name = s.auth.first_name.text.trim().to_string();
+    let middle_name = s.auth.middle_name.text.trim().to_string();
+    let last_name = s.auth.last_name.text.trim().to_string();
+    let second_last_name = s.auth.second_last_name.text.trim().to_string();
+    let name = auth_validate::compose_name(
+        &first_name,
+        &middle_name,
+        &last_name,
+        &second_last_name,
+    );
     let cedula = s.auth.cedula.text.trim().to_string();
     let role = s.auth.role;
     s.auth.error = None;
     s.auth.notice = None;
-    if name.chars().count() < 2 {
-        s.auth.error = Some("Ingresa tu nombre.".to_string());
+    if !auth_validate::valid_name_part(&first_name) {
+        s.auth.error = Some("Ingresa tu primer nombre (2–60 caracteres).".to_string());
         return;
     }
-    if !email.contains('@') {
+    if !auth_validate::valid_middle_name(&middle_name) {
+        s.auth.error = Some("El segundo nombre admite hasta 60 caracteres.".to_string());
+        return;
+    }
+    if !auth_validate::valid_name_part(&last_name) {
+        s.auth.error = Some("Ingresa tu primer apellido (2–60 caracteres).".to_string());
+        return;
+    }
+    if !auth_validate::valid_name_part(&second_last_name) {
+        s.auth.error = Some("Ingresa tu segundo apellido (2–60 caracteres).".to_string());
+        return;
+    }
+    if !auth_validate::valid_signup_email(&email) {
         s.auth.error = Some("Ingresa un correo válido.".to_string());
         return;
     }
-    if password.len() < 8 {
-        s.auth.error = Some("La contraseña debe tener al menos 8 caracteres.".to_string());
+    if !auth_validate::valid_password(&password) {
+        s.auth.error = Some("La contraseña debe tener al menos 12 caracteres.".to_string());
         return;
     }
     if password != confirm {
         s.auth.error = Some("Las contraseñas no coinciden.".to_string());
+        return;
+    }
+    if !auth_validate::valid_cedula(&cedula) {
+        s.auth.error = Some("Ingresa tu cédula (ej.: 1-0260-0953 o 102600953).".to_string());
         return;
     }
     if !s.auth.age_confirmed {
@@ -1231,8 +1279,9 @@ fn sign_up(s: &mut State) {
         s.auth.error = Some("Debes aceptar los Términos de Servicio.".to_string());
         return;
     }
-    if !cedula.is_empty() && !valid_cedula(&cedula) {
-        s.auth.error = Some("Ingresa tu cédula (ej.: 1-0260-0953 o 102600953).".to_string());
+    if !s.auth.privacy_accepted {
+        s.auth.error =
+            Some("Debes autorizar el uso de tus datos según la Política de Privacidad.".to_string());
         return;
     }
     let base = s.cloud.base_url.clone();
@@ -1246,12 +1295,17 @@ fn sign_up(s: &mut State) {
             "email": email,
             "password": password,
             "name": name,
+            "firstName": first_name,
+            "lastName": last_name,
+            "secondLastName": second_last_name,
+            "cedula": cedula,
+            "identityOnboardingRequired": true,
             "termsAccepted": true,
             "ageConfirmed": true,
             "accountType": account_type_for(role),
         });
-        if !cedula.is_empty() {
-            body["cedula"] = json!(cedula);
+        if !middle_name.is_empty() {
+            body["middleName"] = json!(middle_name);
         }
         match post_json(&client, &url, None, &body) {
             Ok((status, _response, token)) if status < 400 => {
@@ -1423,7 +1477,12 @@ pub fn on_google_return(s: &mut State, url: &str) {
     };
     let base = s.cloud.base_url.clone();
     let role = s.auth.role;
-    let name = s.auth.name.text.trim().to_string();
+    let name = auth_validate::compose_name(
+        &s.auth.first_name.text,
+        &s.auth.middle_name.text,
+        &s.auth.last_name.text,
+        &s.auth.second_last_name.text,
+    );
     let cedula = s.auth.cedula.text.trim().to_string();
     let terms = s.auth.terms_accepted;
     let age = s.auth.age_confirmed;
@@ -1748,6 +1807,120 @@ pub fn geocode_business(state: &mut State) {
     });
 }
 
+/// Geocode the user's address/place input with OpenStreetMap Nominatim and
+/// fill the location draft coordinates.
+pub fn geocode_user_location(state: &mut State) {
+    let query = state.location_draft.label.text.trim().to_string();
+    if query.is_empty() {
+        state.location_draft.error =
+            Some("Ingresa una dirección o lugar antes de buscarlo.".to_string());
+        return;
+    }
+    state.location_draft.error = None;
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || {
+        let Ok(client) = http_client() else {
+            send_event(&tx, CloudEvent::UserGeocodeError("No se pudo iniciar el cliente HTTP.".to_string()));
+            return;
+        };
+        let url = format!(
+            "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cr&q={}",
+            percent_encode(&query)
+        );
+        let response = client
+            .get(&url)
+            .header(
+                "User-Agent",
+                "lumon-desktop/0.1 (https://github.com/otnel/lumon-desktop)",
+            )
+            .timeout(Duration::from_secs(15))
+            .send();
+        let Ok(response) = response else {
+            send_event(&tx, CloudEvent::UserGeocodeError("Sin conexión para buscar la dirección.".to_string()));
+            return;
+        };
+        if !response.status().is_success() {
+            send_event(&tx, CloudEvent::UserGeocodeError("No se pudo buscar la dirección.".to_string()));
+            return;
+        }
+        let Ok(body) = response.json::<Value>() else {
+            send_event(&tx, CloudEvent::UserGeocodeError("Respuesta inválida del geocodificador.".to_string()));
+            return;
+        };
+        let first = body.as_array().and_then(|a| a.first());
+        let lat = first
+            .and_then(|v| v.get("lat"))
+            .and_then(Value::as_str)
+            .and_then(|v| v.parse::<f32>().ok());
+        let lng = first
+            .and_then(|v| v.get("lon"))
+            .and_then(Value::as_str)
+            .and_then(|v| v.parse::<f32>().ok());
+        let label = first
+            .and_then(|v| v.get("display_name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        match (lat, lng) {
+            (Some(lat), Some(lng)) => send_event(&tx, CloudEvent::UserGeocodeResult { lat, lng, label }),
+            _ => send_event(
+                &tx,
+                CloudEvent::UserGeocodeError("No encontramos esa dirección en Costa Rica.".to_string()),
+            ),
+        }
+    });
+}
+
+/// Ask the OS for location permission and read the current device location.
+/// Windows uses the WinRT Geolocator (OS consent prompt); other targets return
+/// an honest unavailable error.
+pub fn request_device_location(state: &mut State) {
+    state.location_draft.error = None;
+    #[cfg(windows)]
+    {
+        let tx = state.cloud.tx.clone();
+        thread::spawn(move || {
+            use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+            let result = (|| -> Result<(f32, f32), String> {
+                let locator = Geolocator::new()
+                    .map_err(|e| format!("Geolocalización no disponible: {e}"))?;
+                let access = Geolocator::RequestAccessAsync()
+                    .and_then(|op| op.join())
+                    .map_err(|e| format!("No se pudo pedir permiso de ubicación: {e}"))?;
+                if access != GeolocationAccessStatus::Allowed {
+                    return Err(
+                        "Permiso de ubicación denegado. Actívalo en Configuración de Windows o escribe la dirección manualmente."
+                            .to_string(),
+                    );
+                }
+                let position = locator
+                    .GetGeopositionAsync()
+                    .and_then(|op| op.join())
+                    .map_err(|e| format!("No se pudo obtener la ubicación: {e}"))?;
+                let coordinate = position
+                    .Coordinate()
+                    .map_err(|e| format!("Coordenada inválida: {e}"))?;
+                let lat = coordinate
+                    .Latitude()
+                    .map_err(|e| format!("Latitud inválida: {e}"))? as f32;
+                let lng = coordinate
+                    .Longitude()
+                    .map_err(|e| format!("Longitud inválida: {e}"))? as f32;
+                Ok((lat, lng))
+            })();
+            match result {
+                Ok((lat, lng)) => send_event(&tx, CloudEvent::DeviceLocationResult { lat, lng }),
+                Err(message) => send_event(&tx, CloudEvent::DeviceLocationError(message)),
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        state.location_draft.error =
+            Some("La ubicación del dispositivo no está disponible en esta plataforma.".to_string());
+    }
+}
+
 /// Persist the edited business location to the Cloudflare Worker when it is a
 /// cloud-loaded business. Local-only businesses stay local until API create exists.
 pub fn push_business_update(state: &mut State) {
@@ -1868,18 +2041,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 fn valid_cedula(value: &str) -> bool {
-    let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
-    if value.contains('-') {
-        let parts: Vec<&str> = value.split('-').collect();
-        parts.len() == 3
-            && parts[0].len() == 1
-            && parts[1].len() == 4
-            && parts[2].len() == 4
-            && digits.len() == 9
-            && !digits.starts_with('0')
-    } else {
-        digits.len() == 9 && value.chars().all(|c| c.is_ascii_digit()) && !digits.starts_with('0')
-    }
+    auth_validate::valid_cedula(value)
 }
 
 fn random_attempt() -> String {
@@ -2176,6 +2338,42 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 if let Some(photos) = s.photos.as_mut() {
                     photos.load_remote(&key, bytes, scaled);
                 }
+            }
+            CloudEvent::UserGeocodeResult { lat, lng, label } => {
+                s.location_draft.lat.replace_text(format!("{lat:.6}"));
+                s.location_draft.lng.replace_text(format!("{lng:.6}"));
+                if s.location_draft.label.text.trim().is_empty() && !label.trim().is_empty() {
+                    s.location_draft.label.replace_text(
+                        label.split(',').take(2).collect::<Vec<_>>().join(","),
+                    );
+                }
+                s.location_draft.error = None;
+                crate::toasts::push(
+                    s,
+                    tx,
+                    "Ubicación encontrada",
+                    crate::toasts::ToastKind::Success,
+                );
+            }
+            CloudEvent::UserGeocodeError(message) => {
+                s.location_draft.error = Some(message);
+            }
+            CloudEvent::DeviceLocationResult { lat, lng } => {
+                s.location_draft.lat.replace_text(format!("{lat:.6}"));
+                s.location_draft.lng.replace_text(format!("{lng:.6}"));
+                if s.location_draft.label.text.trim().is_empty() {
+                    s.location_draft.label.replace_text("Mi ubicación");
+                }
+                s.location_draft.error = None;
+                crate::toasts::push(
+                    s,
+                    tx,
+                    "Ubicación del dispositivo obtenida",
+                    crate::toasts::ToastKind::Success,
+                );
+            }
+            CloudEvent::DeviceLocationError(message) => {
+                s.location_draft.error = Some(message);
             }
             CloudEvent::GeocodeResult { lat, lng, label } => {
                 s.merchant

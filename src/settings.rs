@@ -703,7 +703,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
     let prefs_dirty = s.theme_style != ThemeStyle::Mono
         || s.appearance != Appearance::System
         || s.reduce_motion
-        || s.zone != 0
+        || s.user_location.is_some()
         || s.sort != 0
         || s.negocio_business != 0
         || !s.favorites.is_empty()
@@ -715,7 +715,16 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || !s.merchant.hours.is_empty()
         || s.agency.sample
         || !s.agency.couriers.is_empty()
-        || s.agency.name != "Mi agencia";
+        || s.agency.name != "Mi agencia"
+        || !s.agency.invites.is_empty()
+        || !s.agency.incidents.is_empty()
+        || !s.agency.audit.is_empty()
+        || !s.agency.retention.is_default()
+        || !s.agency.retention_scope.is_default()
+        || s.agency.diagnostics_last.is_some()
+        || s.agency.next_invite_id > 1
+        || s.agency.next_incident_id > 1
+        || s.agency.next_audit_id > 1;
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
@@ -730,7 +739,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.command_open
         || s.notifications_open
         || s.merchant.draft.is_some()
-        || s.agency.add_open
+        || s.agency.role_view != crate::agency_ops::FleetRole::Owner
+        || s.agency.invite_modal.is_some()
+        || s.agency.incident_modal.is_some()
+        || s.agency.confirm_modal.is_some()
         || !s.command_query.text.trim().is_empty();
     card("settings-session-card", t)
         .child(card_header(
@@ -818,7 +830,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.theme_style = ThemeStyle::Mono;
                     state.appearance = Appearance::System;
                     state.reduce_motion = false;
-                    state.zone = 0;
+                    state.user_location = None;
+                    state.location_draft = Default::default();
                     state.sort = 0;
                     state.negocio_business = 0;
                     state.favorites.clear();
@@ -827,6 +840,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.onboarding = false;
                     state.merchant = Default::default();
                     state.agency = Default::default();
+                    state.fleet.clear_secret();
                     crate::merchant::sync_catalog(state);
                     crate::persistence::clear();
                     toasts::push(
@@ -877,11 +891,16 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.product_view = None;
                     state.flow = None;
                     state.location_modal = false;
+                    state.location_draft = Default::default();
                     state.order_tracking = None;
                     state.command_open = false;
                     state.notifications_open = false;
                     state.merchant.draft = None;
-                    state.agency.add_open = false;
+                    state.agency.role_view = crate::agency_ops::FleetRole::Owner;
+                    state.fleet.clear_secret();
+                    state.agency.invite_modal = None;
+                    state.agency.incident_modal = None;
+                    state.agency.confirm_modal = None;
                     state.command_query.replace_text("");
                     state.toasts.clear();
                     toasts::push(

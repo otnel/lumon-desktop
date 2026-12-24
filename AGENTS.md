@@ -2,7 +2,9 @@
 
 Guidance for engineers and coding agents working in this repository. This is a
 standalone open-source desktop application: `github.com/otnel/lumon-desktop`.
-It contains no server code, no credentials, and no private infrastructure.
+The desktop crate contains no server code; the optional self-hosted Fleet Node
+workspace lives under `fleet/`. No credentials or private infrastructure are
+checked in.
 
 ## Project
 
@@ -36,16 +38,43 @@ Read before changing code or UI:
   state (`State`). No fake metrics, discounts, couriers, or testimonials.
   Local merchant products are owned by the signed-in Negocio account and are
   purchasable by Cliente; courier agencies are owner-scoped to the signed-in
-  Courier admin.
+  Courier admin. The Courier admin's Fleet console (`src/agency_ops.rs`,
+  `src/agency.rs`, `src/fleet_node/`) is enabled for non-technical admins by
+  one click (`Activar Fleet Node`): the desktop fetches LUMON API issuer
+  metadata, auto-provisions a local Fleet Node sidecar (admin token, tenant
+  ids, loopback port, SQLite path) and auto-starts it. Developer env override
+  `LUMON_FLEET_NODE_URL` + `LUMON_FLEET_ADMIN_TOKEN` remains supported:
+  REST admin endpoints plus the `/fleet/v1/admin/live` WebSocket with
+  `Authorization: Bearer` (token never in a URL), node-sourced map, roster,
+  metrics, incidents, invites and audit, live updates, real one-time invite
+  QR/code in memory only, and honest connecting/reconnecting/error states.
+  Couriers are added only when an authenticated Lumon mobile session redeems
+  a one-time invite via QR or code; there is no manual courier add and no
+  sample fleet in product builds. Panel metrics are the Fleet Node metrics
+  for those linked couriers (shifts/locations delivered through the configured node transport, OpenTunnel when enabled),
+  never invented counts. Without a node the Courier admin shows honest
+  "Sin servicio" / "Solo datos locales" states — never a fake connection or
+  local metrics. Stale or disconnected GPS is marked offline/stale with its
+  timestamp and never drawn as current. Invite tokens/QR stay in memory and are never persisted or logged. The generated admin token for a managed local node is stored only in the user config dir (never in the repo/prefs); env-supplied remote tokens stay in memory. Reports copy CSV to the clipboard with
+  formula-injection mitigation (no disk/remote export). Administración uses
+  toggle switches for manual retention datasets; the admin can delete
+  selected retained data immediately (Fleet Node scoped purge or local
+  policy). Its permission preview (`role_view`) is session-only, not
+  multi-user authentication or an OS security boundary, and every action
+  guard lives in Rust.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
 - **Orders, cart, chat messages and addresses** are session-local until the
   order/merchant write APIs are wired. Interactive auth uses the Cloudflare
   Worker (`api.pymeshub.lat`); headless snapshots/scripts keep the local auth
-  fallback. Preferences (theme, appearance, zone, sort, business, favorites,
-  onboarding), merchant local catalog products and the local courier agency
-  roster persist locally in the user config dir. Never commit tokens, OAuth
-  secrets, or account data.
+  fallback. Preferences (theme, appearance, user location, sort, business, favorites,
+  onboarding), merchant local catalog products, agency name and local Fleet
+  console records (legacy invites, incidents, audit, retention policy and
+  manual retention scope toggles) persist in the user config dir (caps: 64
+  invites, 128 incidents, 256 audit events; retention clamped 7–365 days).
+  Legacy manual courier/sample prefs are ignored on load. Fleet Node data and any clear-text invite token/QR stay in memory. The managed local node keeps its generated `fleet-node.json` (admin token + tenant ids) in the user config dir. Session-only state (permission preview, filters, open
+  modals, drafts) is never persisted.
+  Never commit tokens, OAuth secrets, or account data.
 - **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
   visible wherever the map is rendered.
 

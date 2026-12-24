@@ -53,7 +53,7 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/index.rs` — shared catalog index built once with `OnceLock`: categories
   sorted by count (`CategoryInfo` with `first_idx`/sector), one-based category
   product lists, per-business product lists, accent-folded search ranking
-  (`search_products`) and per-zone business/product distances +
+  (`search_products`) and user-location business/product distances +
   distance-sorted products.
 - `src/storefront.rs` — dedicated business storefront page (`business_view`):
   banner and real metadata, storefront search and category chips, bounded
@@ -64,8 +64,11 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/shop.rs` — product virtual window (options from the catalog), cart,
   checkout (pickup / express delivery, SINPE Móvil, cash, disabled card),
   review, confirmation, Pedidos panel.
-- `src/location.rs` — zones, haversine distance, OpenStreetMap panel with
-  pins, location modal.
+- `src/location.rs` — user-entered location (label + lat/lng, Nominatim geocode,
+  Windows OS-permission device location), haversine distance, OpenStreetMap
+  panel with pins, location modal (no hardcoded zone presets).
+- `src/cloud.rs` — user-location geocoding and Windows Geolocator permission
+  request events.
 - `src/onboarding.rs` — first-run welcome overlay with theme / appearance
   choices.
 - `src/notifications.rs` — titlebar bell capsule with unread badge and the
@@ -90,15 +93,47 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   account and manages the merchant operations console: catalog CRUD and runtime
   catalog sync, promotions CRUD, weekly hours, locations/pause/edit business,
   team roles, order stages, analytics, and their form modals.
-- `src/merchant_ui.rs` — shared Negocio visual system: page header, section
-  bars, tonal cards, metric grid, badges, meta chips, info notes, buttons,
-  fields and modal shell.
-- `src/agency.rs` — courier admin agency dashboard bound to the signed-in
-  Courier admin (`bind_owner`), editable agency name, fleet KPI tiles, live
-  OpenStreetMap map refreshed every 5 minutes, courier roster, per-courier
-  metrics (presence, offers accepted/denied/pending, acceptance rate,
-  deliveries), local presence/recording actions, add-courier modal, rename
-  modal and explicit labelled sample fleet.
+- `src/merchant_ui.rs` — shared operations visual system (Negocio + Fleet
+  console): page header, section bars, tonal cards, metric grid, badges,
+  meta chips, info notes, buttons, fields, modal shell and the admin
+  `toggle_switch`/`toggle_row` controls.
+- `src/agency.rs` — Courier admin agency dashboard bound to the signed-in
+  Courier admin (`bind_owner`), editable agency name and node-only fleet
+  map/roster/metrics. Real couriers come exclusively from the Fleet Node after
+  redeeming a one-time QR/code invite from an authenticated Lumon mobile app
+  session; shifts, positions and metrics arrive through the configured node transport (OpenTunnel when enabled). Without a
+  node the Panel/Couriers views show honest "Sin servicio" / "Solo datos
+  locales" states and never invent couriers, positions or metrics (no manual
+  add, no sample fleet in product builds). Owns `AgencyState`, action
+  guards/audit hooks, dashboard/roster permission gating and the remove
+  confirmation hook.
+- `src/agency_ops.rs` — Courier admin Fleet console: node-only invitations
+  (one-time invites with QR grid from `qrModules`, phone-app QR/code copy and
+  memory-only token), incidents (node create/triage or legacy local fallback),
+  CSV reports copied to clipboard with formula-injection mitigation, and
+  Administración (honest "Sin servicio" / "Solo datos locales" when
+  unconfigured, real connecting/online/reconnecting/error status when
+  configured, session-only `role_view` preview with `can(role, action)`
+  guards, toggle-switched manual retention scopes that delete selected
+  retained datasets on the Fleet Node or local store, diagnostics and audit).
+  No `unsafe`.
+- `src/fleet_node/` — modular Fleet Node bridge (`config`, `model`, `client`,
+  `actions`, `managed`, `tests`): one-click managed local node
+  (`activate_local`) auto-fetches LUMON API issuer metadata
+  (`/fleet/v1/issuer`), generates local admin token/node/agency/port/DB config
+  in the app config dir, spawns the bundled `fleet-node` sidecar, waits for
+  `/healthz`, persists `fleet-node.json` and auto-starts on launch; env vars
+  `LUMON_FLEET_NODE_URL`/`LUMON_FLEET_ADMIN_TOKEN` remain developer overrides.
+  reqwest REST admin endpoints + blocking tungstenite WebSocket
+  `/fleet/v1/admin/live` with `Authorization: Bearer` (never token-in-URL),
+  background workers drained by `fleet_node::poll`, reconnect/error state,
+  stale GPS threshold (120 s), invite QR helpers, and memory-only secrets.
+  No `unsafe`.
+- `src/auth.rs` / `src/settings.rs` lifecycle — Courier admin sign-in resets
+  `role_view` to Propietario and closes Fleet modals; profile switch,
+  sign-out and "Borrar datos de sesión" reset `role_view`/clear any in-memory
+  invite secret and close invite/incident/confirm modals; settings dirty flags
+  cover the persisted Fleet records and open modals.
 - `src/catalog.rs` — bundled snapshot constants (`SNAPSHOT_BUSINESSES`,
   `SNAPSHOT_PRODUCTS`, never hand-edit) plus the runtime overlay
   (`products()` / `businesses()` / `set_local()` / `revision()`); the overlay is
@@ -147,9 +182,21 @@ New `State` fields in `src/main.rs` for the scale-ready marketplace:
   (`local_businesses`, owner email), local catalog products for each business
   (name, description, category, price, availability), business setup draft and
   open product form draft.
-- `agency: agency::AgencyState` — owner-bound Courier admin agency name, courier
-  roster, selected courier, 5-minute refresh state (`REFRESH_SECS = 300.0`),
-  manual refresh flag, rename draft and explicit sample-fleet flag.
+- `agency: agency::AgencyState` — owner-bound Courier admin agency name,
+  selected courier, rename draft, local Fleet console state (`invites` /
+  `invite_modal`, `incidents` / `incident_modal` / `incident_filter`, `audit`,
+  session-only `role_view`, `retention`, persisted `retention_scope` toggles
+  for manual purge, `diagnostics_last`, `confirm_modal` and transient
+  `now_epoch`). Product builds keep no manual courier/sample roster; legacy
+  manual prefs are ignored on load. Courier admin nav indexes: 0 Panel,
+  1 Couriers, 2 Entregas, 3 Invitaciones, 4 Incidentes, 5 Reportes,
+  6 Administración, 7 Ajustes.
+- `fleet: fleet_node::FleetState` — Fleet Node bridge config/status
+  (`Disabled`/`Connecting`/`Online`/`Reconnecting`/`Error`), node couriers,
+  metrics, incidents, invites and audit, selected member, live cursor/clock
+  anchor, action state and the memory-only `created_invite` token/QR. Never
+  persisted; absent env vars show honest "Sin servicio" / "Solo datos
+  locales" states with no fake metrics.
 
 ## Commands
 
@@ -168,9 +215,11 @@ Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 `done`, `recent`, `color-dark`, `color-light`, `mono-dark`, `mono-light`,
 `hero-1`, `hero-2`, `settings`, `favorites`, `update`, `signin`, `signup`,
 `verify`, plus the v0.2 discovery scenes `storefront`, `search`,
-`explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
-`merchant-setup`, `merchant-catalog`, `merchant-promos`, `merchant-hours`,
-`merchant-locations`, `merchant-team`, `merchant-analytics` and `signin-cloud`.
+`explore-filters`, `chat-collapsed`, `courier-admin` (no-service shell),
+`courier-invitations`, `courier-incidents`, `courier-reports`,
+`courier-administration`, `merchant-setup`, `merchant-catalog`,
+`merchant-promos`, `merchant-hours`, `merchant-locations`, `merchant-team`,
+`merchant-analytics` and `signin-cloud`.
 
 ## Open-source rules
 

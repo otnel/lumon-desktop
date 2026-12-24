@@ -1918,7 +1918,7 @@ pub fn courier_deliveries_panel(s: &State, t: &Tokens) -> El {
     // so every express delivery in the session is still in progress.
     let in_progress = deliveries.len();
     let total: i64 = deliveries.iter().map(|order| order.total).sum();
-    let zone = &location::ZONES[s.zone.min(location::ZONES.len() - 1)];
+    let zone = location::user_label(s);
 
     let content = col()
         .key("courier-scroll")
@@ -1948,9 +1948,9 @@ pub fn courier_deliveries_panel(s: &State, t: &Tokens) -> El {
                 },
                 Kpi {
                     key: "courier-kpi-zone",
-                    eyebrow: "ZONA ACTUAL",
-                    value: zone.name.to_string(),
-                    delta: "Zona seleccionada".to_string(),
+                    eyebrow: "UBICACIÓN ACTUAL",
+                    value: zone.clone(),
+                    delta: "Definida por el usuario".to_string(),
                     icon: &MAP_PIN_ICON,
                 },
                 Kpi {
@@ -1965,7 +1965,7 @@ pub fn courier_deliveries_panel(s: &State, t: &Tokens) -> El {
         ))
         .child(express_section(
             &deliveries,
-            zone.name,
+            &zone,
             s.order_tracking.as_deref(),
             t,
         ));
