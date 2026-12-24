@@ -1,12 +1,15 @@
 #![forbid(unsafe_code)]
 
 mod agency;
+mod agency_ops;
 mod auth;
+mod auth_validate;
 mod catalog;
 mod cloud;
 mod chat;
 mod deals;
 mod explore;
+mod fleet_node;
 mod home;
 mod icons;
 mod index;
@@ -26,6 +29,7 @@ mod theme;
 mod toasts;
 mod tracking;
 mod transition;
+mod updater;
 mod view;
 
 use std::time::Duration;
@@ -79,7 +83,10 @@ pub struct State {
     pub search: TextEdit,
     pub category: usize,
     pub business_filter: Option<usize>,
-    pub zone: usize,
+    /// User-entered location (label + coordinates). No hardcoded zones.
+    pub user_location: Option<location::UserLocation>,
+    /// Draft fields for the user location modal.
+    pub location_draft: location::LocationDraft,
     pub location_modal: bool,
     pub favorites: Vec<usize>,
     pub active_order: Option<ActiveOrder>,
@@ -148,10 +155,17 @@ pub struct State {
     pub swap_origin: [f32; 2],
     /// An update is available; the update popover offers the Actualizar action.
     pub update_available: bool,
+    /// Signed GitHub Releases updater state (download, verify, stage).
+    pub updater: updater::UpdaterState,
+    /// The update swap animation finished and `updater::launch_prepared` runs
+    /// on the next poll.
+    pub update_apply_pending: bool,
     /// Merchant-owned local catalog products (session-local / persisted).
     pub merchant: merchant::MerchantState,
     /// Courier admin agency roster, metrics and 5-minute refresh state.
     pub agency: agency::AgencyState,
+    /// Fleet Node bridge status and node-sourced Courier admin data.
+    pub fleet: fleet_node::FleetState,
     /// Local account authentication overlay and active session.
     pub auth: auth::AuthState,
     pub account: Option<auth::Session>,
@@ -176,7 +190,8 @@ impl Default for State {
             search: TextEdit::default(),
             category: 0,
             business_filter: None,
-            zone: 0,
+            user_location: None,
+            location_draft: location::LocationDraft::default(),
             location_modal: false,
             favorites: Vec::new(),
             active_order: None,
@@ -221,8 +236,11 @@ impl Default for State {
             swap_seq: 0,
             swap_origin: [0.13, 0.86],
             update_available: false,
+            updater: updater::UpdaterState::default(),
+            update_apply_pending: false,
             merchant: merchant::MerchantState::default(),
             agency: agency::AgencyState::default(),
+            fleet: fleet_node::FleetState::default(),
             auth: auth::AuthState::default(),
             account: None,
             account_menu_open: false,
@@ -283,6 +301,9 @@ impl State {
         self.left_tab = 0;
         self.business_view = None;
         self.chat_collapsed = false;
+        self.agency.role_view = agency_ops::FleetRole::Owner;
+        agency_ops::close_all_modals(self);
+        self.fleet.clear_secret();
         self.search.replace_text("");
         self.draft.replace_text("");
     }
@@ -331,7 +352,26 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("courier", |s| s.role = Role::CourierAdmin),
     ("courier-admin", |s| {
         s.role = Role::CourierAdmin;
-        agency::load_sample(s);
+    }),
+    ("courier-invitations", |s| {
+        s.role = Role::CourierAdmin;
+        agency_ops::seed_scene_data(s);
+        s.selected = 3;
+    }),
+    ("courier-incidents", |s| {
+        s.role = Role::CourierAdmin;
+        agency_ops::seed_scene_data(s);
+        s.selected = 4;
+    }),
+    ("courier-reports", |s| {
+        s.role = Role::CourierAdmin;
+        agency_ops::seed_scene_data(s);
+        s.selected = 5;
+    }),
+    ("courier-administration", |s| {
+        s.role = Role::CourierAdmin;
+        agency_ops::seed_scene_data(s);
+        s.selected = 6;
     }),
     ("merchant", |s| s.role = Role::Negocio),
     ("merchant-setup", |s| {
@@ -380,7 +420,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.role = Role::Negocio;
         s.selected = 8;
     }),
-    ("location", |s| s.location_modal = true),
+    ("location", |s| location::open_modal(s)),
     ("product", |s| s.product_view = Some(ProductView::new(42))),
     ("cart", |s| {
         s.cart = vec![
@@ -600,6 +640,9 @@ fn apply_scene(name: &str, s: &mut State) {
 }
 
 fn main() {
+    if updater::early_lifecycle() == updater::Lifecycle::Exit {
+        return;
+    }
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     #[cfg(not(target_os = "windows"))]
@@ -629,6 +672,9 @@ fn main() {
                 s.cloud.enable();
                 auth::load_into(s);
                 cloud::startup(s);
+                fleet_node::startup(s);
+                updater::startup(s);
+                updater::confirm_launch();
             }
             // Scene and saved-preference application never animate on launch.
             s.finish_swap();
@@ -643,7 +689,9 @@ fn main() {
             let d = cloud::poll(s, tx);
             cloud::ensure_map(s);
             let e = persistence::autosave(s);
-            a || b || c || d || e
+            let f = fleet_node::poll(s, tx);
+            let g = updater::poll(s, tx);
+            a || b || c || d || e || f || g
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -1029,9 +1077,14 @@ mod tests {
             "Courier admin agency dashboard"
         );
 
-        // Courier admin has 4 sections (Panel, Couriers, Entregas, Ajustes).
+        // Courier admin has 8 sections: Panel, Couriers, Entregas,
+        // Invitaciones, Incidentes, Reportes, Administración, Ajustes.
         assert!(rt.find("nav-3").is_some());
-        assert!(rt.find("nav-4").is_none());
+        assert!(rt.find("nav-7").is_some());
+        assert!(rt.find("nav-8").is_none());
+        press(&mut rt, "nav-7");
+        assert_eq!(rt.state.selected, 7);
+        assert!(rt.find("settings-scroll").is_some(), "Ajustes is slot 7");
 
         let (x, y) = rt.find("profile-chip").expect("profile chip rendered");
         rt.pointer_down(x, y);
@@ -1253,7 +1306,11 @@ mod tests {
                 theme_style: theme::ThemeStyle::Color,
                 appearance: theme::Appearance::Dark,
                 reduce_motion: true,
-                zone: 2,
+                user_location: Some(location::UserLocation {
+                    label: "Casa".to_string(),
+                    lat: 9.9912,
+                    lng: -83.0341,
+                }),
                 sort: 1,
                 favorites: vec![4],
                 ..State::default()
@@ -1268,7 +1325,7 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         assert_eq!(rt.state.appearance, theme::Appearance::System);
         assert!(!rt.state.reduce_motion);
-        assert_eq!(rt.state.zone, 0);
+        assert!(rt.state.user_location.is_none());
         assert_eq!(rt.state.sort, 0);
         assert!(rt.state.favorites.is_empty());
     }
@@ -1341,6 +1398,28 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         press(&mut rt, "appearance-light");
         assert_eq!(rt.state.appearance, theme::Appearance::Light);
+    }
+
+    #[test]
+    fn settings_updates_card_renders_and_toggles_auto_check() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-update-card").is_some());
+        assert!(rt.find("settings-check-updates").is_some());
+        assert!(rt.find("settings-auto-update").is_some());
+        assert!(rt.state.updater.auto_check);
+        press(&mut rt, "settings-auto-update");
+        assert!(!rt.state.updater.auto_check);
+        press(&mut rt, "settings-auto-update");
+        assert!(rt.state.updater.auto_check);
     }
 
     #[test]
@@ -1982,53 +2061,7 @@ mod tests {
     }
 
     #[test]
-    fn agency_add_courier_validates_and_computes_metrics() {
-        let mut state = State {
-            role: Role::CourierAdmin,
-            ..State::default()
-        };
-        agency::open_add(&mut state);
-        agency::add_courier(&mut state);
-        assert!(state.agency.couriers.is_empty());
-        assert!(state.agency.add.error.is_some());
-
-        state.agency.add.name.replace_text("Sofía Méndez");
-        state.agency.add.zone = 1;
-        agency::add_courier(&mut state);
-        assert_eq!(state.agency.couriers.len(), 1);
-        assert!(!state.agency.add_open);
-        let c = &state.agency.couriers[0];
-        assert_eq!(c.zone_idx, 1);
-        assert_eq!(c.presence, agency::Presence::Available);
-        assert_eq!(agency::acceptance_rate(c), None, "no decided offers yet");
-        assert_eq!(agency::metrics(&state).acceptance_rate(), None);
-
-        let id = c.id;
-        agency::set_presence(&mut state, id, agency::Presence::Busy);
-        agency::record_offer_accepted(&mut state, id);
-        agency::record_offer_denied(&mut state, id);
-        agency::record_delivery(&mut state, id);
-        let c = &state.agency.couriers[0];
-        assert_eq!(c.presence, agency::Presence::Busy);
-        assert_eq!(c.offers_accepted, 1);
-        assert_eq!(c.offers_denied, 1);
-        assert_eq!(c.deliveries_completed, 1);
-        assert_eq!(agency::acceptance_rate(c), Some(0.5));
-
-        // Adding a real courier to the labelled sample roster replaces the
-        // demo fleet instead of mixing it with real agency data.
-        agency::load_sample(&mut state);
-        agency::open_add(&mut state);
-        state.agency.add.name.replace_text("Courier real");
-        agency::add_courier(&mut state);
-        assert_eq!(state.agency.couriers.len(), 1);
-        assert!(!state.agency.sample);
-        assert_eq!(state.agency.name, "Mi agencia");
-        assert_eq!(state.agency.couriers[0].name, "Courier real");
-    }
-
-    #[test]
-    fn courier_admin_sample_scene_renders_map_and_roster() {
+    fn courier_admin_without_node_has_no_manual_actions_or_metrics() {
         let mut rt = Runtime::new(
             State {
                 role: Role::CourierAdmin,
@@ -2039,23 +2072,25 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        press(&mut rt, "agency-load-sample");
-        rt.frame(1.0 / 60.0);
-        rt.frame(1.0 / 60.0);
-        assert!(rt.find("agency-kpis").is_some());
-        assert!(rt.find("agency-map").is_some());
-        assert!(rt.find("agency-pin-1").is_some());
-        assert!(rt.find("agency-refresh").is_some());
-        assert!(rt.find("agency-detail-1").is_some());
+        assert!(rt.find("agency-empty").is_some());
+        assert!(rt.find("agency-node-enable").is_some(), "one-click activation on panel");
+        assert!(rt.find("agency-kpis").is_none(), "no invented metrics");
+        assert!(rt.find("agency-map").is_none(), "no fake map pins");
+        assert!(rt.find("agency-load-sample").is_none());
+        assert!(rt.find("agency-add-first").is_none());
+        assert!(rt.find("agency-rename-open").is_some(), "owner can rename agency");
 
         press(&mut rt, "nav-1");
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("agency-roster-list").is_some());
-        assert!(rt.find("agency-courier-1").is_some());
+        assert!(rt.find("agency-roster-empty").is_some());
+        assert!(rt.find("agency-add-courier").is_none());
+        assert!(rt.find("agency-roster-add-empty").is_none());
+        assert!(rt.find("agency-roster-sample-empty").is_none());
 
-        press(&mut rt, "agency-add-courier");
+        press(&mut rt, "nav-3");
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("agency-add-form").is_some());
+        assert!(rt.find("agency-invites-empty").is_some());
+        assert!(rt.find("agency-invites-new").is_none(), "no local invites");
     }
 
     #[test]
@@ -2576,14 +2611,26 @@ mod tests {
         (auth::Store::at(dir.clone()), dir)
     }
 
+    fn fill_registration(state: &mut State, email: &str, password: &str) {
+        state.auth.screen = auth::Screen::Register;
+        state.auth.first_name.replace_text("Ana");
+        state.auth.middle_name.replace_text("");
+        state.auth.last_name.replace_text("Rojas");
+        state.auth.second_last_name.replace_text("Solís");
+        state.auth.email.replace_text(email);
+        state.auth.password.replace_text(password);
+        state.auth.confirm.replace_text(password);
+        state.auth.cedula.replace_text("1-0260-0953");
+        state.auth.age_confirmed = true;
+        state.auth.terms_accepted = true;
+        state.auth.privacy_accepted = true;
+    }
+
     #[test]
     fn auth_register_verify_session_and_sign_out() {
         let (store, dir) = test_auth_store("register");
         let mut state = State::default();
-        state.auth.screen = auth::Screen::Register;
-        state.auth.email.replace_text("  Cliente@Lumon.cr ");
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("secreto123");
+        fill_registration(&mut state, "  Cliente@Lumon.cr ", "secreto12345");
         state.auth.role = Role::Cliente;
         auth::register_in(&mut state, &store);
         assert_eq!(state.auth.screen, auth::Screen::Verify);
@@ -2596,7 +2643,7 @@ mod tests {
         assert!(outbox.contains(&format!("Código: {code}")));
         let accounts = std::fs::read_to_string(dir.join("accounts.txt")).expect("accounts");
         assert!(accounts.contains("cliente@lumon.cr"));
-        assert!(!accounts.contains("secreto123"), "password is never stored plain");
+        assert!(!accounts.contains("secreto12345"), "password is never stored plain");
 
         state.auth.code.replace_text("000000");
         auth::verify_in(&mut state, &store);
@@ -2637,16 +2684,13 @@ mod tests {
     fn auth_merchant_and_courier_sign_in_and_unverified_flow() {
         let (store, dir) = test_auth_store("roles");
         let mut state = State::default();
-        state.auth.screen = auth::Screen::Register;
-        state.auth.email.replace_text("negocio@lumon.cr");
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("secreto123");
+        fill_registration(&mut state, "negocio@lumon.cr", "secreto12345");
         state.auth.role = Role::Negocio;
         auth::register_in(&mut state, &store);
         assert_eq!(state.auth.screen, auth::Screen::Verify);
 
         // Attempt to sign in before verifying -> verify screen with fresh code.
-        state.auth.password.replace_text("secreto123");
+        state.auth.password.replace_text("secreto12345");
         auth::sign_in_in(&mut state, &store);
         assert_eq!(state.auth.screen, auth::Screen::Verify);
         assert!(state.account.is_none());
@@ -2664,17 +2708,14 @@ mod tests {
         auth::sign_in_in(&mut state, &store);
         assert!(state.auth.error.is_some());
         assert!(state.account.is_none());
-        state.auth.password.replace_text("secreto123");
+        state.auth.password.replace_text("secreto12345");
         auth::sign_in_in(&mut state, &store);
         assert_eq!(state.role, Role::Negocio);
 
         // Second account: Courier admin.
         auth::sign_out_in(&mut state, &store);
-        state.auth.email.replace_text("courier@lumon.cr");
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("secreto123");
+        fill_registration(&mut state, "courier@lumon.cr", "secreto12345");
         state.auth.role = Role::CourierAdmin;
-        state.auth.screen = auth::Screen::Register;
         auth::register_in(&mut state, &store);
         let code = state.auth.local_code.clone().expect("courier code");
         state.auth.code.replace_text(&code);
@@ -2685,6 +2726,19 @@ mod tests {
             Some(Role::CourierAdmin)
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auth_enter_uses_cloud_path_when_configured() {
+        let mut state = State::default();
+        state.cloud.enabled = true;
+        state.cloud.base_url = "http://127.0.0.1:1".to_string();
+        state.auth.screen = auth::Screen::SignIn;
+        state.auth.email.replace_text("demo@demo.com");
+        state.auth.password.replace_text("Password123!");
+        auth::submit_active(&mut state);
+        assert!(state.cloud.busy, "Enter in the auth form must use cloud submit");
+        assert!(state.auth.error.is_none(), "not the local-store error");
     }
 
     #[test]
@@ -2718,7 +2772,11 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.auth.screen, auth::Screen::Register);
         assert!(rt.find("auth-confirm").is_some());
-        assert!(rt.find("auth-role-cliente").is_some());
+        assert!(rt.find("auth-cedula").is_some());
+        assert!(rt.find("auth-privacy").is_some());
+        assert!(rt.find("auth-second-last-name").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("auth-form-scroll", 0.0, 520.0));
+        rt.frame(0.0);
         press(&mut rt, "auth-role-negocio");
         rt.frame(0.0);
         assert_eq!(rt.state.auth.role, Role::Negocio);
@@ -2764,10 +2822,7 @@ mod tests {
     fn auth_registration_validation() {
         let (store, dir) = test_auth_store("validation");
         let mut state = State::default();
-        state.auth.screen = auth::Screen::Register;
-        state.auth.email.replace_text("no-es-correo");
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("secreto123");
+        fill_registration(&mut state, "no-es-correo", "secreto12345");
         auth::register_in(&mut state, &store);
         assert_eq!(
             state.auth.error.as_deref(),
@@ -2780,29 +2835,1106 @@ mod tests {
         auth::register_in(&mut state, &store);
         assert_eq!(
             state.auth.error.as_deref(),
-            Some("La contraseña debe tener al menos 8 caracteres.")
+            Some("La contraseña debe tener al menos 12 caracteres.")
         );
 
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("otra12345");
+        state.auth.password.replace_text("secreto12345");
+        state.auth.confirm.replace_text("diferente1234");
         auth::register_in(&mut state, &store);
         assert_eq!(
             state.auth.error.as_deref(),
             Some("Las contraseñas no coinciden.")
         );
 
-        state.auth.confirm.replace_text("secreto123");
+        state.auth.confirm.replace_text("secreto12345");
         auth::register_in(&mut state, &store);
         assert_eq!(state.auth.screen, auth::Screen::Verify);
 
         state.auth.screen = auth::Screen::Register;
-        state.auth.password.replace_text("secreto123");
-        state.auth.confirm.replace_text("secreto123");
+        state.auth.password.replace_text("secreto12345");
+        state.auth.confirm.replace_text("secreto12345");
         auth::register_in(&mut state, &store);
         assert_eq!(
             state.auth.error.as_deref(),
             Some("Ya existe una cuenta con ese correo.")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn node_test_metrics(now: i64) -> fleet_protocol::types::Metrics {
+        fleet_protocol::types::Metrics {
+            couriers_total: 1,
+            couriers_active: 1,
+            couriers_revoked: 0,
+            invites_total: 1,
+            invites_pending: 1,
+            invites_consumed: 0,
+            invites_revoked: 0,
+            invites_expired: 0,
+            active_shifts: 1,
+            shifts_started: 1,
+            shifts_ended: 0,
+            active_minutes: 5,
+            shift_duration_p50_ms: None,
+            shift_duration_p95_ms: None,
+            locations_current: 1,
+            location_events_accepted: 2,
+            incidents_total: 1,
+            incidents_open: 1,
+            incidents_by_severity: Default::default(),
+            incidents_by_status: Default::default(),
+            outbox_pending: 0,
+            events_total: 2,
+            revocation_cursor: String::new(),
+            revocation_age_seconds: None,
+            generated_at: now,
+        }
+    }
+
+    fn node_test_courier(
+        id: &str,
+        now: i64,
+        observed_at: i64,
+    ) -> fleet_protocol::types::CourierSummary {
+        fleet_protocol::types::CourierSummary {
+            member: fleet_protocol::types::MemberSummary {
+                id: id.to_string(),
+                pairwise_sub: "pairwise-sub".into(),
+                status: "active".into(),
+                verification_epoch: 1,
+                joined_at: now - 1000,
+                revoked_at: None,
+            },
+            devices: vec![fleet_protocol::types::DeviceSummary {
+                id: "device-1".into(),
+                member_id: id.to_string(),
+                key_thumbprint: "thumb".into(),
+                epoch: 1,
+                created_at: now - 1000,
+                revoked_at: None,
+            }],
+            active_shift: Some(fleet_protocol::types::Shift {
+                id: "shift-1".into(),
+                member_id: id.to_string(),
+                device_id: "device-1".into(),
+                status: "active".into(),
+                started_at: now - 5000,
+                ended_at: None,
+                last_heartbeat_at: None,
+                last_accepted_seq: 2,
+            }),
+            latest_location: Some(fleet_protocol::types::LatestLocation {
+                member_id: id.to_string(),
+                shift_id: "shift-1".into(),
+                seq: 2,
+                observed_at,
+                received_at: observed_at + 100,
+                lat: 9.9907,
+                lng: -83.0359,
+                accuracy_meters: 10.0,
+            }),
+            active_session_count: 1,
+        }
+    }
+
+    fn node_test_state(
+        status: fleet_node::FleetStatus,
+        observed_at: Option<i64>,
+        with_data: bool,
+    ) -> State {
+        let now = fleet_node::unix_ms();
+        let config = fleet_node::FleetConfig::from_parts(
+            Some("http://127.0.0.1:8788"),
+            Some("fleet-test-admin-token"),
+        )
+        .unwrap()
+        .unwrap();
+        let mut fleet = fleet_node::FleetState::default();
+        fleet.set_config(config);
+        fleet.node_id = Some("node-demo".into());
+        fleet.agency_id = Some("agency-demo".into());
+        fleet.status = status.clone();
+        fleet.live = matches!(status, fleet_node::FleetStatus::Online);
+        if with_data {
+            fleet.rest_loaded = true;
+            fleet.snapshot_loaded = true;
+            fleet.server_time_ms = Some(now);
+            fleet.last_sync_ms = Some(now);
+            fleet.couriers = vec![node_test_courier(
+                "member-12345678",
+                now,
+                observed_at.unwrap_or(now - 1000),
+            )];
+            fleet.metrics = Some(node_test_metrics(now));
+            fleet.incidents = vec![fleet_protocol::types::Incident {
+                id: "incident-1234".into(),
+                member_id: Some("member-12345678".into()),
+                shift_id: None,
+                severity: "high".into(),
+                category: "road_safety".into(),
+                description: "Cruce sin visibilidad".into(),
+                status: "open".into(),
+                created_at: now - 5000,
+                updated_at: now - 5000,
+                resolved_at: None,
+                lat: None,
+                lng: None,
+                accuracy_meters: None,
+                created_by: "admin".into(),
+            }];
+            fleet.invites = vec![fleet_protocol::types::InviteSummary {
+                id: "invite-12345678".into(),
+                status: "active".into(),
+                created_at: now - 1000,
+                expires_at: now + 600_000,
+                consumed_at: None,
+                consumed_by_member_id: None,
+                revoked_at: None,
+                created_by: "admin".into(),
+                note: Some("Turno tarde".into()),
+            }];
+            fleet.audit = vec![fleet_protocol::types::AuditEvent {
+                id: 1,
+                actor_id: "admin".into(),
+                action: "incident.created".into(),
+                target_id: Some("incident-1234".into()),
+                reason: Some("high:road_safety".into()),
+                created_at: now - 4000,
+            }];
+        } else if matches!(status, fleet_node::FleetStatus::Error(_)) {
+            fleet.rest_error = Some("Sin conexión con el Fleet Node.".to_string());
+        }
+        fleet.selected_member = with_data.then(|| "member-12345678".to_string());
+        State {
+            role: Role::CourierAdmin,
+            fleet,
+            ..State::default()
+        }
+    }
+
+    fn courier_runtime(selected: usize, seeded: bool) -> Runtime<State> {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            selected,
+            ..State::default()
+        };
+        if seeded {
+            agency::load_sample(&mut state);
+            agency_ops::seed_scene_data(&mut state);
+        }
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn courier_admin_new_sections_are_wired() {
+        let mut rt = courier_runtime(0, false);
+        assert!(rt.find("agency-scroll").is_some());
+        press(&mut rt, "nav-1");
+        assert!(rt.find("agency-roster-scroll").is_some());
+        press(&mut rt, "nav-2");
+        assert!(rt.find("courier-scroll").is_some());
+        press(&mut rt, "nav-3");
+        assert!(rt.find("agency-invites-scroll").is_some());
+        press(&mut rt, "nav-4");
+        assert!(rt.find("agency-incidents-scroll").is_some());
+        press(&mut rt, "nav-5");
+        assert!(rt.find("agency-reports-scroll").is_some());
+        press(&mut rt, "nav-6");
+        assert!(rt.find("agency-admin-scroll").is_some());
+        press(&mut rt, "nav-7");
+        assert!(rt.find("settings-scroll").is_some());
+        assert!(rt.find("nav-8").is_none());
+        press(&mut rt, "nav-0");
+        assert!(rt.find("agency-scroll").is_some());
+    }
+
+    #[test]
+    fn invites_require_fleet_node_and_phone_authentication() {
+        let mut rt = courier_runtime(3, false);
+        assert!(rt.find("agency-invites-empty").is_some());
+        assert!(rt.find("agency-invites-new").is_none(), "no local invite create");
+        assert!(rt.find("agency-invites-list").is_none());
+
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency_ops::open_invite(&mut state);
+        assert!(state.agency.invite_modal.is_none(), "no pre-invite modal");
+        assert!(!agency_ops::save_invite(&mut state));
+        assert!(state.agency.invites.is_empty());
+
+        // Analyst role preview denies invite management at the action layer.
+        let mut denied = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        assert!(agency_ops::set_role_view(
+            &mut denied,
+            agency_ops::FleetRole::Analyst
+        ));
+        agency_ops::open_invite(&mut denied);
+        assert!(denied.agency.invite_modal.is_none());
+        assert!(!agency_ops::save_invite(&mut denied));
+        assert!(denied.agency.invites.is_empty());
+    }
+
+    #[test]
+    fn incident_triage_flow_requires_permission() {
+        // Empty roster: no new-incident action, only the Couriers hand-off.
+        let empty_rt = courier_runtime(4, false);
+        assert!(empty_rt.find("agency-incidents-empty").is_some());
+        assert!(empty_rt.find("agency-incidents-add-courier").is_some());
+        assert!(empty_rt.find("agency-incidents-new").is_none());
+
+        let mut state = State {
+            role: Role::CourierAdmin,
+            selected: 4,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-incidents-empty").is_some());
+        press(&mut rt, "agency-incidents-new");
+        assert!(rt.find("agency-incident-form").is_some());
+        press(&mut rt, "agency-incident-save");
+        assert!(rt.find("agency-incident-error").is_some());
+        assert!(rt.state.agency.incidents.is_empty());
+
+        if let Some(agency_ops::IncidentModal::New(draft)) =
+            rt.state.agency.incident_modal.as_mut()
+        {
+            draft.description.replace_text("Cruce sin visibilidad");
+        }
+        press(&mut rt, "agency-incident-severity-2");
+        press(&mut rt, "agency-incident-category-0");
+        press(&mut rt, "agency-incident-save");
+        assert!(rt.state.agency.incident_modal.is_none());
+        assert_eq!(rt.state.agency.incidents.len(), 1);
+        let incident = &rt.state.agency.incidents[0];
+        assert_eq!(incident.status, agency_ops::IncidentStatus::Open);
+        assert_eq!(incident.severity, agency_ops::IncidentSeverity::High);
+        assert_eq!(incident.category, agency_ops::IncidentCategory::RoadSafety);
+        assert_eq!(incident.description, "Cruce sin visibilidad");
+        assert!(rt.find("agency-incident-1").is_some());
+        assert!(rt.find("agency-incident-row-severity-1").is_some());
+        assert!(rt.find("agency-incident-row-status-1").is_some());
+
+        let create = rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .find(|event| event.action == agency_ops::AuditAction::IncidentCreate)
+            .expect("incident audit");
+        assert_eq!(create.reason, "Seguridad vial");
+        assert!(!create.reason.contains("Cruce"));
+
+        press(&mut rt, "agency-incident-start-1");
+        assert_eq!(
+            rt.state.agency.incidents[0].status,
+            agency_ops::IncidentStatus::Review
+        );
+        press(&mut rt, "agency-incident-resolve-1");
+        assert!(rt.find("agency-incident-resolve-form").is_some());
+        press(&mut rt, "agency-incident-resolve-save");
+        assert!(rt.find("agency-incident-resolve-error").is_some());
+        if let Some(agency_ops::IncidentModal::Resolve(draft)) =
+            rt.state.agency.incident_modal.as_mut()
+        {
+            draft.note.replace_text("Se confirmó con el cliente.");
+        }
+        press(&mut rt, "agency-incident-resolve-save");
+        assert!(rt.state.agency.incident_modal.is_none());
+        let resolved = &rt.state.agency.incidents[0];
+        assert_eq!(resolved.status, agency_ops::IncidentStatus::Resolved);
+        assert!(resolved.resolved_at.is_some());
+        assert_eq!(resolved.resolution, "Se confirmó con el cliente.");
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::IncidentReview));
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::IncidentResolve));
+
+        // Dispatcher role preview cannot view or manage incidents.
+        let mut dispatcher = State {
+            role: Role::CourierAdmin,
+            selected: 4,
+            ..State::default()
+        };
+        agency::load_sample(&mut dispatcher);
+        assert!(agency_ops::set_role_view(
+            &mut dispatcher,
+            agency_ops::FleetRole::Dispatcher
+        ));
+        agency_ops::open_new_incident(&mut dispatcher);
+        assert!(dispatcher.agency.incident_modal.is_none());
+        assert!(!agency_ops::save_incident(&mut dispatcher));
+        let mut rt_dispatcher = Runtime::new(dispatcher, view::view, (1280.0, 800.0), env_dark());
+        rt_dispatcher.frame(0.0);
+        assert!(rt_dispatcher.find("agency-incidents-denied").is_some());
+    }
+
+    #[test]
+    fn admin_diagnostics_retention_and_role_preview() {
+        let mut rt = courier_runtime(6, true);
+        assert!(rt.find("agency-node-card").is_some());
+        assert!(rt.find("agency-node-badge").is_some());
+        assert!(rt.find("agency-role-matrix").is_some());
+        assert!(rt.find("agency-retention-card").is_some());
+        assert!(rt.find("agency-diagnostics-card").is_some());
+        assert!(rt.find("agency-audit-card").is_some());
+        let before = rt.state.agency.diagnostics_last;
+        assert!(before.is_some(), "scene seed ran diagnostics");
+        rt.state.agency.diagnostics_last = None;
+        assert!(rt.find("agency-node-enable").is_some(), "one-click activation");
+        assert!(agency_ops::run_diagnostics(&mut rt.state));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.agency.diagnostics_last.is_some());
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::DiagnosticsRun));
+
+        agency_ops::set_retention_days(&mut rt.state, Some(90), None);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.agency.retention.audit_days, 90);
+        assert!(rt.find("agency-retention-audit-90").is_some());
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::RetentionPolicy));
+
+        // Admin settings are real toggles and persist the selected purge scope.
+        rt.set_wheel_glide(false);
+        rt.wheel(640.0, 400.0, -900.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.agency.retention_scope.audit);
+        press(&mut rt, "agency-retention-scope-audit");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.agency.retention_scope.audit);
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::RetentionPolicy
+                && event.reason.contains("desactivada")));
+        press(&mut rt, "agency-retention-scope-audit");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.agency.retention_scope.audit);
+
+        // Retention confirmation modal (rendered from a primed state).
+        let mut confirm_state = State {
+            role: Role::CourierAdmin,
+            selected: 6,
+            ..State::default()
+        };
+        agency::load_sample(&mut confirm_state);
+        agency_ops::seed_scene_data(&mut confirm_state);
+        agency_ops::set_retention_days(&mut confirm_state, Some(90), None);
+        agency_ops::open_confirm_retention(&mut confirm_state);
+        let mut confirm_rt = Runtime::new(confirm_state, view::view, (1280.0, 800.0), env_dark());
+        confirm_rt.frame(0.0);
+        assert!(confirm_rt.find("agency-confirm-form").is_some());
+        press(&mut confirm_rt, "agency-confirm-save");
+        assert!(confirm_rt.find("agency-confirm-error").is_some());
+        if let Some(draft) = confirm_rt.state.agency.confirm_modal.as_mut() {
+            draft.reason.replace_text("Limpieza trimestral");
+        }
+        press(&mut confirm_rt, "agency-confirm-save");
+        assert!(confirm_rt.state.agency.confirm_modal.is_none());
+        assert!(confirm_rt.state.agency.retention.last_applied_at.is_some());
+        assert!(confirm_rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::RetentionApply));
+
+        // Role preview: Analyst sees aggregates only, no map/audit/roster.
+        let mut preview_state = State {
+            role: Role::CourierAdmin,
+            selected: 6,
+            ..State::default()
+        };
+        agency::load_sample(&mut preview_state);
+        agency_ops::seed_scene_data(&mut preview_state);
+        agency_ops::set_role_view(&mut preview_state, agency_ops::FleetRole::Analyst);
+        let mut preview = Runtime::new(preview_state, view::view, (1280.0, 800.0), env_dark());
+        preview.frame(0.0);
+        assert_eq!(preview.state.agency.role_view, agency_ops::FleetRole::Analyst);
+        assert!(preview.find("agency-role-exit").is_some());
+        assert!(preview.find("agency-audit-denied").is_some());
+        assert!(preview.find("agency-retention-denied").is_some());
+        assert!(preview.find("agency-node-check").is_none());
+        assert!(preview.find("agency-node-enable").is_none());
+
+        press(&mut preview, "nav-0");
+        assert!(preview.find("agency-empty").is_some(), "no-service state");
+        assert!(preview.find("agency-map").is_none());
+        assert!(preview.find("agency-detail-section").is_none());
+        press(&mut preview, "nav-1");
+        assert!(preview.find("agency-roster-empty").is_some());
+        press(&mut preview, "nav-6");
+        preview.set_wheel_glide(false);
+        preview.wheel(640.0, 400.0, -500.0);
+        preview.frame(1.0 / 60.0);
+        press(&mut preview, "agency-role-exit");
+        assert_eq!(preview.state.agency.role_view, agency_ops::FleetRole::Owner);
+        assert!(preview.find("agency-role-owner").is_some());
+        press(&mut preview, "nav-0");
+        assert!(preview.find("agency-empty").is_some());
+        assert!(preview.find("agency-map").is_none());
+        assert!(preview.find("agency-detail-section").is_none());
+    }
+
+    #[test]
+    fn report_export_audits_and_copies_safe_csv() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        agency_ops::seed_scene_data(&mut state);
+        let fleet_csv = agency_ops::report_csv(&state, agency_ops::ReportKind::Fleet);
+        let header = fleet_csv.lines().next().expect("header");
+        assert!(header.contains("\"courier_id\""));
+        assert!(!header.contains("lat"));
+        assert!(!header.contains("lng"));
+        assert_eq!(fleet_csv.lines().count(), 5);
+
+        let exported = agency_ops::export_report(&mut state, agency_ops::ReportKind::Fleet)
+            .expect("owner can export");
+        assert_eq!(exported, fleet_csv);
+        let event = state
+            .agency
+            .audit
+            .iter()
+            .rev()
+            .find(|event| event.action == agency_ops::AuditAction::ReportExport)
+            .expect("export audit");
+        assert!(event.target.contains("Reporte de flota"));
+        assert!(event.target.contains("4 filas"));
+        assert!(event.reason.is_empty());
+        assert!(!event.target.contains("courier_id"));
+
+        // Analyst may export the fleet report only.
+        let mut analyst = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut analyst);
+        agency_ops::set_role_view(&mut analyst, agency_ops::FleetRole::Analyst);
+        assert!(agency_ops::export_report(&mut analyst, agency_ops::ReportKind::Fleet).is_some());
+        assert!(agency_ops::export_report(&mut analyst, agency_ops::ReportKind::Incidents).is_none());
+        assert!(agency_ops::export_report(&mut analyst, agency_ops::ReportKind::Audit).is_none());
+        // Auditor may export audit only; Safety incident only.
+        let mut auditor = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency_ops::set_role_view(&mut auditor, agency_ops::FleetRole::Auditor);
+        assert!(agency_ops::export_report(&mut auditor, agency_ops::ReportKind::Audit).is_some());
+        assert!(agency_ops::export_report(&mut auditor, agency_ops::ReportKind::Fleet).is_none());
+        let mut safety = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency_ops::set_role_view(&mut safety, agency_ops::FleetRole::Safety);
+        assert!(
+            agency_ops::export_report(&mut safety, agency_ops::ReportKind::Incidents).is_some()
+        );
+        assert!(agency_ops::export_report(&mut safety, agency_ops::ReportKind::Fleet).is_none());
+
+        // Clipboard path: reports panel copies and toasts; audit records export.
+        let mut rt = courier_runtime(5, true);
+        assert!(rt.find("agency-report-fleet").is_some());
+        assert!(rt.find("agency-report-fleet-copy").is_some());
+        assert!(rt.find("agency-report-incidents-copy").is_some());
+        assert!(rt.find("agency-report-audit-copy").is_some());
+        press(&mut rt, "agency-report-fleet-copy");
+        assert!(rt.find("toast-0").is_some());
+        assert!(rt
+            .state
+            .agency
+            .audit
+            .iter()
+            .any(|event| event.action == agency_ops::AuditAction::ReportExport));
+    }
+
+    #[test]
+    fn fleet_ops_persist_and_legacy_defaults() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        agency_ops::seed_scene_data(&mut state);
+        let now = agency_ops::unix_now();
+        state.agency.invites.push(agency_ops::Invite {
+            id: 1,
+            label: "Turno".to_string(),
+            created_at: now,
+            expires_at: now + agency_ops::INVITE_TTL_SECS,
+            revoked_at: None,
+        });
+        state.agency.next_invite_id = 2;
+        agency_ops::set_retention_days(&mut state, Some(90), Some(30));
+        let encoded = persistence::encode(&state);
+        for key in [
+            "agency_invite=",
+            "agency_invite_seq=",
+            "agency_incident=",
+            "agency_incident_seq=",
+            "agency_audit=",
+            "agency_audit_seq=",
+            "agency_retention=",
+            "agency_retention_scope=",
+            "agency_diagnostics=",
+        ] {
+            assert!(encoded.contains(key), "missing {key}");
+        }
+        assert!(!encoded.contains("role_view"));
+        assert!(!encoded.contains("incident_filter"));
+
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.agency.invites, state.agency.invites);
+        assert_eq!(loaded.agency.incidents, state.agency.incidents);
+        assert_eq!(loaded.agency.audit, state.agency.audit);
+        assert_eq!(loaded.agency.retention, state.agency.retention);
+        assert_eq!(loaded.agency.retention_scope, state.agency.retention_scope);
+        assert_eq!(loaded.agency.diagnostics_last, state.agency.diagnostics_last);
+        assert_eq!(loaded.agency.next_invite_id, state.agency.next_invite_id);
+        assert_eq!(loaded.agency.next_incident_id, state.agency.next_incident_id);
+        assert_eq!(loaded.agency.next_audit_id, state.agency.next_audit_id);
+        assert_eq!(loaded.agency.role_view, agency_ops::FleetRole::Owner);
+
+        // role_view is session-only even when set before encoding.
+        let mut preview = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut preview);
+        agency_ops::set_role_view(&mut preview, agency_ops::FleetRole::Auditor);
+        let preview_encoded = persistence::encode(&preview);
+        assert!(!preview_encoded.contains("role_view"));
+        let mut preview_loaded = State::default();
+        persistence::apply_text(&mut preview_loaded, &preview_encoded);
+        assert_eq!(preview_loaded.agency.role_view, agency_ops::FleetRole::Owner);
+
+        // Old prefs without the new keys load with defaults.
+        let mut legacy = State::default();
+        persistence::apply_text(&mut legacy, "theme_style=mono\nzone=1\n");
+        assert!(legacy.agency.invites.is_empty());
+        assert!(legacy.agency.incidents.is_empty());
+        assert!(legacy.agency.audit.is_empty());
+        assert_eq!(legacy.agency.next_invite_id, 1);
+        assert_eq!(legacy.agency.next_incident_id, 1);
+        assert_eq!(legacy.agency.next_audit_id, 1);
+        assert!(legacy.agency.retention.is_default());
+        assert!(legacy.agency.diagnostics_last.is_none());
+        assert_eq!(legacy.agency.role_view, agency_ops::FleetRole::Owner);
+
+        // Malformed and over-cap lines: keep newest, ignore bad records.
+        let mut capped = String::new();
+        for id in 1..=70 {
+            capped.push_str(&format!("agency_invite={id}|41|1000|1600|0\n"));
+        }
+        capped.push_str("agency_invite=999|41|bad|1600|0\n");
+        capped.push_str("agency_incident=1|1|warp|other|41|open|1|0|\n");
+        capped.push_str("agency_audit=1|1|61|root|invite.create|41|\n");
+        capped.push_str("agency_retention=2|999|0|5\n");
+        capped.push_str("agency_diagnostics=1234\n");
+        let mut capped_state = State::default();
+        persistence::apply_text(&mut capped_state, &capped);
+        assert_eq!(capped_state.agency.invites.len(), agency_ops::MAX_INVITES);
+        assert_eq!(capped_state.agency.invites.first().map(|i| i.id), Some(7));
+        assert_eq!(capped_state.agency.invites.last().map(|i| i.id), Some(70));
+        assert_eq!(capped_state.agency.next_invite_id, 71);
+        assert!(capped_state.agency.incidents.is_empty());
+        assert!(capped_state.agency.audit.is_empty());
+        assert_eq!(capped_state.agency.retention.audit_days, 7);
+        assert_eq!(capped_state.agency.retention.incident_days, 365);
+        assert!(capped_state.agency.retention.last_applied_at.is_none());
+        assert_eq!(capped_state.agency.retention.last_removed, 5);
+        assert_eq!(capped_state.agency.diagnostics_last, Some(1234));
+
+        // Sequence bumps past the highest id regardless of line order.
+        let mut ordered = State::default();
+        persistence::apply_text(
+            &mut ordered,
+            "agency_invite_seq=2\nagency_invite=5|41|1000|1600|0\n",
+        );
+        assert_eq!(ordered.agency.next_invite_id, 6);
+
+        // New-owner rebinding starts a fresh agency; legacy ownerless adoption
+        // preserves roster and new records while closing modals and filters.
+        let mut rebound = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut rebound);
+        agency_ops::seed_scene_data(&mut rebound);
+        rebound.agency.owner = Some("ana@lumon.cr".to_string());
+        agency_ops::set_role_view(&mut rebound, agency_ops::FleetRole::Analyst);
+        agency::bind_owner(&mut rebound, "otro@lumon.cr");
+        assert_eq!(rebound.agency.owner.as_deref(), Some("otro@lumon.cr"));
+        assert!(rebound.agency.invites.is_empty());
+        assert!(rebound.agency.incidents.is_empty());
+        assert!(rebound.agency.audit.is_empty());
+        assert!(rebound.agency.retention.is_default());
+        assert!(rebound.agency.diagnostics_last.is_none());
+        assert_eq!(rebound.agency.role_view, agency_ops::FleetRole::Owner);
+        assert!(rebound.agency.confirm_modal.is_none());
+
+        let mut legacy_owner = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut legacy_owner);
+        agency_ops::seed_scene_data(&mut legacy_owner);
+        let invites_before = legacy_owner.agency.invites.len();
+        let incidents_before = legacy_owner.agency.incidents.len();
+        agency_ops::set_role_view(&mut legacy_owner, agency_ops::FleetRole::Safety);
+        legacy_owner.agency.incident_filter = agency_ops::IncidentFilter::Open;
+        legacy_owner.agency.invite_modal = Some(agency_ops::InviteDraft::default());
+        let audit_before = legacy_owner.agency.audit.len();
+        agency::bind_owner(&mut legacy_owner, "nuevo@lumon.cr");
+        assert_eq!(legacy_owner.agency.owner.as_deref(), Some("nuevo@lumon.cr"));
+        assert_eq!(legacy_owner.agency.invites.len(), invites_before);
+        assert_eq!(legacy_owner.agency.incidents.len(), incidents_before);
+        assert_eq!(legacy_owner.agency.audit.len(), audit_before);
+        assert!(legacy_owner.agency.invite_modal.is_none());
+        assert!(legacy_owner.agency.incident_modal.is_none());
+        assert!(legacy_owner.agency.confirm_modal.is_none());
+        assert_eq!(legacy_owner.agency.role_view, agency_ops::FleetRole::Owner);
+        assert_eq!(legacy_owner.agency.incident_filter, agency_ops::IncidentFilter::All);
+    }
+
+    #[test]
+    fn sign_out_and_session_clear_close_fleet_modals() {
+        let (store, dir) = test_auth_store("fleet_modals");
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        agency_ops::seed_scene_data(&mut state);
+        agency_ops::set_role_view(&mut state, agency_ops::FleetRole::Auditor);
+        state.agency.invite_modal = Some(agency_ops::InviteDraft::default());
+        state.agency.incident_modal = Some(agency_ops::IncidentModal::New(Default::default()));
+        state.agency.confirm_modal = Some(agency_ops::ConfirmDraft {
+            kind: agency_ops::ConfirmKind::ApplyRetention,
+            reason: Default::default(),
+            error: None,
+        });
+        auth::sign_out_in(&mut state, &store);
+        assert!(state.agency.invite_modal.is_none());
+        assert!(state.agency.incident_modal.is_none());
+        assert!(state.agency.confirm_modal.is_none());
+        assert_eq!(state.agency.role_view, agency_ops::FleetRole::Owner);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // Session clear closes the new modals and settings recognizes the new
+        // session/prefs state through its dirty flags.
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                agency: agency::AgencyState {
+                    invite_modal: Some(agency_ops::InviteDraft::default()),
+                    incident_modal: Some(agency_ops::IncidentModal::New(Default::default())),
+                    confirm_modal: Some(agency_ops::ConfirmDraft {
+                        kind: agency_ops::ConfirmKind::ApplyRetention,
+                        reason: Default::default(),
+                        error: None,
+                    }),
+                    ..Default::default()
+                },
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        press(&mut rt, "settings-clear-session");
+        assert!(rt.state.agency.invite_modal.is_none());
+        assert!(rt.state.agency.incident_modal.is_none());
+        assert!(rt.state.agency.confirm_modal.is_none());
+
+        let mut prefs_rt = Runtime::new(
+            State {
+                selected: 4,
+                agency: agency::AgencyState {
+                    invites: vec![agency_ops::Invite {
+                        id: 1,
+                        label: "Local".to_string(),
+                        created_at: 1000,
+                        expires_at: 1600,
+                        revoked_at: None,
+                    }],
+                    next_invite_id: 2,
+                    retention: agency_ops::RetentionPolicy {
+                        audit_days: 90,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        prefs_rt.frame(0.0);
+        press(&mut prefs_rt, "settings-reset-prefs");
+        assert!(prefs_rt.state.agency.invites.is_empty());
+        assert_eq!(prefs_rt.state.agency.next_invite_id, 1);
+        assert!(prefs_rt.state.agency.retention.is_default());
+    }
+
+    #[test]
+    fn fleet_scenes_render() {
+        for (scene, scroll_key) in [
+            ("courier-invitations", "agency-invites-scroll"),
+            ("courier-incidents", "agency-incidents-scroll"),
+            ("courier-reports", "agency-reports-scroll"),
+            ("courier-administration", "agency-admin-scroll"),
+        ] {
+            let mut state = State::default();
+            apply_scene(scene, &mut state);
+            let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+            rt.frame(0.0);
+            assert!(rt.find(scroll_key).is_some(), "{scene} scroll");
+            match scene {
+                "courier-invitations" => {
+                    assert!(rt.find("agency-invites-empty").is_some());
+                    assert!(rt.find("agency-invites-new").is_none());
+                    assert!(rt.find("agency-invites-list").is_none());
+                }
+                "courier-incidents" => {
+                    assert!(rt.find("agency-incidents-empty").is_some());
+                    assert!(rt.find("agency-incidents-add-courier").is_some());
+                    assert!(rt.find("agency-incident-filter-0").is_some());
+                }
+                "courier-reports" => {
+                    assert!(rt.find("agency-report-fleet").is_some());
+                    assert!(rt.find("agency-report-fleet-copy").is_some());
+                    assert!(rt.find("agency-report-incidents").is_some());
+                    assert!(rt.find("agency-report-audit").is_some());
+                }
+                "courier-administration" => {
+                    assert!(rt.find("agency-node-card").is_some());
+                    assert!(rt.find("agency-node-badge").is_some());
+                    assert!(rt.find("agency-role-matrix").is_some());
+                    assert!(rt.find("agency-retention-card").is_some());
+                    assert!(rt.find("agency-diagnostics-card").is_some());
+                    assert!(rt.find("agency-audit-card").is_some());
+                    assert!(rt.find("agency-audit-list").is_some());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn node_dashboard_roster_admin_and_reports_use_node_data() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 0;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-scroll").is_some());
+        assert!(rt.find("agency-map").is_some());
+        assert!(rt.find("agency-node-pin-0").is_some(), "fresh node GPS pin");
+        assert!(rt.find("agency-node-detail").is_some());
+        assert!(rt.find("agency-kpi-locations").is_some());
+
+        press(&mut rt, "nav-1");
+        assert!(rt.find("agency-node-roster-list").is_some());
+        assert!(rt.find("agency-node-courier-0").is_some());
+
+        press(&mut rt, "nav-4");
+        assert!(rt.find("agency-incidents-list").is_some());
+        assert!(rt.find("agency-incident-0").is_some());
+        assert!(rt.find("agency-incident-resolve-0").is_some());
+
+        press(&mut rt, "nav-5");
+        assert!(rt.find("agency-report-fleet").is_some());
+        assert!(rt.find("agency-report-fleet-copy").is_some());
+
+        press(&mut rt, "nav-6");
+        assert!(rt.find("agency-node-card").is_some());
+        assert!(rt.find("agency-node-badge").is_some());
+        assert!(rt.find("agency-node-status").is_some());
+        assert!(rt.find("agency-audit-card").is_some());
+        assert!(rt.find("agency-audit-list").is_some());
+        assert!(rt.find("agency-node-row-service").is_some());
+    }
+
+    #[test]
+    fn node_status_states_render_connecting_error_and_stale_markers() {
+        // Connecting with no data yet.
+        let mut connecting = node_test_state(fleet_node::FleetStatus::Connecting, None, false);
+        connecting.selected = 0;
+        let mut rt = Runtime::new(connecting, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-node-loading").is_some());
+        assert!(rt.find("agency-map").is_none());
+
+        // Reconnecting with stale GPS: data stays visible but no pin is drawn
+        // as a current position.
+        let now = fleet_node::unix_ms();
+        let stale = node_test_state(
+            fleet_node::FleetStatus::Reconnecting,
+            Some(now - fleet_node::STALE_AFTER_MS - 30_000),
+            true,
+        );
+        let mut stale_rt = Runtime::new(stale, view::view, (1280.0, 800.0), env_dark());
+        stale_rt.frame(0.0);
+        assert!(stale_rt.find("agency-map").is_some());
+        assert!(
+            stale_rt.find("agency-node-pin-0").is_none(),
+            "stale GPS is never drawn as current"
+        );
+        assert!(stale_rt.find("agency-node-detail").is_some());
+        assert!(stale_rt.find("agency-node-legend").is_some());
+
+        // Error with no data.
+        let error = node_test_state(
+            fleet_node::FleetStatus::Error("Sin conexión".to_string()),
+            None,
+            false,
+        );
+        let mut error_rt = Runtime::new(error, view::view, (1280.0, 800.0), env_dark());
+        error_rt.frame(0.0);
+        assert!(error_rt.find("agency-node-error").is_some());
+    }
+
+    #[test]
+    fn node_invite_qr_copy_and_one_time_warning_render_in_memory() {
+        let now = fleet_node::unix_ms();
+        let join_url = "pymeshub://fleet/join?node=node-demo&token=tok_ABC-123";
+        let qr = fleet_protocol::qr::generate_qr(join_url).unwrap();
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 3;
+        state.fleet.created_invite = Some(fleet_node::CreatedInvite {
+            id: "invite-12345678".into(),
+            token: "tok_ABC-123".into(),
+            join_url: join_url.into(),
+            expires_at: now + 600_000,
+            created_at: now,
+            note: Some("Turno tarde".into()),
+            qr_size: qr.size,
+            qr_modules: qr.modules,
+        });
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-invite-qr").is_some(), "real QR grid");
+        assert!(rt.find("agency-invite-code").is_some(), "visible pairing code");
+        assert!(rt.find("agency-invite-copy-link").is_some());
+        assert!(rt.find("agency-invite-copy-token").is_some());
+        assert!(rt.find("agency-invite-one-time-warning").is_some());
+        assert!(rt.find("agency-invite-dismiss").is_some());
+
+        press(&mut rt, "agency-invite-copy-token");
+        assert!(rt.find("toast-0").is_some());
+        press(&mut rt, "agency-invite-dismiss");
+        assert!(rt.state.fleet.created_invite.is_none());
+        assert!(rt.find("agency-invite-qr").is_none());
+
+        // The token/config secret never survives into prefs.
+        let encoded = persistence::encode(&rt.state);
+        assert!(!encoded.contains("tok_ABC-123"));
+        assert!(!encoded.contains("fleet-test-admin-token"));
+    }
+
+    #[test]
+    fn node_offline_blocks_actions_and_never_falls_back_to_local() {
+        assert_eq!(State::default().fleet.status, fleet_node::FleetStatus::Disabled);
+        assert_eq!(
+            State::default().fleet.status.detail_label(),
+            "Solo datos locales"
+        );
+
+        for (selected, key) in [
+            (0, "agency-node-error"),
+            (1, "agency-node-roster-error"),
+            (3, "agency-node-invites-error"),
+            (4, "agency-node-incidents-error"),
+        ] {
+            let mut state = node_test_state(
+                fleet_node::FleetStatus::Error("Sin conexión".to_string()),
+                None,
+                false,
+            );
+            state.selected = selected;
+            let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+            rt.frame(0.0);
+            assert!(rt.find(key).is_some(), "offline state key {key}");
+            assert!(rt.find("agency-map").is_none());
+        }
+        let mut admin = node_test_state(
+            fleet_node::FleetStatus::Error("Sin conexión".to_string()),
+            None,
+            false,
+        );
+        admin.selected = 6;
+        let mut admin_rt = Runtime::new(admin, view::view, (1280.0, 800.0), env_dark());
+        admin_rt.frame(0.0);
+        assert!(admin_rt.find("agency-node-error-detail").is_some());
+
+        // Offline mutations fail honestly and never create local records.
+        let mut state = node_test_state(
+            fleet_node::FleetStatus::Error("Sin conexión".to_string()),
+            None,
+            false,
+        );
+        agency_ops::open_invite(&mut state);
+        if let Some(draft) = state.agency.invite_modal.as_mut() {
+            draft.label.replace_text("Turno tarde");
+        }
+        assert!(!agency_ops::save_invite(&mut state));
+        assert!(state.agency.invites.is_empty());
+        assert!(matches!(
+            &state.agency.invite_modal,
+            Some(agency_ops::InviteDraft { error: Some(error), .. }) if error.contains("Sin conexión")
+        ));
+        agency_ops::close_invite(&mut state);
+
+        agency_ops::open_new_incident(&mut state);
+        assert!(state.agency.incident_modal.is_some());
+        if let Some(agency_ops::IncidentModal::New(draft)) = state.agency.incident_modal.as_mut() {
+            draft.description.replace_text("Cruce sin visibilidad");
+        }
+        assert!(!agency_ops::save_incident(&mut state));
+        assert!(state.agency.incidents.is_empty());
+    }
+
+    #[test]
+    fn idle_invite_expiry_redraw_is_bounded_and_does_not_force_courier_refresh() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        let mut tx = rune::Tx::default();
+        assert!(agency::advance(&mut state, 0.0, &mut tx));
+        let refresh_count = state.agency.refresh_count;
+        let real = agency_ops::unix_now();
+        state.agency.now_epoch = real.saturating_sub(10);
+        state.agency.invites.push(agency_ops::Invite {
+            id: 1,
+            label: "Vence pronto".to_string(),
+            created_at: real.saturating_sub(20),
+            expires_at: real.saturating_sub(5),
+            revoked_at: None,
+        });
+        assert!(
+            agency::advance(&mut state, 1.0, &mut tx),
+            "idle expiry must request a redraw even when the 5-minute refresh is not due"
+        );
+        assert_eq!(state.agency.refresh_count, refresh_count);
+        assert!(
+            !agency::advance(&mut state, 1.0, &mut tx),
+            "expiry redraw is recorded once and stays bounded"
+        );
+    }
+
+    #[test]
+    fn role_view_resets_on_profile_switch_and_settings_session_clear() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            ..State::default()
+        };
+        agency::load_sample(&mut state);
+        assert!(agency_ops::set_role_view(
+            &mut state,
+            agency_ops::FleetRole::Auditor
+        ));
+        state.set_role(Role::Negocio);
+        assert_eq!(state.agency.role_view, agency_ops::FleetRole::Owner);
+        state.set_role(Role::CourierAdmin);
+        assert!(agency_ops::set_role_view(
+            &mut state,
+            agency_ops::FleetRole::Analyst
+        ));
+        state.cycle_profile();
+        assert_eq!(state.role, Role::Negocio);
+        assert_eq!(state.agency.role_view, agency_ops::FleetRole::Owner);
+
+        let preview = State {
+            role: Role::CourierAdmin,
+            selected: 7,
+            agency: agency::AgencyState {
+                role_view: agency_ops::FleetRole::Auditor,
+                ..Default::default()
+            },
+            ..State::default()
+        };
+        let mut rt = Runtime::new(preview, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("settings-clear-session").is_some());
+        press(&mut rt, "settings-clear-session");
+        assert_eq!(rt.state.agency.role_view, agency_ops::FleetRole::Owner);
+    }
+
+    #[test]
+    fn courier_admin_can_set_user_location_with_input() {
+        let mut rt = Runtime::new(
+            State {
+                role: Role::CourierAdmin,
+                selected: 6,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("agency-location-card").is_some());
+        press(&mut rt, "user-location-change");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("location-dialog").is_some(), "modal mounted for Courier admin");
+        assert!(rt.find("location-label").is_some());
+        assert!(rt.find("location-lat").is_some());
+        assert!(rt.find("location-lng").is_some());
+        assert!(rt.find("location-geocode").is_some());
+        assert!(rt.find("location-use-device").is_some());
+        assert!(rt.find("zone-pills").is_none(), "no hardcoded zone pills");
+
+        press(&mut rt, "location-apply");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("location-error").is_some(), "input required");
+        assert!(rt.state.user_location.is_none());
+
+        rt.state
+            .location_draft
+            .label
+            .replace_text("Oficina central");
+        rt.state.location_draft.lat.replace_text("9.9912");
+        rt.state.location_draft.lng.replace_text("-83.0341");
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "location-apply");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("location-dialog").is_none());
+        let loc = rt.state.user_location.as_ref().expect("location saved");
+        assert_eq!(loc.label, "Oficina central");
+        assert!(rt.find("user-location-label").is_some());
     }
 }

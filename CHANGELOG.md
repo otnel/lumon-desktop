@@ -6,6 +6,86 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added — Signed GitHub Releases updater
+
+- **Updater module (`src/updater/`)** — background checks against
+  `releases/latest/download/manifest.json` + `manifest.sig`; Ed25519 signature
+  verification with an embedded public key (`ring`), semver comparison, capped
+  downloads with progress events, per-artifact SHA-256 + exact-size validation,
+  and staging under `%LOCALAPPDATA%\Lumon\staging`. Manifest/artifact URLs must
+  be HTTPS (loopback HTTP only for local tests). Environment overrides for
+  development/tests: `LUMON_UPDATE_MANIFEST_URL`, `LUMON_UPDATE_SIGNATURE_URL`,
+  `LUMON_UPDATE_INSTALL_ROOT`.
+- **Safe install and rollback** — verified versions activate into
+  `versions/<version>/` with both `lumon-desktop.exe` and `fleet-node.exe`; a
+  root launcher reads `update-state.json` and starts the active version. A
+  helper relaunches the new executable after the old process exits. The new
+  version records an attempt at startup and confirms after setup; if it crashes
+  before confirming, the next launch rolls back to the previous version. Config,
+  SQLite DBs and sessions stay in their user directories untouched.
+- **UI** — bottom-left prompt now shows the ready version; accepting plays the
+  lens sequence, commits the update and quits into the helper. **Ajustes →
+  Actualizaciones** shows current version, status/error, download progress,
+  manual **Buscar**, **Reiniciar** when ready, and a persisted **Actualizaciones
+  automáticas** toggle (6-hour interval; also checks at launch). Sidebar and
+  data-card versions now come from `CARGO_PKG_VERSION` instead of hardcoded
+  `v0.1.0`.
+- **Release pipeline** — `.github/workflows/release.yml` builds desktop +
+  `fleet-node` on `v*` tags, verifies the tag matches `Cargo.toml`, writes and
+  signs the manifest via `scripts/release_manifest.mjs`, and publishes immutable
+  GitHub Release assets. Signing private key lives only in the
+  `UPDATE_SIGNING_KEY` GitHub Actions secret; only the public key is embedded.
+- **Tests** — 154 passing, 1 ignored. Added semver/manifest validation,
+  Ed25519 round-trip/tamper rejection, SHA-256 vector, staging/commit success and
+  tamper rejection, launcher rollback/preference, bad-signature early failure,
+  and an end-to-end local HTTP fixture (signed manifest → download → verify →
+  commit), plus persistence round-trip for `auto_update` and prepared-update
+  accept state (normal + Reduce Motion).
+
+### Added — One-click managed Fleet Node + LUMON API identity
+
+- **LUMON API Fleet identity issuer (`packages/trpc-api`)** — new public `GET /fleet/v1/issuer` + `GET /fleet/v1/jwks`, authenticated verified-courier `POST /fleet/v1/credential` signing short-lived ES256 `fleet-courier-v1` JWS (DPoP `cnf.jkt`, pairwise sub, verification epoch, scopes) with Worker secrets `FLEET_CREDENTIAL_PRIVATE_JWK`/`FLEET_PAIRWISE_SECRET`; `courier_profile.fleet_verification_epoch` migration + bump trigger; tests.
+- **Desktop one-click Fleet Node (`src/fleet_node/managed.rs`)** — Administration and Panel show **Activar Fleet Node**; desktop fetches LUMON issuer metadata, auto-generates local admin token/node/agency/port/DB config in app config dir, spawns bundled `fleet-node` sidecar, waits for health, persists `fleet-node.json` and auto-starts on later launches. Env vars remain developer-only overrides. Errors shown inline; no fake identity/metrics.
+- **Sidecar packaging** — release build places `fleet-node(.exe)` next to `lumon-desktop(.exe)`; dev search includes `fleet/target/{debug,release}`.
+- **Copy/UX** — admin/panel no-service copy explains one-click activation instead of env vars.
+
+### Changed — User-entered location (no hardcoded zones)
+
+- **Removed hardcoded zones** — Centro de Limón, Limoncito and Barrio Quinto removed from `location::ZONES` and all UI/query paths. `State.zone: usize` replaced by `State.user_location: Option<location::UserLocation>` (label + lat/lng) plus `location_draft`; legacy `zone=` prefs are ignored.
+- **Location modal is user input** — map + address/place input, lat/lng inputs, "Buscar dirección" (Nominatim geocode) and "Usar mi ubicación" (Windows OS permission via WinRT `Geolocator.RequestAccessAsync`; denied/unavailable shown inline). Validate label + coordinates before applying; no preset pills.
+- **Courier admin can change location** — Administración includes "Ubicación de la agencia" with `user-location-change`; the location modal now mounts for Cliente and Courier admin.
+- **Distances and displays** — home/Explorar/storefront/checkout use haversine distance to the user's entered point (infinity / "Sin ubicación" when unset); checkout shows the location row; catalogue index no longer caches per-zone distance orders. Home top pill shows the user label or "Elegir ubicación".
+- **Docs/comments** — updated for user-entered location and OS location permission.
+
+### Changed — Courier admin real fleet, minimal Administration, manual retention
+
+- **Node-only Panel metrics (`src/agency.rs`)** — removed manual courier add, sample fleet actions and local synthetic positions/metrics from product builds. Panel shows KPIs/map/detail only from Fleet Node couriers linked through real invites; shifts, positions and metrics arrive through the configured node transport (OpenTunnel when enabled) while the courier works. Without Fleet Node the panel and Couriers views show polished "Sin servicio" / "Solo datos locales" states with no actions or invented data. Legacy manual courier/sample prefs are ignored on load and no longer written.
+- **Real phone-authenticated invites (`src/agency_ops.rs`)** — no local pre-invitation form or manual courier add. Couriers join only when an authenticated Lumon mobile session redeems a Fleet Node one-time invite via QR or code. The created-invite card now instructs the phone app flow and offers "Copiar código"; invite creation requires a configured/online Fleet Node.
+- **Administration polish + toggle switches (`src/merchant_ui.rs`, `src/agency_ops.rs`)** — new minimal `toggle_switch`/`toggle_row` primitives; Administration header status badges, compact wrapped permission matrix, tighter card rhythm and persisted retention-scope toggles (`agency-retention-scope-*`; six scopes in node mode, the three local scopes in fallback so the confirmation never lists datasets the local purge cannot delete). Toggling records a local audit policy event.
+- **Manual deletion of retained data (`src/agency_ops.rs`, `fleet/crates/fleet-protocol`, `fleet/crates/fleet-node`)** — admin can select retained datasets and immediately delete them. Fleet Node `POST /fleet/v1/admin/retention/apply` now accepts optional `scopes` (`locations`, `sessions`, `replays`, `idempotency`, `invites`, `events`, `audit`, `incidents`; sparse objects only select named scopes, omitting `scopes` keeps the legacy full sweep, unknown keys and all-false are rejected). Sessions revoked older than the retention window are now purged even before natural expiry; audit/event payloads record the admin actor and selected scopes; pending confirmations stay open with a persistent error until the node responds. Desktop sends the selected scope and local fallback honors audit/incidents/invites toggles.
+- **Hardening from review** — Fleet Node audit fetch pages past the first 200 rows so manual purge events stay visible; a slow REST refresh no longer suppresses/overwrites newer WS state (live revision triggers an immediate follow-up); clearing session data while invite creation is in flight drops the late token; created-invite status follows consume/revoke/expiry and hides the code/QR once inactive; the pairing code is shown ungrouped so manual entry matches the raw invite token; fleet Config and secret-bearing DTO/outcome Debug output is redacted; OpenTunnel wording qualifies that it is the optional node transport (direct remains the default).
+- **Docs** — updated `CLAUDE.md`, `AGENTS.md`, `DESIGN.md` and `README.md` for node-only metrics, real invite-only couriers, toggle-based Administration and scoped manual retention.
+
+### Fixed — authentication attempts
+
+- **Auth form Enter key (`src/auth.rs`)** — pressing Enter in any auth field called the local-store `submit` instead of the cloud-aware `submit_primary`, so the first attempt against a cloud account failed with "Correo o contraseña incorrectos." and only clicking the button worked. All auth field submits now go through `submit_active` (cloud when configured, local fallback otherwise).
+
+### Fixed — registration information
+
+- **Registration contract (`src/auth.rs`, `src/auth_validate.rs`, `src/cloud.rs`)** — sign-up now asks the same information as Core and mobile: primer nombre, segundo nombre opcional, primer apellido, segundo apellido, correo con TLD delegado, contraseña de al menos 12 caracteres + confirmación, cédula costarricense válida, perfil, edad, términos y autorización de privacidad. Payload sends `name` + `firstName`/`middleName`/`lastName`/`secondLastName`, `cedula`, `identityOnboardingRequired: true`, `accountType` and consent flags.
+
+### Added — Fleet Node integration + Courier admin Fleet console
+
+- **Real Fleet Node bridge (`src/fleet_node/`, `fleet-protocol` + `tungstenite`)** — when `LUMON_FLEET_NODE_URL` and `LUMON_FLEET_ADMIN_TOKEN` are set, interactive launches connect via background workers to the self-hosted Fleet Node (`fleet/`): REST admin endpoints for capabilities, couriers, metrics, incidents, invites and audit, plus the `/fleet/v1/admin/live` WebSocket with `Authorization: Bearer` (token never in URL, never persisted/logged, redacted from debug config). Poll drains snapshots/deltas/heartbeats, applies live location/incident updates, auto-refreshes REST collections, reconnects with bounded backoff, and reports honest Connecting / Online / Reconnecting / Error states. Without both env vars the app makes no Fleet network call and keeps the local fallback labelled "Sin servicio" / "Solo datos locales".
+- **Node-sourced Courier admin UI (`src/agency.rs`)** — dashboard KPIs/map/roster/detail use node couriers and metrics; GPS older than 120 s or disconnected positions render as "Sin señal" with timestamps and are never drawn as current pins. Without a node the panel shows an honest no-service state (no local metrics or manual couriers).
+- **Invitaciones** — node-only creation calls `POST /admin/invites`, displays the returned `qrModules` as a real Rune block grid with tokenized colors, one-time warning, joinUrl/code clipboard copy and "Descartar token" (token/QR only in memory), and list/revoke use the node endpoints. References stay ≤40 chars and reject email/phone-looking aliases; there are no local pre-invitation records in the UI.
+- **Incidentes** — local fallback Open → Review → Resolved; in node mode creation posts `AdminIncidentCreateRequest` and triage uses `PATCH /admin/incidents/{id}` (acknowledge / in_progress / resolve with audit reason / dismiss / reopen) with honest offline/error handling.
+- **Reportes** — fleet, incident and audit CSV (local or node columns) copied to the clipboard (`tx.copy`); every cell quoted, quotes doubled and formula-injection prefixes neutralized for any leading Unicode whitespace before `=`, `+`, `-`, `@`, tab or CR; column summaries exactly match the active CSV headers; row counts use singular/plural labels; no lat/lng columns, disk write or remote export.
+- **Administración** — node status reflects real bridge state (Disabled/Connecting/Online/Reconnecting/Error with error detail), session-only permission preview (`role_view`) with Rust-level `can(role, action)` guards, toggle-scoped manual retention purge (Fleet Node scoped `POST /admin/retention/apply` or local policy), diagnostics and local 256-event or node audit feed.
+- **Persistence (`src/persistence.rs`)** — deterministic local keys (`agency_invite*`, `agency_incident*`, `agency_audit*`, `agency_retention`, `agency_retention_scope`, `agency_diagnostics`) with sanitization, caps and id sequences; node data, admin token and invite token/QR are never persisted. Old manual courier/sample keys are ignored; other old prefs load with defaults.
+- **Lifecycle and verification fixes** — idle invite expiry returns a bounded redraw wake/change from `agency::advance`; audit reason validation and truncation share `MAX_REASON_CHARS`; `role_view` resets on profile switch/sign-in/sign-out/Ajustes session clear and is covered by session dirty flags; selected pills use `accent_soft` + `accent_text` + hairline; invite secret cleared on role switch/sign-out/session clear.
+- **Scenes and tests** — new scenes `courier-invitations`, `courier-incidents`, `courier-reports`, `courier-administration` plus headless tests for node status states, node response/QR mapping, stale GPS, offline blocking, QR/copy UI, all eight verification gaps, persistence and lifecycle. `cargo test`: 129 passing, 1 ignored (live production probe); perf script `over budget 0`.
+
 ### Fixed — social and passkey authentication
 
 - **Google return** — interactive launches now register the `pymeshub` URL scheme for the running executable (`register_url_scheme`), so the browser's `pymeshub://auth/google` return reaches `on_open_url` and completes the existing ticket exchange on Windows.

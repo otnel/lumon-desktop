@@ -1,9 +1,10 @@
-//! Shared visual primitives for the Negocio (merchant) workspace.
+//! Shared visual primitives for the Negocio (merchant) workspace and the
+//! local Courier admin Fleet console.
 //!
-//! Keeps every merchant screen on the same spacing rhythm, card anatomy,
-//! type hierarchy and control sizing. Uses only LUMON theme tokens: tonal
-//! depth, hairline borders, no shadows and accent reserved for primary
-//! actions, selection, focus and active states.
+//! Keeps every merchant and Fleet operations screen on the same spacing
+//! rhythm, card anatomy, type hierarchy and control sizing. Uses only LUMON
+//! theme tokens: tonal depth, hairline borders, no shadows and accent reserved
+//! for primary actions, selection, focus and active states.
 
 use rune::{Align, El, Icon, ScrollSpec, col, el, icon, row, text, text_input};
 use rune::TextEdit;
@@ -358,6 +359,119 @@ pub fn icon_button<K: Into<String> + rune::IntoMemoKey>(
             .on_press(move |state: &mut State| on_press(state))
             .child(icon(glyph, 14.0).color(t.text_secondary)),
     )
+}
+
+/// Minimal toggle switch used for admin settings. Hover changes colour only;
+/// the knob is positioned by the checked state without a layout spring.
+pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
+    key: K,
+    label: impl Into<String>,
+    checked: bool,
+    disabled: bool,
+    t: &Tokens,
+    on_toggle: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    let knob = el()
+        .size(18.0, 18.0)
+        .radius(9.0)
+        .fill(if disabled {
+            t.text_secondary
+        } else {
+            t.panel
+        })
+        .border(1.0, t.panel_border)
+        .border_layout();
+    let mut track = row()
+        .key(key)
+        .role("switch")
+        .label(label.clone())
+        .checked(checked)
+        .focusable(!disabled)
+        .w(40.0)
+        .h(22.0)
+        .padding(2.0)
+        .radius(11.0)
+        .center_y()
+        .shrink()
+        .fill(if checked {
+            if disabled { t.accent.alpha(0.45) } else { t.accent }
+        } else {
+            t.control_strong
+        })
+        .border(1.0, if checked { t.accent } else { t.panel_border })
+        .border_layout();
+    if checked {
+        track = track.child(el().grow(1.0)).child(knob);
+    } else {
+        track = track.child(knob).child(el().grow(1.0));
+    }
+    if disabled {
+        return track.disabled(true).help(label);
+    }
+    interactive(
+        track
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .hover_fill(if checked { t.accent_hover } else { t.hover })
+            .press_fill(if checked {
+                t.accent_press
+            } else {
+                t.control_strong
+            })
+            .on_press(move |state: &mut State| on_toggle(state)),
+    )
+}
+
+/// One labelled admin toggle row: title + short detail on the left, switch
+/// aligned on the right. Returns the row so callers can place it in a card.
+pub fn toggle_row(
+    key: &'static str,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    checked: bool,
+    disabled: bool,
+    t: &Tokens,
+    on_toggle: impl Fn(&mut State) + 'static,
+) -> El {
+    let title = title.into();
+    row()
+        .key(format!("{key}-row"))
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .padding(10.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(title.clone())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    text(detail.into())
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        )
+        .child(toggle_switch(
+            key,
+            title,
+            checked,
+            disabled,
+            t,
+            on_toggle,
+        ))
 }
 
 pub fn field(

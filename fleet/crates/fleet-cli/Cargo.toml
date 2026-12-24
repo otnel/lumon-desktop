@@ -1,0 +1,20 @@
+[package]
+name = "fleet-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Command line for operating a LUMON Fleet Node"
+
+[[bin]]
+name = "fleet"
+path = "src/main.rs"
+
+[dependencies]
+fleet-node.workspace = true
+tokio.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,80 @@
+//! Signed GitHub Releases updater for LUMON Desktop.
+//!
+//! Flow:
+//! 1. On launch (and every 6 h while `auto_check` is on) a worker fetches
+//!    `manifest.json` + `manifest.sig`, verifies the embedded Ed25519 public
+//!    key, compares semver and downloads the newer Windows artifacts.
+//! 2. Every artifact is checked against its manifest SHA-256 and size before a
+//!    versioned directory is staged.
+//! 3. Accepting the update commits the version, atomically records the pending
+//!    version, and a helper relaunches the new executable after the old
+//!    process exits.
+//! 4. The new version confirms setup; if it crashes before confirming, the
+//!    next launch rolls back to the previous version automatically.
+//!
+//! Never persisted: downloaded paths, errors, progress. The `auto_check`
+//! preference is persisted in `prefs.txt`.
+
+mod install;
+mod manifest;
+mod state;
+mod verify;
+mod worker;
+#[cfg(test)]
+mod tests;
+
+pub use install::Lifecycle;
+pub use state::{UpdaterState, UpdaterStatus};
+
+pub fn current_version() -> &'static str {
+    manifest::CURRENT_VERSION
+}
+
+/// Must run at the very start of `main`, before Rune single-instance or GUI
+/// startup. Returns [`Lifecycle::Exit`] when this process was only a launcher
+/// or update helper, or when startup rollback relaunched the previous version.
+pub fn early_lifecycle() -> Lifecycle {
+    install::early_lifecycle()
+}
+
+/// Called from interactive setup to start the automatic check.
+pub fn startup(state: &mut crate::State) {
+    worker::startup(state);
+}
+
+/// Called from setup after the new version has initialized.
+pub fn confirm_launch() {
+    install::confirm_launch();
+}
+
+/// Manual "Buscar actualizaciones" action.
+pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
+    worker::check_now(state);
+    if state.updater.is_busy() {
+        tx.wake_after(std::time::Duration::from_millis(120));
+    }
+}
+
+/// Drain worker events and schedule periodic checks.
+pub fn poll(state: &mut crate::State, tx: &mut rune::Tx) -> bool {
+    let mut changed = worker::poll(state, tx);
+    if !state.updater.is_busy() && state.updater.prepared.is_none() {
+        let before = state.updater.status.clone();
+        worker::maybe_auto_check(state);
+        if state.updater.status != before {
+            changed = true;
+            tx.wake_after(std::time::Duration::from_millis(120));
+        }
+    }
+    changed
+}
+
+pub fn has_prepared(state: &crate::State) -> bool {
+    state.updater.prepared.is_some()
+}
+
+/// Commit the staged update and spawn the relaunch helper. After `Ok(())` the
+/// caller can quit; on `Err` the old version remains active.
+pub fn launch_prepared(state: &mut crate::State) -> Result<(), String> {
+    install::launch_prepared(state)
+}

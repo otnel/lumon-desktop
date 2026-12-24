@@ -5,8 +5,8 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Color, Curve, Easing, El, ScrollSpec, SurfaceFit, Transition, col, el, icon, row,
-    text, text_input,
+    Align, Color, Curve, Easing, El, ScrollSpec, SurfaceFit, TextEdit, Transition, col, el, icon,
+    row, text, text_input,
 };
 
 use crate::State;
@@ -15,29 +15,22 @@ use crate::icons::{LOCATE_ICON, MAP_PIN_ICON, X_ICON};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 
-pub struct Zone {
-    pub name: &'static str,
+/// User-entered location. No hardcoded zone presets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserLocation {
+    pub label: String,
     pub lat: f32,
     pub lng: f32,
 }
 
-pub const ZONES: &[Zone] = &[
-    Zone {
-        name: "Centro de Limón",
-        lat: 9.9907,
-        lng: -83.0359,
-    },
-    Zone {
-        name: "Limoncito",
-        lat: 9.9770,
-        lng: -83.0407,
-    },
-    Zone {
-        name: "Barrio Quinto",
-        lat: 9.9978,
-        lng: -83.0480,
-    },
-];
+/// Editable fields for the location modal.
+#[derive(Default)]
+pub struct LocationDraft {
+    pub label: TextEdit,
+    pub lat: TextEdit,
+    pub lng: TextEdit,
+    pub error: Option<String>,
+}
 
 // Bounds of the bundled `map-limon.webp` (rows 135–445 of the stitched z14 tiles).
 const LON_WEST: f32 = -83.0786133;
@@ -66,25 +59,99 @@ pub(crate) fn map_frac(lat: f32, lng: f32) -> (f32, f32) {
     (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))
 }
 
-fn zone_index(s: &State) -> usize {
-    s.zone.min(ZONES.len() - 1)
+fn parse_coord(raw: &str) -> Option<f32> {
+    raw.trim()
+        .replace(',', ".")
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
-/// Real map focus point: the signed-in Negocio's actual business coordinates when
-/// available, otherwise the selected delivery zone center.
-pub fn map_focus(s: &State) -> (f32, f32) {
-    let parse = |raw: &str| -> Option<f32> {
-        raw.trim()
-            .replace(',', ".")
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
+pub fn valid_coords(lat: f32, lng: f32) -> bool {
+    (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lng)
+        && (lat != 0.0 || lng != 0.0)
+}
+
+fn draft_coords(state: &State) -> Option<(f32, f32)> {
+    let lat = parse_coord(&state.location_draft.lat.text)?;
+    let lng = parse_coord(&state.location_draft.lng.text)?;
+    valid_coords(lat, lng).then_some((lat, lng))
+}
+
+pub fn user_point(s: &State) -> Option<(f32, f32)> {
+    s.user_location
+        .as_ref()
+        .map(|location| (location.lat, location.lng))
+}
+
+pub fn user_label(s: &State) -> String {
+    s.user_location
+        .as_ref()
+        .map(|location| location.label.clone())
+        .unwrap_or_else(|| "Elegir ubicación".to_string())
+}
+
+/// Prefill the modal from the current location and open it.
+pub fn open_modal(state: &mut State) {
+    let mut draft = LocationDraft::default();
+    if let Some(location) = &state.user_location {
+        draft.label.replace_text(location.label.clone());
+        draft.lat.replace_text(format!("{:.6}", location.lat));
+        draft.lng.replace_text(format!("{:.6}", location.lng));
+    }
+    state.location_draft = draft;
+    state.location_modal = true;
+}
+
+/// Validate and apply the user-entered location; keeps the modal open on error.
+pub fn apply_draft(state: &mut State) -> bool {
+    let label = state.location_draft.label.text.trim().to_string();
+    let lat = parse_coord(&state.location_draft.lat.text);
+    let lng = parse_coord(&state.location_draft.lng.text);
+    let error = if label.is_empty() {
+        Some("Ingresa una dirección o nombre de lugar.".to_string())
+    } else if label.chars().count() > 120 {
+        Some("La ubicación admite hasta 120 caracteres.".to_string())
+    } else {
+        match (lat, lng) {
+            (Some(lat), Some(lng)) if valid_coords(lat, lng) => None,
+            (Some(_), Some(_)) => Some(
+                "Latitud debe estar entre -90 y 90 y longitud entre -180 y 180.".to_string(),
+            ),
+            _ => Some("Ingresa latitud y longitud válidas.".to_string()),
+        }
     };
+    if let Some(error) = error {
+        state.location_draft.error = Some(error);
+        return false;
+    }
+    state.user_location = Some(UserLocation {
+        label,
+        lat: lat.unwrap(),
+        lng: lng.unwrap(),
+    });
+    state.location_draft.error = None;
+    state.location_modal = false;
+    true
+}
+
+/// Fallback map center for the bundled Limón raster when no location exists.
+pub(crate) fn map_bounds_center() -> (f32, f32) {
+    (
+        (LAT_NORTH + LAT_SOUTH) / 2.0,
+        (LON_EAST + LON_WEST) / 2.0,
+    )
+}
+
+/// Real map focus point: business draft/business for Negocio, otherwise the
+/// user-entered location (or the raster center when empty).
+pub fn map_focus(s: &State) -> (f32, f32) {
     if let (Some(lat), Some(lng)) = (
-        parse(&s.merchant.business_draft.lat.text),
-        parse(&s.merchant.business_draft.lng.text),
+        parse_coord(&s.merchant.business_draft.lat.text),
+        parse_coord(&s.merchant.business_draft.lng.text),
     ) {
-        if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) && (lat != 0.0 || lng != 0.0) {
+        if valid_coords(lat, lng) {
             return (lat, lng);
         }
     }
@@ -95,8 +162,13 @@ pub fn map_focus(s: &State) -> (f32, f32) {
     {
         return (business.lat, business.lng);
     }
-    let zone = &ZONES[zone_index(s)];
-    (zone.lat, zone.lng)
+    if s.location_modal && let Some((lat, lng)) = draft_coords(s) {
+        return (lat, lng);
+    }
+    if let Some(location) = &s.user_location {
+        return (location.lat, location.lng);
+    }
+    map_bounds_center()
 }
 
 pub fn focus_px(lat: f32, lng: f32, z: u8) -> (f64, f64) {
@@ -134,12 +206,6 @@ pub fn map_picking(s: &State) -> bool {
             || crate::merchant::owned_business_index(s).is_none())
 }
 
-/// Real distance between two zones, formatted for Costa Rican Spanish ("1,6 km").
-fn distance_label(from: &Zone, to: &Zone) -> String {
-    let km = distance_km(from.lat, from.lng, to.lat, to.lng);
-    format!("{km:.1} km").replace('.', ",")
-}
-
 /// WCAG contrast ratio between two opaque colours (1..=21).
 fn contrast_ratio(a: Color, b: Color) -> f32 {
     let (la, lb) = (a.luminance(), b.luminance());
@@ -151,16 +217,34 @@ fn contrast_ratio(a: Color, b: Color) -> f32 {
 pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
     let (focus_lat, focus_lng) = map_focus(s);
     let (view_lat, view_lng) = map_view_center(s);
-    let draft_coords = map_picking(s);
+    let business_draft = map_picking(s);
     let owned_business = s.role == crate::Role::Negocio
         && crate::merchant::owned_business_index(s).is_some_and(|idx| {
             catalog::businesses()
                 .get(idx)
                 .is_some_and(|b| b.lat != 0.0 || b.lng != 0.0)
-        }) || draft_coords;
+        }) || business_draft;
     let focus_is_business = owned_business;
+    let user_pin = if owned_business {
+        None
+    } else if s.location_modal && let Some((lat, lng)) = draft_coords(s) {
+        let label = s.location_draft.label.text.trim();
+        Some((
+            lat,
+            lng,
+            if label.is_empty() {
+                "Ubicación seleccionada".to_string()
+            } else {
+                label.to_string()
+            },
+        ))
+    } else {
+        s.user_location
+            .as_ref()
+            .map(|location| (location.lat, location.lng, location.label.clone()))
+    };
     let focus_name = if owned_business {
-        if draft_coords {
+        if business_draft {
             let name = s.merchant.business_draft.name.text.trim();
             if name.is_empty() {
                 "Ubicación del negocio".to_string()
@@ -174,7 +258,10 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
                 .unwrap_or_else(|| "Negocio".to_string())
         }
     } else {
-        format!("Zona: {}", ZONES[zone_index(s)].name)
+        user_pin
+            .as_ref()
+            .map(|(_, _, label)| label.clone())
+            .unwrap_or_else(|| "Sin ubicación".to_string())
     };
     let z = if s.role == crate::Role::Negocio {
         s.merchant.map_zoom.clamp(11, 18)
@@ -244,32 +331,33 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         });
     }
 
-    let zone = &ZONES[zone_index(s)];
-    let (pin_lat, pin_lng) = if focus_is_business {
-        (focus_lat, focus_lng)
+    let pin_point = if focus_is_business {
+        Some((focus_lat, focus_lng, focus_name.clone()))
     } else {
-        (zone.lat, zone.lng)
+        user_pin.clone()
     };
-    let (zx, zy) = project(pin_lat, pin_lng);
-    let pin_label = if focus_is_business {
-        format!("Ubicación real · {focus_name}")
-    } else {
-        format!("Zona seleccionada · {}", zone.name)
-    };
-    map = map.child(
-        el().key("zone-pin")
-            .inert()
-            .absolute_frac(zx, zy)
-            .offset(-11.0, -11.0)
-            .size(22.0, 22.0)
-            .radius(11.0)
-            .center()
-            .fill(t.panel)
-            .border(2.0, t.accent)
-            .label(pin_label.clone())
-            .help(pin_label)
-            .child(el().size(8.0, 8.0).radius(4.0).fill(t.accent)),
-    );
+    if let Some((pin_lat, pin_lng, pin_label)) = pin_point {
+        let (zx, zy) = project(pin_lat, pin_lng);
+        let label = if focus_is_business {
+            format!("Ubicación real · {pin_label}")
+        } else {
+            format!("Ubicación del usuario · {pin_label}")
+        };
+        map = map.child(
+            el().key("zone-pin")
+                .inert()
+                .absolute_frac(zx, zy)
+                .offset(-11.0, -11.0)
+                .size(22.0, 22.0)
+                .radius(11.0)
+                .center()
+                .fill(t.panel)
+                .border(2.0, t.accent)
+                .label(label.clone())
+                .help(label)
+                .child(el().size(8.0, 8.0).radius(4.0).fill(t.accent)),
+        );
+    }
 
     // City label and hairline frame sit over the raster but never steal hover
     // from the business pins underneath.
@@ -291,8 +379,10 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
                 } else {
                     "Ubicación real"
                 }
+            } else if user_pin.is_some() {
+                "Ubicación"
             } else {
-                "Limón, Costa Rica"
+                "Sin ubicación"
             })
             .font(theme::CHIP_SUB)
             .color(t.text),
@@ -475,96 +565,69 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         .child(caption)
 }
 
-/// Zone selector pills: name + live distance from the current zone (or
-/// "Aquí" when selected); the locate icon slot is reserved on every pill.
-pub fn zones_row(s: &State, t: &Tokens) -> El {
-    let selected = zone_index(s);
-    let current = &ZONES[selected];
-    // Color dark's lighter `accent_hover` drops `on_accent` to ~3.6:1; keep
-    // the base accent fill and skip the lightening overlay so the selected
-    // pill's name and caption stay >= 4.5:1 while hovered (DESIGN.md §11).
-    let keep_accent_on_hover = contrast_ratio(t.on_accent, t.accent_hover) < 4.5;
-    let mut pills = row()
-        .key("zone-pills")
+/// Compact user-location row used by surfaces that are not the modal.
+pub fn user_location_row(s: &State, t: &Tokens) -> El {
+    let label = user_label(s);
+    let has_location = s.user_location.is_some();
+    row()
+        .key("user-location-row")
         .w_full()
-        .flex_wrap()
-        .gap(8.0)
-        .focus_group();
-    for (idx, zone) in ZONES.iter().enumerate() {
-        let active = selected == idx;
-        let fg = if active { t.on_accent } else { t.text };
-        let sub_fg = if active {
-            t.on_accent
-        } else {
-            t.text_secondary
-        };
-        let sub = if active {
-            "Aquí".to_string()
-        } else {
-            distance_label(current, zone)
-        };
-
-        let icon_slot = if active {
-            el().size(14.0, 14.0)
+        .padding(10.0)
+        .gap(10.0)
+        .radius(14.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .center_y()
+        .child(
+            el().size(34.0, 34.0)
+                .radius(10.0)
+                .fill(t.accent_soft)
                 .center()
-                .child(icon(&LOCATE_ICON, 14.0).color(fg))
-        } else {
-            el().size(14.0, 14.0)
-        };
-
-        let content = row()
-            .key(format!("zone-{idx}"))
-            .gap(6.0)
-            .center_y()
-            .justify_center()
-            .child(icon_slot)
-            .child(
-                col()
-                    .gap(0.0)
-                    .child(text(zone.name).font(theme::TAB_LABEL).color(fg))
-                    .child(text(sub.clone()).font(theme::CHIP_SUB).color(sub_fg)),
-            );
-
-        pills = pills.child(interactive(
-            row()
-                .key(format!("zone-pill-{idx}"))
-                .role("button")
-                .label(format!("{} · {}", zone.name, sub))
-                .checked(active)
-                .focusable(true)
-                .focus_selected(active)
-                .focus_ring(2.0, 2.0, t.accent)
-                .press_on_return()
+                .child(icon(&MAP_PIN_ICON, 16.0).color(t.accent_text)),
+        )
+        .child(
+            col()
                 .grow(1.0)
                 .min_w(0.0)
-                .h(38.0)
-                .px(14.0)
-                .radius(19.0)
+                .gap(1.0)
+                .child(
+                    text("Ubicación")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text(label)
+                        .key("user-location-label")
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                ),
+        )
+        .child(interactive(
+            row()
+                .key("user-location-change")
+                .role("button")
+                .label("Cambiar ubicación")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.accent)
+                .h(32.0)
+                .px(12.0)
+                .radius(16.0)
                 .center_y()
-                .justify_center()
-                .fill(if active { t.accent } else { t.control })
-                .border(1.0, if active { t.accent } else { t.panel_border })
-                .hover(if active { Color::TRANSPARENT } else { t.hover })
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .hover(t.hover)
                 .press(t.press)
-                .hover_fill(if active {
-                    if keep_accent_on_hover {
-                        t.accent
-                    } else {
-                        t.accent_hover
-                    }
-                } else {
-                    t.control_strong
-                })
-                .press_fill(if active {
-                    t.accent_press
-                } else {
-                    t.control_strong
-                })
-                .on_press(move |state: &mut State| state.zone = idx)
-                .child(content),
-        ));
-    }
-    pills
+                .on_press(|state: &mut State| open_modal(state))
+                .child(
+                    text(if has_location { "Cambiar" } else { "Definir" })
+                        .font(theme::TAB_LABEL)
+                        .color(t.text),
+                ),
+        ))
 }
 
 fn close_button(t: &Tokens) -> El {
@@ -590,41 +653,44 @@ fn close_button(t: &Tokens) -> El {
     )
 }
 
-/// Search-style address / reference capsule.
-fn address_capsule(s: &State, t: &Tokens) -> El {
-    row()
-        .key("location-address")
-        .w_full()
-        .h(46.0)
-        .radius(23.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
-        .px(15.0)
-        .gap(10.0)
-        .center_y()
-        .child(icon(&MAP_PIN_ICON, 17.0).color(t.text_secondary))
-        .child(
-            text_input(&s.pickup_address, theme::BODY)
-                .key("location-address-input")
-                .label("Dirección o referencia")
-                .placeholder("Escribe tu dirección o referencia…", t.text_secondary)
-                .color(t.text)
-                .align_y(Align::Center)
-                .grow(1.0)
-                .shrink()
-                .h(40.0)
-                .on_edit_opt(|state: &mut State| Some(&mut state.pickup_address)),
-        )
+fn location_input(
+    key: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    value: &TextEdit,
+    t: &Tokens,
+    edit: fn(&mut State) -> Option<&mut TextEdit>,
+) -> El {
+    text_input(value, theme::BODY)
+        .key(key)
+        .label(label)
+        .placeholder(placeholder, t.text_secondary)
+        .color(t.text)
+        .align_y(Align::Center)
+        .grow(1.0)
+        .shrink()
+        .h(40.0)
+        .single_line()
+        .on_edit_opt(edit)
 }
 
-/// Selected-zone summary card shown under the map.
-fn zone_summary(zone: &Zone, t: &Tokens) -> El {
-    let lat = format!("{:.4}", zone.lat).replace('.', ",");
-    let lng = format!("{:.4}", zone.lng).replace('.', ",");
+fn location_draft_summary(s: &State, t: &Tokens) -> El {
+    let label = s.location_draft.label.text.trim();
+    let lat = parse_coord(&s.location_draft.lat.text);
+    let lng = parse_coord(&s.location_draft.lng.text);
+    let copy = match (label.is_empty(), lat, lng) {
+        (false, Some(lat), Some(lng)) => {
+            format!(
+                "{} · Lat {:.4} · Lon {:.4}",
+                label,
+                lat,
+                lng
+            )
+        }
+        _ => "Completa la dirección o nombre y las coordenadas.".to_string(),
+    };
     row()
-        .key("zone-summary")
+        .key("location-draft-summary")
         .w_full()
         .padding(12.0)
         .gap(10.0)
@@ -634,7 +700,7 @@ fn zone_summary(zone: &Zone, t: &Tokens) -> El {
         .border_layout()
         .center_y()
         .child(
-            el().key("zone-summary-icon")
+            el().key("location-summary-icon")
                 .size(34.0, 34.0)
                 .radius(17.0)
                 .fill(t.accent_soft)
@@ -643,24 +709,19 @@ fn zone_summary(zone: &Zone, t: &Tokens) -> El {
         )
         .child(
             col()
-                .key("zone-summary-copy")
+                .key("location-summary-copy")
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text(zone.name)
-                        .key("zone-summary-name")
+                    text(copy)
+                        .key("location-summary-copy-text")
                         .font(theme::CARD_TITLE)
-                        .color(t.text),
+                        .color(t.text)
+                        .wrap(),
                 )
                 .child(
-                    text(format!("Lat {lat} · Lon {lng}"))
-                        .key("zone-summary-coords")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                )
-                .child(
-                    text("Los negocios se ordenan por distancia a esta zona.")
+                    text("Los negocios se ordenan por distancia a tu ubicación.")
                         .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .wrap(),
@@ -668,8 +729,8 @@ fn zone_summary(zone: &Zone, t: &Tokens) -> El {
         )
 }
 
-/// Location picker modal: header, address capsule, map, zone pills, summary
-/// and Cancelar / Usar esta ubicación footer.
+/// User-input location modal: map, address/place, lat/lng, geocode helper and
+/// Cancelar / Usar esta ubicación footer. No hardcoded zones.
 pub fn location_modal(s: &State, t: &Tokens) -> El {
     let header = row()
         .key("location-header")
@@ -683,14 +744,189 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                 .gap(2.0)
                 .child(text("UBICACIÓN").font(theme::EYEBROW).color(t.accent_text))
                 .child(
-                    text("¿Dónde lo quieres?")
+                    text("¿Dónde estás?")
                         .font(theme::SECTION_TITLE)
                         .color(t.text),
                 ),
         )
         .child(close_button(t));
 
-    let zone = &ZONES[zone_index(s)];
+    let mut form = col()
+        .key("location-form")
+        .w_full()
+        .gap(10.0)
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(text("Dirección o lugar").font(theme::CARD_TITLE).color(t.text))
+                .child(
+                    row()
+                        .w_full()
+                        .radius(14.0)
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .focus_within_ring(1.5, 0.0, t.accent)
+                        .px(13.0)
+                        .py(4.0)
+                        .child(location_input(
+                            "location-label",
+                            "Dirección o lugar",
+                            "Ej. 200 m norte de la iglesia…",
+                            &s.location_draft.label,
+                            t,
+                            |state| Some(&mut state.location_draft.label),
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(10.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(180.0)
+                        .gap(6.0)
+                        .child(text("Latitud").font(theme::CARD_TITLE).color(t.text))
+                        .child(
+                            row()
+                                .w_full()
+                                .radius(14.0)
+                                .fill(t.control)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .focus_within_ring(1.5, 0.0, t.accent)
+                                .px(13.0)
+                                .py(4.0)
+                                .child(location_input(
+                                    "location-lat",
+                                    "Latitud",
+                                    "9.990700",
+                                    &s.location_draft.lat,
+                                    t,
+                                    |state| Some(&mut state.location_draft.lat),
+                                )),
+                        ),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(180.0)
+                        .gap(6.0)
+                        .child(text("Longitud").font(theme::CARD_TITLE).color(t.text))
+                        .child(
+                            row()
+                                .w_full()
+                                .radius(14.0)
+                                .fill(t.control)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .focus_within_ring(1.5, 0.0, t.accent)
+                                .px(13.0)
+                                .py(4.0)
+                                .child(location_input(
+                                    "location-lng",
+                                    "Longitud",
+                                    "-83.035900",
+                                    &s.location_draft.lng,
+                                    t,
+                                    |state| Some(&mut state.location_draft.lng),
+                                )),
+                        ),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(8.0)
+                .child(interactive(
+                    row()
+                        .key("location-geocode")
+                        .role("button")
+                        .label("Buscar dirección")
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, t.accent)
+                        .h(36.0)
+                        .px(14.0)
+                        .gap(6.0)
+                        .radius(18.0)
+                        .center_y()
+                        .fill(t.panel)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .hover(t.hover)
+                        .press(t.press)
+                        .on_press(|state: &mut State| crate::cloud::geocode_user_location(state))
+                        .child(icon(&LOCATE_ICON, 14.0).color(t.text_secondary))
+                        .child(
+                            text("Buscar dirección")
+                                .font(theme::TAB_LABEL)
+                                .color(t.text),
+                        ),
+                ))
+                .child(interactive(
+                    row()
+                        .key("location-use-device")
+                        .role("button")
+                        .label("Usar mi ubicación")
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, t.accent)
+                        .h(36.0)
+                        .px(14.0)
+                        .gap(6.0)
+                        .radius(18.0)
+                        .center_y()
+                        .fill(t.panel)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .hover(t.hover)
+                        .press(t.press)
+                        .on_press(|state: &mut State| crate::cloud::request_device_location(state))
+                        .child(icon(&LOCATE_ICON, 14.0).color(t.text_secondary))
+                        .child(
+                            text("Usar mi ubicación")
+                                .font(theme::TAB_LABEL)
+                                .color(t.text),
+                        ),
+                ))
+                .child(
+                    text("Pide permiso al sistema para usar la ubicación del dispositivo, o escribe una dirección / latitud y longitud.")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(180.0),
+                ),
+        );
+    if let Some(error) = &s.location_draft.error {
+        form = form.child(
+            row()
+                .key("location-error")
+                .role("alert")
+                .w_full()
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
+                .fill(t.danger_soft)
+                .border(1.0, t.danger)
+                .border_layout()
+                .child(
+                    text(error.clone())
+                        .font(theme::CHIP_TITLE)
+                        .color(t.danger)
+                        .wrap(),
+                ),
+        );
+    }
+    form = form.child(location_draft_summary(s, t));
+
     let body = col()
         .key("location-body-wrap")
         .grow(1.0)
@@ -705,10 +941,8 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .gap(10.0)
-                .child(address_capsule(s, t))
                 .child(map_panel(s, t, true))
-                .child(zones_row(s, t))
-                .child(zone_summary(zone, t)),
+                .child(form),
         );
 
     let cancel = interactive(
@@ -752,7 +986,9 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                 t.accent
             })
             .press_fill(t.accent_press)
-            .on_press(|state: &mut State| state.location_modal = false)
+            .on_press(|state: &mut State| {
+                let _ = apply_draft(state);
+            })
             .child(
                 text("Usar esta ubicación")
                     .font(theme::BUTTON)
@@ -775,7 +1011,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .role("dialog")
         .label("Elegir ubicación")
         .w(660.0)
-        .h(620.0)
+        .h(680.0)
         .radius(20.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
@@ -807,7 +1043,8 @@ mod tests {
 
     #[test]
     fn map_fractions_stay_inside_visible_margin() {
-        let points = ZONES.iter().map(|zone| map_frac(zone.lat, zone.lng)).chain(
+        let center = map_bounds_center();
+        let points = std::iter::once(map_frac(center.0, center.1)).chain(
             catalog::businesses()
                 .iter()
                 .map(|business| map_frac(business.lat, business.lng)),
@@ -818,5 +1055,38 @@ mod tests {
                 "map point ({x:.4}, {y:.4}) sits outside the visible crop margin"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod user_location_tests {
+    use super::*;
+
+    #[test]
+    fn user_location_requires_input_and_validates_coordinates() {
+        let mut state = State::default();
+        open_modal(&mut state);
+        assert!(state.location_modal);
+        assert!(!apply_draft(&mut state));
+        assert!(state.location_draft.error.is_some());
+        state.location_draft.label.replace_text("Casa");
+        state.location_draft.lat.replace_text("9,9912");
+        state.location_draft.lng.replace_text("-83,0341");
+        assert!(apply_draft(&mut state));
+        assert!(!state.location_modal);
+        let location = state.user_location.clone().expect("location saved");
+        assert_eq!(location.label, "Casa");
+        assert!((location.lat - 9.9912).abs() < 1e-4);
+        assert!((location.lng + 83.0341).abs() < 1e-4);
+        assert_eq!(user_label(&state), "Casa");
+        assert_eq!(user_point(&state), Some((location.lat, location.lng)));
+
+        open_modal(&mut state);
+        state.location_draft.label.replace_text("Fuera de rango");
+        state.location_draft.lat.replace_text("95");
+        state.location_draft.lng.replace_text("-83");
+        assert!(!apply_draft(&mut state));
+        assert!(state.location_modal);
+        assert!(state.location_draft.error.is_some());
     }
 }

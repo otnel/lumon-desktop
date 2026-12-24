@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::State;
-use crate::agency;
+use crate::agency_ops;
 use crate::catalog;
 use crate::location;
 use crate::merchant;
@@ -45,6 +45,18 @@ fn safe_text(value: &str, max_chars: usize) -> String {
         .take(max_chars)
         .collect();
     cleaned.trim().to_string()
+}
+
+fn push_capped<T>(items: &mut Vec<T>, item: T, cap: usize) {
+    items.push(item);
+    while items.len() > cap {
+        items.remove(0);
+    }
+}
+
+fn parse_optional_ts(raw: &str) -> Option<Option<u64>> {
+    let value = raw.parse::<u64>().ok()?;
+    Some(if value == 0 { None } else { Some(value) })
 }
 
 /// Last text written by [`autosave`] (or primed after [`load_into`]), so the
@@ -125,7 +137,14 @@ pub fn encode(s: &State) -> String {
         "motion={}\n",
         if s.reduce_motion { "reduced" } else { "system" }
     ));
-    out.push_str(&format!("zone={}\n", s.zone));
+    if let Some(location) = &s.user_location {
+        out.push_str(&format!(
+            "location={}|{:.6}|{:.6}\n",
+            hex_encode(&location.label),
+            location.lat,
+            location.lng
+        ));
+    }
     out.push_str(&format!("sort={}\n", s.sort));
     for business in &s.merchant.local_businesses {
         out.push_str(&format!(
@@ -210,32 +229,77 @@ pub fn encode(s: &State) -> String {
     out.push_str(&format!("negocio_business={}\n", s.negocio_business));
     out.push_str(&format!("favorites={favorites}\n"));
     out.push_str(&format!("onboarding_seen={seen}\n"));
+    out.push_str(&format!("auto_update={}\n", s.updater.auto_check));
     if !seen {
         out.push_str("first_run=1\n");
     }
     if let Some(owner) = &s.agency.owner {
         out.push_str(&format!("agency_owner={}\n", hex_encode(owner)));
     }
-    if s.agency.name != "Mi agencia" || s.agency.sample {
+    if s.agency.name != "Mi agencia" {
         out.push_str(&format!("agency_name={}\n", hex_encode(&s.agency.name)));
     }
-    if s.agency.sample {
-        out.push_str("agency_sample=1\n");
-    }
-    for courier in &s.agency.couriers {
+    for invite in &s.agency.invites {
         out.push_str(&format!(
-            "agency_courier={}|{}|{}|{}|{}|{}|{}|{}|{:.6}|{:.6}\n",
-            courier.id,
-            hex_encode(&courier.name),
-            courier.zone_idx,
-            courier.presence.code(),
-            courier.offers_accepted,
-            courier.offers_denied,
-            courier.offers_pending,
-            courier.deliveries_completed,
-            courier.lat,
-            courier.lng
+            "agency_invite={}|{}|{}|{}|{}\n",
+            invite.id,
+            hex_encode(&invite.label),
+            invite.created_at,
+            invite.expires_at,
+            invite.revoked_at.unwrap_or(0)
         ));
+    }
+    out.push_str(&format!("agency_invite_seq={}\n", s.agency.next_invite_id));
+    for incident in &s.agency.incidents {
+        out.push_str(&format!(
+            "agency_incident={}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+            incident.id,
+            incident.courier_id,
+            incident.severity.code(),
+            incident.category.code(),
+            hex_encode(&incident.description),
+            incident.status.code(),
+            incident.created_at,
+            incident.resolved_at.unwrap_or(0),
+            hex_encode(&incident.resolution)
+        ));
+    }
+    out.push_str(&format!(
+        "agency_incident_seq={}\n",
+        s.agency.next_incident_id
+    ));
+    for event in &s.agency.audit {
+        out.push_str(&format!(
+            "agency_audit={}|{}|{}|{}|{}|{}|{}\n",
+            event.id,
+            event.at,
+            hex_encode(&event.actor),
+            event.role.code(),
+            event.action.code(),
+            hex_encode(&event.target),
+            hex_encode(&event.reason)
+        ));
+    }
+    out.push_str(&format!("agency_audit_seq={}\n", s.agency.next_audit_id));
+    out.push_str(&format!(
+        "agency_retention={}|{}|{}|{}\n",
+        s.agency.retention.audit_days,
+        s.agency.retention.incident_days,
+        s.agency.retention.last_applied_at.unwrap_or(0),
+        s.agency.retention.last_removed
+    ));
+    let scope = s.agency.retention_scope;
+    out.push_str(&format!(
+        "agency_retention_scope={}|{}|{}|{}|{}|{}\n",
+        u8::from(scope.locations),
+        u8::from(scope.sessions),
+        u8::from(scope.invites),
+        u8::from(scope.events),
+        u8::from(scope.audit),
+        u8::from(scope.incidents)
+    ));
+    if let Some(last_check) = s.agency.diagnostics_last {
+        out.push_str(&format!("agency_diagnostics={last_check}\n"));
     }
     out
 }
@@ -284,10 +348,20 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "system" | "sistema" => state.reduce_motion = false,
                 _ => {}
             },
-            "zone" => {
-                if let Ok(v) = value.parse::<usize>() {
-                    let max = location::ZONES.len().saturating_sub(1);
-                    state.zone = v.min(max);
+            // Legacy hardcoded-zone index: ignored; location is user-entered.
+            "zone" => {}
+            "location" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 3
+                    && let Some(label) = hex_decode(parts[0])
+                    && let (Ok(lat), Ok(lng)) =
+                        (parts[1].parse::<f32>(), parts[2].parse::<f32>())
+                    && location::valid_coords(lat, lng)
+                {
+                    let label = safe_text(&label, 120);
+                    if !label.is_empty() {
+                        state.user_location = Some(location::UserLocation { label, lat, lng });
+                    }
                 }
             }
             "sort" => {
@@ -634,76 +708,219 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                     }
                 }
             }
-            "agency_sample" => {
-                if let Some(sample) = parse_bool(&lower) {
-                    state.agency.sample = sample;
-                }
-            }
-            "agency_courier" => {
+            // Legacy manual couriers and sample fleets are intentionally
+            // ignored: real couriers come only from the Fleet Node.
+            "agency_sample" | "agency_courier" => {}
+            "agency_invite" => {
                 let parts: Vec<&str> = value.split('|').collect();
-                if parts.len() == 10 && state.agency.couriers.len() < 64 {
+                if parts.len() == 5 {
                     let id = parts[0].parse::<u32>().ok();
-                    let name = hex_decode(parts[1]).map(|v| safe_text(&v, 60));
-                    let zone_idx = parts[2].parse::<usize>().ok();
-                    let presence = agency::Presence::from_code(parts[3]);
-                    let accepted = parts[4].parse::<u32>().ok();
-                    let denied = parts[5].parse::<u32>().ok();
-                    let pending = parts[6].parse::<u32>().ok();
-                    let deliveries = parts[7].parse::<u32>().ok();
-                    let lat = parts[8].parse::<f32>().ok();
-                    let lng = parts[9].parse::<f32>().ok();
+                    let label = hex_decode(parts[1]).map(|v| safe_text(&v, 40));
+                    let created_at = parts[2].parse::<u64>().ok();
+                    let expires_at = parts[3].parse::<u64>().ok();
+                    let revoked_at = parse_optional_ts(parts[4]);
                     if let (
                         Some(id),
-                        Some(name),
-                        Some(zone_idx),
-                        Some(presence),
-                        Some(accepted),
-                        Some(denied),
-                        Some(pending),
-                        Some(deliveries),
-                        Some(lat),
-                        Some(lng),
-                    ) = (
-                        id,
-                        name,
-                        zone_idx,
-                        presence,
-                        accepted,
-                        denied,
-                        pending,
-                        deliveries,
-                        lat,
-                        lng,
-                    ) {
-                        let valid = !name.is_empty()
-                            && zone_idx < location::ZONES.len()
-                            && state.agency.couriers.iter().all(|c| c.id != id);
-                        if valid {
-                            let zone = &location::ZONES[zone_idx];
-                            let lat = if lat.is_finite() { lat } else { zone.lat };
-                            let lng = if lng.is_finite() { lng } else { zone.lng };
-                            state.agency.couriers.push(agency::Courier {
-                                id,
-                                name,
-                                zone_idx,
-                                presence,
-                                lat,
-                                lng,
-                                last_fix: None,
-                                offers_accepted: accepted.min(1_000_000),
-                                offers_denied: denied.min(1_000_000),
-                                offers_pending: pending.min(1_000_000),
-                                deliveries_completed: deliveries.min(1_000_000),
-                            });
-                            state.agency.next_id = state
-                                .agency
-                                .next_id
-                                .max(id.saturating_add(1));
+                        Some(label),
+                        Some(created_at),
+                        Some(expires_at),
+                        Some(revoked_at),
+                    ) = (id, label, created_at, expires_at, revoked_at)
+                    {
+                        if !label.is_empty()
+                            && state.agency.invites.iter().all(|invite| invite.id != id)
+                        {
+                            push_capped(
+                                &mut state.agency.invites,
+                                agency_ops::Invite {
+                                    id,
+                                    label,
+                                    created_at,
+                                    expires_at,
+                                    revoked_at,
+                                },
+                                agency_ops::MAX_INVITES,
+                            );
                         }
                     }
                 }
             }
+            "agency_invite_seq" => {
+                if let Ok(seq) = value.parse::<u32>()
+                    && seq >= 1
+                {
+                    state.agency.next_invite_id = state.agency.next_invite_id.max(seq);
+                }
+            }
+            "agency_incident" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 9 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let courier_id = parts[1].parse::<u32>().ok();
+                    let severity = agency_ops::IncidentSeverity::from_code(parts[2]);
+                    let category = agency_ops::IncidentCategory::from_code(parts[3]);
+                    let description = hex_decode(parts[4]).map(|v| safe_text(&v, 280));
+                    let status = agency_ops::IncidentStatus::from_code(parts[5]);
+                    let created_at = parts[6].parse::<u64>().ok();
+                    let resolved_at = parse_optional_ts(parts[7]);
+                    let resolution = hex_decode(parts[8]).map(|v| safe_text(&v, 240));
+                    if let (
+                        Some(id),
+                        Some(courier_id),
+                        Some(severity),
+                        Some(category),
+                        Some(description),
+                        Some(status),
+                        Some(created_at),
+                        Some(resolved_at),
+                        Some(resolution),
+                    ) = (
+                        id,
+                        courier_id,
+                        severity,
+                        category,
+                        description,
+                        status,
+                        created_at,
+                        resolved_at,
+                        resolution,
+                    ) {
+                        if !description.is_empty()
+                            && state
+                                .agency
+                                .incidents
+                                .iter()
+                                .all(|incident| incident.id != id)
+                        {
+                            push_capped(
+                                &mut state.agency.incidents,
+                                agency_ops::Incident {
+                                    id,
+                                    courier_id,
+                                    severity,
+                                    category,
+                                    description,
+                                    status,
+                                    created_at,
+                                    resolved_at,
+                                    resolution,
+                                },
+                                agency_ops::MAX_INCIDENTS,
+                            );
+                        }
+                    }
+                }
+            }
+            "agency_incident_seq" => {
+                if let Ok(seq) = value.parse::<u32>()
+                    && seq >= 1
+                {
+                    state.agency.next_incident_id = state.agency.next_incident_id.max(seq);
+                }
+            }
+            "agency_audit" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 7 {
+                    let id = parts[0].parse::<u32>().ok();
+                    let at = parts[1].parse::<u64>().ok();
+                    let actor = hex_decode(parts[2]).map(|v| safe_text(&v, 120));
+                    let role = agency_ops::FleetRole::from_code(parts[3]);
+                    let action = agency_ops::AuditAction::from_code(parts[4]);
+                    let target = hex_decode(parts[5]).map(|v| safe_text(&v, 80));
+                    let reason =
+                        hex_decode(parts[6]).map(|v| safe_text(&v, agency_ops::MAX_REASON_CHARS));
+                    if let (
+                        Some(id),
+                        Some(at),
+                        Some(actor),
+                        Some(role),
+                        Some(action),
+                        Some(target),
+                        Some(reason),
+                    ) = (id, at, actor, role, action, target, reason)
+                    {
+                        if !actor.is_empty()
+                            && state.agency.audit.iter().all(|event| event.id != id)
+                        {
+                            push_capped(
+                                &mut state.agency.audit,
+                                agency_ops::AuditEvent {
+                                    id,
+                                    at,
+                                    actor,
+                                    role,
+                                    action,
+                                    target,
+                                    reason,
+                                },
+                                agency_ops::MAX_AUDIT,
+                            );
+                        }
+                    }
+                }
+            }
+            "agency_audit_seq" => {
+                if let Ok(seq) = value.parse::<u32>()
+                    && seq >= 1
+                {
+                    state.agency.next_audit_id = state.agency.next_audit_id.max(seq);
+                }
+            }
+            "agency_retention" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 4 {
+                    let audit_days = parts[0].parse::<u32>().ok();
+                    let incident_days = parts[1].parse::<u32>().ok();
+                    let last_applied_at = parse_optional_ts(parts[2]);
+                    let last_removed = parts[3].parse::<u32>().ok();
+                    if let (
+                        Some(audit_days),
+                        Some(incident_days),
+                        Some(last_applied_at),
+                        Some(last_removed),
+                    ) = (audit_days, incident_days, last_applied_at, last_removed)
+                    {
+                        state.agency.retention.audit_days = audit_days.clamp(
+                            agency_ops::RETENTION_MIN_DAYS,
+                            agency_ops::RETENTION_MAX_DAYS,
+                        );
+                        state.agency.retention.incident_days = incident_days.clamp(
+                            agency_ops::RETENTION_MIN_DAYS,
+                            agency_ops::RETENTION_MAX_DAYS,
+                        );
+                        state.agency.retention.last_applied_at = last_applied_at;
+                        state.agency.retention.last_removed = last_removed.min(1_000_000);
+                    }
+                }
+            }
+            "agency_retention_scope" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 6 {
+                    let flags: Option<Vec<bool>> =
+                        parts.iter().map(|part| parse_bool(part)).collect();
+                    if let Some(flags) = flags {
+                        state.agency.retention_scope = agency_ops::RetentionScope {
+                            locations: flags[0],
+                            sessions: flags[1],
+                            invites: flags[2],
+                            events: flags[3],
+                            audit: flags[4],
+                            incidents: flags[5],
+                        };
+                    }
+                }
+            }
+            "agency_diagnostics" => {
+                if let Ok(value) = value.parse::<u64>() {
+                    state.agency.diagnostics_last = if value == 0 { None } else { Some(value) };
+                }
+            }
             "onboarding_seen" => onboarding_seen = parse_bool(&lower),
+            "auto_update" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.updater.auto_check = enabled;
+                }
+            }
             "first_run" => first_run = parse_bool(&lower) == Some(true),
             _ => {}
         }
@@ -718,6 +935,23 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
     if state.agency.selected.is_none() {
         state.agency.selected = state.agency.couriers.first().map(|c| c.id);
     }
+    // Sequence counters always move past the highest parsed id, regardless of
+    // record order in the file.
+    if let Some(max) = state.agency.invites.iter().map(|invite| invite.id).max() {
+        state.agency.next_invite_id = state.agency.next_invite_id.max(max.saturating_add(1));
+    }
+    if let Some(max) = state.agency.incidents.iter().map(|incident| incident.id).max() {
+        state.agency.next_incident_id = state
+            .agency
+            .next_incident_id
+            .max(max.saturating_add(1));
+    }
+    if let Some(max) = state.agency.audit.iter().map(|event| event.id).max() {
+        state.agency.next_audit_id = state.agency.next_audit_id.max(max.saturating_add(1));
+    }
+    state.agency.next_invite_id = state.agency.next_invite_id.max(1);
+    state.agency.next_incident_id = state.agency.next_incident_id.max(1);
+    state.agency.next_audit_id = state.agency.next_audit_id.max(1);
     merchant::sync_catalog(state);
 }
 
@@ -766,13 +1000,18 @@ pub fn clear() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agency;
 
     #[test]
     fn encode_round_trips_through_apply() {
         let mut state = State::default();
         state.theme_style = ThemeStyle::Color;
         state.appearance = Appearance::Dark;
-        state.zone = 2;
+        state.user_location = Some(location::UserLocation {
+            label: "Casa".to_string(),
+            lat: 9.9912,
+            lng: -83.0341,
+        });
         state.sort = 2;
         state.negocio_business = 1;
         state.favorites = vec![3, 7, 42];
@@ -783,7 +1022,7 @@ mod tests {
 
         assert_eq!(loaded.theme_style, ThemeStyle::Color);
         assert_eq!(loaded.appearance, Appearance::Dark);
-        assert_eq!(loaded.zone, 2);
+        assert_eq!(loaded.user_location, state.user_location);
         assert_eq!(loaded.sort, 2);
         assert_eq!(loaded.negocio_business, 1);
         assert_eq!(loaded.favorites, vec![3, 7, 42]);
@@ -800,7 +1039,7 @@ mod tests {
 
         assert_eq!(state.theme_style, ThemeStyle::Mono, "invalid style ignored");
         assert_eq!(state.appearance, Appearance::Dark);
-        assert_eq!(state.zone, location::ZONES.len() - 1);
+        assert!(state.user_location.is_none(), "legacy hardcoded zone ignored");
         assert_eq!(state.sort, 2);
         assert_eq!(state.negocio_business, catalog::businesses().len() - 1);
         assert_eq!(state.favorites, vec![3, 7]);
@@ -820,6 +1059,28 @@ mod tests {
         let mut legacy = State::default();
         apply_text(&mut legacy, "onboarding_seen=false\n");
         assert!(!legacy.onboarding);
+    }
+
+    #[test]
+    fn auto_update_preference_round_trips_through_apply() {
+        let mut state = State::default();
+        state.updater.auto_check = false;
+        let encoded = encode(&state);
+        assert!(encoded.contains("auto_update=false"));
+        let mut restored = State::default();
+        apply_text(&mut restored, &encoded);
+        assert!(!restored.updater.auto_check);
+
+        let mut bogus = State {
+            updater: {
+                let mut updater = crate::updater::UpdaterState::default();
+                updater.auto_check = false;
+                updater
+            },
+            ..State::default()
+        };
+        apply_text(&mut bogus, "auto_update=maybe\n");
+        assert!(!bogus.updater.auto_check, "invalid value ignored");
     }
 
     #[test]
@@ -910,13 +1171,23 @@ mod tests {
 
         assert_eq!(loaded.agency.owner.as_deref(), Some("courier@lumon.cr"));
         assert_eq!(loaded.agency.name, "Agencia Limón");
-        assert!(loaded.agency.sample);
-        assert_eq!(loaded.agency.couriers.len(), 4);
-        assert_eq!(loaded.agency.couriers[0].name, "Ana Rojas");
-        assert_eq!(loaded.agency.couriers[0].offers_accepted, 18);
-        assert_eq!(loaded.agency.couriers[2].presence, agency::Presence::Offline);
-        assert_eq!(loaded.agency.selected, Some(1));
-        assert_eq!(loaded.agency.next_id, 5);
+        assert!(!loaded.agency.sample, "sample fleets are never persisted");
+        assert!(loaded.agency.couriers.is_empty(), "manual couriers are not persisted");
+        assert!(!encoded.contains("agency_courier="));
+        assert!(!encoded.contains("agency_sample="));
+    }
+
+    #[test]
+    fn legacy_manual_courier_prefs_are_ignored() {
+        let mut loaded = State::default();
+        apply_text(
+            &mut loaded,
+            "agency_owner=636f7572696572406c756d6f6e2e6372\nagency_name=4167656e636961204c696d6f6e\nagency_sample=1\nagency_courier=1|416e6120526f6a6173|0|available|18|2|1|15|9.9900|-83.0300\n",
+        );
+        assert!(loaded.agency.owner.is_some());
+        assert_eq!(loaded.agency.name, "Agencia Limon");
+        assert!(loaded.agency.couriers.is_empty());
+        assert!(!loaded.agency.sample);
     }
 
     #[test]

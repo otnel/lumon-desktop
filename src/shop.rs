@@ -1652,14 +1652,14 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 FieldTweak::default(),
             ))
             .child(
-                text("Zona de entrega")
+                text("Ubicación de entrega")
                     .font(theme::CARD_TITLE)
                     .color(t.text),
             )
-            .child(location::zones_row(s, t))
+            .child(location::user_location_row(s, t))
             .child(location::map_panel(s, t, true))
             .child(
-                text("Delivery express a la zona seleccionada. El negocio confirma el tiempo de entrega al aceptar el pedido.")
+                text("Delivery express según tu ubicación definida. El negocio confirma el tiempo de entrega al aceptar el pedido.")
                     .font(theme::CAPTION)
                     .color(t.text_secondary)
                     .wrap(),

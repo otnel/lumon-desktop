@@ -320,7 +320,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         .unwrap_or_else(|| ("Categorías".to_string(), 0, 0));
 
     let nearest = (0..catalog::businesses().len()).min_by(|&a, &b| {
-        index::business_distance(s.zone, a).total_cmp(&index::business_distance(s.zone, b))
+        index::business_distance(location::user_point(s), a).total_cmp(&index::business_distance(location::user_point(s), b))
     });
 
     let (featured_idx, featured) = catalog::products()
@@ -333,8 +333,12 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
     let (biz_idx, biz, biz_meta) = match nearest {
         Some(idx) => {
             let b = &catalog::businesses()[idx];
-            let km = index::business_distance(s.zone, idx);
-            let dist = format!("{km:.1} km").replace('.', ",");
+            let km = index::business_distance(location::user_point(s), idx);
+            let dist = if km.is_finite() {
+                format!("{km:.1} km").replace('.', ",")
+            } else {
+                "sin ubicación".to_string()
+            };
             (idx, b, format!("{} min · {dist}", b.prep_minutes))
         }
         None => (0, &catalog::businesses()[0], String::from("cerca de ti")),
@@ -808,7 +812,7 @@ fn hero(s: &State, t: &Tokens) -> El {
 }
 
 fn top_row(s: &State, t: &Tokens) -> El {
-    let zone = &location::ZONES[s.zone.min(location::ZONES.len() - 1)];
+    let location_label = location::user_label(s);
     let mut search = row()
         .key("home-search")
         .grow(1.0)
@@ -864,7 +868,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
         row()
             .key("home-location")
             .role("button")
-            .label(format!("Cambiar ubicación, actual: {}", zone.name))
+            .label(format!("Cambiar ubicación, actual: {}", location_label))
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
@@ -878,7 +882,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| state.location_modal = true)
+            .on_press(|state: &mut State| location::open_modal(state))
             .child(
                 el().size(30.0, 30.0)
                     .radius(15.0)
@@ -894,7 +898,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
                             .font(theme::CHIP_SUB)
                             .color(t.text_secondary),
                     )
-                    .child(text(zone.name).font(theme::CHIP_TITLE).color(t.text)),
+                    .child(text(location_label).font(theme::CHIP_TITLE).color(t.text)),
             )
             .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary)),
     );
@@ -1261,8 +1265,8 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
                 tier_a
                     .cmp(&tier_b)
                     .then_with(|| {
-                        index::product_distance(s.zone, a)
-                            .total_cmp(&index::product_distance(s.zone, b))
+                        index::product_distance(location::user_point(s), a)
+                            .total_cmp(&index::product_distance(location::user_point(s), b))
                     })
                     .then_with(|| a.cmp(&b))
             });
@@ -1756,7 +1760,7 @@ fn businesses(s: &State, t: &Tokens) -> El {
                     .any(|&p| catalog::products()[p].category == name)
             })
         })
-        .map(|(idx, b)| (idx, b, index::business_distance(s.zone, idx)))
+        .map(|(idx, b)| (idx, b, index::business_distance(location::user_point(s), idx)))
         .collect();
     visible.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
 
@@ -1825,7 +1829,7 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
             let product_hit = products.iter().any(|p| matched_products.contains(p));
             text_hit || product_hit
         })
-        .map(|(idx, b)| (idx, b, index::business_distance(s.zone, idx)))
+        .map(|(idx, b)| (idx, b, index::business_distance(location::user_point(s), idx)))
         .collect();
     if visible.is_empty() {
         return None;
@@ -1861,7 +1865,11 @@ fn business_strip(s: &State, visible: Vec<(usize, &Business, f32)>, t: &Tokens) 
 
 fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
-    let dist = format!("{km:.1} km").replace('.', ",");
+    let dist = if km.is_finite() {
+        format!("{km:.1} km").replace('.', ",")
+    } else {
+        "Sin ubicación".to_string()
+    };
     let meta = format!("{} min · {dist}", b.prep_minutes);
     let rating = format_rating(b.rating, b.rating_count);
     let product_label = product_count_label(index::business_products(idx).len());

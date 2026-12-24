@@ -47,7 +47,7 @@ reveals the interface after accepting an update.
 - **Product virtual window**: bundled photo, description, real option groups
   (required/optional, price deltas), quantity, favorites, add to cart.
 - **Order flow**: cart → pickup or express delivery (OpenStreetMap map of
-  Limón with business pins and zone picker) → payment via SINPE Móvil or cash
+  Limón with business pins and user location input / device location permission) → payment via SINPE Móvil or cash
   (card visible but disabled as "Próximamente") → review → confirmation.
   Confirmed orders appear in Pedidos with a status timeline, reorder and a
   tracking modal (status timeline, item summary, delivery and payment), and
@@ -56,8 +56,18 @@ reveals the interface after accepting an update.
   orders, favorites and system messages.
 - **First-run onboarding**: welcome overlay with a quick tour and theme /
   appearance choices, reopenable from Ajustes or the command palette.
-- **Local preferences**: theme, appearance, zone, sort, business, favorites
-  and onboarding state are saved locally under the user's config directory.
+- **Local preferences**: theme, appearance, auto-update, user location, sort, business,
+  favorites and onboarding state are saved locally under the user's config directory.
+- **Signed updates from GitHub Releases**: interactive launches check the
+  latest release's signed manifest (Ed25519 + SHA-256 + size), download
+  `lumon-desktop.exe` and the `fleet-node.exe` sidecar in the background, and
+  show **Actualización lista** only after verification. Accepting runs the lens
+  sequence and hand off to a helper that relaunches the new version; installs
+  live in `%LOCALAPPDATA%\Lumon\versions\<version>` with an atomic state file,
+  previous-version rollback on a failed startup, and a root launcher for future
+  starts. **Ajustes → Actualizaciones** shows the current version, status /
+  progress, a manual **Buscar** action and the persisted automatic-update
+  toggle. Config, SQLite and sessions stay untouched.
 - **Negocio profile**: signed-in Negocio accounts create and own their own
   business, then manage an operations console matching the web/mobile merchant
   app: Panel (identity, shortcuts, KPIs, catalog, queue preview), Pedidos
@@ -72,7 +82,7 @@ reveals the interface after accepting an update.
   Worker for the signed-in Negocio account. Remote product/business images are
   fetched and decoded by the image cache; the map uses real OpenStreetMap raster
   tiles centered on the business's real API coordinates (fallback bundled map
-  only when offline/headless). The hardcoded delivery-zone picker was removed
+  only when offline/headless). Hardcoded delivery zones were removed
   from Negocio: business setup/edit now configures a real address or lat/lng
   (Nominatim geocoding), previews an interactive OSM map (drag to pan, zoom +/−,
   click/tap to set the business point) and saves the location through
@@ -85,13 +95,29 @@ reveals the interface after accepting an update.
   discover and buy them through home, Explorar, storefront, search, product
   window, cart and checkout.
 - **Courier admin panel**: agency-scoped dashboard (owner-bound to the signed-in
-  Courier admin account, with editable agency name), fleet KPIs, live
-  OpenStreetMap map of active couriers of your own agency refreshed every
-  5 minutes (manual refresh included), courier roster, per-courier presence
-  and metrics (offers accepted / denied / pending, acceptance rate, completed
-  deliveries) with local presence and manual offer/delivery recording,
-  explicit labelled sample fleet, and wired Panel / Couriers / Entregas /
-  Ajustes sections.
+  Courier admin account, with editable agency name). Panel metrics come only
+  from real Fleet Node couriers: couriers join by redeeming a one-time QR/code
+  invite from an authenticated session in the Lumon mobile app, and shifts,
+  locations and metrics arrive through the node over its configured transport (OpenTunnel when enabled). There is no
+  manual courier add and no sample fleet in product builds. Without
+  `LUMON_FLEET_NODE_URL` + `LUMON_FLEET_ADMIN_TOKEN` the Courier admin shows
+  honest "Sin servicio" / "Solo datos locales" states with no fake KPIs, map
+  or local invites. With both env vars it connects to the self-hosted **Fleet
+  Node** (`fleet/`): REST admin endpoints for roster, metrics, incidents,
+  invites and audit plus the `/fleet/v1/admin/live` WebSocket with
+  `Authorization: Bearer` (never token-in-URL), live map/roster/metrics
+  updates, reconnect/error states, and stale GPS (>120 s) or disconnected
+  positions marked "Sin señal" with timestamps instead of being shown as
+  current. Invitations call the real invites endpoint, render the returned
+  `qrModules` as a Rune block grid with a one-time warning and joinUrl/code
+  clipboard copy (token/QR in memory only, never persisted or logged); the
+  courier redeems QR/code in the phone app. Incidents create/triage via the
+  node; CSV reports copy to the clipboard with formula-injection mitigation.
+  Wired sections: Panel, Couriers, Entregas, Invitaciones, Incidentes,
+  Reportes, Administración (polished node state, session-only permission
+  preview with Rust `can(role, action)` guards, toggle-switched manual
+  retention scopes that delete selected retained data immediately, diagnostics,
+  audit) and Ajustes.
 - **Command palette** (Ctrl/Cmd+K), **toasts**, **Ajustes** with theme style
   (Monocromo default / Color) and appearance (Sistema / Claro / Oscuro).
 - Monochrome dark and white themes plus Ultramar, Esmeralda, Atardecer and
@@ -115,6 +141,24 @@ cargo run --release          # smooth 60 Hz production build (recommended)
 cargo run                    # optimized dev profile
 ```
 
+### Fleet Node (one click)
+
+Non-technical Courier admins do not configure env vars. In **Administración**
+(or the Panel no-service state) press **Activar Fleet Node**:
+
+1. Desktop asks LUMON API for the Fleet issuer metadata/JWKS.
+2. Desktop generates local admin token, agency/node ids, loopback port and
+   SQLite path in the app config dir.
+3. Desktop starts the bundled `fleet-node` sidecar next to the app executable
+   (or the dev build under `fleet/target/`), waits for `/healthz`, connects the
+   REST/WebSocket bridge and auto-starts it on later launches.
+4. LUMON API owns the signing identity; desktop never generates a fake issuer.
+
+Developers can still override with `LUMON_FLEET_NODE_URL` +
+`LUMON_FLEET_ADMIN_TOKEN`. Without a node the Courier admin keeps honest
+"Sin servicio" / "Solo datos locales" states. Packaging must place
+`fleet-node(.exe)` beside `lumon-desktop(.exe)`; see `fleet/README.md`.
+
 ## Verify
 
 ```sh
@@ -133,16 +177,40 @@ Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 `explore`, `notifications`, `tracking`, `done`, `recent`, `color-dark`,
 `color-light`, `mono-dark`, `mono-light`, `hero-1`, `hero-2`, `settings`,
 `favorites`, plus the v0.2 discovery scenes `storefront`, `search`,
-`explore-filters`, `chat-collapsed`, `courier-admin` (sample agency roster),
-`merchant-setup`, `merchant-catalog`, `merchant-promos`, `merchant-hours`,
-`merchant-locations`, `merchant-team`, `merchant-analytics` and
-`signin-cloud` (auth method buttons).
+`explore-filters`, `chat-collapsed`, `courier-admin` (no-service shell),
+`courier-invitations`, `courier-incidents`, `courier-reports`,
+`courier-administration`, `merchant-setup`, `merchant-catalog`,
+`merchant-promos`, `merchant-hours`, `merchant-locations`, `merchant-team`,
+`merchant-analytics` and `signin-cloud` (auth method buttons).
 
 ## Package
 
 ```sh
 rune bundle
 ```
+
+## Release and updates
+
+`Cargo.toml` is the version source. Publishing a release:
+
+1. Bump `version` in `Cargo.toml` and commit it.
+2. One-time maintainer setup: generate an Ed25519 signing key with
+   `node scripts/release_manifest.mjs keygen`; keep `PUBLIC_KEY_HEX` embedded
+   in `src/updater/verify.rs` (rotate it only with a new app release) and store
+   `PRIVATE_KEY_BASE64` as the GitHub Actions secret `UPDATE_SIGNING_KEY`.
+3. Push a tag matching the crate version, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
+
+`.github/workflows/release.yml` builds the desktop app and Fleet Node sidecar,
+computes SHA-256 sizes, writes `manifest.json`, signs it into `manifest.sig`
+with the secret, and publishes immutable assets to the GitHub Release. The app
+downloads from `releases/latest/download/manifest.json`, so no GitHub API token
+or rate-limited API call is needed.
+
+Development overrides: `LUMON_UPDATE_MANIFEST_URL`,
+`LUMON_UPDATE_SIGNATURE_URL`, `LUMON_UPDATE_INSTALL_ROOT` and the existing
+`LUMON_UPDATE_AVAILABLE` dev prompt flag. Private keys, signatures and secrets
+must never be committed; `update.log` in the install root records only local
+launcher/helper diagnostics.
 
 Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
 
@@ -156,14 +224,20 @@ Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
   Limón stitched into `assets/photos/map-limon.webp` (attribution
   "© OpenStreetMap contributors" is shown in the UI).
 - Cart, orders, favorites, chat messages and addresses are session-local;
-  preferences (theme, appearance, motion, zone, sort, business, favorites,
+  preferences (theme, appearance, motion, user location, sort, business, favorites,
   onboarding) persist locally in a small prefs file. Merchant local businesses,
-  local catalog products and the courier agency roster/owner also persist
-  locally. Local products are appended to the runtime catalog and are
-  purchasable by Cliente. Interactive runs use the Cloudflare Worker for auth
-  and probe the public catalog; the bundled snapshot remains the offline
-  marketplace fallback and no write API for orders/merchant catalogs is wired
-  yet.
+  local catalog products, agency name and local Fleet console records
+  (`agency_invite*`, `agency_incident*`, `agency_audit*`, `agency_retention`,
+  `agency_retention_scope`, `agency_diagnostics`) persist locally; legacy
+  manual courier/sample keys are ignored on load. The permission preview,
+  filters and open modals are session-only. Fleet Node data and any clear-text invite token/QR stay in memory. A one-click managed local node stores its generated `fleet-node.json` (admin token + ids) in the user config dir; env-supplied remote tokens stay in memory.
+  Local products are appended
+  to the runtime catalog and are purchasable by Cliente. Interactive runs use
+  the Cloudflare Worker for auth and probe the public catalog; the bundled
+  snapshot remains the offline marketplace fallback. When the Fleet Node env
+  vars are set, interactive launches also connect to the node on background
+  worker threads (REST + WebSocket); without them no Fleet network call is
+  made.
 
 ## Layout
 
@@ -176,15 +250,18 @@ src/index.rs         Catalog indexes, accent-folded search, geo distances (OnceL
 src/storefront.rs    Business storefront page (banner, search, category chips, products)
 src/deals.rs         "Para ti" personalized picks section
 src/shop.rs          Product window, cart, checkout, orders
-src/location.rs      OSM map panel, zones, distance, location modal
+src/location.rs      OSM map panel, user location input/permission, distance, modal
 src/palette.rs       Command palette
 src/roles.rs         Negocio panels (summary, orders, catalog, customers) and courier deliveries
 src/merchant.rs      Owned business setup, local catalog CRUD, runtime catalog sync + product form
-src/merchant_ui.rs   Shared Negocio visual primitives: page header, cards, metrics, buttons, fields, modals
-src/agency.rs        Owner-scoped agency dashboard, live map (5 min refresh), roster and metrics
+src/merchant_ui.rs   Shared operations primitives (Negocio + Fleet console): page header, cards, metrics, buttons, fields, modals
+src/agency.rs        Owner-scoped agency dashboard/map/roster (Fleet Node only; honest no-service shell)
+src/agency_ops.rs    Fleet console: invitations/QR, incidents, CSV reports, administration, RBAC preview, retention, diagnostics, audit
+src/fleet_node/      Fleet Node bridge modules: config, model, REST/WS client, actions, managed, tests
+src/updater/         Signed GitHub Releases updater: manifest, verify, install/lifecycle, state, worker, tests
 src/auth.rs          Auth overlay, local fallback accounts, cloud session apply
 src/cloud.rs         Cloudflare Worker HTTP/tRPC client, Better Auth + Google deep link, capabilities
-src/settings.rs      Ajustes (theme, appearance, profile, session, shortcuts)
+src/settings.rs      Ajustes (theme, appearance, updates, profile, session, shortcuts)
 src/onboarding.rs    First-run welcome overlay
 src/notifications.rs Titlebar bell + notifications panel
 src/chat.rs          Temporary customer↔courier chat panel
@@ -196,6 +273,7 @@ src/photos.rs        ImageCache loading + settle_ready
 src/theme.rs         Theme styles, appearance, tokens, type scale
 src/icons.rs         Lucide-geometry stroke icons + B3 Beacon
 assets/              icons, photos (products, businesses, categories), OSM map
+fleet/               Self-hosted Fleet Node workspace (fleet-protocol, fleet-node, fleet-transport, fleet-cli)
 DESIGN.md            canonical design direction
 ```
 

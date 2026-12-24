@@ -44,6 +44,7 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
                 ),
         )
         .child(theme_card(s, t))
+        .child(update_card(s, t))
         .child(
             row()
                 .w_full()
@@ -554,6 +555,114 @@ fn theme_card(s: &State, t: &Tokens) -> El {
         )
 }
 
+fn update_card(s: &State, t: &Tokens) -> El {
+    let ready = s.updater.status == crate::updater::UpdaterStatus::Ready
+        && s.updater.prepared.is_some();
+    let busy = s.updater.is_busy();
+    let status = s.updater.status_text();
+    let action = if ready {
+        pill(
+            "settings-install-update",
+            "Reiniciar",
+            "Reiniciar e instalar actualización",
+            Some(&REPEAT_ICON),
+            t.text,
+            false,
+            true,
+            None,
+            t,
+            |state: &mut State, _tx: &mut rune::Tx| state.accept_update(),
+        )
+    } else {
+        pill(
+            "settings-check-updates",
+            "Buscar",
+            "Buscar actualizaciones",
+            Some(&REPEAT_ICON),
+            t.text,
+            false,
+            !busy,
+            busy.then_some("Comprobando actualizaciones"),
+            t,
+            |state: &mut State, tx: &mut rune::Tx| crate::updater::check_now(state, tx),
+        )
+    };
+    let mut card = card("settings-update-card", t)
+        .child(card_header(
+            "settings-update-head",
+            &REPEAT_ICON,
+            "Actualizaciones",
+            t,
+        ))
+        .child(meta_row(
+            "settings-update-current",
+            &INFO_ICON,
+            "Versión actual",
+            format!("v{}", crate::updater::current_version()),
+            t,
+        ))
+        .child(
+            row()
+                .key("settings-update-status-row")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text("Estado")
+                                .font(theme::CARD_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text(status)
+                                .font(theme::CHIP_SUB)
+                                .color(if s.updater.status == crate::updater::UpdaterStatus::Error {
+                                    t.danger
+                                } else {
+                                    t.text_secondary
+                                })
+                                .wrap(),
+                        ),
+                )
+                .child(action),
+        );
+    if s.updater.status == crate::updater::UpdaterStatus::Downloading {
+        let fraction = s.updater.progress_fraction().clamp(0.01, 0.99);
+        card = card.child(
+            row()
+                .key("settings-update-progress")
+                .w_full()
+                .h(6.0)
+                .radius(3.0)
+                .fill(t.control_strong)
+                .child(el().h_full().grow(fraction).radius(3.0).fill(t.accent))
+                .child(el().h_full().grow(1.0 - fraction)),
+        );
+    }
+    if let Some(error) = s.updater.error.as_deref() {
+        card = card.child(
+            text(error.to_string())
+                .font(theme::CHIP_SUB)
+                .color(t.danger)
+                .wrap(),
+        );
+    }
+    card.child(crate::merchant_ui::toggle_row(
+        "settings-auto-update",
+        "Actualizaciones automáticas",
+        "Comprueba y descarga versiones firmadas al iniciar y cada 6 horas.",
+        s.updater.auto_check,
+        false,
+        t,
+        |state: &mut State| state.updater.auto_check = !state.updater.auto_check,
+    ))
+}
+
 fn profile_card(s: &State, t: &Tokens) -> El {
     let identity = s
         .account
@@ -703,7 +812,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
     let prefs_dirty = s.theme_style != ThemeStyle::Mono
         || s.appearance != Appearance::System
         || s.reduce_motion
-        || s.zone != 0
+        || !s.updater.auto_check
+        || s.user_location.is_some()
         || s.sort != 0
         || s.negocio_business != 0
         || !s.favorites.is_empty()
@@ -715,7 +825,16 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || !s.merchant.hours.is_empty()
         || s.agency.sample
         || !s.agency.couriers.is_empty()
-        || s.agency.name != "Mi agencia";
+        || s.agency.name != "Mi agencia"
+        || !s.agency.invites.is_empty()
+        || !s.agency.incidents.is_empty()
+        || !s.agency.audit.is_empty()
+        || !s.agency.retention.is_default()
+        || !s.agency.retention_scope.is_default()
+        || s.agency.diagnostics_last.is_some()
+        || s.agency.next_invite_id > 1
+        || s.agency.next_incident_id > 1
+        || s.agency.next_audit_id > 1;
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
@@ -730,7 +849,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.command_open
         || s.notifications_open
         || s.merchant.draft.is_some()
-        || s.agency.add_open
+        || s.agency.role_view != crate::agency_ops::FleetRole::Owner
+        || s.agency.invite_modal.is_some()
+        || s.agency.incident_modal.is_some()
+        || s.agency.confirm_modal.is_some()
         || !s.command_query.text.trim().is_empty();
     card("settings-session-card", t)
         .child(card_header(
@@ -818,7 +940,9 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.theme_style = ThemeStyle::Mono;
                     state.appearance = Appearance::System;
                     state.reduce_motion = false;
-                    state.zone = 0;
+                    state.updater.auto_check = true;
+                    state.user_location = None;
+                    state.location_draft = Default::default();
                     state.sort = 0;
                     state.negocio_business = 0;
                     state.favorites.clear();
@@ -827,6 +951,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.onboarding = false;
                     state.merchant = Default::default();
                     state.agency = Default::default();
+                    state.fleet.clear_secret();
                     crate::merchant::sync_catalog(state);
                     crate::persistence::clear();
                     toasts::push(
@@ -877,11 +1002,16 @@ fn session_card(s: &State, t: &Tokens) -> El {
                     state.product_view = None;
                     state.flow = None;
                     state.location_modal = false;
+                    state.location_draft = Default::default();
                     state.order_tracking = None;
                     state.command_open = false;
                     state.notifications_open = false;
                     state.merchant.draft = None;
-                    state.agency.add_open = false;
+                    state.agency.role_view = crate::agency_ops::FleetRole::Owner;
+                    state.fleet.clear_secret();
+                    state.agency.invite_modal = None;
+                    state.agency.incident_modal = None;
+                    state.agency.confirm_modal = None;
                     state.command_query.replace_text("");
                     state.toasts.clear();
                     toasts::push(
@@ -997,7 +1127,7 @@ fn data_card(t: &Tokens) -> El {
             "settings-data-version",
             &INFO_ICON,
             "Versión",
-            "v0.1.0 · Rune".to_string(),
+            format!("v{} · Rune", crate::updater::current_version()),
             t,
         ))
         .child(meta_row(

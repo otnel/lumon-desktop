@@ -112,11 +112,15 @@ impl State {
     /// origin at the bottom-left action and plays the restart sequence. Reduce
     /// Motion cuts to the notice without blackout or lens.
     pub fn accept_update(&mut self) {
+        let applying = crate::updater::has_prepared(self);
         self.update_available = false;
+        self.update_apply_pending = applying;
         self.swap_origin = [0.13, 0.86];
         if self.reduce_motion {
             self.finish_swap();
-            self.update_notice_pending = true;
+            if !applying {
+                self.update_notice_pending = true;
+            }
         } else {
             self.begin_swap(SwapKind::Update);
         }
@@ -136,8 +140,32 @@ impl State {
     /// clock. Returns `true` while state changed so the poll hook redraws;
     /// `wake_after` keeps the loop stepping until the update settles and the
     /// notice expires.
+    /// Spawns the relaunch helper and requests quit once the update animation
+    /// settles. Returns true when state changed so the caller polls again.
+    fn finish_update_apply(&mut self, tx: &mut rune::Tx) -> bool {
+        if !self.update_apply_pending {
+            return false;
+        }
+        self.update_apply_pending = false;
+        self.finish_swap();
+        match crate::updater::launch_prepared(self) {
+            Ok(()) => {
+                tx.quit();
+            }
+            Err(message) => {
+                self.updater.status = crate::updater::UpdaterStatus::Error;
+                self.updater.error = Some(message.clone());
+                crate::toasts::push(self, tx, message, crate::toasts::ToastKind::Error);
+            }
+        }
+        true
+    }
+
     pub fn advance_swap(&mut self, clock: f64, tx: &mut rune::Tx) -> bool {
         let mut changed = false;
+        if self.update_apply_pending && !self.swap_active() {
+            return self.finish_update_apply(tx);
+        }
         if self.update_notice_pending {
             self.update_notice_pending = false;
             self.update_notice_until = Some(clock + UPDATE_NOTICE_SECS);
@@ -175,6 +203,9 @@ impl State {
         let progress = ((clock - start) / SWAP_SECS).clamp(0.0, 1.0) as f32;
         self.swap_progress = progress;
         if progress >= 1.0 {
+            if self.update_apply_pending {
+                return self.finish_update_apply(tx);
+            }
             self.finish_swap();
             self.update_notice_until = Some(clock + UPDATE_NOTICE_SECS);
             tx.wake_after(Duration::from_secs_f64(UPDATE_NOTICE_SECS));
