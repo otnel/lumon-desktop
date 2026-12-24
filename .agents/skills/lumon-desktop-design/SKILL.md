@@ -9,6 +9,10 @@ LUMON Desktop is a native commercial + operational desktop app. Every screen
 must be useful for running a real neighborhood marketplace and beautiful
 enough to screenshot.
 
+## Quiet Interface (polish pass)
+
+Vercel/opencode-inspired discipline, LUMON identity: one page title + one section title + item title + CAPTION metadata. No decorative eyebrows, accent bars, duplicate subtitles or count capsules. One accent action per region; selected = accent_soft + accent_text + hairline; hover = colour only. Empty state = title + one short line + at most one action. Geometry: panels 18, dialogs 20, popovers 16, cards 14, controls 10; buttons 44, inputs/secondary 40, compact 32. Two surfaces max; `panel_border` outside, `divider` inside. Reuse `ui.rs`, `marketplace_ui.rs`, `merchant_ui.rs`; keep all keys, honest states and reduced-motion cuts.
+
 ## Visual identity
 
 - **Main themes are monochrome**: dark (`#0A0A0B` canvas) and white

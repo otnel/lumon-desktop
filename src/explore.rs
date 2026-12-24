@@ -234,7 +234,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .gap(12.0)
         .child(header);
-    if filters_dirty {
+    if filters_dirty && !s.explore_filters_open {
         content = content.child(active_filters_row(
             s,
             t,
@@ -1216,7 +1216,7 @@ fn results_pane(s: &State, t: &Tokens, visible: &[(usize, f32)]) -> El {
     let mut grid = row()
         .key("explore-grid")
         .w_full()
-        .auto_fit_columns(CARD_MIN_W)
+        .auto_fill_columns(CARD_MIN_W)
         .gap(10.0);
     for &(idx, _) in visible.iter().take(shown) {
         if let Some(product) = catalog::products().get(idx) {
@@ -1226,21 +1226,16 @@ fn results_pane(s: &State, t: &Tokens, visible: &[(usize, f32)]) -> El {
     scroller = scroller.child(grid);
 
     let total = visible.len();
-    let mut footer = row()
-        .key("explore-footer")
-        .w_full()
-        .center_y()
-        .justify_between()
-        .gap(10.0)
-        .child(
-            text(format!("Mostrando {shown} de {total}"))
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
-        );
     if total > shown {
-        footer = footer.child(more_button(t));
+        let footer = row()
+            .key("explore-footer")
+            .w_full()
+            .justify_center()
+            .child(more_button(t));
+        results.child(scroller).child(footer)
+    } else {
+        results.child(scroller)
     }
-    results.child(scroller).child(footer)
 }
 
 fn more_button(t: &Tokens) -> El {
@@ -1266,12 +1261,7 @@ fn more_button(t: &Tokens) -> El {
             .on_press(|state: &mut State| {
                 state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
             })
-            .child(text("Cargar más").font(theme::TAB_LABEL).color(t.text))
-            .child(
-                text(format!("+{PAGE_SIZE}"))
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary),
-            ),
+            .child(text("Cargar más").font(theme::TAB_LABEL).color(t.text)),
     )
 }
 
@@ -1317,35 +1307,24 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
                 ),
         });
 
-    let mut top = row()
+    let meta_line = if option_count > 0 {
+        format!("{} · {option_count} opciones", p.category)
+    } else {
+        p.category.to_string()
+    };
+    let top = row()
         .key("explore-meta-top")
         .w_full()
         .center_y()
         .gap(6.0)
         .child(
-            text(p.category.to_uppercase())
-                .font(theme::EYEBROW)
-                .color(t.accent_text)
+            text(meta_line)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0),
         );
-    if option_count > 0 {
-        top = top.child(
-            row()
-                .key(format!("explore-options-{idx}"))
-                .h(18.0)
-                .px(6.0)
-                .radius(9.0)
-                .center_y()
-                .fill(t.accent_soft)
-                .child(
-                    text(format!("{option_count} opciones"))
-                        .font(theme::CHIP_SUB)
-                        .color(t.accent_text),
-                ),
-        );
-    }
 
     let meta = col()
         .key("explore-meta")
@@ -1424,7 +1403,7 @@ fn empty_state(t: &Tokens) -> El {
                 .color(t.text),
         )
         .child(
-            text("Ajusta la búsqueda o quita algún filtro para ver productos.")
+            text("Ajusta la búsqueda o quita un filtro.")
                 .font(theme::BODY)
                 .color(t.text_secondary)
                 .align(Align::Center)
@@ -1443,17 +1422,18 @@ fn empty_state(t: &Tokens) -> El {
                 .gap(6.0)
                 .radius(18.0)
                 .center_y()
-                .fill(t.accent)
-                .border(1.0, t.accent)
+                .fill(t.accent_soft)
+                .border(1.0, t.accent.alpha(0.35))
                 .border_layout()
-                .hover_fill(t.accent_hover)
-                .press_fill(t.accent_press)
+                .hover(t.hover)
+                .hover_fill(t.control_strong)
+                .press(t.press)
                 .on_press(clear_filters)
-                .child(icon(&X_ICON, 12.0).color(t.on_accent))
+                .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
                     text("Limpiar filtros")
                         .font(theme::TAB_LABEL)
-                        .color(t.on_accent),
+                        .color(t.accent_text),
                 ),
         ))
 }

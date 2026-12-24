@@ -128,7 +128,7 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .no_window_drag()
             .h(30.0)
             .px(10.0)
-            .radius(15.0)
+            .radius(10.0)
             .gap(6.0)
             .center_y()
             .fill(t.control)
@@ -138,7 +138,7 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .press(t.press)
             .on_press(|state: &mut State| state.command_open = true)
             .child(icon(&COMMAND_ICON, 15.0).color(t.accent_text))
-            .child(text("Buscar…").font(theme::CAPTION).color(t.text_secondary))
+            .child(text("Buscar…").font(theme::TAB_LABEL).color(t.text_secondary))
             .child(
                 row()
                     .key("command-keycap")
@@ -795,11 +795,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         );
     }
 
-    let empty_copy = if s.role == Role::Cliente {
-        "No hay acciones, categorías, negocios ni productos que coincidan con tu búsqueda."
-    } else {
-        "No hay acciones que coincidan con tu búsqueda."
-    };
+    let _ = s.role;
     let body = if cursor == 0 {
         col()
             .key("command-empty")
@@ -815,16 +811,8 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                     .color(t.text),
             )
             .child(
-                text(empty_copy)
-                    .font(theme::BODY)
-                    .color(t.text_secondary)
-                    .max_w(340.0)
-                    .wrap()
-                    .align(Align::Center),
-            )
-            .child(
-                text("Prueba con otra palabra o limpia la búsqueda.")
-                    .font(theme::BODY)
+                text("Prueba con otra palabra.")
+                    .font(theme::CAPTION)
                     .color(t.text_secondary)
                     .max_w(340.0)
                     .wrap()

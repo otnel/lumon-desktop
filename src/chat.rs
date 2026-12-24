@@ -43,7 +43,6 @@ pub fn panel(s: &State, t: &Tokens) -> El {
             Curve::tween(0.12, Easing::EASE_OUT),
         )
         .child(header(t))
-        .child(info_banner(t))
         .child(messages(s, t))
         .child(templates_row(t))
         .child(composer(s, t))
@@ -101,16 +100,7 @@ fn header(t: &Tokens) -> El {
         .h(34.0)
         .center_y()
         .justify_between()
-        .child(
-            col()
-                .min_w(0.0)
-                .child(
-                    text("PEDIDO ACTIVO")
-                        .font(theme::EYEBROW)
-                        .color(t.accent_text),
-                )
-                .child(text("Chat temporal").font(theme::PANEL_TITLE).color(t.text)),
-        )
+        .child(text("Chat temporal").font(theme::PANEL_TITLE).color(t.text))
         .child(row().center_y().gap(6.0).child(status).child(collapse))
 }
 
@@ -139,7 +129,7 @@ fn messages(s: &State, t: &Tokens) -> El {
         return col()
             .key("chat-messages")
             .role("status")
-            .label("Sin mensajes todavía. Saluda al courier o coordina la entrega.")
+            .label("Sin mensajes. Escribe para coordinar la entrega.")
             .grow(1.0)
             .w_full()
             .min_h(0.0)
@@ -147,13 +137,13 @@ fn messages(s: &State, t: &Tokens) -> El {
             .gap(8.0)
             .child(icon(&CHAT_ICON, 34.0).color(t.brand).a11y_hidden())
             .child(
-                text("Sin mensajes todavía")
+                text("Sin mensajes")
                     .font(theme::PANEL_TITLE)
                     .color(t.text)
                     .align(Align::Center),
             )
             .child(
-                text("Saluda al courier o coordina la entrega.")
+                text("Escribe para coordinar la entrega.")
                     .font(theme::BODY)
                     .color(t.text_secondary)
                     .max_w(280.0)

@@ -131,8 +131,8 @@ fn kpi_tile(kpi: Kpi, t: &Tokens) -> El {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    text(kpi.eyebrow)
-                        .font(theme::EYEBROW)
+                    text(merchant_ui::sentence_case(kpi.eyebrow))
+                        .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .truncate()
                         .grow(1.0)
@@ -171,41 +171,24 @@ pub(crate) fn section_header(
     count: String,
     t: &Tokens,
 ) -> El {
+    let _ = eyebrow;
     row()
         .key(key)
         .w_full()
         .center_y()
+        .justify_between()
         .gap(10.0)
-        .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .child(
-                    text(eyebrow)
-                        .font(theme::EYEBROW)
-                        .color(t.accent_text)
-                        .truncate(),
-                )
-                .child(
-                    text(title)
-                        .font(theme::SECTION_TITLE)
-                        .color(t.text)
-                        .truncate(),
-                ),
+            text(title)
+                .font(theme::SECTION_TITLE)
+                .color(t.text)
+                .truncate(),
         )
         .child(
             row()
                 .key(format!("{key}-count"))
-                .h(24.0)
-                .px(10.0)
-                .radius(12.0)
                 .center_y()
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(text(count).font(theme::CHIP_SUB).color(t.text_secondary)),
+                .child(text(count).font(theme::CAPTION).color(t.text_secondary)),
         )
 }
 
@@ -1037,14 +1020,6 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
         .child(header)
         .child(business_pills(s, t))
         .child(business_banner(s, idx, business, t))
-        .child(merchant_ui::section_bar(
-            "negocio-shortcuts-header",
-            "Acciones rápidas",
-            String::new(),
-            None,
-            t,
-        ))
-        .child(negocio_shortcuts(s, t))
         .child(merchant_ui::metric_grid(
             "biz-kpis",
             [
@@ -1084,10 +1059,7 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
             t,
         ))
         .child(workspace);
-    content = content.child(merchant_ui::info_note(
-        "Panel en vivo: los datos de catálogo, pedidos y reseñas se cargan desde tu negocio cuando hay sesión en línea.",
-        t,
-    ));
+    let _ = content;
     panel_shell("panel-left", t).child(content)
 }
 

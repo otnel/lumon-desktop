@@ -947,7 +947,7 @@ fn social_section(s: &State, t: &Tokens) -> Option<El> {
         .w_full()
         .gap(8.0)
         .child(
-            text("o continúa con")
+            text("O continúa con")
                 .font(theme::CHIP_SUB)
                 .color(t.text_secondary),
         );
@@ -980,22 +980,18 @@ fn social_section(s: &State, t: &Tokens) -> Option<El> {
 
 pub fn overlay(s: &State, t: &Tokens) -> El {
     let screen = s.auth.screen;
-    let (eyebrow, title, body) = match screen {
-        Screen::SignIn => (
-            "CUENTA LUMON",
-            "Inicia sesión",
-            "Entra a tu perfil de Cliente, Courier admin o Negocio.".to_string(),
-        ),
+    let (_eyebrow, title, body) = match screen {
+        Screen::SignIn => ("", "Inicia sesión", "Entra a tu cuenta.".to_string()),
         Screen::Register => (
-            "CREAR CUENTA",
+            "",
             "Elige tu perfil",
-            "Regístrate con tu correo y verifica tu cuenta para continuar.".to_string(),
+            "Crea tu cuenta y verifica tu correo.".to_string(),
         ),
         Screen::Verify => (
-            "VERIFICACIÓN",
+            "",
             "Verifica tu correo",
             format!(
-                "Ingresa el código de 6 dígitos enviado a {}.",
+                "Código enviado a {}.",
                 s.auth
                     .pending_email
                     .as_deref()
@@ -1014,7 +1010,6 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(eyebrow).font(theme::EYEBROW).color(t.text_secondary))
                 .child(text(title).font(theme::PRODUCT_TITLE).color(t.text)),
         );
 
@@ -1301,14 +1296,9 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             col()
                                 .gap(1.0)
                                 .child(
-                                    text("Correo local (sin servidor)")
-                                        .font(theme::CHIP_SUB)
+                                    text("Código local (sin servidor)")
+                                        .font(theme::CAPTION)
                                         .color(t.text_secondary),
-                                )
-                                .child(
-                                    text("Código de verificación")
-                                        .font(theme::CHIP_TITLE)
-                                        .color(t.text),
                                 ),
                         )
                         .child(text(code.clone()).font(theme::NUMERIC).color(t.text)),
@@ -1352,13 +1342,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .padding(24.0)
         .gap(16.0)
         .child(header)
-        .child(form)
-        .child(
-            text("Tu sesión y tus preferencias quedan ligadas a tu perfil.")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary)
-                .wrap(),
-        );
+        .child(form);
 
     row()
         .key("auth-scrim")

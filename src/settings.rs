@@ -32,16 +32,7 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(text("Ajustes").font(theme::SECTION_TITLE).color(t.text))
-                .child(
-                    text(format!(
-                        "{} · {}",
-                        s.theme_style.label(),
-                        s.appearance.label()
-                    ))
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary),
-                ),
+                .child(text("Ajustes").font(theme::SECTION_TITLE).color(t.text)),
         )
         .child(theme_card(s, t))
         .child(update_card(s, t))
@@ -152,8 +143,8 @@ fn mini_theme_panel(dark: bool, style: ThemeStyle) -> El {
     col()
         .grow(1.0)
         .min_w(0.0)
-        .h(58.0)
-        .padding(4.0)
+        .h(44.0)
+        .padding(3.0)
         .radius(10.0)
         .fill(p.canvas)
         .border(1.0, p.panel_border)
@@ -233,9 +224,9 @@ fn theme_swatch(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .grow(1.0)
-            .min_w(280.0)
+            .min_w(200.0)
             .center_y()
-            .gap(10.0)
+            .gap(8.0)
             .padding(8.0)
             .radius(12.0)
             .fill(if selected {
@@ -253,14 +244,21 @@ fn theme_swatch(
                 row()
                     .key("theme-swatch-previews")
                     .inert()
-                    .w(144.0)
-                    .gap(6.0)
+                    .w(80.0)
+                    .shrink()
+                    .gap(4.0)
                     .child(mini_theme_panel(true, style))
                     .child(mini_theme_panel(false, style)),
             )
-            .child(text(label).font(theme::CARD_TITLE).color(t.text))
-            .child(el().grow(1.0))
-            .child(mark),
+            .child(
+                text(label)
+                    .font(theme::CARD_TITLE)
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(mark.shrink()),
     )
 }
 
@@ -655,7 +653,7 @@ fn update_card(s: &State, t: &Tokens) -> El {
     card.child(crate::merchant_ui::toggle_row(
         "settings-auto-update",
         "Actualizaciones automáticas",
-        "Comprueba y descarga versiones firmadas al iniciar y cada 6 horas.",
+        "Al iniciar y cada 6 horas; solo versiones firmadas.",
         s.updater.auto_check,
         false,
         t,
@@ -869,7 +867,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             filters_dirty,
             pill(
                 "settings-reset-filters",
-                "Restablecer",
+                "Filtros",
                 "Restablecer filtros",
                 None,
                 t.text,
@@ -928,7 +926,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             prefs_dirty,
             pill(
                 "settings-reset-prefs",
-                "Restablecer",
+                "Preferencias",
                 "Restablecer preferencias",
                 None,
                 t.text,
@@ -1120,7 +1118,7 @@ fn data_card(t: &Tokens) -> El {
             "settings-data-map",
             &MAP_PIN_ICON,
             "Mapa",
-            "© OpenStreetMap".to_string(),
+            "© OpenStreetMap contributors".to_string(),
             t,
         ))
         .child(meta_row(

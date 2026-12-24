@@ -284,7 +284,7 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
             .h(30.0)
             .px(10.0)
             .gap(6.0)
-            .radius(15.0)
+            .radius(10.0)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -297,7 +297,7 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
                 tx.focus_when_shown(if count > 0 { "cart-next" } else { "cart-close" }, ring);
             })
             .child(icon(&BAG_ICON, 15.0).color(t.text))
-            .child(text("Carrito").font(theme::NAV_LABEL).color(t.text)),
+            .child(text("Carrito").font(theme::TAB_LABEL).color(t.text)),
         t,
     );
     if count > 0 {
@@ -757,11 +757,6 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             col()
                 .key("product-desc-card")
                 .w_full()
-                .padding(12.0)
-                .radius(12.0)
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
                 .child(
                     text(product.description)
                         .key("product-description")
@@ -1067,19 +1062,10 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                 .min_w(0.0)
                 .gap(5.0)
                 .child(
-                    row()
-                        .gap(6.0)
-                        .center_y()
-                        .child(
-                            text(product.business.to_uppercase())
-                                .font(theme::EYEBROW)
-                                .color(t.text_secondary),
-                        )
-                        .child(
-                            text(format!("· {}", city.to_uppercase()))
-                                .font(theme::EYEBROW)
-                                .color(t.text_secondary),
-                        ),
+                    text(format!("{} · {city}", product.business))
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .truncate(),
                 )
                 .child(header_pills),
         )
@@ -1168,11 +1154,11 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
 
 fn step_title(flow: &Flow) -> (&'static str, &'static str) {
     match flow.step {
-        Step::Cart => ("PASO 1 DE 4", "Tu carrito"),
-        Step::Fulfillment => ("PASO 2 DE 4", "Entrega"),
-        Step::Payment => ("PASO 3 DE 4", "Pago"),
-        Step::Review => ("PASO 4 DE 4", "Confirmar pedido"),
-        Step::Done => ("LISTO", "Pedido confirmado"),
+        Step::Cart => ("", "Tu carrito"),
+        Step::Fulfillment => ("", "Entrega"),
+        Step::Payment => ("", "Pago"),
+        Step::Review => ("", "Confirmar pedido"),
+        Step::Done => ("", "Pedido confirmado"),
     }
 }
 
@@ -1199,12 +1185,13 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .py(10.0)
         .center_y()
         .justify_between()
-        .child(
-            col()
-                .gap(1.0)
-                .child(text(eyebrow).font(theme::EYEBROW).color(t.text_secondary))
-                .child(text(title).font(theme::SECTION_TITLE).color(t.text)),
-        )
+        .child({
+            let mut head = col().gap(1.0);
+            if !eyebrow.is_empty() {
+                head = head.child(text(eyebrow).font(theme::EYEBROW).color(t.text_secondary));
+            }
+            head.child(text(title).font(theme::SECTION_TITLE).color(t.text))
+        })
         .child(close_button("flow-close", t).on_press(|state: &mut State| {
             state.flow = None;
         }));
@@ -1289,12 +1276,12 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                     .child(icon(&BAG_ICON, 28.0).color(t.text_secondary)),
             )
             .child(
-                text("Tu carrito está vacío")
+                text("Carrito vacío")
                     .font(theme::PANEL_TITLE)
                     .color(t.text),
             )
             .child(
-                text("Explora los productos del inicio y agrega lo que quieras.")
+                text("Agrega productos para comenzar.")
                     .font(theme::BODY)
                     .color(t.text_secondary)
                     .align(Align::Center),
@@ -1659,7 +1646,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
             .child(location::user_location_row(s, t))
             .child(location::map_panel(s, t, true))
             .child(
-                text("Delivery express según tu ubicación definida. El negocio confirma el tiempo de entrega al aceptar el pedido.")
+                text("El negocio confirma el tiempo de entrega.")
                     .font(theme::CAPTION)
                     .color(t.text_secondary)
                     .wrap(),
@@ -1786,7 +1773,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
             )
             .child(cards)
             .child(
-                text("El negocio confirma el horario de retiro al aceptar el pedido.")
+                text("El negocio confirma el horario de retiro.")
                     .font(theme::CAPTION)
                     .color(t.text_secondary)
                     .wrap(),
@@ -1986,7 +1973,7 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 )
                 .child(el().w_full().h(1.0).fill(t.panel_border))
                 .child(
-                    text("Al confirmar te mostramos los datos SINPE del negocio para completar el pago.")
+                    text("Al confirmar verás los datos SINPE del negocio.")
                         .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .wrap(),
@@ -2435,11 +2422,6 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                         ),
                 )
                 .child(
-                    text("PEDIDO CONFIRMADO")
-                        .font(theme::EYEBROW)
-                        .color(t.success),
-                )
-                .child(
                     text(order.number.clone())
                         .key("order-number")
                         .font(theme::PRODUCT_TITLE)
@@ -2569,13 +2551,7 @@ fn order_timeline(number: &str, prefix: &str, t: &Tokens) -> El {
         .w_full()
         .gap(4.0)
         .child(steps);
-    if prefix == "done" {
-        timeline = timeline.child(
-            text("Estado actual: Confirmado")
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
-        );
-    }
+    let _ = prefix;
     timeline
 }
 

@@ -15,19 +15,19 @@
 //! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled);
 //! search, distances and per-category/business buckets come from `src/index.rs`.
 
+use std::time::Duration;
+
 use rune::{
-    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, spacer, text, text_input,
+    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
 };
 
 use crate::catalog::{self, Business, Product};
 use crate::icons::{
     ACTIVITY_ICON, ARROW_RIGHT_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
-    HEART_ICON, MAP_PIN_ICON, PLUS_ICON, SEARCH_ICON, STAR_ICON, STORE_ICON, X_ICON,
+    HEART_ICON, MAP_PIN_ICON, SEARCH_ICON, STORE_ICON, X_ICON,
 };
 use crate::index;
 use crate::location;
-use crate::notifications::{self, NoticeKind};
-use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
@@ -92,8 +92,8 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         // bounded products (first full product card visible without scroll) →
         // businesses → picks → reorder → recent.
         scroll
-            .child(hero(s, t))
             .child(top_row(s, t))
+            .child(hero(s, t))
             .child(categories(s, t))
             .child(products_section(s, &matched, t))
             .child(businesses(s, t))
@@ -228,29 +228,15 @@ pub(crate) fn promo_badge(idx: usize, label: &str, t: &Tokens) -> El {
 
 /// Small tonal capsule that reports a real count next to a section title.
 pub(crate) fn count_pill(label: String, t: &Tokens) -> El {
-    row()
-        .h(24.0)
-        .px(10.0)
-        .radius(12.0)
-        .center_y()
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+    crate::ui::count_text(label, t)
 }
 
-/// Editorial section heading: accent rule + eyebrow + title.
-pub(crate) fn section_heading(eyebrow: &str, title: &str, t: &Tokens) -> El {
+/// Quiet section title: no accent rule or repeated eyebrow.
+pub(crate) fn section_heading(_eyebrow: &str, title: &str, t: &Tokens) -> El {
     row()
+        .key("section-heading")
         .center_y()
-        .gap(10.0)
-        .child(el().w(3.0).h(34.0).radius(1.5).fill(t.accent))
-        .child(
-            col()
-                .gap(1.0)
-                .child(text(eyebrow).font(theme::EYEBROW).color(t.accent_text))
-                .child(text(title).font(theme::SECTION_TITLE).color(t.text)),
-        )
+        .child(text(title).font(theme::SECTION_TITLE).color(t.text))
 }
 
 /// Bottom scrim over a photo so overlay pills stay legible on bright shots.
@@ -301,11 +287,9 @@ const HERO_OVERLAY_W: f32 = 172.0;
 /// category or nearest business) with its own copy, photo, overlay card and
 /// primary call to action.
 struct HeroSlide {
-    eyebrow: &'static str,
     title: String,
     caption: String,
     cta_label: String,
-    card_tag: &'static str,
     card_title: String,
     card_meta: String,
     card_price: String,
@@ -346,38 +330,27 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
 
     [
         HeroSlide {
-            eyebrow: "LUMON · LIMÓN",
             title: "Lo bueno, a la vuelta.".to_string(),
-            caption: format!(
-                "{} productos · {} categorías · {} negocios.",
-                catalog::products().len(),
-                listed.len(),
-                catalog::businesses().len()
-            ),
+            caption: format!("{} productos en Limón.", catalog::products().len()),
             cta_label: format!("Ver {}", featured.name),
-            card_tag: "DESTACADO",
             card_title: featured.name.to_string(),
             card_meta: format!("{featured_options} opciones"),
             card_price: format_price(featured.price),
             slide_idx: featured_idx,
         },
         HeroSlide {
-            eyebrow: "CATEGORÍA TOP",
-            title: "Lo tuyo, recién hecho.".to_string(),
-            caption: format!("{cat_name} · {cat_count} productos listos para pedir."),
+            title: cat_name.clone(),
+            caption: format!("{cat_count} productos listos para pedir."),
             cta_label: format!("Ver {cat_name}"),
-            card_tag: "CATEGORÍA",
             card_title: cat_name.clone(),
             card_meta: product_count_label(cat_count),
             card_price: String::new(),
             slide_idx: cat_first,
         },
         HeroSlide {
-            eyebrow: "NEGOCIO CERCA",
-            title: "Tu próxima parada.".to_string(),
-            caption: format!("{} · {} · {}", biz.name, biz.category, biz_meta),
+            title: biz.name.to_string(),
+            caption: format!("{} · {}", biz.category, biz_meta),
             cta_label: format!("Ver {}", biz.name),
-            card_tag: "NEGOCIO",
             card_title: biz.name.to_string(),
             card_meta: biz_meta,
             card_price: format_rating(biz.rating, biz.rating_count),
@@ -433,69 +406,6 @@ fn hero(s: &State, t: &Tokens) -> El {
     let slide = &slides[active];
     let slide_idx = slide.slide_idx;
 
-    let glow = el()
-        .key("hero-glow")
-        .inert()
-        .absolute(-40.0, -160.0)
-        .size(460.0, 460.0)
-        .radius(230.0)
-        .radial_gradient(
-            [0.42, 0.5],
-            230.0,
-            [
-                (0.0, t.accent.alpha(0.16)),
-                (0.5, t.accent.alpha(0.05)),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        );
-
-    let hairline = el()
-        .key("hero-hairline")
-        .inert()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(2.0)
-        .linear_gradient(
-            std::f32::consts::FRAC_PI_2,
-            [
-                (0.0, t.accent.alpha(0.0)),
-                (0.35, t.accent.alpha(0.45)),
-                (0.5, t.accent.alpha(0.95)),
-                (0.65, t.accent.alpha(0.45)),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        );
-
-    let sheen = el()
-        .key("hero-sheen")
-        .inert()
-        .absolute(-0.06, -0.4)
-        .size(260.0, 260.0)
-        .radius(130.0)
-        .conic_gradient(
-            [0.5, 0.5],
-            0.0,
-            [
-                (0.0, t.accent.alpha(0.0)),
-                (0.22, t.accent.alpha(0.18)),
-                (0.42, t.accent.alpha(0.0)),
-                (0.75, t.accent.alpha(0.10)),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        )
-        .looping(LoopSpec::conic_angle(12.0));
-
-    let wash = el()
-        .key("hero-wash")
-        .inert()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .linear_gradient(
-            2.35,
-            [(0.0, t.accent.alpha(0.18)), (0.45, t.panel), (1.0, t.panel)],
-        );
-
     let cta = interactive(
         row()
             .key("hero-cta")
@@ -550,17 +460,13 @@ fn hero(s: &State, t: &Tokens) -> El {
             .press_on_return()
             .focus_ring(2.0, 2.0, t.accent)
             .h(40.0)
-            .px(14.0)
-            .radius(14.0)
+            .px(10.0)
+            .radius(10.0)
             .center_y()
-            .fill(t.control)
-            .border(1.0, t.control)
-            .border_layout()
-            .hover_fill(t.control_strong)
-            .hover_border(t.control_strong)
-            .press_fill(t.press)
+            .hover(t.hover)
+            .press(t.press)
             .on_press(|state: &mut State| state.go_to(1))
-            .child(text("Explorar todo").font(theme::BUTTON).color(t.text)),
+            .child(text("Explorar").font(theme::BUTTON).color(t.text_secondary)),
     );
 
     // A collapsed chat restores full width, so the photo pane returns; with
@@ -590,23 +496,6 @@ fn hero(s: &State, t: &Tokens) -> El {
         .py(6.0)
         .gap(2.0)
         .justify_center()
-        .child(
-            row().center_y().gap(4.0).child(
-                row()
-                    .h(20.0)
-                    .px(8.0)
-                    .radius(10.0)
-                    .gap(4.0)
-                    .center_y()
-                    .fill(t.accent_soft)
-                    .child(el().key("dot").size(6.0, 6.0).radius(3.0).fill(t.accent))
-                    .child(
-                        text(slide.eyebrow)
-                            .font(theme::EYEBROW)
-                            .color(t.accent_text),
-                    ),
-            ),
-        )
         .child(title_el);
     if !compact {
         copy = copy.child(
@@ -641,13 +530,8 @@ fn hero(s: &State, t: &Tokens) -> El {
             .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
-            .hover_border(t.accent)
+            .hover_fill(t.control_strong)
             .press(t.press)
-            .child(
-                text(slide.card_tag)
-                    .font(theme::EYEBROW)
-                    .color(t.accent_text),
-            )
             .child(
                 text(slide.card_title.clone())
                     .font(theme::CARD_TITLE)
@@ -728,23 +612,6 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .justify_end()
                 .gap(6.0)
-                .child(
-                    row()
-                        .h(26.0)
-                        .px(8.0)
-                        .radius(13.0)
-                        .center_y()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .role("status")
-                        .label(format!("Diapositiva {} de {}", active + 1, HERO_SLIDES))
-                        .child(
-                            text(format!("{} / {}", active + 1, HERO_SLIDES))
-                                .font(theme::CHIP_SUB)
-                                .color(t.text_secondary),
-                        ),
-                )
                 .child(hero_arrow(
                     "hero-prev",
                     "Diapositiva anterior",
@@ -790,10 +657,7 @@ fn hero(s: &State, t: &Tokens) -> El {
                 _ => false,
             },
         )
-        .child(wash)
-        .child(glow)
-        .child(sheen)
-        .child(hairline);
+        .child(el().key("hero-wash").inert().absolute(0.0, 0.0).w_full().h_full().fill(t.panel));
     hero = if compact {
         hero.child(copy).child(controls)
     } else {
@@ -832,7 +696,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
             text_input(&s.search, theme::BODY)
                 .key("home-search-input")
                 .label("Buscar productos o negocios")
-                .placeholder("Busca productos o negocios…", t.text_secondary)
+                .placeholder("Buscar productos y negocios…", t.text_secondary)
                 .color(t.text)
                 .align_y(Align::Center)
                 .grow(1.0)
@@ -967,15 +831,6 @@ fn categories(s: &State, t: &Tokens) -> El {
                 state.category = 0;
                 state.business_filter = None;
             })
-            .child(
-                icon(&PLUS_ICON, 13.0)
-                    .color(if all_active {
-                        t.on_accent
-                    } else {
-                        t.text_secondary
-                    })
-                    .group_color(if all_active { t.on_accent } else { t.text }),
-            )
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
                 t.on_accent
             } else {
@@ -1277,7 +1132,7 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
 }
 
 /// Bounded product section shared by the default home and search mode: true
-/// total in the count pill, adaptive card grid and a "Ver todos en Explorar"
+/// total in the count pill, adaptive card grid and a "Ver todos"
 /// hand-off that keeps the active query and filters.
 fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
     let searching = !s.search.text.trim().is_empty();
@@ -1334,7 +1189,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
     if total > 0 {
         meta = meta.child(see_all_action(
             "products-see-all",
-            "Ver todos en Explorar",
+            "Ver todos",
             t,
             |state: &mut State| state.go_to(1),
         ));
@@ -1401,19 +1256,15 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
             .gap(5.0)
             .radius(14.0)
             .center_y()
-            .fill(if fav_active { t.accent } else { t.control })
-            .border(1.0, if fav_active { t.accent } else { t.panel_border })
+            .fill(if fav_active { t.accent_soft } else { t.control })
+            .border(1.0, if fav_active { t.accent.alpha(0.4) } else { t.panel_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .hover_fill(if fav_active {
-                t.accent_hover
-            } else {
-                t.control_strong
-            })
+            .hover_fill(t.control_strong)
             .on_press(|state: &mut State| state.only_favorites = !state.only_favorites)
             .child(icon(&HEART_ICON, 12.0).color(if fav_active {
-                t.on_accent
+                t.accent_text
             } else {
                 t.text_secondary
             }))
@@ -1421,7 +1272,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 text("Favoritos")
                     .font(theme::TAB_LABEL)
                     .color(if fav_active {
-                        t.on_accent
+                        t.accent_text
                     } else {
                         t.text_secondary
                     }),
@@ -1449,30 +1300,22 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 .px(12.0)
                 .radius(14.0)
                 .center_y()
-                .fill(if active { t.accent } else { t.control })
-                .border(1.0, if active { t.accent } else { t.panel_border })
+                .fill(if active { t.accent_soft } else { t.control })
+                .border(1.0, if active { t.accent.alpha(0.4) } else { t.panel_border })
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
-                .hover_fill(if active {
-                    t.accent_hover
-                } else {
-                    t.control_strong
-                })
-                .press_fill(if active { t.accent_press } else { t.press })
-                .hover_border(if active { t.accent_hover } else { t.accent })
-                .press_border(if active { t.accent_press } else { t.accent })
-                .hover_group()
+                .hover_fill(t.control_strong)
+                .hover_border(if active { t.accent.alpha(0.4) } else { t.panel_border })
                 .on_press(move |state: &mut State| state.sort = idx)
                 .child(
                     text(*label)
                         .font(theme::TAB_LABEL)
                         .color(if active {
-                            t.on_accent
+                            t.accent_text
                         } else {
                             t.text_secondary
-                        })
-                        .group_color(if active { t.on_accent } else { t.text }),
+                        }),
                 ),
         ));
     }
@@ -1540,210 +1383,24 @@ fn products_empty(searching: bool, t: &Tokens) -> El {
 
 /// Fixed-width product card used by the Favoritos grid.
 fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
-    product_card_inner(s, idx, p, t, false)
+    crate::marketplace_ui::product_card(
+        s,
+        idx,
+        p,
+        t,
+        crate::marketplace_ui::ProductCardOptions::fixed("product"),
+    )
 }
 
 /// Stretching product card for the adaptive home/search grid.
 fn product_card_grid(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
-    product_card_inner(s, idx, p, t, true)
-}
-
-fn product_card_inner(s: &State, idx: usize, p: &Product, t: &Tokens, fill: bool) -> El {
-    let price = format_price(p.price);
-    let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
-    let favorite = s.favorites.contains(&idx);
-    let quick_price = p.price;
-    let has_options = !p.options.is_empty();
-    let option_count: usize = p.options.iter().map(|g| g.choices.len()).sum();
-
-    let fav_label = if favorite {
-        format!("Quitar de favoritos: {}", p.name)
-    } else {
-        format!("Guardar en favoritos: {}", p.name)
-    };
-    let fav_name = p.name.to_string();
-    let fav_business = p.business.to_string();
-    let heart = interactive(
-        el().key(format!("fav-{idx}"))
-            .role("button")
-            .label(fav_label.clone())
-            .help(fav_label)
-            .checked(favorite)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .hover_alone()
-            .pin(None, Some(8.0), Some(8.0), None)
-            .size(26.0, 26.0)
-            .radius(13.0)
-            .center()
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .press_scale(0.9)
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                if let Some(pos) = state.favorites.iter().position(|f| *f == idx) {
-                    state.favorites.remove(pos);
-                    toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
-                } else {
-                    state.favorites.push(idx);
-                    toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
-                    notifications::push(
-                        state,
-                        tx,
-                        "Guardado en favoritos",
-                        format!("{fav_name} · {fav_business}"),
-                        NoticeKind::Favorite,
-                    );
-                }
-            })
-            .child(icon(&HEART_ICON, 13.0).color(if favorite {
-                t.danger
-            } else {
-                t.text_secondary
-            })),
-    );
-
-    let quick_label = if has_options {
-        format!("Elegir opciones de {}", p.name)
-    } else {
-        format!("Agregar {} al carrito", p.name)
-    };
-    let quick_add = interactive(
-        el().key(format!("quick-add-{idx}"))
-            .role("button")
-            .label(quick_label.clone())
-            .help(quick_label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .hover_alone()
-            .pin(None, None, Some(8.0), Some(8.0))
-            .size(28.0, 28.0)
-            .radius(14.0)
-            .center()
-            .fill(t.accent)
-            .border(1.5, t.on_accent.alpha(0.6))
-            .border_layout()
-            .hover_fill(t.accent_hover)
-            .press_fill(t.accent_press)
-            .press_scale(0.92)
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                if has_options {
-                    state.open_product(idx);
-                } else {
-                    state.cart.push(CartItem {
-                        product_idx: idx,
-                        qty: 1,
-                        choices: Vec::new(),
-                        unit_price: quick_price,
-                    });
-                    toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
-                }
-            })
-            .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
-    );
-
-    let mut card_label = format!("{} — {} — {} — {}", p.name, p.business, price, p.category);
-    if has_options {
-        card_label.push_str(&format!(" — {option_count} opciones"));
-    }
-    let mut card = col()
-        .key(format!("product-{idx}"))
-        .role("button")
-        .label(card_label)
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, t.accent)
-        .min_w(0.0)
-        .h(256.0)
-        .radius(14.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .clip_rounded(14.0)
-        .hover(t.hover)
-        .hover_fill(t.control_strong)
-        .press(t.press)
-        .on_press(move |state: &mut State| {
-            state.open_product(idx);
-        })
-        .child(
-            el().key("product-photo")
-                .w_full()
-                .h(PRODUCT_PHOTO_H)
-                .corners([14.0, 14.0, 0.0, 0.0])
-                .clip_rounded(14.0)
-                .child(image_el(photo, t))
-                .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
-                .child(promo_badge(idx, promo_label(p), t).absolute(8.0, 8.0))
-                .child(if has_options {
-                    row()
-                        .key("product-options-pill")
-                        .absolute(8.0, 32.0)
-                        .h(20.0)
-                        .px(7.0)
-                        .radius(10.0)
-                        .center_y()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .child(
-                            text(format!("{option_count} opciones"))
-                                .font(theme::CHIP_SUB)
-                                .color(t.accent_text),
-                        )
-                } else {
-                    el().key("product-options-pill").hidden(true)
-                })
-                .child(heart)
-                .child(quick_add),
-        )
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .padding(10.0)
-                .gap(2.0)
-                .child(
-                    text(p.category)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate()
-                        .help_when_truncated(p.category),
-                )
-                .child(
-                    text(p.name)
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .wrap()
-                        .max_lines(2)
-                        .help_when_truncated(p.name),
-                )
-                .child(
-                    text(p.business)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate()
-                        .help_when_truncated(p.business),
-                )
-                .child(spacer())
-                .child(
-                    row().w_full().center_y().justify_between()
-                        .child(
-                            text(price.clone())
-                                .font(theme::PRICE)
-                                .color(t.text),
-                        ),
-                ),
-        );
-    if !fill {
-        card = card.w(PRODUCT_CARD_W);
-    }
-    interactive(card)
+    crate::marketplace_ui::product_card(
+        s,
+        idx,
+        p,
+        t,
+        crate::marketplace_ui::ProductCardOptions::grid("product"),
+    )
 }
 
 /// Distance-sorted business strip for the default home (query empty). Cards
@@ -1856,157 +1513,99 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
 }
 
 fn business_strip(s: &State, visible: Vec<(usize, &Business, f32)>, t: &Tokens) -> El {
-    let mut grid = row().key("business-grid").w_full().scroll_x().gap(10.0);
+    let mut grid = row()
+        .key("business-grid")
+        .w_full()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
+        .gap(10.0)
+        .on_scroll_offset_state(
+            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+                if (pos.max[0] - state.home_biz_scroll_max).abs() > 0.5 {
+                    state.home_biz_scroll_max = pos.max[0];
+                }
+                if matches!(
+                    pos.source,
+                    rune::ScrollSource::Direct
+                        | rune::ScrollSource::Momentum
+                        | rune::ScrollSource::EdgeReturn
+                ) {
+                    state.home_biz_scroll_x = pos.offset[0];
+                    state.home_biz_scroll_hold_until = tx.clock() + 2.5;
+                    state.home_biz_scroll_at = 0.0;
+                    state.home_biz_scroll_dir = if pos.offset[0] < pos.max[0] / 2.0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                }
+            },
+        );
     for (idx, business, km) in visible.into_iter().take(12) {
         grid = grid.child(business_card(s, idx, business, km, t));
     }
     grid
 }
 
-fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El {
-    let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
-    let dist = if km.is_finite() {
-        format!("{km:.1} km").replace('.', ",")
+/// Slow odometer ticker for the Cliente home business strip: Rune's own scroll
+/// glide drifts the row very slowly from edge to edge, bouncing when it lands.
+/// User wheel/drag wins and pauses the drift for a moment so businesses can be
+/// inspected without the row fighting the pointer.
+pub fn advance_business_marquee(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    let on_home = s.role == Role::Cliente
+        && s.selected == 0
+        && s.business_view.is_none()
+        && s.search.text.trim().is_empty();
+    if !on_home {
+        s.home_biz_scroll_at = 0.0;
+        return false;
+    }
+    if s.home_biz_scroll_max <= 1.0 {
+        tx.wake_after(Duration::from_millis(250));
+        return false;
+    }
+    if s.home_biz_scroll_hold_until > clock {
+        let wait = (s.home_biz_scroll_hold_until - clock).clamp(0.05, 0.5);
+        tx.wake_after(Duration::from_secs_f64(wait));
+        return false;
+    }
+    if s.home_biz_scroll_at > clock {
+        tx.wake_after(Duration::from_secs_f64((s.home_biz_scroll_at - clock).clamp(0.1, 1.0)));
+        return false;
+    }
+    let max = s.home_biz_scroll_max.max(1.0);
+    let target = if s.home_biz_scroll_dir >= 0.0 {
+        max
     } else {
-        "Sin ubicación".to_string()
+        0.0
     };
-    let meta = format!("{} min · {dist}", b.prep_minutes);
-    let rating = format_rating(b.rating, b.rating_count);
-    let product_label = product_count_label(index::business_products(idx).len());
-    let address = if b.address.trim().is_empty() {
-        b.city
-    } else {
-        b.address
-    };
-    let card_label = format!(
-        "Ver {} — {} — {rating} — {product_label} — {meta} — {address} — {dist}",
-        b.name, b.category
+    let start = s.home_biz_scroll_x.clamp(0.0, max);
+    let distance = (target - start).abs();
+    if distance <= 1.0 {
+        s.home_biz_scroll_dir = -s.home_biz_scroll_dir;
+        s.home_biz_scroll_at = clock;
+        tx.wake_after(Duration::from_millis(120));
+        return false;
+    }
+    // Very slow drift: ~22 points/second, overdamped so it never snaps.
+    let duration = (distance / 22.0).clamp(4.0, 120.0);
+    let spring = rune::Spring::new(duration, -0.65);
+    tx.scroll_to_glide(
+        "business-grid",
+        target,
+        0.0,
+        rune::ScrollGlide::new().spring(spring).pre_jump(false),
     );
+    s.home_biz_scroll_x = target;
+    s.home_biz_scroll_dir = -s.home_biz_scroll_dir;
+    s.home_biz_scroll_at = clock + f64::from(duration) + 0.5;
+    tx.wake_after(Duration::from_secs_f64(f64::from(duration) + 0.5));
+    false
+}
 
-    let photo_el = el()
-        .key("business-photo")
-        .w_full()
-        .h(BUSINESS_PHOTO_H)
-        .child(image_el(photo, t))
-        .child(photo_scrim(BUSINESS_PHOTO_H - 58.0, 58.0, t))
-        .child(
-            row()
-                .key("biz-distance")
-                .absolute(8.0, 8.0)
-                .h(22.0)
-                .px(8.0)
-                .radius(11.0)
-                .center_y()
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(text(dist).font(theme::CHIP_SUB).color(t.accent_text)),
-        )
-        .child(
-            row()
-                .key("biz-product-count")
-                .absolute(8.0, BUSINESS_PHOTO_H - 8.0 - 22.0)
-                .h(22.0)
-                .px(8.0)
-                .radius(11.0)
-                .center_y()
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text(product_label)
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                ),
-        );
-
-    interactive(
-        col()
-            .key(format!("business-{idx}"))
-            .role("button")
-            .label(card_label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .w(252.0)
-            .radius(14.0)
-            .fill(t.control)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .clip_rounded(14.0)
-            .hover(t.hover)
-            .hover_fill(t.control_strong)
-            .hover_border(t.accent.alpha(0.5))
-            .press(t.press)
-            .on_press(move |state: &mut State| {
-                state.open_storefront(idx);
-            })
-            .child(photo_el)
-            .child(
-                col()
-                    .w_full()
-                    .padding(12.0)
-                    .gap(6.0)
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .justify_between()
-                            .gap(6.0)
-                            .child(
-                                text(b.name)
-                                    .font(theme::CARD_TITLE)
-                                    .color(t.text)
-                                    .truncate()
-                                    .help_when_truncated(b.name),
-                            )
-                            .child(
-                                row()
-                                    .gap(3.0)
-                                    .center_y()
-                                    .child(icon(&STAR_ICON, 11.0).color(t.warning))
-                                    .child(
-                                        text(rating).font(theme::CHIP_SUB).color(t.text_secondary),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(6.0)
-                            .child(
-                                text(b.category)
-                                    .font(theme::CAPTION)
-                                    .color(t.text_secondary)
-                                    .truncate()
-                                    .help_when_truncated(b.category),
-                            )
-                            .child(
-                                text(meta.clone())
-                                    .font(theme::CAPTION)
-                                    .color(t.text_secondary)
-                                    .truncate()
-                                    .help_when_truncated(meta),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .justify_between()
-                            .gap(6.0)
-                            .child(
-                                text(address)
-                                    .font(theme::CAPTION)
-                                    .color(t.text_secondary)
-                                    .truncate()
-                                    .help_when_truncated(address),
-                            )
-                            .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.accent_text)),
-                    ),
-            ),
-    )
+fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El {
+    crate::marketplace_ui::business_card(s, idx, b, km, t)
 }
 
 /// Favoritos panel (Cliente): products hearted from the product window.
@@ -2089,34 +1688,24 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
             col()
                 .key("favorites-empty")
                 .role("status")
-                .label("Sin favoritos todavía. Toca el corazón en la ventana de un producto para guardarlo aquí.")
+                .label("Sin favoritos. Guarda productos con el corazón.")
                 .w_full()
                 .py(28.0)
                 .center()
                 .gap(8.0)
-                .radius(14.0)
-                .clip_rounded(14.0)
-                .radial_gradient(
-                    [0.5, 0.0],
-                    320.0,
-                    [
-                        (0.0, t.accent.alpha(0.05)),
-                        (1.0, t.accent.alpha(0.0)),
-                    ],
-                )
                 .child(
-                    icon(&HEART_ICON, 34.0)
+                    icon(&HEART_ICON, 32.0)
                         .color(t.text_secondary)
                         .a11y_hidden(),
                 )
                 .child(
-                    text("Sin favoritos todavía")
+                    text("Sin favoritos")
                         .font(theme::PANEL_TITLE)
                         .color(t.text),
                 )
                 .child(
-                    text("Toca el corazón en la ventana de un producto para guardarlo aquí.")
-                        .font(theme::BODY)
+                    text("Guarda productos con el corazón.")
+                        .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .align(Align::Center),
                 )
@@ -2124,7 +1713,7 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                     interactive(
                         row().key("favorites-empty-action")
                             .role("button")
-                            .label("Explorar el catálogo")
+                            .label("Explorar")
                             .focusable(true)
                             .press_on_return()
                             .focus_ring(2.0, 2.0, t.accent)
@@ -2138,7 +1727,7 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                             .press(t.press)
                             .on_press(|state: &mut State| state.go_to(1))
                             .child(
-                                text("Explorar el catálogo")
+                                text("Explorar")
                                     .font(theme::TAB_LABEL)
                                     .color(t.accent_text),
                             ),

@@ -19,9 +19,8 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
     let categories = home::product_categories().len();
     let products = catalog::products().len();
     let businesses = catalog::businesses().len();
-    let marketplace = format!(
-        "{categories} categorías, {products} productos y {businesses} negocios reales de Limón."
-    );
+    let _ = (categories, products, businesses);
+    let marketplace = "Catálogo real de Limón.".to_string();
 
     let shortcut_keys = row()
         .key("onb-shortcut-keys")
@@ -47,7 +46,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             "onb-feature-orders",
             &TRUCK_ICON,
             "Pedidos completos",
-            "Carrito, recoger o delivery express, SINPE Móvil o efectivo y seguimiento."
+            "Carrito, entrega, pago y seguimiento."
                 .to_string(),
             None,
             t,

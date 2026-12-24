@@ -2563,7 +2563,7 @@ pub fn invites_panel(s: &State, t: &Tokens) -> El {
             "agency-invites-head",
             "INVITACIONES",
             "Invitaciones",
-            "Vinculación real de couriers con QR o código desde la app Lumon móvil.",
+            "Couriers vinculados con QR o código desde la app Lumon móvil.",
             None,
             t,
         ),
@@ -2583,7 +2583,7 @@ pub fn invites_panel(s: &State, t: &Tokens) -> El {
         "agency-invites-empty",
         &MAIL_ICON,
         "Sin servicio",
-        "Las invitaciones reales requieren Fleet Node. Solo un courier autenticado en la app Lumon móvil puede canjear el QR o código; no hay preinvitaciones locales ni alta manual.",
+        "Las invitaciones requieren Fleet Node. Un courier autenticado en la app Lumon móvil canjea el QR o código.",
         Some(merchant_ui::button(
             "agency-invites-open-admin",
             "Abrir Administración",
@@ -4294,11 +4294,7 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
             "agency-admin-head",
             "CONTROL DE AGENCIA",
             "Administración",
-            if node {
-                "Fleet Node, permisos, datos retenidos, diagnóstico y auditoría."
-            } else {
-                "Solo datos locales. Activa Fleet Node con un clic para couriers reales."
-            },
+            "",
             Some(header_actions),
             t,
         ),
@@ -4306,9 +4302,9 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
     scroll = scroll.child(keyed_info_note(
         "agency-admin-info",
         if node {
-            "El token de administración viaja solo en cabeceras y nunca se guarda en preferencias."
+            "El token viaja solo en cabeceras; nunca se guarda en preferencias."
         } else {
-            "Sin servicio. Activa Fleet Node local con un clic; no necesitas configurar variables ni tokens."
+            "Sin servicio. Activa Fleet Node local con un clic."
         },
         t,
     ));
@@ -4565,7 +4561,7 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
                 t,
             ))
             .child(hint(
-                "Elige qué datos vencidos eliminar manualmente. El Fleet Node aplica su política de retención y registra la limpieza en auditoría.",
+                "Elige qué datos vencidos eliminar. El nodo registra la limpieza en auditoría.",
                 t,
             ))
             .child(retention_scope_toggles(s, t, true, can_retention))
@@ -4936,22 +4932,41 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
 }
 
 fn node_row(key: &'static str, copy: String, t: &Tokens) -> El {
-    row()
+    let mut row = row()
         .key(key)
         .w_full()
-        .padding(10.0)
-        .radius(12.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(
+        .py(7.0)
+        .gap(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.divider);
+    if let Some((label, value)) = copy.split_once(": ") {
+        row = row
+            .child(
+                text(label.to_string())
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary)
+                    .w(150.0)
+                    .shrink(),
+            )
+            .child(
+                text(value.to_string())
+                    .font(theme::CARD_TITLE)
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap(),
+            );
+    } else {
+        row = row.child(
             text(copy)
-                .font(theme::CHIP_TITLE)
-                .color(t.text)
-                .wrap()
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
                 .grow(1.0)
-                .min_w(0.0),
-        )
+                .min_w(0.0)
+                .wrap(),
+        );
+    }
+    row
 }
 
 // ---------------------------------------------------------------------------

@@ -6,6 +6,18 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Changed — Quiet Interface UI polish
+
+- **Shared primitives** — added `src/ui.rs` (quiet section header, count caption, focus helpers, quiet action, empty block) and `src/marketplace_ui.rs` (single product card + business card) reused by Home, Explorar, Storefront and Favoritos.
+- **Cliente Home** — search/location first, quieter hero without decorative glow/eyebrows/counter/overlay tags, clean section titles without accent bars or count capsules, decluttered product cards (no repeated `Envío ₡0`/options overlays), single-metadata business cards, quieter Favoritos empty state and selected sort pills.
+- **Explorar / Storefront** — duplicate result footer removed, auto-fill grid, active filter chips only when the filter column is collapsed, cleaner product rows, shared storefront card, single-line banner metadata and shorter helpers.
+- **Commerce / overlays** — removed `PASO n DE 4` and duplicate confirmation/tracking status copy, flattened product description surface, shortened cart/payment/chat/notifications/auth/location/onboarding/palette copy and helpers, removed chat info banner; honest labels, keys and disabled states preserved.
+- **Settings / Auth** — removed duplicate settings theme caption, compact theme swatches, distinct reset labels (`Filtros` / `Preferencias`), shorter update toggle copy, full OSM attribution; shorter auth subtitles/footer/verification copy.
+- **Operations** — `merchant_ui::page_header` no longer renders duplicate eyebrows, `roles::section_header` is quiet, KPI labels render sentence case, Administration node rows are compact label/value rows with divider hairlines, duplicate Negocio shortcut deck removed, long merchant/Fleet helper copy trimmed while preserving permission guards, denied states, retention and invite/QR safety.
+- **Shell** — stronger Mono active nav state, focus rings on sidebar/profile/titlebar controls, unified 30 px titlebar controls with 10 px radius, 16 px popovers, panel padding 18 and nav height 36.
+- **Theme swatches / business rail** — fixed selected theme check overflowing its card edge and kept full labels visible; Negocio business picker is now a horizontal slot-roller rail with wheel scrolling, mandatory x-snap, center alignment, edge fades and selection auto-centering for large lists.
+- **Docs** — `DESIGN.md` and mirrored design skill describe Quiet Interface; tests: 154 passing, 1 ignored.
+
 ### Added — Signed GitHub Releases updater
 
 - **Updater module (`src/updater/`)** — background checks against

@@ -663,7 +663,7 @@ pub fn dashboard_panel(s: &State, t: &Tokens) -> El {
         "agency-empty",
         "Sin servicio",
         "Sin couriers vinculados",
-        "El panel solo muestra métricas reales de couriers autenticados en la app Lumon móvil y vinculados a tu agencia con invitación QR o código. Toca Activar Fleet Node para encender el servicio local.",
+        "Solo se muestran couriers reales vinculados con invitación QR o código. Activa Fleet Node para encender el servicio local.",
     )
 }
 
@@ -783,7 +783,7 @@ pub fn couriers_panel(s: &State, t: &Tokens) -> El {
         "agency-roster-empty",
         "Sin servicio",
         "Couriers solo por invitación real",
-        "Un courier solo se agrega cuando inicia sesión en la app Lumon móvil y canjea una invitación de un solo uso con QR o código. No hay alta manual ni datos de ejemplo.",
+        "Un courier se agrega cuando canjea una invitación QR o código desde la app Lumon móvil. Sin alta manual ni datos de ejemplo.",
     )
 }
 
@@ -903,7 +903,7 @@ fn node_empty_or_loading(s: &State, t: &Tokens, key: &'static str) -> El {
     } else {
         (
             "Conectando al Fleet Node",
-            "Esperando la primera carga REST y el snapshot del WebSocket en vivo.",
+            "Esperando datos del nodo.",
         )
     };
     empty_state(key, &ACTIVITY_ICON, title, body, action, t)
@@ -1010,7 +1010,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
 
     if !online {
         content = content.child(crate::merchant_ui::info_note(
-            "Sin conexión en vivo con el Fleet Node: las últimas posiciones se muestran como sin señal, nunca como ubicación actual.",
+            "Sin conexión en vivo: las posiciones se muestran como sin señal, nunca como actuales.",
             t,
         ));
     }
@@ -1043,7 +1043,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
     }
 
     content = content.child(crate::merchant_ui::info_note(
-        "Métricas del Fleet Node para couriers vinculados que trabajan con tu agencia. Turnos y ubicación llegan por el transporte configurado del nodo (OpenTunnel o directo).",
+        "Métricas del Fleet Node para couriers vinculados a tu agencia.",
         t,
     ));
 

@@ -89,7 +89,7 @@ impl UpdaterState {
     pub fn status_text(&self) -> String {
         match self.status {
             UpdaterStatus::Idle => "Sin comprobar".to_string(),
-            UpdaterStatus::Checking => "Buscando actualizaciones…".to_string(),
+            UpdaterStatus::Checking => "Buscando…".to_string(),
             UpdaterStatus::Downloading => match &self.available {
                 Some(info) => format!(
                     "Descargando v{}… {}%",

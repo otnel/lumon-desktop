@@ -9,6 +9,34 @@ LUMON is a contemporary neighborhood marketplace in Limón, Costa Rica, connecti
 - Brand mark: **B3 Beacon** — two symmetric solid panels, canonical geometry rotated 180° about (256, 256), drawn in `t.brand` (white on near-black `#0A0A0B`; black on white). No text inside the mark, no gradients, no outlines, no rotation.
 - Position: a native Rust + Rune window with no webview and no JavaScript; the UI must read as purpose-built software, never as a web template in a frame.
 
+## 1.1 Quiet Interface (UI polish)
+
+Vercel/opencode-inspired discipline without erasing LUMON: one hierarchy per
+view, fewer words, restrained accent, generous rhythm.
+
+- **Hierarchy:** one page title, one section title (`SECTION_TITLE`), item title
+  (`CARD_TITLE`), then metadata (`CAPTION`). Remove decorative eyebrows, accent
+  bars, duplicate subtitles and count capsules from normal chrome.
+- **Copy:** Spanish Costa Rica, sentence case, one idea per line, concrete
+  verbs. Empty state = title + at most one short line + one action. Errors =
+  inline cause + one recovery. Honest states (`Sin servicio`, `Solo datos
+  locales`, `Sin señal`, `Próximamente`, timestamps, OSM attribution) stay.
+- **Accent:** accent fill only for the primary CTA/active indicator; selected
+  pills/rows use `accent_soft` + `accent_text` + hairline; hover is colour-only
+  and never an accent border.
+- **Geometry:** panels 18, dialogs 20, popovers 16, cards 14, controls 10,
+  chips pill; primary buttons 44, inputs/secondary 40, compact controls 32,
+  titlebar controls 32 (titlebar height 40). Page gap 24, card pad 16,
+  heading→content 10, grid gap 12. Outer borders use `panel_border`; internal
+  separators use `divider`.
+- **Surfaces:** panel → card/row, no nested cards outside modals.
+- **Motion:** keep SNAPPY press feedback and existing reduced-motion cuts; no
+  new decorative loops, shadows or layout springs.
+- **Shared primitives:** `src/ui.rs` (section header, focus helpers, count,
+  quiet action, empty block), `src/marketplace_ui.rs` (product/business cards),
+  `src/merchant_ui.rs` (ops headers, metric grid, badges, buttons, fields,
+  modals). Existing element keys, roles, labels and actions stay stable.
+
 ## 2. Themes
 
 Three theme styles in Ajustes (`src/settings.rs`) and the onboarding sheet:

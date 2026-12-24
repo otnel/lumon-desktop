@@ -14,6 +14,7 @@ mod home;
 mod icons;
 mod index;
 mod location;
+mod marketplace_ui;
 mod merchant;
 mod merchant_ui;
 mod notifications;
@@ -29,6 +30,7 @@ mod theme;
 mod toasts;
 mod tracking;
 mod transition;
+mod ui;
 mod updater;
 mod view;
 
@@ -128,6 +130,12 @@ pub struct State {
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
     pub business_view: Option<usize>,
+    /// Odometer ticker for the Cliente home business strip.
+    pub home_biz_scroll_x: f32,
+    pub home_biz_scroll_max: f32,
+    pub home_biz_scroll_dir: f32,
+    pub home_biz_scroll_hold_until: f64,
+    pub home_biz_scroll_at: f64,
     /// Collapse the temporary chat panel to give the marketplace full width.
     pub chat_collapsed: bool,
     /// Explorar filter column visibility.
@@ -220,6 +228,11 @@ impl Default for State {
             reduce_motion: false,
             recent: Vec::new(),
             business_view: None,
+            home_biz_scroll_x: 0.0,
+            home_biz_scroll_max: 0.0,
+            home_biz_scroll_dir: 1.0,
+            home_biz_scroll_hold_until: 0.0,
+            home_biz_scroll_at: 0.0,
             chat_collapsed: false,
             explore_filters_open: true,
             explore_price: 0,
@@ -691,7 +704,8 @@ fn main() {
             let e = persistence::autosave(s);
             let f = fleet_node::poll(s, tx);
             let g = updater::poll(s, tx);
-            a || b || c || d || e || f || g
+            let h = home::advance_business_marquee(s, t, tx);
+            a || b || c || d || e || f || g || h
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)

@@ -720,12 +720,7 @@ fn location_draft_summary(s: &State, t: &Tokens) -> El {
                         .color(t.text)
                         .wrap(),
                 )
-                .child(
-                    text("Los negocios se ordenan por distancia a tu ubicación.")
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .wrap(),
-                ),
+,
         )
 }
 
@@ -740,14 +735,9 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .center_y()
         .justify_between()
         .child(
-            col()
-                .gap(2.0)
-                .child(text("UBICACIÓN").font(theme::EYEBROW).color(t.accent_text))
-                .child(
-                    text("¿Dónde estás?")
-                        .font(theme::SECTION_TITLE)
-                        .color(t.text),
-                ),
+            text("Ubicación")
+                .font(theme::SECTION_TITLE)
+                .color(t.text),
         )
         .child(close_button(t));
 
@@ -897,7 +887,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                         ),
                 ))
                 .child(
-                    text("Pide permiso al sistema para usar la ubicación del dispositivo, o escribe una dirección / latitud y longitud.")
+                    text("Escribe una dirección o usa tu ubicación.")
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary)
                         .wrap()

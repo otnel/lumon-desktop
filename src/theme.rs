@@ -29,8 +29,6 @@ pub const CHIP_SUB: TextStyle = TextStyle::new(11.5, 500.0).lh(15.0);
 pub const SMALL_BOLD: TextStyle = TextStyle::new(11.5, 600.0).lh(15.0);
 pub const NUMERIC: TextStyle = TextStyle::new(15.0, 700.0).lh(20.0);
 pub const STAT: TextStyle = TextStyle::new(22.0, 700.0).lh(26.0).tracking(-0.3);
-pub const STAT_CAPTION: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
-pub const PRICE_BADGE: TextStyle = TextStyle::new(13.5, 700.0).lh(18.0);
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 pub const CAPTION: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
@@ -110,17 +108,14 @@ pub struct Tokens {
     pub brand: Color,
     pub hover: Color,
     pub press: Color,
-    /// Focus ring colour — matches `accent`.
     pub focus: Color,
     pub accent: Color,
     pub accent_hover: Color,
     pub accent_press: Color,
     pub accent_text: Color,
     pub accent_soft: Color,
-    /// Accent at low alpha for subtle tinted surfaces (10% dark / 8% light).
     pub accent_wash: Color,
     pub on_accent: Color,
-    /// Hero wash gradient endpoints (from → panel).
     pub hero_from: Color,
     pub hero_to: Color,
     pub success: Color,

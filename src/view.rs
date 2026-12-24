@@ -177,13 +177,13 @@ const LEFT_TABS: &[&str] = &["Resumen", "Actividad"];
 pub const TITLEBAR_H: f32 = 40.0;
 const SIDEBAR_RATIO: f32 = 0.20;
 const SIDEBAR_PAD: f32 = 10.0;
-const PANEL_PAD: f32 = 14.0;
+const PANEL_PAD: f32 = 18.0;
 const PANEL_GAP: f32 = 10.0;
 const OUTER_PAD: f32 = 12.0;
 const PANEL_RADIUS: f32 = 18.0;
-const NAV_H: f32 = 38.0;
-const NAV_RADIUS: f32 = 12.0;
-const NAV_INDICATOR_H: f32 = 16.0;
+const NAV_H: f32 = 36.0;
+const NAV_RADIUS: f32 = 10.0;
+const NAV_INDICATOR_H: f32 = 14.0;
 
 /// Shared motion for controls: SNAPPY spring for colour/state, fast timed ease-out
 /// on press. No delayed hover curves, no whole-control scale — keeps pointer
@@ -400,7 +400,7 @@ fn account_menu(s: &State, t: &Tokens) -> El {
         .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.account_menu_open = false)
         .pin(Some(16.0), None, None, Some(92.0))
         .w(300.0)
-        .radius(18.0)
+        .radius(crate::ui::POPOVER_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
@@ -413,18 +413,17 @@ fn account_menu(s: &State, t: &Tokens) -> El {
                 .clip_x(),
         )
         .child(
-            text(format!("{} · Sesión activa", account.role.label()))
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
-        )
-        .child(
-            text(match &s.cloud.status {
-                crate::cloud::CloudStatus::Online => "Servidor conectado",
-                crate::cloud::CloudStatus::Connecting => "Conectando al servidor…",
-                crate::cloud::CloudStatus::Error(_) => "Sin conexión con el servidor",
-                crate::cloud::CloudStatus::Disabled => "Sesión local",
-            })
-            .font(theme::CHIP_SUB)
+            text(format!(
+                "{} · {}",
+                account.role.label(),
+                match &s.cloud.status {
+                    crate::cloud::CloudStatus::Online => "En línea",
+                    crate::cloud::CloudStatus::Connecting => "Conectando…",
+                    crate::cloud::CloudStatus::Error(_) => "Sin conexión",
+                    crate::cloud::CloudStatus::Disabled => "Sesión local",
+                }
+            ))
+            .font(theme::CAPTION)
             .color(t.text_secondary),
         );
     if s.cloud.enabled && s.cloud.providers.passkey {
@@ -566,7 +565,7 @@ fn update_popup(s: &State, t: &Tokens) -> El {
         })
         .pin(Some(16.0), None, None, Some(92.0))
         .w(320.0)
-        .radius(18.0)
+        .radius(crate::ui::POPOVER_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
@@ -657,15 +656,19 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
             .help(toggle_label)
             .focusable(true)
             .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
             .no_window_drag()
-            .size(28.0, 28.0)
-            .radius(8.0)
+            .size(30.0, 30.0)
+            .radius(10.0)
             .center()
-            .fill(t.canvas)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
             .hover(t.hover)
+            .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(|state: &mut State| state.sidebar_open = !state.sidebar_open)
-            .child(icon(&SIDEBAR_ICON, 16.0).color(t.text_secondary)),
+            .child(icon(&SIDEBAR_ICON, 15.0).color(t.text_secondary)),
     );
 
     let mut bar = row()
@@ -773,14 +776,18 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .checked(active)
             .focusable(true)
             .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
             .w_full()
             .h(NAV_H)
             .px(10.0)
             .gap(10.0)
             .radius(NAV_RADIUS)
             .center_y()
-            .fill(if active { t.accent_soft } else { t.canvas })
+            .fill(if active { t.control_strong } else { t.canvas })
+            .border(1.0, if active { t.accent.alpha(0.28) } else { t.canvas })
+            .border_layout()
             .hover(t.hover)
+            .hover_fill(if active { t.control_strong } else { t.control })
             .press(t.press)
             .on_press(move |state: &mut State| {
                 // Leaving a business storefront never keeps the left panel
@@ -845,6 +852,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             })
             .focusable(true)
             .press_on_return()
+            .focus_ring(1.5, 1.0, t.accent)
             .w_full()
             .h(48.0)
             .px(8.0)
@@ -896,7 +904,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                     .child(text(profile_title).font(theme::CHIP_TITLE).color(t.text))
                     .child(
                         text(profile_subtitle)
-                            .font(theme::CHIP_SUB)
+                            .font(theme::CAPTION)
                             .color(t.text_secondary)
                             .clip_x(),
                     ),
@@ -914,7 +922,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                 "v{} · Hecho para Limón",
                 crate::updater::current_version()
             ))
-            .font(theme::CHIP_SUB)
+            .font(theme::CAPTION)
             .color(t.text_secondary),
         );
 

@@ -8,21 +8,18 @@
 //! catalog index (`src/index.rs`). Empty and filtered-empty states are honest
 //! and actionable.
 
-use rune::{Align, El, ScrollSpec, col, el, icon, row, spacer, text, text_input};
+use rune::{Align, El, ScrollSpec, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::catalog::{self, Business, Product};
-use crate::home::{format_price, image_el, promo_badge, promo_label, section_heading};
+use crate::home::image_el;
 use crate::icons::{
-    CHEVRON_LEFT_ICON, HEART_ICON, MAP_PIN_ICON, PLUS_ICON, SEARCH_ICON, STAR_ICON, STORE_ICON,
+    CHEVRON_LEFT_ICON, MAP_PIN_ICON, SEARCH_ICON, STAR_ICON, STORE_ICON,
     X_ICON,
 };
 use crate::index;
 use crate::location;
-use crate::notifications::{self, NoticeKind};
-use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
-use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
 
 const BANNER_H: f32 = 176.0;
@@ -185,10 +182,9 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
                 .key("storefront-products-header")
                 .w_full()
                 .center_y()
-                .justify_between()
+                .justify_end()
                 .flex_wrap()
                 .gap(8.0)
-                .child(section_heading("CATÁLOGO", "Productos", t))
                 .child(header_meta),
         )
         .child(products_body);
@@ -339,34 +335,12 @@ fn identity_banner(
             row()
                 .key("storefront-banner-pills")
                 .center_y()
-                .gap(6.0)
+                .gap(5.0)
+                .child(icon(&STAR_ICON, 11.0).color(rune::Color::WHITE.alpha(0.88)))
                 .child(
-                    row()
-                        .key("storefront-category")
-                        .h(22.0)
-                        .px(8.0)
-                        .radius(11.0)
-                        .center_y()
-                        .fill(t.accent)
-                        .child(
-                            text(business.category)
-                                .font(theme::SMALL_BOLD)
-                                .color(t.on_accent),
-                        ),
-                )
-                .child(
-                    row()
-                        .key("storefront-rating")
-                        .h(22.0)
-                        .px(8.0)
-                        .gap(4.0)
-                        .radius(11.0)
-                        .center_y()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .child(icon(&STAR_ICON, 11.0).color(t.warning))
-                        .child(text(rating).font(theme::CHIP_SUB).color(t.text)),
+                    text(format!("{} · {rating}", business.category))
+                        .font(theme::CAPTION)
+                        .color(rune::Color::WHITE.alpha(0.88)),
                 ),
         )
         .child(
@@ -568,213 +542,14 @@ fn filter_chip(
     )
 }
 
-/// Fluid product card matching the marketplace product-card anatomy: photo
-/// overlays (options, favorite, price, quick-add) and an eyebrow/name/caption
-/// body. The card fills its grid column so every row stays uniform.
+/// Shared quiet product card.
 fn product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
-    let price = format_price(p.price);
-    let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
-    let favorite = s.favorites.contains(&idx);
-    let has_options = !p.options.is_empty();
-    let option_count: usize = p.options.iter().map(|group| group.choices.len()).sum();
-    let quick_price = p.price;
-    let caption = product_caption(p);
-
-    let fav_label = if favorite {
-        format!("Quitar de favoritos: {}", p.name)
-    } else {
-        format!("Guardar en favoritos: {}", p.name)
-    };
-    let fav_name = p.name.to_string();
-    let fav_business = p.business.to_string();
-    let heart = interactive(
-        el().key(format!("fav-{idx}"))
-            .role("button")
-            .label(fav_label.clone())
-            .help(fav_label)
-            .checked(favorite)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .hover_alone()
-            .size(26.0, 26.0)
-            .radius(13.0)
-            .center()
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .press_scale(0.9)
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                if let Some(pos) = state.favorites.iter().position(|saved| *saved == idx) {
-                    state.favorites.remove(pos);
-                    toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
-                } else {
-                    state.favorites.push(idx);
-                    toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
-                    notifications::push(
-                        state,
-                        tx,
-                        "Guardado en favoritos",
-                        format!("{fav_name} · {fav_business}"),
-                        NoticeKind::Favorite,
-                    );
-                }
-            })
-            .child(icon(&HEART_ICON, 13.0).color(if favorite {
-                t.danger
-            } else {
-                t.text_secondary
-            })),
-    );
-
-    let quick_label = if has_options {
-        format!("Elegir opciones de {}", p.name)
-    } else {
-        format!("Agregar {} al carrito", p.name)
-    };
-    let quick_add = interactive(
-        el().key(format!("quick-add-{idx}"))
-            .role("button")
-            .label(quick_label.clone())
-            .help(quick_label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .hover_alone()
-            .size(28.0, 28.0)
-            .radius(14.0)
-            .center()
-            .fill(t.accent)
-            .border(1.5, t.on_accent.alpha(0.6))
-            .border_layout()
-            .hover_fill(t.accent_hover)
-            .press_fill(t.accent_press)
-            .press_scale(0.92)
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                if has_options {
-                    state.open_product(idx);
-                } else {
-                    state.cart.push(CartItem {
-                        product_idx: idx,
-                        qty: 1,
-                        choices: Vec::new(),
-                        unit_price: quick_price,
-                    });
-                    toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
-                }
-            })
-            .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
-    );
-
-    let mut top_overlay = row()
-        .absolute(0.0, 8.0)
-        .w_full()
-        .px(8.0)
-        .items_start()
-        .gap(6.0)
-        .child(promo_badge(idx, promo_label(p), t));
-    if has_options {
-        top_overlay = top_overlay.child(
-            row()
-                .key("product-options-pill")
-                .h(20.0)
-                .px(7.0)
-                .radius(10.0)
-                .center_y()
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text(format!("{option_count} opciones"))
-                        .font(theme::CHIP_SUB)
-                        .color(t.accent_text),
-                ),
-        );
-    }
-    top_overlay = top_overlay.child(spacer()).child(heart);
-
-    let bottom_overlay = row()
-        .absolute(0.0, PRODUCT_PHOTO_H - 8.0 - 28.0)
-        .w_full()
-        .h(28.0)
-        .px(8.0)
-        .items_end()
-        .gap(6.0)
-        .child(spacer())
-        .child(quick_add);
-
-    let mut card_label = format!("{} — {} — {} — {}", p.name, p.business, price, p.category);
-    if has_options {
-        card_label.push_str(&format!(" — {option_count} opciones"));
-    }
-
-    interactive(
-        col()
-            .key(format!("storefront-product-{idx}"))
-            .role("button")
-            .label(card_label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .min_w(0.0)
-            .h(PRODUCT_CARD_H)
-            .radius(14.0)
-            .fill(t.control)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .clip_rounded(14.0)
-            .hover(t.hover)
-            .hover_fill(t.control_strong)
-            .press(t.press)
-            .on_press(move |state: &mut State| {
-                state.open_product(idx);
-            })
-            .child(
-                el().key("storefront-product-photo")
-                    .w_full()
-                    .h(PRODUCT_PHOTO_H)
-                    .corners([14.0, 14.0, 0.0, 0.0])
-                    .clip_rounded(14.0)
-                    .child(image_el(photo, t))
-                    .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
-                    .child(top_overlay)
-                    .child(bottom_overlay),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .padding(10.0)
-                    .gap(2.0)
-                    .child(
-                        text(p.category)
-                            .font(theme::CAPTION)
-                            .color(t.text_secondary)
-                            .truncate()
-                            .help_when_truncated(p.category),
-                    )
-                    .child(
-                        text(p.name)
-                            .font(theme::CARD_TITLE)
-                            .color(t.text)
-                            .wrap()
-                            .max_lines(2)
-                            .help_when_truncated(p.name),
-                    )
-                    .child(spacer())
-                    .child(
-                        text(caption.clone())
-                            .font(theme::CAPTION)
-                            .color(t.text_secondary)
-                            .truncate()
-                            .help_when_truncated(caption),
-                    )
-                    .child(spacer())
-                    .child(text(price.clone()).font(theme::PRICE).color(t.text)),
-            ),
+    crate::marketplace_ui::product_card(
+        s,
+        idx,
+        p,
+        t,
+        crate::marketplace_ui::ProductCardOptions::storefront(),
     )
 }
 
@@ -805,7 +580,7 @@ fn empty_state(total: usize, filters_dirty: bool, t: &Tokens) -> El {
         (
             &X_ICON,
             "Sin resultados",
-            "Prueba con otra categoría o término de búsqueda.",
+            "Prueba con otra categoría o término.",
         )
     };
     let mut out = col()
@@ -882,15 +657,7 @@ fn header_clear_chip(t: &Tokens) -> El {
 }
 
 fn count_pill(label: String, t: &Tokens) -> El {
-    row()
-        .h(24.0)
-        .px(10.0)
-        .radius(12.0)
-        .center_y()
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+    crate::ui::count_text(label, t)
 }
 
 fn unavailable_panel(t: &Tokens) -> El {

@@ -5,12 +5,11 @@
 //! slots fall back to the two most stocked catalog categories, weighted below
 //! real history, so the row is never empty or invented.
 
-use rune::{El, LoopSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{El, LoopSpec, SurfaceFit, col, el, row, text};
 
 use crate::State;
 use crate::catalog;
 use crate::home;
-use crate::icons::BOLT_ICON;
 use crate::theme::{self, Tokens};
 use crate::toasts;
 use crate::view::interactive;
@@ -24,17 +23,9 @@ const REORDER_CARD_H: f32 = 80.0;
 const REORDER_THUMB: f32 = 56.0;
 const MAX_REORDER: usize = 8;
 
-/// Small tonal capsule that reports a real count next to a section title.
+/// Quiet count caption next to a section title.
 fn count_pill(label: String, t: &Tokens) -> El {
-    row()
-        .h(24.0)
-        .px(10.0)
-        .radius(12.0)
-        .center_y()
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+    crate::ui::count_text(label, t)
 }
 
 fn product_count_label(count: usize) -> String {
@@ -106,59 +97,29 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     let picks_count = scored.len();
     let count_label = product_count_label(picks_count);
 
-    let (eyebrow, title) = if personalized {
-        ("PARA TI", "Elegidos para tu barrio")
-    } else {
-        ("DESCUBRE", "Lo más pedido del catálogo")
-    };
-
-    let header_right = if personalized {
-        let caption = match (has_favorites, has_orders) {
+    let title = if personalized { "Para ti" } else { "Lo más pedido" };
+    let caption = if personalized {
+        match (has_favorites, has_orders) {
             (true, true) => "Según tus favoritos y pedidos",
             (true, false) => "Según tus favoritos",
             _ => "Según tus pedidos",
-        };
-        row()
-            .key("picks-meta")
-            .center_y()
-            .gap(8.0)
-            .child(
-                row()
-                    .key("picks-personalized")
-                    .h(24.0)
-                    .px(10.0)
-                    .radius(12.0)
-                    .gap(5.0)
-                    .center_y()
-                    .fill(t.accent_soft)
-                    .child(icon(&BOLT_ICON, 13.0).color(t.accent_text))
-                    .child(
-                        text("Personalizado")
-                            .font(theme::CHIP_SUB)
-                            .color(t.accent_text),
-                    ),
-            )
-            .child(text(caption).font(theme::CAPTION).color(t.text_secondary))
-            .child(count_pill(count_label, t))
+        }
     } else {
-        row()
-            .key("picks-meta")
-            .center_y()
-            .gap(8.0)
-            .child(
-                text("Agrega favoritos o pedidos para personalizarlo")
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary),
-            )
-            .child(count_pill(count_label, t))
+        "Del catálogo completo."
     };
+    let header_right = row()
+        .key("picks-meta")
+        .center_y()
+        .gap(8.0)
+        .child(text(caption).font(theme::CAPTION).color(t.text_secondary))
+        .child(count_pill(count_label, t));
 
     let header = row()
         .key("picks-header")
         .w_full()
         .center_y()
         .justify_between()
-        .child(home::section_heading(eyebrow, title, t))
+        .child(home::section_heading("", title, t))
         .child(header_right);
 
     let mut strip = row().key("picks-row").w_full().gap(10.0).scroll_x();
@@ -365,7 +326,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                         )
                         .child(
                             text(format!("{price} · {}", product.business))
-                                .font(theme::CHIP_SUB)
+                                .font(theme::CAPTION)
                                 .color(t.text_secondary)
                                 .truncate(),
                         ),
@@ -382,11 +343,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(home::section_heading(
-                    "HISTORIAL",
-                    "Vistos recientemente",
-                    t,
-                ))
+                .child(home::section_heading("", "Vistos recientemente", t))
                 .child(
                     row()
                         .center_y()
@@ -525,7 +482,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(home::section_heading("PEDIDOS", "Vuelve a pedir", t))
+                .child(home::section_heading("", "Vuelve a pedir", t))
                 .child(count_pill(count_label, t)),
         )
         .child(strip)

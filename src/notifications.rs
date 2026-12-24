@@ -84,7 +84,7 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
             .focus_ring(1.5, 1.0, t.accent)
             .no_window_drag()
             .size(30.0, 30.0)
-            .radius(15.0)
+            .radius(10.0)
             .center()
             .fill(if open { t.accent_soft } else { t.control })
             .border(1.0, if open { t.accent } else { t.panel_border })
@@ -250,7 +250,7 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .py(10.0)
         .justify_between()
         .center_y()
-        .child(text("AVISOS").font(theme::EYEBROW).color(t.accent_text))
+        .child(text("Avisos").font(theme::PANEL_TITLE).color(t.text))
         .child(interactive(read_all));
 
     let mut list = col()
@@ -267,7 +267,7 @@ pub fn panel(s: &State, t: &Tokens) -> El {
             col()
                 .key("notif-empty")
                 .role("status")
-                .label("Sin avisos. Los pedidos y novedades aparecerán aquí.")
+                .label("Sin avisos. Aquí verás pedidos y novedades.")
                 .focusable(true)
                 .press_on_return()
                 .no_focus_ring()
@@ -279,8 +279,8 @@ pub fn panel(s: &State, t: &Tokens) -> El {
                 .child(icon(&BELL_ICON, 28.0).color(t.text_secondary).a11y_hidden())
                 .child(text("Sin avisos").font(theme::PANEL_TITLE).color(t.text))
                 .child(
-                    text("Los pedidos y novedades aparecerán aquí.")
-                        .font(theme::BODY)
+                    text("Aquí verás pedidos y novedades.")
+                        .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .max_w(220.0)
                         .wrap()

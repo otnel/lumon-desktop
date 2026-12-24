@@ -63,17 +63,13 @@ pub fn page_header(
     actions: Option<El>,
     t: &Tokens,
 ) -> El {
+    let _ = eyebrow;
     let title = title.into();
     let subtitle = subtitle.into();
     let mut left = col()
         .grow(1.0)
         .min_w(240.0)
         .gap(3.0)
-        .child(
-            text(eyebrow)
-                .font(theme::EYEBROW)
-                .color(t.text_secondary),
-        )
         .child(
             text(title.clone())
                 .font(theme::PRODUCT_TITLE)
@@ -132,7 +128,7 @@ pub fn section_bar(
     if !count.is_empty() {
         left = left.child(
             text(count)
-                .font(theme::CHIP_SUB)
+                .font(theme::CAPTION)
                 .color(t.text_secondary)
                 .truncate(),
         );
@@ -640,6 +636,17 @@ pub fn modal_actions(
         )
 }
 
+pub fn sentence_case(value: &str) -> String {
+    let mut chars = value.trim().chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    out.extend(first.to_uppercase());
+    out.push_str(&chars.as_str().to_lowercase());
+    out
+}
+
 pub struct Metric {
     pub key: &'static str,
     pub eyebrow: &'static str,
@@ -674,8 +681,8 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    text(metric.eyebrow)
-                        .font(theme::EYEBROW)
+                    text(sentence_case(metric.eyebrow))
+                        .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .truncate()
                         .grow(1.0)
@@ -691,7 +698,7 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
         )
         .child(
             text(metric.detail)
-                .font(theme::CHIP_SUB)
+                .font(theme::CAPTION)
                 .color(t.text_secondary)
                 .truncate(),
         )

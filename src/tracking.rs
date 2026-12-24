@@ -115,12 +115,6 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 .key("tracking-heading")
                 .gap(1.0)
                 .child(
-                    text("SEGUIMIENTO")
-                        .key("tracking-eyebrow")
-                        .font(theme::EYEBROW)
-                        .color(t.accent_text),
-                )
-                .child(
                     text(format!("Pedido {}", order.number))
                         .key("tracking-title")
                         .font(theme::SECTION_TITLE)
@@ -273,13 +267,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(timeline_rows)
-        .child(
-            text("Estado actual: Confirmado")
-                .key("tracking-current-status")
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
-        );
+        .child(timeline_rows);
 
     // 2. Resumen ------------------------------------------------------------
     let mut items = col().key("tracking-items").w_full().gap(8.0);
