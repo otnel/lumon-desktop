@@ -80,8 +80,23 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   blackout/particles, spherical glass lens, local blur/refraction/chromatic
   aberration/prismatic arc/leaks, inert backdrop effect slot); bottom-left
   update prompt (`update_available`) accept/dismiss + post-update notice;
-  navigation, profile, storefront, theme and appearance changes never mask;
-  transparent fallback and Reduce Motion instant cut.
+  accepting a prepared update commits it after the lens settles and requests
+  quit so the helper relaunches the new version; navigation, profile,
+  storefront, theme and appearance changes never mask; transparent fallback
+  and Reduce Motion instant cut.
+- `src/updater/` — signed GitHub Releases updater (`manifest`, `verify`,
+  `install`, `state`, `worker`, `tests`). Fetches `manifest.json` +
+  `manifest.sig` from the latest release (`LUMON_UPDATE_MANIFEST_URL` /
+  `LUMON_UPDATE_SIGNATURE_URL` dev overrides), verifies an embedded Ed25519
+  public key (`ring`), compares semver, streams artifacts while checking
+  SHA-256 + size, stages under `%LOCALAPPDATA%\Lumon\staging`, then installs
+  `versions/<version>/` with `lumon-desktop.exe` + `fleet-node.exe`.
+  `update-state.json` tracks current/previous/pending/attempts/confirmed;
+  root launcher starts the active version; `--update-helper` relaunches after
+  the old process exits; a version that crashes before confirming setup rolls
+  back on next launch. `auto_check` is persisted; `LUMON_UPDATE_INSTALL_ROOT`
+  overrides the install root for tests/dev. Never persists secrets or
+  downloaded paths; no `unsafe`.
 - `src/tracking.rs` — order tracking modal (status timeline, item summary,
   delivery, payment).
 - `src/persistence.rs` — local prefs encode / load / autosave; skipped during
@@ -140,8 +155,9 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   thread-local so the unified catalog stays isolated per app/test thread.
 - `src/index.rs` — catalog index rebuilt lazily whenever the runtime catalog
   revision changes.
-- `src/settings.rs` — Ajustes: theme, appearance, profile, session, shortcuts,
-  data attribution.
+- `src/settings.rs` — Ajustes: theme, appearance, Updates card (current
+  version, check button, download progress, auto-update toggle), profile,
+  session, shortcuts, data attribution.
 - `src/auth.rs` — auth overlay and local fallback accounts (headless/tests),
   email-code verification, PBKDF2 password digests, role-bound session
   persistence, sign-out cleanup and blocking auth overlay.
@@ -197,6 +213,12 @@ New `State` fields in `src/main.rs` for the scale-ready marketplace:
   anchor, action state and the memory-only `created_invite` token/QR. Never
   persisted; absent env vars show honest "Sin servicio" / "Solo datos
   locales" states with no fake metrics.
+- `updater: updater::UpdaterState` — status (`Idle`/`Checking`/`Downloading`/
+  `Ready`/`UpToDate`/`Error`), available info, verified prepared update,
+  progress bytes, transient error and persisted `auto_check`. `update_available`
+  becomes true when a verified update is ready (or via `LUMON_UPDATE_AVAILABLE`
+  dev flag); `update_apply_pending` carries the accepted update through the
+  transition until the helper is spawned.
 
 ## Commands
 
@@ -207,6 +229,7 @@ cargo test                   # headless interaction tests
 cargo run -- --snap out.png --theme dark --scene product
 cargo run -- --script scripts/perf-scroll.json   # scripted scroll/nav timings
 rune dev / rune bundle       # with rune-cli installed
+node scripts/release_manifest.mjs keygen         # maintainers: rotate signing key
 ```
 
 The perf script must report `over budget 0` (details in `scripts/README.md`).
@@ -224,7 +247,13 @@ Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
 ## Open-source rules
 
 - No secrets, tokens, personal data, internal hostnames, or private system
-  references in code, comments, docs, or commits.
+  references in code, comments, docs, or commits. The update signing private
+  key lives only in the GitHub Actions secret `UPDATE_SIGNING_KEY`; only the
+  Ed25519 public key is embedded in `src/updater/verify.rs`. Never commit a
+  private key or weaken manifest-signature/SHA-256 verification.
+- Releases: push a `v*` tag matching `Cargo.toml`; `.github/workflows/release.yml`
+  builds desktop + `fleet-node`, signs `manifest.json` with `manifest.sig`, and
+  publishes immutable GitHub Release assets.
 - License: MIT (`LICENSE`) plus the Anthropic/Claude usage restriction in
   `NOTICE.md`. Contributions must be compatible with that notice.
 - `design/`, `docs/` and local scratch are git-ignored; the public design

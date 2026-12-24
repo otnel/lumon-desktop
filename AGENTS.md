@@ -64,6 +64,15 @@ Read before changing code or UI:
   guard lives in Rust.
 - **Honest states**: loading, empty, error and disabled states are explicit.
   The card payment method is intentionally visible but disabled.
+- **Signed updates only**: the updater (`src/updater/`) checks GitHub Releases
+  `manifest.json` + `manifest.sig`, verifies the embedded Ed25519 public key,
+  then checks each artifact's SHA-256 and exact size before staging. Never
+  bypass or weaken those checks, never add a plain-HTTP production update
+  source, and never persist secrets or downloaded staging paths. The signing
+  private key lives only in the GitHub Actions secret `UPDATE_SIGNING_KEY`;
+  only the public key is in `src/updater/verify.rs`. A failed new version rolls
+  back on next launch; local config, SQLite DBs and sessions live outside the
+  versioned install dirs and must stay untouched by updates.
 - **Orders, cart, chat messages and addresses** are session-local until the
   order/merchant write APIs are wired. Interactive auth uses the Cloudflare
   Worker (`api.pymeshub.lat`); headless snapshots/scripts keep the local auth
@@ -73,8 +82,11 @@ Read before changing code or UI:
   manual retention scope toggles) persist in the user config dir (caps: 64
   invites, 128 incidents, 256 audit events; retention clamped 7–365 days).
   Legacy manual courier/sample prefs are ignored on load. Fleet Node data and any clear-text invite token/QR stay in memory. The managed local node keeps its generated `fleet-node.json` (admin token + tenant ids) in the user config dir. Session-only state (permission preview, filters, open
-  modals, drafts) is never persisted.
-  Never commit tokens, OAuth secrets, or account data.
+  modals, drafts, update progress/downloaded paths) is never persisted; the
+  `auto_update` preference persists in prefs. Update installs live under
+  `%LOCALAPPDATA%\Lumon` (override `LUMON_UPDATE_INSTALL_ROOT` for dev/tests)
+  and keep user config separate.
+  Never commit tokens, OAuth secrets, signing private keys, or account data.
 - **OpenStreetMap attribution** ("© OpenStreetMap contributors") must remain
   visible wherever the map is rendered.
 
@@ -113,6 +125,10 @@ cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
 cargo run -- --snap target/product.png --scene product
 cargo run -- --script scripts/perf-scroll.json
 ```
+
+Updater changes must keep the manifest signature/SHA-256 tests, version
+comparison tests, staging/commit tamper test and launcher rollback test green;
+release workflows must fail closed when `UPDATE_SIGNING_KEY` is missing.
 
 The perf check script (`scripts/perf-scroll.json`, see `scripts/README.md`)
 must report `over budget 0`. Report any check you could not run.

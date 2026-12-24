@@ -56,8 +56,18 @@ reveals the interface after accepting an update.
   orders, favorites and system messages.
 - **First-run onboarding**: welcome overlay with a quick tour and theme /
   appearance choices, reopenable from Ajustes or the command palette.
-- **Local preferences**: theme, appearance, user location, sort, business, favorites
-  and onboarding state are saved locally under the user's config directory.
+- **Local preferences**: theme, appearance, auto-update, user location, sort, business,
+  favorites and onboarding state are saved locally under the user's config directory.
+- **Signed updates from GitHub Releases**: interactive launches check the
+  latest release's signed manifest (Ed25519 + SHA-256 + size), download
+  `lumon-desktop.exe` and the `fleet-node.exe` sidecar in the background, and
+  show **Actualización lista** only after verification. Accepting runs the lens
+  sequence and hand off to a helper that relaunches the new version; installs
+  live in `%LOCALAPPDATA%\Lumon\versions\<version>` with an atomic state file,
+  previous-version rollback on a failed startup, and a root launcher for future
+  starts. **Ajustes → Actualizaciones** shows the current version, status /
+  progress, a manual **Buscar** action and the persisted automatic-update
+  toggle. Config, SQLite and sessions stay untouched.
 - **Negocio profile**: signed-in Negocio accounts create and own their own
   business, then manage an operations console matching the web/mobile merchant
   app: Panel (identity, shortcuts, KPIs, catalog, queue preview), Pedidos
@@ -179,6 +189,29 @@ Debug builds include Rune headless tooling: `--snap <png>`, `--tree`,
 rune bundle
 ```
 
+## Release and updates
+
+`Cargo.toml` is the version source. Publishing a release:
+
+1. Bump `version` in `Cargo.toml` and commit it.
+2. One-time maintainer setup: generate an Ed25519 signing key with
+   `node scripts/release_manifest.mjs keygen`; keep `PUBLIC_KEY_HEX` embedded
+   in `src/updater/verify.rs` (rotate it only with a new app release) and store
+   `PRIVATE_KEY_BASE64` as the GitHub Actions secret `UPDATE_SIGNING_KEY`.
+3. Push a tag matching the crate version, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
+
+`.github/workflows/release.yml` builds the desktop app and Fleet Node sidecar,
+computes SHA-256 sizes, writes `manifest.json`, signs it into `manifest.sig`
+with the secret, and publishes immutable assets to the GitHub Release. The app
+downloads from `releases/latest/download/manifest.json`, so no GitHub API token
+or rate-limited API call is needed.
+
+Development overrides: `LUMON_UPDATE_MANIFEST_URL`,
+`LUMON_UPDATE_SIGNATURE_URL`, `LUMON_UPDATE_INSTALL_ROOT` and the existing
+`LUMON_UPDATE_AVAILABLE` dev prompt flag. Private keys, signatures and secrets
+must never be committed; `update.log` in the install root records only local
+launcher/helper diagnostics.
+
 Bundle metadata lives in `rune.toml` (`[bundle]`), including the Lumon icon.
 
 ## Catalog and map
@@ -224,10 +257,11 @@ src/merchant.rs      Owned business setup, local catalog CRUD, runtime catalog s
 src/merchant_ui.rs   Shared operations primitives (Negocio + Fleet console): page header, cards, metrics, buttons, fields, modals
 src/agency.rs        Owner-scoped agency dashboard/map/roster (Fleet Node only; honest no-service shell)
 src/agency_ops.rs    Fleet console: invitations/QR, incidents, CSV reports, administration, RBAC preview, retention, diagnostics, audit
-src/fleet_node/      Fleet Node bridge modules: config, model, REST/WS client, actions, tests
+src/fleet_node/      Fleet Node bridge modules: config, model, REST/WS client, actions, managed, tests
+src/updater/         Signed GitHub Releases updater: manifest, verify, install/lifecycle, state, worker, tests
 src/auth.rs          Auth overlay, local fallback accounts, cloud session apply
 src/cloud.rs         Cloudflare Worker HTTP/tRPC client, Better Auth + Google deep link, capabilities
-src/settings.rs      Ajustes (theme, appearance, profile, session, shortcuts)
+src/settings.rs      Ajustes (theme, appearance, updates, profile, session, shortcuts)
 src/onboarding.rs    First-run welcome overlay
 src/notifications.rs Titlebar bell + notifications panel
 src/chat.rs          Temporary customer↔courier chat panel

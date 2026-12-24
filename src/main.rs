@@ -29,6 +29,7 @@ mod theme;
 mod toasts;
 mod tracking;
 mod transition;
+mod updater;
 mod view;
 
 use std::time::Duration;
@@ -154,6 +155,11 @@ pub struct State {
     pub swap_origin: [f32; 2],
     /// An update is available; the update popover offers the Actualizar action.
     pub update_available: bool,
+    /// Signed GitHub Releases updater state (download, verify, stage).
+    pub updater: updater::UpdaterState,
+    /// The update swap animation finished and `updater::launch_prepared` runs
+    /// on the next poll.
+    pub update_apply_pending: bool,
     /// Merchant-owned local catalog products (session-local / persisted).
     pub merchant: merchant::MerchantState,
     /// Courier admin agency roster, metrics and 5-minute refresh state.
@@ -230,6 +236,8 @@ impl Default for State {
             swap_seq: 0,
             swap_origin: [0.13, 0.86],
             update_available: false,
+            updater: updater::UpdaterState::default(),
+            update_apply_pending: false,
             merchant: merchant::MerchantState::default(),
             agency: agency::AgencyState::default(),
             fleet: fleet_node::FleetState::default(),
@@ -632,6 +640,9 @@ fn apply_scene(name: &str, s: &mut State) {
 }
 
 fn main() {
+    if updater::early_lifecycle() == updater::Lifecycle::Exit {
+        return;
+    }
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     #[cfg(not(target_os = "windows"))]
@@ -662,6 +673,8 @@ fn main() {
                 auth::load_into(s);
                 cloud::startup(s);
                 fleet_node::startup(s);
+                updater::startup(s);
+                updater::confirm_launch();
             }
             // Scene and saved-preference application never animate on launch.
             s.finish_swap();
@@ -677,7 +690,8 @@ fn main() {
             cloud::ensure_map(s);
             let e = persistence::autosave(s);
             let f = fleet_node::poll(s, tx);
-            a || b || c || d || e || f
+            let g = updater::poll(s, tx);
+            a || b || c || d || e || f || g
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -1384,6 +1398,28 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         press(&mut rt, "appearance-light");
         assert_eq!(rt.state.appearance, theme::Appearance::Light);
+    }
+
+    #[test]
+    fn settings_updates_card_renders_and_toggles_auto_check() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-update-card").is_some());
+        assert!(rt.find("settings-check-updates").is_some());
+        assert!(rt.find("settings-auto-update").is_some());
+        assert!(rt.state.updater.auto_check);
+        press(&mut rt, "settings-auto-update");
+        assert!(!rt.state.updater.auto_check);
+        press(&mut rt, "settings-auto-update");
+        assert!(rt.state.updater.auto_check);
     }
 
     #[test]

@@ -1,0 +1,82 @@
+name: Release desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify tag matches Cargo version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$version" != "$cargo_version" ]; then
+            echo "Tag version ($version) does not match Cargo.toml ($cargo_version)" >&2
+            exit 1
+          fi
+
+      - name: Build Fleet Node sidecar
+        shell: bash
+        run: cargo build --release --manifest-path fleet/Cargo.toml -p fleet-node
+
+      - name: Build desktop app
+        shell: bash
+        run: cargo build --release
+
+      - name: Stage release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/update
+          cp target/release/lumon-desktop.exe dist/lumon-desktop.exe
+          cp fleet/target/release/fleet-node.exe dist/fleet-node.exe
+
+      - name: Build and sign update manifest
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          node scripts/release_manifest.mjs build \
+            --version "$version" \
+            --tag "$GITHUB_REF_NAME" \
+            --desktop dist/lumon-desktop.exe \
+            --fleet-node dist/fleet-node.exe \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --out dist/update
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            dist/lumon-desktop.exe \
+            dist/fleet-node.exe \
+            dist/update/manifest.json \
+            dist/update/manifest.sig \
+            --title "LUMON Desktop $GITHUB_REF_NAME" \
+            --generate-notes

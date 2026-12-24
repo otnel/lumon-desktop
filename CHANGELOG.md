@@ -6,6 +6,42 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added — Signed GitHub Releases updater
+
+- **Updater module (`src/updater/`)** — background checks against
+  `releases/latest/download/manifest.json` + `manifest.sig`; Ed25519 signature
+  verification with an embedded public key (`ring`), semver comparison, capped
+  downloads with progress events, per-artifact SHA-256 + exact-size validation,
+  and staging under `%LOCALAPPDATA%\Lumon\staging`. Manifest/artifact URLs must
+  be HTTPS (loopback HTTP only for local tests). Environment overrides for
+  development/tests: `LUMON_UPDATE_MANIFEST_URL`, `LUMON_UPDATE_SIGNATURE_URL`,
+  `LUMON_UPDATE_INSTALL_ROOT`.
+- **Safe install and rollback** — verified versions activate into
+  `versions/<version>/` with both `lumon-desktop.exe` and `fleet-node.exe`; a
+  root launcher reads `update-state.json` and starts the active version. A
+  helper relaunches the new executable after the old process exits. The new
+  version records an attempt at startup and confirms after setup; if it crashes
+  before confirming, the next launch rolls back to the previous version. Config,
+  SQLite DBs and sessions stay in their user directories untouched.
+- **UI** — bottom-left prompt now shows the ready version; accepting plays the
+  lens sequence, commits the update and quits into the helper. **Ajustes →
+  Actualizaciones** shows current version, status/error, download progress,
+  manual **Buscar**, **Reiniciar** when ready, and a persisted **Actualizaciones
+  automáticas** toggle (6-hour interval; also checks at launch). Sidebar and
+  data-card versions now come from `CARGO_PKG_VERSION` instead of hardcoded
+  `v0.1.0`.
+- **Release pipeline** — `.github/workflows/release.yml` builds desktop +
+  `fleet-node` on `v*` tags, verifies the tag matches `Cargo.toml`, writes and
+  signs the manifest via `scripts/release_manifest.mjs`, and publishes immutable
+  GitHub Release assets. Signing private key lives only in the
+  `UPDATE_SIGNING_KEY` GitHub Actions secret; only the public key is embedded.
+- **Tests** — 154 passing, 1 ignored. Added semver/manifest validation,
+  Ed25519 round-trip/tamper rejection, SHA-256 vector, staging/commit success and
+  tamper rejection, launcher rollback/preference, bad-signature early failure,
+  and an end-to-end local HTTP fixture (signed manifest → download → verify →
+  commit), plus persistence round-trip for `auto_update` and prepared-update
+  accept state (normal + Reduce Motion).
+
 ### Added — One-click managed Fleet Node + LUMON API identity
 
 - **LUMON API Fleet identity issuer (`packages/trpc-api`)** — new public `GET /fleet/v1/issuer` + `GET /fleet/v1/jwks`, authenticated verified-courier `POST /fleet/v1/credential` signing short-lived ES256 `fleet-courier-v1` JWS (DPoP `cnf.jkt`, pairwise sub, verification epoch, scopes) with Worker secrets `FLEET_CREDENTIAL_PRIVATE_JWK`/`FLEET_PAIRWISE_SECRET`; `courier_profile.fleet_verification_epoch` migration + bump trigger; tests.

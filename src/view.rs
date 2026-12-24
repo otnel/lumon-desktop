@@ -473,9 +473,22 @@ fn account_menu(s: &State, t: &Tokens) -> El {
 /// action accepts the update and runs the restart/lens sequence.
 fn update_popup(s: &State, t: &Tokens) -> El {
     let restarting = s.swap_active();
+    let version = s.updater.pending_version();
+    let title = match version {
+        Some(version) => format!("Actualización lista · v{version}"),
+        None => "Actualización lista".to_string(),
+    };
+    let body = match version {
+        Some(version) => format!(
+            "LUMON v{version} está lista. Tus sesiones siguen activas mientras se reinicia."
+        ),
+        None => "Tus sesiones siguen activas mientras LUMON se reinicia.".to_string(),
+    };
     let primary_label = if restarting { "Reiniciando…" } else { "Reiniciar" };
     let primary_help = if restarting {
         "Reiniciando la interfaz"
+    } else if version.is_some() {
+        "Reiniciar e instalar la actualización"
     } else {
         "Reiniciar la interfaz"
     };
@@ -583,12 +596,12 @@ fn update_popup(s: &State, t: &Tokens) -> El {
                         .min_w(0.0)
                         .gap(1.0)
                         .child(
-                            text("Actualización lista")
+                            text(title)
                                 .font(theme::PANEL_TITLE)
                                 .color(t.text),
                         )
                         .child(
-                            text("Tus sesiones siguen activas mientras LUMON se reinicia.")
+                            text(body)
                                 .font(theme::CHIP_SUB)
                                 .color(t.text_secondary)
                                 .wrap(),
@@ -897,9 +910,12 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
         .center_y()
         .justify_center()
         .child(
-            text("v0.1.0 · Hecho para Limón")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
+            text(format!(
+                "v{} · Hecho para Limón",
+                crate::updater::current_version()
+            ))
+            .font(theme::CHIP_SUB)
+            .color(t.text_secondary),
         );
 
     col()

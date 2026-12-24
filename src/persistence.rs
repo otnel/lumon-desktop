@@ -229,6 +229,7 @@ pub fn encode(s: &State) -> String {
     out.push_str(&format!("negocio_business={}\n", s.negocio_business));
     out.push_str(&format!("favorites={favorites}\n"));
     out.push_str(&format!("onboarding_seen={seen}\n"));
+    out.push_str(&format!("auto_update={}\n", s.updater.auto_check));
     if !seen {
         out.push_str("first_run=1\n");
     }
@@ -915,6 +916,11 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 }
             }
             "onboarding_seen" => onboarding_seen = parse_bool(&lower),
+            "auto_update" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.updater.auto_check = enabled;
+                }
+            }
             "first_run" => first_run = parse_bool(&lower) == Some(true),
             _ => {}
         }
@@ -1053,6 +1059,28 @@ mod tests {
         let mut legacy = State::default();
         apply_text(&mut legacy, "onboarding_seen=false\n");
         assert!(!legacy.onboarding);
+    }
+
+    #[test]
+    fn auto_update_preference_round_trips_through_apply() {
+        let mut state = State::default();
+        state.updater.auto_check = false;
+        let encoded = encode(&state);
+        assert!(encoded.contains("auto_update=false"));
+        let mut restored = State::default();
+        apply_text(&mut restored, &encoded);
+        assert!(!restored.updater.auto_check);
+
+        let mut bogus = State {
+            updater: {
+                let mut updater = crate::updater::UpdaterState::default();
+                updater.auto_check = false;
+                updater
+            },
+            ..State::default()
+        };
+        apply_text(&mut bogus, "auto_update=maybe\n");
+        assert!(!bogus.updater.auto_check, "invalid value ignored");
     }
 
     #[test]
