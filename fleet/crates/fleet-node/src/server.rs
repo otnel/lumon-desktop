@@ -3,7 +3,10 @@
 use axum::middleware;
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
+use fleet_protocol::tokens::unix_millis;
 use fleet_transport::TransportProvider;
+use serde_json::{json, Value};
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
@@ -37,8 +40,16 @@ pub fn build_router(state: AppState) -> Router {
             "/fleet/v1/admin/invites/{id}/revoke",
             post(admin::revoke_invite),
         )
+        .route(
+            "/fleet/v1/admin/invites/{id}/delete",
+            post(admin::delete_invite),
+        )
         .route("/fleet/v1/admin/invites/{id}", delete(admin::revoke_invite))
         .route("/fleet/v1/admin/couriers", get(admin::list_couriers))
+        .route(
+            "/fleet/v1/admin/couriers/{id}/trail",
+            get(admin::courier_trail),
+        )
         .route(
             "/fleet/v1/admin/couriers/{id}/revoke",
             post(admin::revoke_courier),
@@ -102,6 +113,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
         };
     let store = Store::open(&config.db_path)?;
     let state = AppState::new(config, store).await?;
+    spawn_core_relay(&state);
     tracing::info!(
         address = %local_addr,
         node_id = %state.config.node_id,
@@ -115,6 +127,90 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
         let _ = transport.stop().await;
     }
     Ok(())
+}
+
+/// Replicate report outbox rows to LUMON Core when both URL and node token are
+/// configured. Reports only; raw GPS samples and the 10-minute trail stay local.
+fn spawn_core_relay(state: &AppState) {
+    let (Some(base_url), Some(token)) = (
+        state.config.core_url.clone(),
+        state.config.core_token.clone(),
+    ) else {
+        return;
+    };
+    let store = state.store.clone();
+    let endpoint = format!("{}/fleet/v1/ingest", base_url.trim_end_matches('/'));
+    tokio::spawn(async move {
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+        {
+            Ok(client) => client,
+            Err(_) => return,
+        };
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+        let mut last_metrics_ms = 0i64;
+        loop {
+            ticker.tick().await;
+            let now = unix_millis();
+            if now.saturating_sub(last_metrics_ms) >= 60_000 {
+                last_metrics_ms = now;
+                let store_for_metrics = store.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    store_for_metrics.enqueue_metrics_snapshot(now)
+                })
+                .await;
+            }
+            let store_for_read = store.clone();
+            let rows = match tokio::task::spawn_blocking(move || {
+                store_for_read.due_outbox(now, 50)
+            })
+            .await
+            {
+                Ok(Ok(rows)) => rows,
+                _ => continue,
+            };
+            if rows.is_empty() {
+                continue;
+            }
+            let events: Vec<Value> = rows
+                .iter()
+                .map(|row| {
+                    json!({
+                        "id": format!("outbox-{}", row.id),
+                        "type": row.kind,
+                        "payload": row.payload,
+                        "occurredAt": row.created_at,
+                    })
+                })
+                .collect();
+            let response = client
+                .post(&endpoint)
+                .bearer_auth(&token)
+                .json(&json!({ "events": events }))
+                .send()
+                .await;
+            let accepted = matches!(response, Ok(ref resp) if resp.status().is_success());
+            if accepted {
+                let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+                let store_for_ack = store.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    store_for_ack.acknowledge_outbox(&ids)
+                })
+                .await;
+            } else {
+                let retries: Vec<(i64, i64)> = rows
+                    .iter()
+                    .map(|row| (row.id, row.attempts))
+                    .collect();
+                let store_for_retry = store.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    store_for_retry.retry_outbox(&retries, unix_millis())
+                })
+                .await;
+            }
+        }
+    });
 }
 
 fn local_target(bind_addr: &str, port: u16) -> String {

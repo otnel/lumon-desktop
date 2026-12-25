@@ -71,6 +71,10 @@ pub struct Config {
     pub opentunnel_profile: String,
     pub opentunnel_route: String,
     pub opentunnel_proxy_protocol: bool,
+    /// Optional LUMON Core base URL for report replication (`FLEET_CORE_URL`).
+    pub core_url: Option<String>,
+    /// Optional per-node bearer token for `/fleet/v1/ingest` (`FLEET_CORE_TOKEN`).
+    pub core_token: Option<String>,
 }
 
 impl std::fmt::Debug for Config {
@@ -108,6 +112,11 @@ impl std::fmt::Debug for Config {
             .field("opentunnel_profile", &self.opentunnel_profile)
             .field("opentunnel_route", &self.opentunnel_route)
             .field("opentunnel_proxy_protocol", &self.opentunnel_proxy_protocol)
+            .field("core_url", &self.core_url)
+            .field(
+                "core_token",
+                &self.core_token.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -167,6 +176,8 @@ impl Config {
             opentunnel_profile: "default".to_string(),
             opentunnel_route: "fleet".to_string(),
             opentunnel_proxy_protocol: false,
+            core_url: None,
+            core_token: None,
         }
     }
 
@@ -239,6 +250,8 @@ impl Config {
         if let Some(v) = env_parse::<bool>("FLEET_OPENTUNNEL_PROXY_PROTOCOL")? {
             cfg.opentunnel_proxy_protocol = v;
         }
+        cfg.core_url = env_opt("FLEET_CORE_URL").map(|u| u.trim_end_matches('/').to_string());
+        cfg.core_token = env_opt("FLEET_CORE_TOKEN");
         Ok(cfg)
     }
 

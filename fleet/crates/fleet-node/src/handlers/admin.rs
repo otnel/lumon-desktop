@@ -4,7 +4,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
-use fleet_protocol::qr::{generate_qr, join_url};
+use fleet_protocol::qr::{generate_qr, join_url_with_origin};
 use fleet_protocol::types::*;
 use std::collections::HashMap;
 
@@ -59,7 +59,11 @@ pub async fn create_invite(
             blocking_store(move || store.create_invite(ADMIN_ACTOR, note.as_deref(), ttl, now_ms))
                 .await?;
         state.publish(outcome.events);
-        let link = join_url(&state.config.node_id, &outcome.token);
+        let link = join_url_with_origin(
+            &state.config.node_id,
+            &outcome.token,
+            state.config.public_url.as_deref(),
+        );
         let qr = generate_qr(&link).map_err(|_| {
             ApiError::internal("qr_generation_failed", "invite QR could not be generated")
         })?;
@@ -130,6 +134,37 @@ pub async fn revoke_invite(
     json_response(StatusCode::OK, &req_id, uri.path(), result)
 }
 
+/// `POST /fleet/v1/admin/invites/{id}/delete` — permanently remove an invite
+/// record. A pending invite stops being redeemable immediately.
+pub async fn delete_invite(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+    Path(invite_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let result: Result<InviteDeleteResponse, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        validate_id(&invite_id, "invite id")?;
+        let reason: ReasonBody = parse_optional_json(&body, 2 * 1024, "invite delete request")?;
+        let note = reason.text()?.map(ToOwned::to_owned);
+        let (_, now_ms) = now_pair();
+        let store = state.store.clone();
+        let outcome = blocking_store(move || {
+            store.delete_invite(&invite_id, ADMIN_ACTOR, note.as_deref(), now_ms)
+        })
+        .await?;
+        state.publish(outcome.events);
+        Ok(InviteDeleteResponse {
+            invite_id: outcome.invite_id,
+            server_time: now_ms,
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}
+
 /// `GET /fleet/v1/admin/couriers` — roster with devices, shift, latest
 /// position and active session count.
 pub async fn list_couriers(
@@ -145,6 +180,33 @@ pub async fn list_couriers(
         let couriers = blocking_store(move || store.list_couriers(now_ms)).await?;
         Ok(CourierListResponse {
             couriers,
+            server_time: now_ms,
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}
+
+/// `GET /fleet/v1/admin/couriers/{id}/trail` — rolling ten-minute GPS trail
+/// for the agency's live map. Older samples are never returned.
+pub async fn courier_trail(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+    Path(member_id): Path<String>,
+) -> Response {
+    let result: Result<LocationTrailResponse, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        validate_id(&member_id, "member id")?;
+        let (_, now_ms) = now_pair();
+        let store = state.store.clone();
+        let id_for_query = member_id.clone();
+        let samples = blocking_store(move || store.location_trail(&id_for_query, now_ms)).await?;
+        Ok(LocationTrailResponse {
+            member_id,
+            samples,
+            window_seconds: (crate::store::LOCATION_TRAIL_MS / 1000) as u32,
             server_time: now_ms,
         })
     }

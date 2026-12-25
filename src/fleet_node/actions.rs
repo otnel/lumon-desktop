@@ -4,8 +4,8 @@ use std::thread;
 use std::time::Duration;
 
 use fleet_protocol::types::{
-    Incident, InviteCreateRequest, InviteCreated, InviteRevokeResponse, InviteSummary,
-    RetentionReport,
+    Incident, InviteCreateRequest, InviteCreated, InviteDeleteResponse,
+    InviteRevokeResponse, InviteSummary, LocationTrailResponse, RetentionReport,
 };
 
 use super::client::{get_json, http_client, send_json, spawn_rest_fetch, spawn_ws_worker};
@@ -16,6 +16,7 @@ use super::model::{
     ActionKind, CourierFix, CreatedInvite, FleetEvent, FleetState, FleetStatus, RestBundle,
     courier_fix, format_node_timestamp, node_category_label, node_incident_filter_matches,
     node_invite_status, node_severity, parse_live_frame, unix_ms, upsert_incident,
+    OrderMetricsEnvelope,
 };
 use crate::State;
 use crate::agency_ops;
@@ -133,6 +134,20 @@ pub fn revoke_invite(s: &mut State, id: String, reason: String) -> Result<(), St
             &serde_json::json!({ "reason": reason }),
         )?;
         Ok(FleetEvent::InviteRevoked(Box::new(response)))
+    })
+}
+
+pub fn delete_invite(s: &mut State, id: String, reason: String) -> Result<(), String> {
+    spawn_action(s, ActionKind::InviteDelete, move |config| {
+        let client = http_client()?;
+        let response = send_json::<InviteDeleteResponse>(
+            &client,
+            config,
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/invites/{}/delete", encode_path(&id)),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(FleetEvent::InviteDeleted(Box::new(response)))
     })
 }
 
@@ -262,6 +277,108 @@ pub(super) fn maybe_auto_refresh(s: &mut State) {
     request_refresh(s);
 }
 
+const ORDER_METRICS_INTERVAL_MS: i64 = 60_000;
+const ORDER_METRICS_WINDOW_MS: i64 = 30 * 86_400_000;
+
+/// Fetch LUMON order/delivery KPIs attributed to this node's Fleet shifts.
+/// The node never stores those KPIs locally: LUMON Core computes them and the
+/// desktop reads them with the signed-in account's bearer token.
+fn maybe_refresh_order_metrics(s: &mut State) {
+    if s.fleet.order_metrics_busy || s.fleet.config.is_none() || !s.fleet.online() {
+        return;
+    }
+    let Some(node_id) = s.fleet.node_id.clone() else {
+        return;
+    };
+    let Some(token) = s.cloud.token.clone() else {
+        return;
+    };
+    let now = unix_ms();
+    if now.saturating_sub(s.fleet.order_metrics_last_ms.unwrap_or(0)) < ORDER_METRICS_INTERVAL_MS {
+        return;
+    }
+    s.fleet.order_metrics_busy = true;
+    s.fleet.order_metrics_last_ms = Some(now);
+    let tx = s.fleet.tx.clone();
+    let base = crate::cloud::api_base_url();
+    thread::spawn(move || {
+        let result = (|| -> Result<OrderMetricsEnvelope, String> {
+            let client = http_client()?;
+            let to = unix_ms();
+            let from = to.saturating_sub(ORDER_METRICS_WINDOW_MS);
+            let url = format!(
+                "{}/fleet/v1/nodes/{}/order-metrics?from={}&to={}",
+                base.trim_end_matches('/'),
+                node_id,
+                from,
+                to
+            );
+            let response = client
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", "application/json")
+                .send()
+                .map_err(|_| "No se pudieron consultar las métricas de pedidos en LUMON.".to_string())?;
+            let status = response.status().as_u16();
+            let body = response
+                .text()
+                .map_err(|_| "No se pudo leer la respuesta de métricas de LUMON.".to_string())?;
+            if !(200..300).contains(&status) {
+                return Err(match status {
+                    401 | 403 => "LUMON rechazó la consulta de métricas de pedidos.".to_string(),
+                    404 => "El Fleet Node aún no está registrado en LUMON.".to_string(),
+                    _ => format!("LUMON respondió HTTP {status} al consultar pedidos."),
+                });
+            }
+            serde_json::from_str::<OrderMetricsEnvelope>(&body)
+                .map_err(|_| "LUMON devolvió métricas de pedidos inválidas.".to_string())
+        })();
+        let _ = tx.send(FleetEvent::OrderMetricsLoaded(result.map(Box::new)));
+    });
+}
+
+const TRAIL_REFRESH_MS: i64 = 8_000;
+
+/// Fetch the selected courier's rolling ten-minute trail from the node.
+fn maybe_refresh_trail(s: &mut State) {
+    if rune::is_headless() || !s.fleet.online() {
+        return;
+    }
+    let Some(member_id) = s.fleet.selected_member.clone() else {
+        return;
+    };
+    let Some(config) = s.fleet.config.clone() else {
+        return;
+    };
+    let now = unix_ms();
+    let selection_changed = s.fleet.trail_member.as_deref() != Some(member_id.as_str());
+    if selection_changed {
+        s.fleet.trail_busy = false;
+        s.fleet.trail_error = None;
+    }
+    if s.fleet.trail_busy
+        || (!selection_changed
+            && now.saturating_sub(s.fleet.trail_last_ms.unwrap_or(0)) < TRAIL_REFRESH_MS)
+    {
+        return;
+    }
+    s.fleet.trail_busy = true;
+    s.fleet.trail_member = Some(member_id.clone());
+    s.fleet.trail_last_ms = Some(now);
+    let tx = s.fleet.tx.clone();
+    thread::spawn(move || {
+        let result = (|| -> Result<Box<LocationTrailResponse>, String> {
+            let client = http_client()?;
+            let path = format!(
+                "/fleet/v1/admin/couriers/{}/trail",
+                encode_path(&member_id)
+            );
+            get_json::<LocationTrailResponse>(&client, &config, &path).map(Box::new)
+        })();
+        let _ = tx.send(FleetEvent::TrailLoaded { member_id, result });
+    });
+}
+
 pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) {
     match event {
         FleetEvent::RestLoaded(bundle, revision) => {
@@ -369,6 +486,31 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 crate::toasts::ToastKind::Success,
             );
         }
+        FleetEvent::InviteDeleted(response) => {
+            s.fleet.action_pending = None;
+            s.fleet.live_revision = s.fleet.live_revision.wrapping_add(1);
+            s.agency.confirm_modal = None;
+            s.fleet.invites.retain(|invite| invite.id != response.invite_id);
+            if s.agency.invite_detail.as_deref() == Some(response.invite_id.as_str()) {
+                s.agency.invite_detail = None;
+            }
+            if s.fleet
+                .created_invite
+                .as_ref()
+                .is_some_and(|created| created.id == response.invite_id)
+            {
+                s.fleet.clear_secret();
+            }
+            s.fleet.action_error = None;
+            s.fleet.needs_refresh = true;
+            s.fleet.last_auto_refresh_ms = 0;
+            crate::toasts::push(
+                s,
+                tx,
+                "Invitación eliminada del Fleet Node",
+                crate::toasts::ToastKind::Success,
+            );
+        }
         FleetEvent::IncidentUpdated(incident) => {
             s.fleet.action_pending = None;
             s.fleet.live_revision = s.fleet.live_revision.wrapping_add(1);
@@ -400,6 +542,33 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 crate::toasts::ToastKind::Success,
             );
         }
+        FleetEvent::OrderMetricsLoaded(result) => {
+            s.fleet.order_metrics_busy = false;
+            match result {
+                Ok(envelope) => {
+                    s.fleet.order_metrics = Some(envelope.totals);
+                    s.fleet.order_metrics_retention_days = Some(envelope.retention_days);
+                    s.fleet.order_metrics_error = None;
+                }
+                Err(message) => {
+                    s.fleet.order_metrics_error = Some(message);
+                }
+            }
+        }
+        FleetEvent::TrailLoaded { member_id, result } => {
+            if s.fleet.trail_member.as_deref() == Some(member_id.as_str()) {
+                s.fleet.trail_busy = false;
+                match result {
+                    Ok(trail) => {
+                        s.fleet.trails.insert(member_id, trail.samples);
+                        s.fleet.trail_error = None;
+                    }
+                    Err(message) => {
+                        s.fleet.trail_error = Some(message);
+                    }
+                }
+            }
+        }
         FleetEvent::ActionFailed { kind, message } => {
             if s.fleet.action_pending == Some(kind) {
                 s.fleet.action_pending = None;
@@ -418,7 +587,9 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 ActionKind::IncidentCreate | ActionKind::IncidentResolve | ActionKind::IncidentTriage => {
                     set_incident_error(s, &message);
                 }
-                ActionKind::Retention | ActionKind::InviteRevoke => {
+                ActionKind::Retention
+                | ActionKind::InviteRevoke
+                | ActionKind::InviteDelete => {
                     if let Some(draft) = s.agency.confirm_modal.as_mut() {
                         draft.error = Some(message.clone());
                     }
@@ -469,6 +640,8 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             changed = true;
         }
         maybe_auto_refresh(s);
+        maybe_refresh_order_metrics(s);
+        maybe_refresh_trail(s);
         if !rune::is_headless() {
             tx.wake_after(Duration::from_millis(POLL_WAKE_MS));
         }

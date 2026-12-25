@@ -457,8 +457,17 @@ fn category_rail(
         .key("storefront-cats")
         .w_full()
         .scroll_x()
-        .scroll_edge_fade(16.0)
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
         .gap(6.0)
+        .on_scroll_offset_state(
+            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+                if crate::home::observe_ticker(&mut state.storefront_cats_ticker, pos, tx.clock())
+                {
+                    tx.request_poll();
+                }
+            },
+        )
         .child(filter_chip(
             "storefront-cat-all".to_string(),
             "Todas".to_string(),

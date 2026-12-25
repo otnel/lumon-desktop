@@ -4,10 +4,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use fleet_protocol::types::{
     AuditEvent, AuditListResponse, Capabilities, CourierListResponse, CourierSummary, Incident,
-    IncidentListResponse, InviteCreated, InviteListResponse, InviteRevokeResponse, InviteSummary,
-    LiveDelta, LiveHeartbeat, LiveSnapshot, Metrics, RetentionReport,
+    IncidentListResponse, InviteCreated, InviteDeleteResponse, InviteListResponse,
+    InviteRevokeResponse, InviteSummary,
+    LiveDelta, LiveHeartbeat, LiveSnapshot, LocationSample, LocationTrailResponse, Metrics,
+    RetentionReport,
 };
 use fleet_protocol::Problem;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::config::{FleetConfig, FUTURE_SKEW_MS, STALE_AFTER_MS};
@@ -126,6 +129,52 @@ pub fn qr_runs(modules: &[Vec<bool>]) -> Vec<Vec<(bool, usize)>> {
     out
 }
 
+/// LUMON order/delivery KPIs attributed to this agency's Fleet shifts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderMetricsTotals {
+    #[serde(default)]
+    pub completed_deliveries: i64,
+    #[serde(default)]
+    pub active_deliveries: i64,
+    #[serde(default)]
+    pub cancelled_deliveries: i64,
+    #[serde(default)]
+    pub offers_received: i64,
+    #[serde(default)]
+    pub offers_accepted: i64,
+    #[serde(default)]
+    pub offers_declined: i64,
+    #[serde(default)]
+    pub offers_expired: i64,
+    #[serde(default)]
+    pub offers_pending: i64,
+    #[serde(default)]
+    pub acceptance_rate: Option<f64>,
+    #[serde(default)]
+    pub avg_accept_to_pickup_ms: Option<f64>,
+    #[serde(default)]
+    pub avg_pickup_to_delivery_ms: Option<f64>,
+    #[serde(default)]
+    pub avg_total_ms: Option<f64>,
+    #[serde(default)]
+    pub rating_average: Option<f64>,
+    #[serde(default)]
+    pub rating_count: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderMetricsEnvelope {
+    pub totals: OrderMetricsTotals,
+    #[serde(default)]
+    pub retention_days: i64,
+    #[serde(default)]
+    pub from: i64,
+    #[serde(default)]
+    pub to: i64,
+}
+
 #[derive(Clone, Debug)]
 pub struct RestBundle {
     pub capabilities: Option<Capabilities>,
@@ -140,6 +189,7 @@ pub struct RestBundle {
 pub enum ActionKind {
     InviteCreate,
     InviteRevoke,
+    InviteDelete,
     IncidentCreate,
     IncidentResolve,
     IncidentTriage,
@@ -155,8 +205,14 @@ pub enum FleetEvent {
     WsDisconnected(String),
     InviteCreated(Box<InviteCreated>),
     InviteRevoked(Box<InviteRevokeResponse>),
+    InviteDeleted(Box<InviteDeleteResponse>),
     IncidentUpdated(Box<Incident>),
     RetentionApplied(RetentionReport),
+    OrderMetricsLoaded(Result<Box<OrderMetricsEnvelope>, String>),
+    TrailLoaded {
+        member_id: String,
+        result: Result<Box<LocationTrailResponse>, String>,
+    },
     ActionFailed { kind: ActionKind, message: String },
 }
 
@@ -192,6 +248,17 @@ pub struct FleetState {
     pub discard_invite_result: bool,
     pub retention_last_ms: Option<i64>,
     pub retention_deleted: u32,
+    pub order_metrics: Option<OrderMetricsTotals>,
+    pub order_metrics_retention_days: Option<i64>,
+    pub order_metrics_last_ms: Option<i64>,
+    pub order_metrics_error: Option<String>,
+    pub order_metrics_busy: bool,
+    /// Rolling ten-minute traces fetched from the node for map rendering.
+    pub trails: std::collections::HashMap<String, Vec<LocationSample>>,
+    pub trail_member: Option<String>,
+    pub trail_last_ms: Option<i64>,
+    pub trail_busy: bool,
+    pub trail_error: Option<String>,
     pub needs_refresh: bool,
     /// Incremented whenever live WS data or an action result changes State so
     /// an older in-flight REST response cannot suppress a fresh fetch.
@@ -236,6 +303,16 @@ impl Default for FleetState {
             discard_invite_result: false,
             retention_last_ms: None,
             retention_deleted: 0,
+            order_metrics: None,
+            order_metrics_retention_days: None,
+            order_metrics_last_ms: None,
+            order_metrics_error: None,
+            order_metrics_busy: false,
+            trails: std::collections::HashMap::new(),
+            trail_member: None,
+            trail_last_ms: None,
+            trail_busy: false,
+            trail_error: None,
             needs_refresh: false,
             live_revision: 0,
             last_auto_refresh_ms: 0,

@@ -50,13 +50,15 @@ Read before changing code or UI:
   QR/code in memory only, and honest connecting/reconnecting/error states.
   Couriers are added only when an authenticated Lumon mobile session redeems
   a one-time invite via QR or code; there is no manual courier add and no
-  sample fleet in product builds. Panel metrics are the Fleet Node metrics
-  for those linked couriers (shifts/locations delivered through the configured node transport, OpenTunnel when enabled),
-  never invented counts. Without a node the Courier admin shows honest
+  sample fleet in product builds. The managed node defaults to OpenTunnel and its invite QR carries the
+  public origin. Panel metrics are the Fleet Node metrics for those linked couriers (shifts and a rolling 10-minute
+  location trail delivered through the configured node transport), never invented counts. LUMON order/delivery KPIs
+  in Reportes are fetched from Core and attributed to active Fleet shift windows; when Core is unreachable they are
+  shown as unavailable, never invented. Without a node the Courier admin shows honest
   "Sin servicio" / "Solo datos locales" states — never a fake connection or
   local metrics. Stale or disconnected GPS is marked offline/stale with its
-  timestamp and never drawn as current. Invite tokens/QR stay in memory and are never persisted or logged. The generated admin token for a managed local node is stored only in the user config dir (never in the repo/prefs); env-supplied remote tokens stay in memory. Reports copy CSV to the clipboard with
-  formula-injection mitigation (no disk/remote export). Administración uses
+  timestamp and never drawn as current. The node keeps only the last ten minutes of GPS for the agency map and
+  purges it automatically; LUMON Core never receives that trail. Invite tokens/QR stay in memory and are never persisted or logged. The generated admin token for a managed local node is stored only in the user config dir (never in the repo/prefs); the node's LUMON ingest token is stored in the same protected file; env-supplied remote tokens stay in memory. Reports copy CSV to the clipboard with formula-injection mitigation (no disk CSV export). The connected Fleet Node may replicate structured reports (fleet metrics, incidents with description/location, audit) and metrics to LUMON Core with 90-day default, configurable retention. Administración uses
   toggle switches for manual retention datasets; the admin can delete
   selected retained data immediately (Fleet Node scoped purge or local
   policy). Its permission preview (`role_view`) is session-only, not

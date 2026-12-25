@@ -107,6 +107,8 @@ pub struct AgencyState {
     /// Local pre-invitation records (no secret, QR or redemption).
     pub invites: Vec<agency_ops::Invite>,
     pub invite_modal: Option<agency_ops::InviteDraft>,
+    /// Fleet Node invite id whose read-only detail modal is open (session-only).
+    pub invite_detail: Option<String>,
     pub next_invite_id: u32,
     pub incidents: Vec<agency_ops::Incident>,
     pub incident_modal: Option<agency_ops::IncidentModal>,
@@ -143,6 +145,7 @@ impl Default for AgencyState {
             rename_error: None,
             invites: Vec::new(),
             invite_modal: None,
+            invite_detail: None,
             next_invite_id: 1,
             incidents: Vec::new(),
             incident_modal: None,
@@ -189,6 +192,7 @@ pub fn bind_owner(state: &mut State, email: &str) {
             rename_error: None,
             invites: state.agency.invites.clone(),
             invite_modal: None,
+            invite_detail: None,
             next_invite_id: state.agency.next_invite_id,
             incidents: state.agency.incidents.clone(),
             incident_modal: None,
@@ -1170,6 +1174,33 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
             .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
         None => el().key("agency-map-img").w_full().h_full(),
     });
+
+    // Rolling ten-minute trace for the selected courier, drawn under the live
+    // pins so the trail never obscures another courier's current position.
+    if let Some(selected) = s.fleet.selected_member.as_deref()
+        && let Some(samples) = s.fleet.trails.get(selected)
+    {
+        let cutoff = s.fleet.node_now_ms().saturating_sub(10 * 60 * 1000);
+        let recent: Vec<_> = samples
+            .iter()
+            .filter(|sample| sample.observed_at >= cutoff)
+            .collect();
+        let skip = recent.len().saturating_sub(240);
+        for (idx, sample) in recent.iter().enumerate().skip(skip) {
+            let (x, y) = location::map_frac(sample.lat as f32, sample.lng as f32);
+            let is_last = idx + 1 == recent.len();
+            map = map.child(
+                el().key(format!("agency-trail-dot-{idx}"))
+                    .inert()
+                    .absolute_frac(x, y)
+                    .offset(if is_last { -4.0 } else { -3.0 }, if is_last { -4.0 } else { -3.0 })
+                    .size(if is_last { 8.0 } else { 6.0 }, if is_last { 8.0 } else { 6.0 })
+                    .radius(if is_last { 4.0 } else { 3.0 })
+                    .fill(t.accent.alpha(if is_last { 0.95 } else { 0.42 }))
+                    .border(1.0, t.panel),
+            );
+        }
+    }
 
     let online = s.fleet.online();
     let now = s.fleet.node_now_ms();

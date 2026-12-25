@@ -22,10 +22,26 @@ pub struct QrPayload {
 /// Format: `pymeshub://fleet/join?node=<node_id>&token=<invite_token>`.
 /// The invite token is a base64url secret; callers must not log the URL.
 pub fn join_url(node_id: &str, invite_token: &str) -> String {
+    join_url_with_origin(node_id, invite_token, None)
+}
+
+/// Build a join link that also carries the node's public HTTPS origin.
+///
+/// The origin lets a phone that scans the QR reach a Fleet Node published
+/// through OpenTunnel (or any public reverse proxy) without manual fields.
+/// It is only navigation data: the node still authenticates every courier
+/// request with the Core credential, DPoP and the one-time invite token.
+pub fn join_url_with_origin(node_id: &str, invite_token: &str, origin: Option<&str>) -> String {
     let mut url = Url::parse("pymeshub://fleet/join").expect("static join URL must parse");
-    url.query_pairs_mut()
-        .append_pair("node", node_id)
-        .append_pair("token", invite_token);
+    {
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("node", node_id)
+            .append_pair("token", invite_token);
+        if let Some(origin) = origin.map(str::trim).filter(|value| !value.is_empty()) {
+            query.append_pair("origin", origin);
+        }
+    }
     url.to_string()
 }
 
@@ -73,6 +89,28 @@ mod tests {
         assert_eq!(parsed.host_str(), Some("fleet"));
         assert_eq!(parsed.path(), "/join");
         assert!(url.contains("node=node+1%26x"));
+    }
+
+    #[test]
+    fn join_url_carries_encoded_origin_for_public_nodes() {
+        let url = join_url_with_origin(
+            "node-1",
+            "abc_DEF-123",
+            Some("https://fleet.abc.opentunnel.xyz/"),
+        );
+        let parsed = Url::parse(&url).unwrap();
+        let pairs: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs.get("origin").map(String::as_str),
+            Some("https://fleet.abc.opentunnel.xyz/")
+        );
+        assert_eq!(pairs.get("node").map(String::as_str), Some("node-1"));
+        assert_eq!(pairs.get("token").map(String::as_str), Some("abc_DEF-123"));
+        // Blank origins are omitted, keeping the legacy link untouched.
+        assert_eq!(
+            join_url_with_origin("node-1", "tok", Some("  ")),
+            join_url("node-1", "tok")
+        );
     }
 
     #[test]

@@ -276,7 +276,29 @@ CREATE TABLE events (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX events_created ON events(created_at);
+"#,
+r#"
+CREATE TABLE location_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    shift_id TEXT NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    observed_at INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    accuracy_m REAL NOT NULL,
+    UNIQUE(member_id, shift_id, seq, observed_at)
+);
+CREATE INDEX location_samples_member_observed
+    ON location_samples(member_id, observed_at);
+CREATE INDEX location_samples_observed
+    ON location_samples(observed_at);
 "#];
+
+/// Rolling agency trail window. Points older than this are purged; no GPS
+/// history survives beyond ten minutes.
+pub const LOCATION_TRAIL_MS: i64 = 10 * 60 * 1000;
 
 /// Current schema version (number of applied migrations).
 pub fn schema_version() -> i64 {
@@ -332,6 +354,16 @@ pub struct EndShiftOutcome {
     pub events: Vec<FleetEvent>,
 }
 
+/// One pending report event awaiting delivery to LUMON Core.
+#[derive(Debug, Clone)]
+pub struct OutboxRow {
+    pub id: i64,
+    pub kind: String,
+    pub payload: Value,
+    pub created_at: i64,
+    pub attempts: i64,
+}
+
 /// Result of ingesting a location batch.
 #[derive(Debug)]
 pub struct LocationOutcome {
@@ -374,6 +406,13 @@ impl std::fmt::Debug for InviteCreateOutcome {
 #[derive(Debug)]
 pub struct InviteRevokeOutcome {
     pub summary: InviteSummary,
+    pub events: Vec<FleetEvent>,
+}
+
+/// Result of permanently deleting an invite record.
+#[derive(Debug)]
+pub struct InviteDeleteOutcome {
+    pub invite_id: String,
     pub events: Vec<FleetEvent>,
 }
 
@@ -731,6 +770,44 @@ impl Store {
         })
     }
 
+    /// Permanently delete an invite record from the node. A pending invite
+    /// becomes unredeemable immediately; consumed member/device bindings and
+    /// their history are untouched. The audit trail records who and why.
+    pub fn delete_invite(
+        &self,
+        id: &str,
+        actor_id: &str,
+        note: Option<&str>,
+        now_ms: i64,
+    ) -> StoreResult<InviteDeleteOutcome> {
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let exists: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM invites WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(StoreError::InviteNotFound);
+            }
+            tx.execute("DELETE FROM invites WHERE id = ?1", params![id])?;
+            insert_audit(&tx, actor_id, "invite.deleted", Some(id), note, now_ms)?;
+            let event = insert_event(
+                &tx,
+                "invite.deleted",
+                &json!({"inviteId": id, "deletedAt": now_ms}),
+                now_ms,
+            )?;
+            tx.commit()?;
+            Ok(InviteDeleteOutcome {
+                invite_id: id.to_string(),
+                events: vec![event],
+            })
+        })
+    }
+
     /// Redeem an invite with an already verified credential + DPoP proof.
     ///
     /// Verification (JWS, DPoP, scope, tenant, replay) happens before this
@@ -937,6 +1014,7 @@ impl Store {
                 outbox_type,
                 &json!({
                     "memberId": member_id,
+                    "pairwiseSub": sub,
                     "deviceId": device.id,
                     "deviceEpoch": device.epoch,
                     "joinedAt": joined_at,
@@ -1188,9 +1266,13 @@ impl Store {
                     events: Vec::new(),
                 });
             }
-            // A new shift must not inherit an old position.
+            // A new shift must not inherit an old position or trail.
             tx.execute(
                 "DELETE FROM location_latest WHERE member_id = ?1",
+                params![auth.member_id],
+            )?;
+            tx.execute(
+                "DELETE FROM location_samples WHERE member_id = ?1",
                 params![auth.member_id],
             )?;
             let id = generate_uuid_v4();
@@ -1216,6 +1298,17 @@ impl Store {
                 "shift.started",
                 Some(&id),
                 None,
+                now_ms,
+            )?;
+            insert_outbox(
+                &tx,
+                "shift.started",
+                &json!({
+                    "shiftId": id,
+                    "memberId": auth.member_id,
+                    "startedAt": now_ms,
+                    "deviceId": auth.device_id,
+                }),
                 now_ms,
             )?;
             let event = insert_event(
@@ -1252,6 +1345,10 @@ impl Store {
                     "DELETE FROM location_latest WHERE member_id = ?1 AND shift_id = ?2",
                     params![auth.member_id, shift_id],
                 )?;
+                tx.execute(
+                    "DELETE FROM location_samples WHERE member_id = ?1 AND shift_id = ?2",
+                    params![auth.member_id, shift_id],
+                )?;
                 tx.commit()?;
                 return Ok(EndShiftOutcome {
                     shift,
@@ -1262,9 +1359,13 @@ impl Store {
                 "UPDATE shifts SET status = 'ended', ended_at = ?1 WHERE id = ?2 AND status = 'active'",
                 params![now_ms, shift_id],
             )?;
-            // Latest position is removed when the shift ends.
+            // Latest position and the rolling trail are removed when the shift ends.
             tx.execute(
                 "DELETE FROM location_latest WHERE member_id = ?1 AND shift_id = ?2",
+                params![auth.member_id, shift_id],
+            )?;
+            tx.execute(
+                "DELETE FROM location_samples WHERE member_id = ?1 AND shift_id = ?2",
                 params![auth.member_id, shift_id],
             )?;
             let ended = query_shift(&tx, shift_id)?.ok_or(StoreError::ShiftNotFound)?;
@@ -1274,6 +1375,17 @@ impl Store {
                 "shift.ended",
                 Some(shift_id),
                 None,
+                now_ms,
+            )?;
+            insert_outbox(
+                &tx,
+                "shift.ended",
+                &json!({
+                    "shiftId": shift_id,
+                    "memberId": auth.member_id,
+                    "startedAt": ended.started_at,
+                    "endedAt": ended.ended_at.unwrap_or(now_ms),
+                }),
                 now_ms,
             )?;
             let event = insert_event(
@@ -1394,6 +1506,22 @@ impl Store {
                 if event.seq > last_accepted_seq {
                     last_accepted_seq = event.seq;
                 }
+                if event.observed_at >= now_ms.saturating_sub(LOCATION_TRAIL_MS) {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO location_samples(member_id, shift_id, seq, observed_at, received_at, lat, lng, accuracy_m)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        params![
+                            auth.member_id,
+                            req.shift_id,
+                            event.seq as i64,
+                            event.observed_at,
+                            now_ms,
+                            event.lat,
+                            event.lng,
+                            event.accuracy_meters
+                        ],
+                    )?;
+                }
 
                 let is_newer = match &latest {
                     None => true,
@@ -1464,6 +1592,12 @@ impl Store {
                     params![now_ms, last_accepted_seq as i64, req.shift_id],
                 )?;
             }
+            // Sliding window: every accepted batch also drops everything older
+            // than ten minutes, so the table cannot grow into GPS history.
+            tx.execute(
+                "DELETE FROM location_samples WHERE observed_at < ?1",
+                params![now_ms.saturating_sub(LOCATION_TRAIL_MS)],
+            )?;
 
             let ack = LocationBatchAck {
                 batch_id: req.batch_id.clone(),
@@ -1743,6 +1877,26 @@ impl Store {
                 Some(&audit_reason),
                 now_ms,
             )?;
+            insert_outbox(
+                &tx,
+                "incident.updated",
+                &json!({
+                    "incidentId": next.id,
+                    "memberId": next.member_id,
+                    "shiftId": next.shift_id,
+                    "severity": next.severity,
+                    "category": next.category,
+                    "description": next.description,
+                    "status": next.status,
+                    "createdAt": next.created_at,
+                    "updatedAt": next.updated_at,
+                    "resolvedAt": next.resolved_at,
+                    "lat": next.lat,
+                    "lng": next.lng,
+                    "accuracyMeters": next.accuracy_meters,
+                }),
+                now_ms,
+            )?;
             let event = insert_event(
                 &tx,
                 "incident.updated",
@@ -1823,6 +1977,10 @@ impl Store {
                 "DELETE FROM location_latest WHERE member_id = ?1",
                 params![member_id],
             )?;
+            tx.execute(
+                "DELETE FROM location_samples WHERE member_id = ?1",
+                params![member_id],
+            )?;
             insert_audit(
                 &tx,
                 admin_actor,
@@ -1842,6 +2000,17 @@ impl Store {
             member_after.revoked_at = Some(now_ms);
             if let Some(shift) = active_shift {
                 let ended = query_shift(&tx, &shift.id)?.unwrap_or(shift);
+                insert_outbox(
+                    &tx,
+                    "shift.ended",
+                    &json!({
+                        "shiftId": ended.id,
+                        "memberId": member_id,
+                        "startedAt": ended.started_at,
+                        "endedAt": ended.ended_at.unwrap_or(now_ms),
+                    }),
+                    now_ms,
+                )?;
                 events.push(insert_event(
                     &tx,
                     "shift.ended",
@@ -1858,6 +2027,127 @@ impl Store {
             let courier = courier_summary_conn(&tx, member_after, now_ms)?;
             tx.commit()?;
             Ok(CourierRevokeOutcome { courier, events })
+        })
+    }
+
+    /// Pending report events whose retry delay has elapsed.
+    pub fn due_outbox(&self, now_ms: i64, limit: usize) -> StoreResult<Vec<OutboxRow>> {
+        let limit = limit.clamp(1, 100) as i64;
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, type, payload, created_at, attempts
+                 FROM outbox
+                 WHERE next_attempt_at <= ?1
+                 ORDER BY id ASC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![now_ms, limit], |row| {
+                let payload_text: String = row.get(2)?;
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    payload_text,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, kind, payload_text, created_at, attempts) = row?;
+                let payload = serde_json::from_str(&payload_text)
+                    .unwrap_or_else(|_| Value::String(String::new()));
+                out.push(OutboxRow {
+                    id,
+                    kind,
+                    payload,
+                    created_at,
+                    attempts,
+                });
+            }
+            Ok(out)
+        })
+    }
+
+    /// Remove events accepted by LUMON Core.
+    pub fn acknowledge_outbox(&self, ids: &[i64]) -> StoreResult<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for id in ids {
+                tx.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Record a failed delivery attempt and schedule a bounded exponential retry.
+    pub fn retry_outbox(&self, rows: &[(i64, i64)], now_ms: i64) -> StoreResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for (id, attempts) in rows {
+                let next_attempts = attempts.saturating_add(1);
+                let delay_ms = 1_000i64
+                    .saturating_mul(1i64 << next_attempts.clamp(1, 7))
+                    .min(300_000);
+                tx.execute(
+                    "UPDATE outbox SET attempts = ?1, next_attempt_at = ?2 WHERE id = ?3",
+                    params![next_attempts, now_ms.saturating_add(delay_ms), id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Queue an aggregated operational metrics snapshot for LUMON.
+    pub fn enqueue_metrics_snapshot(&self, now_ms: i64) -> StoreResult<()> {
+        self.with_write(|conn| {
+            let metrics = metrics_conn(conn, now_ms)?;
+            let value = serde_json::to_value(&metrics)
+                .map_err(|_| StoreError::Storage("metrics encoding failed".into()))?;
+            insert_outbox(conn, "metrics.snapshot", &value, now_ms)?;
+            // Keep the local queue bounded even when no Core token is configured.
+            conn.execute(
+                "DELETE FROM outbox WHERE id NOT IN (SELECT id FROM outbox ORDER BY id DESC LIMIT 2000)",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Rolling ten-minute trail for one courier. Samples outside the window
+    /// are never returned, even if a previous purge was interrupted.
+    pub fn location_trail(
+        &self,
+        member_id: &str,
+        now_ms: i64,
+    ) -> StoreResult<Vec<LocationSample>> {
+        let cutoff = now_ms.saturating_sub(LOCATION_TRAIL_MS);
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT seq, observed_at, lat, lng, accuracy_m
+                 FROM location_samples
+                 WHERE member_id = ?1 AND observed_at >= ?2
+                 ORDER BY observed_at ASC, seq ASC
+                 LIMIT 2000",
+            )?;
+            let rows = stmt.query_map(params![member_id, cutoff], |row| {
+                Ok(LocationSample {
+                    seq: row.get::<_, i64>(0)? as u64,
+                    observed_at: row.get(1)?,
+                    lat: row.get(2)?,
+                    lng: row.get(3)?,
+                    accuracy_meters: row.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(StoreError::from)
         })
     }
 
@@ -1986,7 +2276,7 @@ impl Store {
         let outcome = self.with_write(|conn| {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let locations_deleted = if scopes.locations {
-                tx.execute(
+                let latest_deleted = tx.execute(
                     "DELETE FROM location_latest
                      WHERE received_at < ?1
                         OR NOT EXISTS (
@@ -1996,7 +2286,19 @@ impl Store {
                               AND s.status = 'active'
                         )",
                     params![location_cutoff],
-                )? as i64
+                )? as i64;
+                tx.execute(
+                    "DELETE FROM location_samples
+                     WHERE observed_at < ?1
+                        OR NOT EXISTS (
+                            SELECT 1 FROM shifts s
+                            WHERE s.id = location_samples.shift_id
+                              AND s.member_id = location_samples.member_id
+                              AND s.status = 'active'
+                        )",
+                    params![now_ms.saturating_sub(LOCATION_TRAIL_MS)],
+                )?;
+                latest_deleted
             } else {
                 0
             };
@@ -2037,6 +2339,10 @@ impl Store {
                 0
             };
             let events_deleted = if scopes.events {
+                tx.execute(
+                    "DELETE FROM outbox WHERE created_at < ?1",
+                    params![event_cutoff],
+                )?;
                 tx.execute(
                     "DELETE FROM events WHERE created_at < ?1",
                     params![event_cutoff],
@@ -2370,7 +2676,23 @@ fn insert_audit(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![actor_id, action, target_id, reason, now_ms],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    // Audit rows are part of the agency report mirrored to LUMON. They never
+    // carry tokens, invite secrets, GPS coordinates or incident descriptions.
+    insert_outbox(
+        conn,
+        "audit",
+        &json!({
+            "auditId": id,
+            "actorId": actor_id,
+            "action": action,
+            "targetId": target_id,
+            "reason": reason,
+            "createdAt": now_ms,
+        }),
+        now_ms,
+    )?;
+    Ok(id)
 }
 
 fn insert_event(
@@ -2558,10 +2880,16 @@ fn create_incident_tx(
         &json!({
             "incidentId": id,
             "memberId": incident.member_id,
+            "shiftId": incident.shift_id,
             "severity": incident.severity,
             "category": incident.category,
+            "description": incident.description,
             "status": incident.status,
             "createdAt": incident.created_at,
+            "updatedAt": incident.updated_at,
+            "lat": incident.lat,
+            "lng": incident.lng,
+            "accuracyMeters": incident.accuracy_meters,
         }),
         now_ms,
     )?;

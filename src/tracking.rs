@@ -53,6 +53,30 @@ fn close_button(t: &Tokens) -> El {
     )
 }
 
+fn summary_row(
+    key: &'static str,
+    label: &'static str,
+    value: String,
+    strong: bool,
+    t: &Tokens,
+) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(
+            text(label)
+                .font(if strong { theme::CARD_TITLE } else { theme::CAPTION })
+                .color(if strong { t.text } else { t.text_secondary }),
+        )
+        .child(
+            text(value)
+                .font(if strong { theme::PRICE_LG } else { theme::PRICE })
+                .color(t.text),
+        )
+}
+
 fn done_button(t: &Tokens) -> El {
     interactive(
         row()
@@ -331,19 +355,44 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
                 .h(1.0)
                 .fill(t.panel_border),
         )
+        .child(summary_row(
+            "tracking-subtotal",
+            "Subtotal",
+            format_price(order.subtotal),
+            false,
+            t,
+        ))
+        .child(summary_row(
+            "tracking-delivery-fee",
+            "Envío",
+            if order.fulfillment == Fulfillment::Delivery {
+                format_price(order.fee)
+            } else {
+                "—".to_string()
+            },
+            false,
+            t,
+        ))
+        .child(summary_row(
+            "tracking-service-fee",
+            "Servicio de plataforma",
+            format_price(order.service_fee),
+            false,
+            t,
+        ))
         .child(
-            row()
-                .key("tracking-total")
+            el().key("tracking-total-divider")
                 .w_full()
-                .center_y()
-                .justify_between()
-                .child(text("Total").font(theme::CARD_TITLE).color(t.text))
-                .child(
-                    text(format_price(order.total))
-                        .font(theme::PRICE_LG)
-                        .color(t.text),
-                ),
-        );
+                .h(1.0)
+                .fill(t.panel_border),
+        )
+        .child(summary_row(
+            "tracking-total",
+            "Total",
+            format_price(order.total),
+            true,
+            t,
+        ));
 
     // 3. Entrega ------------------------------------------------------------
     let mut delivery_card = col()

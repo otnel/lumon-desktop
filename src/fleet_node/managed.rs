@@ -19,6 +19,18 @@ use super::config::FleetConfig;
 use super::model::FleetStatus;
 use crate::State;
 
+fn default_transport() -> String {
+    "opentunnel".to_string()
+}
+
+fn default_tunnel_profile() -> String {
+    "default".to_string()
+}
+
+fn default_tunnel_route() -> String {
+    "fleet".to_string()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ManagedConfig {
     pub base_url: String,
@@ -29,6 +41,18 @@ pub(super) struct ManagedConfig {
     pub jwks_url: String,
     pub bind_addr: String,
     pub db_path: String,
+    /// Exposure used by the sidecar. Older configs lack this field and are
+    /// migrated to OpenTunnel before the node is started.
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default = "default_tunnel_profile")]
+    pub opentunnel_profile: String,
+    #[serde(default = "default_tunnel_route")]
+    pub opentunnel_route: String,
+    /// Per-node bearer token for LUMON report ingestion. Optional: older
+    /// configs and offline enrollments still run, reporting stays pending.
+    #[serde(default)]
+    pub core_token: Option<String>,
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -154,7 +178,41 @@ fn fetch_issuer_metadata() -> Result<IssuerMetadata, String> {
     Ok(metadata)
 }
 
-fn create_managed_config() -> Result<ManagedConfig, String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NodeRegisterResponse {
+    ingest_token: String,
+}
+
+fn register_with_core(
+    cloud_token: &str,
+    node_id: &str,
+    agency_id: &str,
+) -> Result<String, String> {
+    let base = crate::cloud::api_base_url();
+    let client = http_client()?;
+    let response = client
+        .post(format!("{base}/fleet/v1/nodes/register"))
+        .bearer_auth(cloud_token)
+        .json(&serde_json::json!({
+            "nodeId": node_id,
+            "agencyId": agency_id,
+        }))
+        .send()
+        .map_err(|_| "No se pudo registrar el Fleet Node con LUMON.".to_string())?;
+    if !response.status().is_success() {
+        return Err("LUMON rechazó el registro del Fleet Node.".to_string());
+    }
+    let parsed: NodeRegisterResponse = response
+        .json()
+        .map_err(|_| "LUMON devolvió un registro de Fleet Node inválido.".to_string())?;
+    if parsed.ingest_token.trim().is_empty() {
+        return Err("LUMON no devolvió un token de reportes.".to_string());
+    }
+    Ok(parsed.ingest_token)
+}
+
+fn create_managed_config(cloud_token: Option<&str>) -> Result<ManagedConfig, String> {
     let metadata = fetch_issuer_metadata()?;
     let dir = config_dir()
         .ok_or_else(|| "No se pudo ubicar la carpeta de configuración de la app.".to_string())?;
@@ -167,6 +225,10 @@ fn create_managed_config() -> Result<ManagedConfig, String> {
     let agency_id = format!("agency-{}", random_hex(6)?);
     let node_id = format!("node-{}", random_hex(6)?);
     let db_path = dir.join("fleet-node.sqlite3");
+    let core_token = cloud_token
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|token| register_with_core(token, &node_id, &agency_id).ok());
     Ok(ManagedConfig {
         base_url,
         admin_token,
@@ -176,7 +238,35 @@ fn create_managed_config() -> Result<ManagedConfig, String> {
         jwks_url: metadata.jwks_url,
         bind_addr,
         db_path: db_path.to_string_lossy().to_string(),
+        transport: default_transport(),
+        opentunnel_profile: default_tunnel_profile(),
+        opentunnel_route: default_tunnel_route(),
+        core_token,
     })
+}
+
+/// Keep existing one-click installations reachable from phones. Configs
+/// created before OpenTunnel was the default were loopback-only; move them to
+/// a fresh loopback port + the tunnel instead of reusing the old direct node.
+fn migrate_transport(mut config: ManagedConfig) -> Result<ManagedConfig, String> {
+    if config.transport == "opentunnel"
+        && !config.opentunnel_profile.trim().is_empty()
+        && !config.opentunnel_route.trim().is_empty()
+    {
+        return Ok(config);
+    }
+    let port = free_loopback_port()?;
+    config.bind_addr = format!("127.0.0.1:{port}");
+    config.base_url = format!("http://{}", config.bind_addr);
+    config.transport = default_transport();
+    if config.opentunnel_profile.trim().is_empty() {
+        config.opentunnel_profile = default_tunnel_profile();
+    }
+    if config.opentunnel_route.trim().is_empty() {
+        config.opentunnel_route = default_tunnel_route();
+    }
+    save_managed_config(&config)?;
+    Ok(config)
 }
 
 fn node_binary() -> Option<PathBuf> {
@@ -256,10 +346,16 @@ fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
         .env("FLEET_JWKS_URL", &config.jwks_url)
         .env("FLEET_BIND_ADDR", &config.bind_addr)
         .env("FLEET_DB_PATH", &config.db_path)
-        .env("FLEET_TRANSPORT", "direct")
+        .env("FLEET_TRANSPORT", &config.transport)
+        .env("FLEET_OPENTUNNEL_PROFILE", &config.opentunnel_profile)
+        .env("FLEET_OPENTUNNEL_ROUTE", &config.opentunnel_route)
+        .env("FLEET_CORE_URL", crate::cloud::api_base_url())
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
         .stderr(Stdio::from(log_err));
+    if let Some(core_token) = &config.core_token {
+        command.env("FLEET_CORE_TOKEN", core_token);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -272,7 +368,9 @@ fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
 }
 
 fn wait_for_node(base_url: &str) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // OpenTunnel has to provision/renew its identity and attach the bridge
+    // before the node starts listening; allow more than the old direct path.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if node_healthy(base_url) {
             return Ok(());
@@ -311,6 +409,22 @@ pub(super) fn start_on_launch(state: &mut State) -> bool {
             return true;
         }
     };
+    let mut config = match migrate_transport(config) {
+        Ok(config) => config,
+        Err(message) => {
+            state.fleet.config_error = Some(message.clone());
+            state.fleet.status = FleetStatus::Error(message);
+            return true;
+        }
+    };
+    if config.core_token.is_none() {
+        if let Some(cloud_token) = state.cloud.token.clone() {
+            if let Ok(token) = register_with_core(&cloud_token, &config.node_id, &config.agency_id) {
+                config.core_token = Some(token);
+                let _ = save_managed_config(&config);
+            }
+        }
+    }
     match ensure_running(&config).and_then(|_| connect_config(state, &config)) {
         Ok(()) => {}
         Err(message) => {
@@ -337,11 +451,12 @@ fn activate_local_inner(state: &mut State) -> Result<(), String> {
     }
     let config = match load_managed_config()? {
         Some(existing) => {
+            let existing = migrate_transport(existing)?;
             ensure_running(&existing)?;
             existing
         }
         None => {
-            let created = create_managed_config()?;
+            let created = create_managed_config(state.cloud.token.as_deref())?;
             spawn_node(&created)?;
             wait_for_node(&created.base_url)?;
             save_managed_config(&created)?;

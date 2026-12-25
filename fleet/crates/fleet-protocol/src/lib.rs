@@ -22,7 +22,7 @@ pub use jws::{
     verify_credential, Aud, Confirmation, CourierClaims, CredentialExpectations, JwsError, KeySet,
     PublicKey, VerifiedCredential,
 };
-pub use qr::{generate_qr, join_url, QrPayload};
+pub use qr::{generate_qr, join_url, join_url_with_origin, QrPayload};
 pub use tokens::{
     constant_time_eq, generate_invite_token, generate_session_token, generate_uuid_v4, hash_token,
     random_bytes, sha256, sha256_b64, sha256_hex, unix_millis, unix_secs,

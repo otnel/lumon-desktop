@@ -6,6 +6,11 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed — Delivery and platform service fee
+
+- **Local checkout fees (`src/shop.rs`, `src/tracking.rs`)** — removed the false free-delivery claim and zero fee. Local/offline delivery now charges `₡1.500` and every order charges the fixed `₡150` LUMON platform service fee. Review, confirmation and tracking show `Subtotal`, `Envío`, `Servicio de plataforma` and `Total`; local orders store both `fee` and `service_fee`. Removed the unused `Envío ₡0` promo badge helper. Online mobile/API checkout continues to use the business/road delivery quote plus the platform fee.
+- **Cliente odometer strips (`src/home.rs`, `src/deals.rs`)** — slow, user-pausable odometer glide now also drives `Para ti`, `Vistos recientemente` and `Vuelve a pedir` horizontal product rows, not only the nearby-business strip.
+
 ### Changed — Quiet Interface UI polish
 
 - **Shared primitives** — added `src/ui.rs` (quiet section header, count caption, focus helpers, quiet action, empty block) and `src/marketplace_ui.rs` (single product card + business card) reused by Home, Explorar, Storefront and Favoritos.

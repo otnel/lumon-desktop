@@ -3,10 +3,11 @@
 Self-hosted, single-writer agency service for private fleet operations. It
 implements the Fleet v1 HTTP/WebSocket protocol, strict ES256 credential
 verification with RFC 9449 DPoP, one-time QR invitations, latest-only location
-ingestion, incidents, an audit trail, retention, and server-sent admin
-dashboards. Identity and verification remain a Core responsibility; the node
-only consumes Core-signed courier credentials and never stores GPS history,
-documents, or Core tokens in logs.
+ingestion with a rolling 10-minute agency trail, incidents, an audit trail,
+retention, report replication to LUMON Core, and server-sent admin dashboards.
+Identity and verification remain a Core responsibility; the node only consumes
+Core-signed courier credentials and never stores GPS history older than ten
+minutes, documents, or Core tokens in logs.
 
 This workspace is independent of the root `lumon-desktop` crate; building or
 testing it does not modify the desktop app.
@@ -80,6 +81,8 @@ public origin. `X-Forwarded-*` headers are never trusted.
 | `FLEET_HEARTBEAT_SECS` | `30` | WebSocket heartbeat interval |
 | `FLEET_LIVE_CHANNEL_CAPACITY` | `256` | Bounded broadcast capacity per live dashboard |
 | `FLEET_MAX_LIVE_CONNECTIONS` | `32` | Concurrent admin WebSocket limit |
+| `FLEET_CORE_URL` | unset | LUMON Core base URL for report replication (`/fleet/v1/ingest`) |
+| `FLEET_CORE_TOKEN` | unset | Per-node bearer token issued by LUMON when the node is registered |
 
 Without `FLEET_PUBLIC_URL`, the node derives `htu` as `http://<Host><path>`
 from the HTTP/1.1 `Host` header. Bind a different tenant's database and the
@@ -270,8 +273,11 @@ ACK:
   position is replaced only when `seq` is higher, or `seq` is equal and
   `observedAt` is newer. Accepted stale samples do not move the map or
   `lastAcceptedSeq` backwards.
-- Only `location_latest` is persisted (no history). Ending a shift (or
-  revoking the courier) deletes it; starting a new shift starts clean.
+- `location_latest` powers the live pin. A rolling `location_samples` table
+  keeps only the last ten minutes for the agency map and is purged on every
+  batch and retention sweep; ending a shift (or revoking the courier) deletes
+  both. Starting a new shift starts clean. LUMON Core never receives this
+  trail.
 - Duplicate event ids inside one batch are collapsed (`accepted` then
   `duplicate`).
 
@@ -283,6 +289,7 @@ ACK:
 | `GET` | `/fleet/v1/admin/invites` | List invite metadata and derived status |
 | `POST` | `/fleet/v1/admin/invites/{id}/revoke` (alias `DELETE .../invites/{id}`) | Revoke pending invite |
 | `GET` | `/fleet/v1/admin/couriers` | Roster: member, devices, active shift, latest location, active sessions |
+| `GET` | `/fleet/v1/admin/couriers/{id}/trail` | Rolling ten-minute GPS trail for the agency map (older samples are purged) |
 | `POST` | `/fleet/v1/admin/couriers/{id}/revoke` (aliases `PATCH` / `DELETE .../couriers/{id}`) | Revoke member, devices, sessions, shift and latest position |
 | `GET` | `/fleet/v1/admin/metrics` | Aggregates (shifts, active minutes, duration p50/p95, incidents, freshness, queue depth) |
 | `GET` | `/fleet/v1/admin/incidents?status=&limit=` | List/filter incidents |
@@ -332,14 +339,15 @@ older than retained history or ahead of the feed).
 SQLite runs with `journal_mode=WAL`, `foreign_keys=ON`, `synchronous=NORMAL`,
 `busy_timeout=5000`, `wal_autocheckpoint=1000`, one serialized writer using
 `BEGIN IMMEDIATE`, and a bounded pool of two read-only reader connections.
-Migrations are numbered through `PRAGMA user_version` (currently 1); an
+Migrations are numbered through `PRAGMA user_version` (currently 2); an
 existing DB for another agency/node is rejected.
 
-Tables (migration 1): `node_config`, `members`, `devices`, `invites`,
-`sessions`, `shifts` (partial unique index for one active shift per member),
-`location_latest`, `incidents`, `audit_events`, `idempotency`, `outbox`,
-`dpop_replay`, `revocation_state`, and `events` (durable admin feed/delta cursor).
-No `location_samples` table exists: location history is OFF in this MVP.
+Tables: `node_config`, `members`, `devices`, `invites`, `sessions`, `shifts`
+(partial unique index for one active shift per member), `location_latest`,
+`location_samples` (rolling ten-minute trail, migration 2), `incidents`,
+`audit_events`, `idempotency`, `outbox`, `dpop_replay`, `revocation_state`, and
+`events` (durable admin feed/delta cursor). There is no GPS history beyond the
+ten-minute window.
 
 `POST /admin/retention/apply` runs in one transaction and reports counts.
 The optional `scopes` object lets an admin delete only selected retained
@@ -361,9 +369,12 @@ record the selected scopes and the initiating admin:
   (180 days default).
 
 It also appends a `retention.applied` audit row and event, and performs a
-best-effort `wal_checkpoint(PASSIVE)` on file databases. `outbox` is populated
-with safe, authorized membership/incident events for future delivery; no
-external sender worker is included yet.
+best-effort `wal_checkpoint(PASSIVE)` on file databases. When `FLEET_CORE_URL`
+and `FLEET_CORE_TOKEN` are configured, a relay drains `outbox` to
+`POST /fleet/v1/ingest` with bounded retries: membership, shift summaries,
+incidents (description + explicit report coordinates), audit, and aggregated
+metrics. Raw GPS samples and the ten-minute trail never leave the node. LUMON
+defaults report retention to 90 days (configurable per node, 7–365).
 
 ## Operator CLI
 
@@ -435,9 +446,14 @@ plus a DPoP proof and admin routes need the Bearer token.
   trusted, and set `FLEET_PUBLIC_URL` behind TLS termination.
 - Core revocation-feed polling is not implemented. `revocation_state` exists
   with a local cursor placeholder, and local revocation (invites, members,
-  devices, sessions) is immediate and transactional.
+  devices, sessions) is immediate and transactional; verification epochs are
+  still checked on every credential/session exchange.
 - Per-device rate limiting (1 req/s burst 5) is not yet enforced beyond the
   batch caps and bounded live channels.
+- Shop/delivery KPIs (completed deliveries, offer acceptance, pickup/delivery
+  durations, customer ratings) are computed in LUMON Core from real order
+  tables and attributed only inside active Fleet shift windows; the node only
+  reports shift start/end and Fleet metrics.
 - Admin authentication is a single env-configured Bearer token, not the
   multi-role `admin_users`/`admin_roles` RBAC model.
 - `FLEET_ADMIN_TOKEN` should be a high-entropy secret, and the SQLite file,

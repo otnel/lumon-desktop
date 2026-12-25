@@ -116,14 +116,50 @@ async fn admin_requires_bearer_and_constant_contract() {
 }
 
 #[tokio::test]
+async fn admin_delete_removes_invite_and_second_delete_is_not_found() {
+    let env = TestEnv::start().await;
+    let invite = env.create_invite(json!({"note": "delete me"})).await;
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/invites/{}/delete", invite.id),
+            Some(json!({"reason": "duplicada"})),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let deleted: InviteDeleteResponse = resp.json().await.unwrap();
+    assert_eq!(deleted.invite_id, invite.id);
+
+    let resp = env
+        .admin(reqwest::Method::GET, "/fleet/v1/admin/invites", None)
+        .await;
+    let list: InviteListResponse = resp.json().await.unwrap();
+    assert!(list.invites.iter().all(|item| item.id != invite.id));
+
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/invites/{}/delete", invite.id),
+            None,
+        )
+        .await;
+    assert_eq!(resp.status(), 404);
+    let body = json_value(resp).await;
+    assert_eq!(error_code(&body), "invite_not_found");
+}
+
+#[tokio::test]
 async fn invite_create_returns_qr_and_list_never_leaks_token() {
     let env = TestEnv::start().await;
     let invite = env.create_invite(json!({"note": "morning shift"})).await;
     assert_eq!(invite.token.len(), 43);
-    assert_eq!(
-        invite.join_url,
-        format!("pymeshub://fleet/join?node={NODE}&token={}", invite.token)
-    );
+    assert!(invite.join_url.starts_with(&format!(
+        "pymeshub://fleet/join?node={NODE}&token={}",
+        invite.token
+    )));
+    assert!(invite
+        .join_url
+        .contains("&origin=http%3A%2F%2F127.0.0.1%3A"));
     assert!(invite.qr_svg.contains("<svg"));
     assert_eq!(invite.qr_modules.len(), invite.qr_size);
     assert!(invite

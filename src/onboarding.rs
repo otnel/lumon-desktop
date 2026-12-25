@@ -60,6 +60,89 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             t,
         ));
 
+    let mut theme_pills = row()
+        .key("onb-theme-pills")
+        .center_y()
+        .flex_wrap()
+        .gap(6.0)
+        .child(option_pill(
+            "onb-mono",
+            "Mono",
+            s.theme_style == ThemeStyle::Mono,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
+        ))
+        .child(option_pill(
+            "onb-color",
+            "Ultramar",
+            s.theme_style == ThemeStyle::Color,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Color),
+        ));
+    if s.onboarding_more_themes
+        || matches!(
+            s.theme_style,
+            ThemeStyle::Emerald | ThemeStyle::Sunset | ThemeStyle::Violet
+        )
+    {
+        theme_pills = theme_pills
+            .child(option_pill(
+                "onb-emerald",
+                "Esmeralda",
+                s.theme_style == ThemeStyle::Emerald,
+                t,
+                |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
+            ))
+            .child(option_pill(
+                "onb-sunset",
+                "Atardecer",
+                s.theme_style == ThemeStyle::Sunset,
+                t,
+                |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
+            ))
+            .child(option_pill(
+                "onb-violet",
+                "Violeta",
+                s.theme_style == ThemeStyle::Violet,
+                t,
+                |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
+            ));
+    }
+    theme_pills = theme_pills.child(interactive(
+        row()
+            .key("onb-more-themes")
+            .role("button")
+            .label(if s.onboarding_more_themes {
+                "Ocultar temas"
+            } else {
+                "Más temas"
+            })
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.accent)
+            .h(32.0)
+            .px(12.0)
+            .radius(16.0)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| {
+                state.onboarding_more_themes = !state.onboarding_more_themes;
+            })
+            .child(
+                text(if s.onboarding_more_themes {
+                    "Menos"
+                } else {
+                    "Más temas"
+                })
+                .font(theme::TAB_LABEL)
+                .color(t.text_secondary),
+            ),
+    ));
+
     let prefs = col()
         .key("onboarding-prefs")
         .w_full()
@@ -71,48 +154,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(text("Tema").font(theme::CAPTION).color(t.text_secondary))
-                .child(
-                    row()
-                        .key("onb-theme-pills")
-                        .center_y()
-                        .flex_wrap()
-                        .gap(6.0)
-                        .child(option_pill(
-                            "onb-mono",
-                            "Mono",
-                            s.theme_style == ThemeStyle::Mono,
-                            t,
-                            |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
-                        ))
-                        .child(option_pill(
-                            "onb-color",
-                            "Ultramar",
-                            s.theme_style == ThemeStyle::Color,
-                            t,
-                            |state: &mut State| state.set_theme_style(ThemeStyle::Color),
-                        ))
-                        .child(option_pill(
-                            "onb-emerald",
-                            "Esmeralda",
-                            s.theme_style == ThemeStyle::Emerald,
-                            t,
-                            |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
-                        ))
-                        .child(option_pill(
-                            "onb-sunset",
-                            "Atardecer",
-                            s.theme_style == ThemeStyle::Sunset,
-                            t,
-                            |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
-                        ))
-                        .child(option_pill(
-                            "onb-violet",
-                            "Violeta",
-                            s.theme_style == ThemeStyle::Violet,
-                            t,
-                            |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
-                        )),
-                ),
+                .child(theme_pills),
         )
         .child(
             row()

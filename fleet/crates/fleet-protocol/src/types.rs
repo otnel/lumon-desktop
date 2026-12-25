@@ -400,6 +400,27 @@ pub struct SessionSummary {
     pub last_seen_at: i64,
 }
 
+/// One point of the rolling 10-minute agency trail. Never history beyond the window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationSample {
+    pub seq: u64,
+    pub observed_at: i64,
+    pub lat: f64,
+    pub lng: f64,
+    pub accuracy_meters: f64,
+}
+
+/// `GET /fleet/v1/admin/couriers/{id}/trail` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationTrailResponse {
+    pub member_id: String,
+    pub samples: Vec<LocationSample>,
+    pub window_seconds: u32,
+    pub server_time: i64,
+}
+
 /// `GET /fleet/v1/me` response.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -482,6 +503,14 @@ pub struct InviteListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct InviteRevokeResponse {
     pub invite: InviteSummary,
+    pub server_time: i64,
+}
+
+/// Response of permanently deleting an invite record from the node.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteDeleteResponse {
+    pub invite_id: String,
     pub server_time: i64,
 }
 

@@ -116,6 +116,8 @@ pub struct State {
     pub notice_seq: u64,
     /// First-run welcome overlay; persisted once dismissed.
     pub onboarding: bool,
+    /// Session-only "Más temas" disclosure in the onboarding sheet.
+    pub onboarding_more_themes: bool,
     /// Order number whose tracking modal is open.
     pub order_tracking: Option<String>,
     /// Temporary customer↔courier chat messages; never persisted.
@@ -130,12 +132,13 @@ pub struct State {
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
     pub business_view: Option<usize>,
-    /// Odometer ticker for the Cliente home business strip.
-    pub home_biz_scroll_x: f32,
-    pub home_biz_scroll_max: f32,
-    pub home_biz_scroll_dir: f32,
-    pub home_biz_scroll_hold_until: f64,
-    pub home_biz_scroll_at: f64,
+    /// Slow odometer tickers for Cliente home horizontal strips.
+    pub home_biz_ticker: home::Ticker,
+    pub categories_ticker: home::Ticker,
+    pub picks_ticker: home::Ticker,
+    pub recent_ticker: home::Ticker,
+    pub reorder_ticker: home::Ticker,
+    pub storefront_cats_ticker: home::Ticker,
     /// Collapse the temporary chat panel to give the marketplace full width.
     pub chat_collapsed: bool,
     /// Explorar filter column visibility.
@@ -221,6 +224,7 @@ impl Default for State {
             notifications_open: false,
             notice_seq: 0,
             onboarding: false,
+            onboarding_more_themes: false,
             order_tracking: None,
             chat_messages: Vec::new(),
             hero_slide: 0,
@@ -228,11 +232,12 @@ impl Default for State {
             reduce_motion: false,
             recent: Vec::new(),
             business_view: None,
-            home_biz_scroll_x: 0.0,
-            home_biz_scroll_max: 0.0,
-            home_biz_scroll_dir: 1.0,
-            home_biz_scroll_hold_until: 0.0,
-            home_biz_scroll_at: 0.0,
+            home_biz_ticker: home::Ticker::default(),
+            categories_ticker: home::Ticker::default(),
+            picks_ticker: home::Ticker::default(),
+            recent_ticker: home::Ticker::default(),
+            reorder_ticker: home::Ticker::default(),
+            storefront_cats_ticker: home::Ticker::default(),
             chat_collapsed: false,
             explore_filters_open: true,
             explore_price: 0,
@@ -517,6 +522,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
             address: String::new(),
             payment_note: String::new(),
             fee: 0,
+            service_fee: 0,
         }];
         s.order_seq = 1;
         s.order_tracking = Some("LM-0001".to_string());
@@ -572,6 +578,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
             payment_note: "Efectivo al retirar".to_string(),
             subtotal: product.price,
             fee: 0,
+            service_fee: 0,
             total: product.price,
         };
         s.orders = vec![order.clone()];
@@ -704,7 +711,7 @@ fn main() {
             let e = persistence::autosave(s);
             let f = fleet_node::poll(s, tx);
             let g = updater::poll(s, tx);
-            let h = home::advance_business_marquee(s, t, tx);
+            let h = home::advance_tickers(s, t, tx);
             a || b || c || d || e || f || g || h
         }),
         on_key: Some(on_key),
@@ -1269,6 +1276,7 @@ mod tests {
                     payment_note: String::new(),
                     subtotal: 0,
                     fee: 0,
+            service_fee: 0,
                     total: 0,
                 }],
                 recent: vec![3, 4],

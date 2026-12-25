@@ -102,6 +102,11 @@ pub enum CloudEvent {
         lng: f32,
     },
     DeviceLocationError(String),
+    SavedAddress {
+        label: String,
+        lat: f32,
+        lng: f32,
+    },
     Toast(String),
 }
 
@@ -971,6 +976,57 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
     download_images(client, base, token, tx, &all_urls);
 }
 
+/// Read the signed-in account's default saved address from Cloudflare D1 and
+/// use it as the Cliente location when no local location has been chosen.
+fn fetch_saved_address(client: &Client, base: &str, token: &str, tx: &Sender<CloudEvent>) {
+    let Ok(value) = trpc_query(client, base, Some(token), "users.addresses", None) else {
+        return;
+    };
+    let Some(rows) = value.as_array() else {
+        return;
+    };
+    for row in rows {
+        let (Some(lat), Some(lng)) = (
+            row.get("lat").and_then(Value::as_f64),
+            row.get("lng").and_then(Value::as_f64),
+        ) else {
+            continue;
+        };
+        let lat = lat as f32;
+        let lng = lng as f32;
+        if !crate::location::valid_coords(lat, lng) {
+            continue;
+        }
+        let text_field = |key: &str| {
+            row.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        let label = text_field("label")
+            .or_else(|| text_field("line1"))
+            .or_else(|| text_field("city"))
+            .unwrap_or("Casa")
+            .to_string();
+        send_event(tx, CloudEvent::SavedAddress { label, lat, lng });
+        return;
+    }
+}
+
+fn request_saved_address(state: &mut State) {
+    let Some(token) = state.cloud.token.clone() else {
+        return;
+    };
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || {
+        let Ok(client) = http_client() else {
+            return;
+        };
+        fetch_saved_address(&client, &base, &token, &tx);
+    });
+}
+
 fn request_merchant(state: &mut State) {
     if state.cloud.merchant_loaded {
         return;
@@ -1137,6 +1193,7 @@ pub fn startup(s: &mut State) {
                     );
                     let name = me.get("name").and_then(Value::as_str).map(str::to_string);
                     send_event(&tx, CloudEvent::Connected { email: Some(email), role: Some(role), name });
+                    fetch_saved_address(&client, &base, &token, &tx);
                     if role == Role::Negocio {
                         fetch_merchant(&client, &base, &token, &tx);
                     }
@@ -2088,6 +2145,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 if let Some(name) = name {
                     s.cloud_user_name = Some(name);
                 }
+                request_saved_address(s);
                 if role == Role::Negocio {
                     request_merchant(s);
                 }
@@ -2371,6 +2429,11 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     "Ubicación del dispositivo obtenida",
                     crate::toasts::ToastKind::Success,
                 );
+            }
+            CloudEvent::SavedAddress { label, lat, lng } => {
+                if s.user_location.is_none() && crate::location::valid_coords(lat, lng) {
+                    s.user_location = Some(crate::location::UserLocation { label, lat, lng });
+                }
             }
             CloudEvent::DeviceLocationError(message) => {
                 s.location_draft.error = Some(message);

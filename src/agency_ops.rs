@@ -499,6 +499,7 @@ pub enum IncidentModal {
 pub enum ConfirmKind {
     RevokeInvite(u32),
     RevokeNodeInvite(String),
+    DeleteNodeInvite(String),
     RemoveCourier(u32),
     ApplyRetention,
 }
@@ -866,6 +867,7 @@ pub fn record_audit(
 
 pub fn close_all_modals(s: &mut State) {
     s.agency.invite_modal = None;
+    s.agency.invite_detail = None;
     s.agency.incident_modal = None;
     s.agency.confirm_modal = None;
 }
@@ -878,6 +880,7 @@ pub fn clear_operational_records(s: &mut State) {
     s.agency.incident_modal = None;
     s.agency.incident_filter = IncidentFilter::All;
     s.agency.invite_modal = None;
+    s.agency.invite_detail = None;
     s.agency.confirm_modal = None;
 }
 
@@ -921,6 +924,7 @@ pub fn open_invite(s: &mut State) {
     if !can(s.agency.role_view, FleetAction::ManageInvites) {
         return;
     }
+    s.agency.invite_detail = None;
     if !s.fleet.configured() {
         return;
     }
@@ -1039,6 +1043,34 @@ pub fn open_confirm_revoke_node_invite(s: &mut State, id: &str) {
         .is_some_and(|invite| fleet_node::node_invite_status(invite, now) == "active");
     if pending {
         s.agency.confirm_modal = Some(ConfirmDraft::new(ConfirmKind::RevokeNodeInvite(
+            id.to_string(),
+        )));
+    }
+}
+
+/// Open the read-only detail sheet for one Fleet Node invitation (pending or historical).
+pub fn open_node_invite_detail(s: &mut State, id: &str) {
+    if !can(s.agency.role_view, FleetAction::ManageInvites) {
+        return;
+    }
+    refresh_now(s);
+    if s.fleet.invites.iter().any(|invite| invite.id == id) {
+        s.agency.invite_modal = None;
+        s.agency.invite_detail = Some(id.to_string());
+    }
+}
+
+pub fn close_node_invite_detail(s: &mut State) {
+    s.agency.invite_detail = None;
+}
+
+pub fn open_confirm_delete_node_invite(s: &mut State, id: &str) {
+    if !can(s.agency.role_view, FleetAction::ManageInvites) {
+        return;
+    }
+    refresh_now(s);
+    if s.fleet.invites.iter().any(|invite| invite.id == id) {
+        s.agency.confirm_modal = Some(ConfirmDraft::new(ConfirmKind::DeleteNodeInvite(
             id.to_string(),
         )));
     }
@@ -2155,7 +2187,9 @@ pub fn save_confirm(s: &mut State) -> bool {
     let keep_pending = s.fleet.configured()
         && matches!(
             &kind,
-            ConfirmKind::RevokeNodeInvite(_) | ConfirmKind::ApplyRetention
+            ConfirmKind::RevokeNodeInvite(_)
+                | ConfirmKind::DeleteNodeInvite(_)
+                | ConfirmKind::ApplyRetention
         );
     let ok = match kind {
         ConfirmKind::RevokeInvite(id) => {
@@ -2181,6 +2215,24 @@ pub fn save_confirm(s: &mut State) -> bool {
                 false
             } else {
                 match fleet_node::revoke_invite(s, id, reason.clone()) {
+                    Ok(()) => true,
+                    Err(message) => {
+                        if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                            draft.error = Some(message);
+                        }
+                        false
+                    }
+                }
+            }
+        }
+        ConfirmKind::DeleteNodeInvite(id) => {
+            if !can(s.agency.role_view, FleetAction::ManageInvites) {
+                if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                    draft.error = Some("Sin permiso para eliminar invitaciones.".to_string());
+                }
+                false
+            } else {
+                match fleet_node::delete_invite(s, id, reason.clone()) {
                     Ok(()) => true,
                     Err(message) => {
                         if let Some(draft) = s.agency.confirm_modal.as_mut() {
@@ -3029,18 +3081,33 @@ fn node_invites_panel(s: &State, t: &Tokens) -> El {
                 t,
             ));
         }
-        if status == "active" && can_manage {
-            let id = invite.id.clone();
-            card = card.child(
-                row().w_full().justify_end().child(merchant_ui::button(
+        if can_manage {
+            let detail_id = invite.id.clone();
+            let mut actions = row()
+                .w_full()
+                .justify_end()
+                .flex_wrap()
+                .gap(8.0)
+                .child(merchant_ui::button(
+                    format!("agency-invite-details-{idx}"),
+                    "Ver detalles",
+                    None,
+                    false,
+                    t,
+                    move |state| open_node_invite_detail(state, &detail_id),
+                ));
+            if status == "active" {
+                let revoke_id = invite.id.clone();
+                actions = actions.child(merchant_ui::button(
                     format!("agency-invite-revoke-{idx}"),
                     "Revocar",
                     None,
                     false,
                     t,
-                    move |state| open_confirm_revoke_node_invite(state, &id),
-                )),
-            );
+                    move |state| open_confirm_revoke_node_invite(state, &revoke_id),
+                ));
+            }
+            card = card.child(actions);
         }
         list = list.child(card);
     }
@@ -3074,6 +3141,172 @@ fn node_invites_empty_or_loading(s: &State, t: &Tokens) -> El {
             t,
         )
     }
+}
+
+/// Read-only detail modal for one Fleet Node invitation. It never shows or
+/// claims to recover the one-time token/QR: the node only stores its hash.
+pub fn invite_detail_modal(s: &State, t: &Tokens) -> El {
+    let Some(id) = s.agency.invite_detail.as_deref() else {
+        return col();
+    };
+    let now = s.fleet.node_now_ms();
+    let Some(invite) = s.fleet.invites.iter().find(|invite| invite.id == id) else {
+        return col();
+    };
+    let status = fleet_node::node_invite_status(invite, now);
+    let status_label = fleet_node::node_invite_status_label(status);
+    let tone = match status {
+        "active" => Tone::Warning,
+        "consumed" => Tone::Success,
+        "revoked" => Tone::Danger,
+        _ => Tone::Neutral,
+    };
+    let note = invite
+        .note
+        .clone()
+        .filter(|note| !note.trim().is_empty())
+        .unwrap_or_else(|| "Sin referencia".to_string());
+    let expiry = if status == "active" {
+        let left = invite.expires_at.saturating_sub(now);
+        format!(
+            "{} · vence en {} min",
+            fleet_node::format_node_timestamp(invite.expires_at),
+            (left / 60_000).max(1)
+        )
+    } else {
+        fleet_node::format_node_timestamp(invite.expires_at)
+    };
+    let info_row = |key: &'static str, label: &str, value: String| {
+        row()
+            .key(key)
+            .w_full()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                text(label.to_string())
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary),
+            )
+            .child(
+                text(value)
+                    .font(theme::CHIP_SUB)
+                    .color(t.text)
+                    .wrap(),
+            )
+    };
+
+    let mut body = merchant_ui::modal_shell(
+        "agency-invite-detail",
+        "INVITACIONES",
+        "Detalle de la invitación",
+        &MAIL_ICON,
+        540.0,
+        "agency-invite-detail-close",
+        close_node_invite_detail,
+        t,
+    );
+    body = body
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(
+                    text(note.clone())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .wrap(),
+                )
+                .child(keyed_badge(
+                    "agency-invite-detail-status".to_string(),
+                    status_label,
+                    tone,
+                    t,
+                )),
+        )
+        .child(info_row(
+            "agency-invite-detail-id",
+            "ID completo",
+            invite.id.clone(),
+        ))
+        .child(info_row(
+            "agency-invite-detail-created",
+            "Creada",
+            fleet_node::format_node_timestamp(invite.created_at),
+        ))
+        .child(info_row("agency-invite-detail-expires", "Vence", expiry))
+        .child(info_row(
+            "agency-invite-detail-consumed",
+            "Consumida",
+            invite
+                .consumed_at
+                .map(fleet_node::format_node_timestamp)
+                .unwrap_or_else(|| "—".to_string()),
+        ))
+        .child(info_row(
+            "agency-invite-detail-member",
+            "Courier vinculado",
+            invite
+                .consumed_by_member_id
+                .clone()
+                .unwrap_or_else(|| "—".to_string()),
+        ))
+        .child(info_row(
+            "agency-invite-detail-revoked",
+            "Revocada",
+            invite
+                .revoked_at
+                .map(fleet_node::format_node_timestamp)
+                .unwrap_or_else(|| "—".to_string()),
+        ))
+        .child(info_row(
+            "agency-invite-detail-creator",
+            "Emitida por",
+            invite.created_by.clone(),
+        ))
+        .child(merchant_ui::info_note(
+            "El token y el QR no se pueden volver a mostrar: el Fleet Node solo guarda su hash. Si ya descartaste el código, crea una invitación nueva.",
+            t,
+        ));
+
+    let mut footer = row().w_full().justify_end().flex_wrap().gap(8.0);
+    footer = footer.child(merchant_ui::button(
+        "agency-invite-detail-delete",
+        "Eliminar",
+        None,
+        false,
+        t,
+        |state| {
+            if let Some(id) = state.agency.invite_detail.take() {
+                open_confirm_delete_node_invite(state, &id);
+            }
+        },
+    ));
+    if status == "active" {
+        footer = footer.child(merchant_ui::button(
+            "agency-invite-detail-revoke",
+            "Revocar invitación",
+            None,
+            false,
+            t,
+            |state| {
+                if let Some(id) = state.agency.invite_detail.take() {
+                    open_confirm_revoke_node_invite(state, &id);
+                }
+            },
+        ));
+    }
+    footer = footer.child(merchant_ui::button(
+        "agency-invite-detail-done",
+        "Cerrar",
+        None,
+        true,
+        t,
+        close_node_invite_detail,
+    ));
+    body = body.child(footer);
+    modal_scrim("agency-invite-detail-scrim", t, body)
 }
 
 fn node_invite_modal(s: &State, t: &Tokens) -> El {
@@ -4069,6 +4302,27 @@ fn keyed_info_note(key: &'static str, copy: impl Into<String>, t: &Tokens) -> El
         .child(merchant_ui::info_note(copy, t))
 }
 
+fn format_metric_duration(value: Option<f64>) -> String {
+    let Some(ms) = value.filter(|value| value.is_finite() && *value >= 0.0) else {
+        return "—".to_string();
+    };
+    let total_secs = (ms / 1000.0).round() as u64;
+    if total_secs >= 3600 {
+        format!("{} h {} min", total_secs / 3600, (total_secs % 3600) / 60)
+    } else if total_secs >= 60 {
+        format!("{} min {} s", total_secs / 60, total_secs % 60)
+    } else {
+        format!("{total_secs} s")
+    }
+}
+
+fn format_metric_rate(value: Option<f64>) -> String {
+    value
+        .filter(|rate| rate.is_finite())
+        .map(|rate| format!("{:.0}%", rate * 100.0))
+        .unwrap_or_else(|| "—".to_string())
+}
+
 pub fn reports_panel(s: &State, t: &Tokens) -> El {
     let node = s.fleet.configured();
     let mut scroll = merchant_ui::page_scroll("agency-reports-scroll").child(
@@ -4077,7 +4331,7 @@ pub fn reports_panel(s: &State, t: &Tokens) -> El {
             "REPORTES",
             "Reportes",
             if node {
-                "CSV desde datos del Fleet Node; se copia al portapapeles y no se envía a ningún servidor."
+                "CSV desde datos del Fleet Node; se copia al portapapeles. El nodo sincroniza reportes y métricas con LUMON."
             } else {
                 "CSV desde datos locales; se copia al portapapeles y no se envía a ningún servidor."
             },
@@ -4087,9 +4341,79 @@ pub fn reports_panel(s: &State, t: &Tokens) -> El {
     );
     scroll = scroll.child(keyed_info_note(
         "agency-report-info",
-        "Sin coordenadas. No se escribe en disco ni se envía a un servidor. Las celdas peligrosas se neutralizan.",
+        "El CSV no incluye el recorrido GPS ni se escribe en disco. El Fleet Node replica reportes (con la ubicación precisa de cada incidente) y métricas a LUMON. Las celdas peligrosas se neutralizan.",
         t,
     ));
+
+    let mut orders_card = tonal_card("agency-report-orders", t).child(card_header_row(
+        &ACTIVITY_ICON,
+        "Pedidos y entregas LUMON",
+        s.fleet.order_metrics_retention_days
+            .map(|days| merchant_ui::badge(format!("Retención {days} días"), Tone::Neutral, t)),
+        t,
+    ));
+    if !node {
+        orders_card = orders_card.child(hint(
+            "Disponible cuando el Fleet Node está conectado y LUMON tiene la sesión iniciada.",
+            t,
+        ));
+    } else if let Some(totals) = &s.fleet.order_metrics {
+        let metric_row = |label: &str, value: String| {
+            row()
+                .w_full()
+                .justify_between()
+                .gap(8.0)
+                .child(hint(label.to_string(), t))
+                .child(text(value).font(theme::CHIP_SUB).color(t.text))
+        };
+        let rating = match (totals.rating_average, totals.rating_count) {
+            (Some(avg), count) if count > 0 => format!("{avg:.2} ({count})"),
+            _ => "—".to_string(),
+        };
+        orders_card = orders_card
+            .child(hint(
+                "Entregas y ofertas de LUMON atribuidas a turnos Fleet activos de esta agencia. Últimos 30 días.",
+                t,
+            ))
+            .child(metric_row(
+                "Entregas completadas",
+                totals.completed_deliveries.to_string(),
+            ))
+            .child(metric_row(
+                "Pedidos activos",
+                totals.active_deliveries.to_string(),
+            ))
+            .child(metric_row(
+                "Cancelados",
+                totals.cancelled_deliveries.to_string(),
+            ))
+            .child(metric_row(
+                "Ofertas recibidas · aceptadas",
+                format!("{} · {}", totals.offers_received, totals.offers_accepted),
+            ))
+            .child(metric_row(
+                "Tasa de aceptación",
+                format_metric_rate(totals.acceptance_rate),
+            ))
+            .child(metric_row(
+                "Aceptación → recogida",
+                format_metric_duration(totals.avg_accept_to_pickup_ms),
+            ))
+            .child(metric_row(
+                "Recogida → entrega",
+                format_metric_duration(totals.avg_pickup_to_delivery_ms),
+            ))
+            .child(metric_row(
+                "Tiempo total promedio",
+                format_metric_duration(totals.avg_total_ms),
+            ))
+            .child(metric_row("Calificación de clientes", rating));
+    } else if let Some(error) = &s.fleet.order_metrics_error {
+        orders_card = orders_card.child(hint(error.clone(), t));
+    } else {
+        orders_card = orders_card.child(hint("Cargando métricas de pedidos desde LUMON…", t));
+    }
+    scroll = scroll.child(orders_card);
 
     let specs = [
         (
@@ -4102,7 +4426,7 @@ pub fn reports_panel(s: &State, t: &Tokens) -> El {
             "agency-report-incidents",
             ReportKind::Incidents,
             "Incidentes",
-            "Incluye descripción y resolución; sin GPS.",
+            "Incluye descripción y resolución; el reporte a LUMON adjunta la ubicación precisa del incidente.",
         ),
         (
             "agency-report-audit",
@@ -5010,6 +5334,24 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
                 ),
             )
         }
+        ConfirmKind::DeleteNodeInvite(id) => {
+            let note = s
+                .fleet
+                .invites
+                .iter()
+                .find(|invite| invite.id == id)
+                .and_then(|invite| invite.note.clone())
+                .filter(|note| !note.trim().is_empty())
+                .unwrap_or_else(|| "Invitación del Fleet Node".to_string());
+            (
+                "Eliminar invitación del Fleet Node",
+                "Eliminar",
+                format!(
+                    "Invitación #{} · {note}. Se borrará el registro del nodo; si sigue pendiente dejará de ser canjeable de inmediato. El courier ya vinculado y la auditoría no se borran.",
+                    fleet_node::short_id(&id)
+                ),
+            )
+        }
         ConfirmKind::RemoveCourier(id) => {
             let name = s
                 .agency
@@ -5096,6 +5438,9 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
     let pending = match &draft.kind {
         ConfirmKind::RevokeNodeInvite(_) => {
             s.fleet.action_pending == Some(fleet_node::ActionKind::InviteRevoke)
+        }
+        ConfirmKind::DeleteNodeInvite(_) => {
+            s.fleet.action_pending == Some(fleet_node::ActionKind::InviteDelete)
         }
         ConfirmKind::ApplyRetention => {
             s.fleet.configured()
@@ -5307,6 +5652,74 @@ mod tests {
         }
         assert_eq!(FleetRole::from_code("root"), None);
         assert_eq!(IncidentSeverity::from_code("warp"), None);
+    }
+
+    #[test]
+    fn node_invite_detail_opens_for_managers_and_respects_rbac() {
+        let mut s = courier_state();
+        let now = fleet_node::unix_ms();
+        s.fleet.invites.push(fleet_protocol::types::InviteSummary {
+            id: "inv-detail-1".into(),
+            status: "active".into(),
+            created_at: now,
+            expires_at: now + 600_000,
+            consumed_at: None,
+            consumed_by_member_id: None,
+            revoked_at: None,
+            created_by: "admin".into(),
+            note: Some("Turno tarde · Andrea".into()),
+        });
+
+        // Only existing invitations open, and managers can close them again.
+        open_node_invite_detail(&mut s, "missing");
+        assert!(s.agency.invite_detail.is_none());
+        open_node_invite_detail(&mut s, "inv-detail-1");
+        assert_eq!(s.agency.invite_detail.as_deref(), Some("inv-detail-1"));
+        close_node_invite_detail(&mut s);
+        assert!(s.agency.invite_detail.is_none());
+
+        // Analyst cannot manage invitations, so the detail sheet stays closed.
+        s.agency.role_view = FleetRole::Analyst;
+        open_node_invite_detail(&mut s, "inv-detail-1");
+        assert!(s.agency.invite_detail.is_none());
+
+        // Revoking from the detail sheet hands off to the confirmation modal.
+        s.agency.role_view = FleetRole::Owner;
+        open_node_invite_detail(&mut s, "inv-detail-1");
+        if let Some(id) = s.agency.invite_detail.take() {
+            open_confirm_revoke_node_invite(&mut s, &id);
+        }
+        assert!(matches!(
+            s.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(ConfirmKind::RevokeNodeInvite(id)) if id == "inv-detail-1"
+        ));
+    }
+
+    #[test]
+    fn delete_node_invite_opens_confirmation_only_with_permission() {
+        let mut s = courier_state();
+        let now = fleet_node::unix_ms();
+        s.fleet.invites.push(fleet_protocol::types::InviteSummary {
+            id: "inv-delete-1".into(),
+            status: "expired".into(),
+            created_at: now - 700_000,
+            expires_at: now - 100_000,
+            consumed_at: None,
+            consumed_by_member_id: None,
+            revoked_at: None,
+            created_by: "admin".into(),
+            note: Some("Vencida".into()),
+        });
+        s.agency.role_view = FleetRole::Analyst;
+        open_confirm_delete_node_invite(&mut s, "inv-delete-1");
+        assert!(s.agency.confirm_modal.is_none());
+
+        s.agency.role_view = FleetRole::Owner;
+        open_confirm_delete_node_invite(&mut s, "inv-delete-1");
+        assert!(matches!(
+            s.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(ConfirmKind::DeleteNodeInvite(id)) if id == "inv-delete-1"
+        ));
     }
 
     #[test]

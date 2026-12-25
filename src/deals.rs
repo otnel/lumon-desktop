@@ -122,7 +122,18 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .child(home::section_heading("", title, t))
         .child(header_right);
 
-    let mut strip = row().key("picks-row").w_full().gap(10.0).scroll_x();
+    let mut strip = row()
+        .key("picks-row")
+        .w_full()
+        .gap(10.0)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
+        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+            if home::observe_ticker(&mut state.picks_ticker, pos, tx.clock()) {
+                tx.request_poll();
+            }
+        });
     for (idx, _) in scored {
         strip = strip.child(pick_card(s, idx, t));
     }
@@ -266,7 +277,18 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
         return el().key("recent-section").hidden(true);
     }
     let count_label = product_count_label(items.len());
-    let mut strip = row().key("recent-row").w_full().gap(10.0).scroll_x();
+    let mut strip = row()
+        .key("recent-row")
+        .w_full()
+        .gap(10.0)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
+        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+            if home::observe_ticker(&mut state.recent_ticker, pos, tx.clock()) {
+                tx.request_poll();
+            }
+        });
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
@@ -410,7 +432,18 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     }
 
     let count_label = product_count_label(items.len());
-    let mut strip = row().key("reorder-row").w_full().gap(10.0).scroll_x();
+    let mut strip = row()
+        .key("reorder-row")
+        .w_full()
+        .gap(10.0)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
+        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+            if home::observe_ticker(&mut state.reorder_ticker, pos, tx.clock()) {
+                tx.request_poll();
+            }
+        });
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);

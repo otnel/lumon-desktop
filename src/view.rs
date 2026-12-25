@@ -298,6 +298,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::CourierAdmin && s.agency.invite_modal.is_some() {
         root = root.child(crate::agency_ops::invite_modal(s, &t));
     }
+    if s.role == Role::CourierAdmin && s.agency.invite_detail.is_some() {
+        root = root.child(crate::agency_ops::invite_detail_modal(s, &t));
+    }
     if s.role == Role::CourierAdmin && s.agency.incident_modal.is_some() {
         root = root.child(crate::agency_ops::incident_modal(s, &t));
     }
@@ -919,7 +922,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
         .justify_center()
         .child(
             text(format!(
-                "v{} · Hecho para Limón",
+                "v.{} Hecho para Limón y el mundo",
                 crate::updater::current_version()
             ))
             .font(theme::CAPTION)

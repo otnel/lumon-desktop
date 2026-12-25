@@ -7,6 +7,46 @@ use fleet_protocol::types::*;
 use serde_json::json;
 
 #[tokio::test]
+async fn admin_trail_returns_only_the_rolling_ten_minute_window() {
+    let env = TestEnv::start().await;
+    let sess = env.login("trail").await;
+    let shift = env.start_shift(&sess).await;
+    let now = now_ms();
+    let fresh = generate_uuid_v4();
+    let stale = generate_uuid_v4();
+    let batch = location_batch(
+        &shift.id,
+        vec![
+            sample_location(&fresh, 1, now - 30_000, 9.93, -84.08),
+            sample_location(&stale, 2, now - 11 * 60_000, 9.94, -84.09),
+        ],
+    );
+    let resp = env
+        .send_dpop(
+            &sess.actor,
+            &sess.session.session_token,
+            reqwest::Method::POST,
+            "/fleet/v1/locations/batch",
+            Some(batch),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = env
+        .admin(
+            reqwest::Method::GET,
+            &format!("/fleet/v1/admin/couriers/{}/trail", sess.join.member_id),
+            None,
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let trail: LocationTrailResponse = resp.json().await.unwrap();
+    assert_eq!(trail.window_seconds, 600);
+    assert_eq!(trail.samples.len(), 1);
+    assert_eq!(trail.samples[0].lat, 9.93);
+    assert!(trail.samples.iter().all(|sample| sample.seq == 1));
+}
+
+#[tokio::test]
 async fn shift_lifecycle_latest_only_ordering_and_dedupe() {
     let env = TestEnv::start().await;
     let sess = env.login("loc").await;

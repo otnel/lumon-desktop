@@ -695,6 +695,10 @@ fn field(
         .child(capsule.child(input))
 }
 
+fn field_cell(child: El) -> El {
+    col().grow(1.0).min_w(0.0).child(child)
+}
+
 fn role_pill(state: &State, role: Role, key: &'static str, t: &Tokens) -> El {
     let active = state.auth.role == role;
     let glyph = match role {
@@ -1107,54 +1111,66 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         }
         Screen::Register => {
             form = form
-                .child(field(
-                    "auth-name",
-                    "Primer nombre",
-                    "Ej. Ana",
-                    t,
-                    &s.auth.first_name,
-                    Some(&USER_ICON),
-                    false,
-                    Some(Autofill::GivenName),
-                    None,
-                    |state| Some(&mut state.auth.first_name),
-                ))
-                .child(field(
-                    "auth-middle-name",
-                    "Segundo nombre (opcional)",
-                    "Ej. María",
-                    t,
-                    &s.auth.middle_name,
-                    None,
-                    false,
-                    Some(Autofill::Name),
-                    None,
-                    |state| Some(&mut state.auth.middle_name),
-                ))
-                .child(field(
-                    "auth-last-name",
-                    "Primer apellido",
-                    "Ej. Rojas",
-                    t,
-                    &s.auth.last_name,
-                    None,
-                    false,
-                    Some(Autofill::FamilyName),
-                    None,
-                    |state| Some(&mut state.auth.last_name),
-                ))
-                .child(field(
-                    "auth-second-last-name",
-                    "Segundo apellido",
-                    "Ej. Solís",
-                    t,
-                    &s.auth.second_last_name,
-                    None,
-                    false,
-                    Some(Autofill::FamilyName),
-                    None,
-                    |state| Some(&mut state.auth.second_last_name),
-                ))
+                .child(
+                    row()
+                        .key("auth-name-row")
+                        .w_full()
+                        .gap(8.0)
+                        .child(field_cell(field(
+                            "auth-name",
+                            "Primer nombre",
+                            "Ej. Ana",
+                            t,
+                            &s.auth.first_name,
+                            Some(&USER_ICON),
+                            false,
+                            Some(Autofill::GivenName),
+                            None,
+                            |state| Some(&mut state.auth.first_name),
+                        )))
+                        .child(field_cell(field(
+                            "auth-middle-name",
+                            "Segundo nombre (opcional)",
+                            "Ej. María",
+                            t,
+                            &s.auth.middle_name,
+                            None,
+                            false,
+                            Some(Autofill::Name),
+                            None,
+                            |state| Some(&mut state.auth.middle_name),
+                        ))),
+                )
+                .child(
+                    row()
+                        .key("auth-last-row")
+                        .w_full()
+                        .gap(8.0)
+                        .child(field_cell(field(
+                            "auth-last-name",
+                            "Primer apellido",
+                            "Ej. Rojas",
+                            t,
+                            &s.auth.last_name,
+                            None,
+                            false,
+                            Some(Autofill::FamilyName),
+                            None,
+                            |state| Some(&mut state.auth.last_name),
+                        )))
+                        .child(field_cell(field(
+                            "auth-second-last-name",
+                            "Segundo apellido",
+                            "Ej. Solís",
+                            t,
+                            &s.auth.second_last_name,
+                            None,
+                            false,
+                            Some(Autofill::FamilyName),
+                            None,
+                            |state| Some(&mut state.auth.second_last_name),
+                        ))),
+                )
                 .child(field(
                     "auth-email",
                     "Correo electrónico",
@@ -1167,30 +1183,36 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     Some(InputMode::Email),
                     |state| Some(&mut state.auth.email),
                 ))
-                .child(field(
-                    "auth-password",
-                    "Contraseña",
-                    "Al menos 12 caracteres",
-                    t,
-                    &s.auth.password,
-                    Some(&LOCK_ICON),
-                    true,
-                    Some(Autofill::NewPassword),
-                    None,
-                    |state| Some(&mut state.auth.password),
-                ))
-                .child(field(
-                    "auth-confirm",
-                    "Confirmar contraseña",
-                    "Repite la contraseña",
-                    t,
-                    &s.auth.confirm,
-                    Some(&LOCK_ICON),
-                    true,
-                    Some(Autofill::NewPassword),
-                    None,
-                    |state| Some(&mut state.auth.confirm),
-                ))
+                .child(
+                    row()
+                        .key("auth-pass-row")
+                        .w_full()
+                        .gap(8.0)
+                        .child(field_cell(field(
+                            "auth-password",
+                            "Contraseña",
+                            "Al menos 12 caracteres",
+                            t,
+                            &s.auth.password,
+                            Some(&LOCK_ICON),
+                            true,
+                            Some(Autofill::NewPassword),
+                            None,
+                            |state| Some(&mut state.auth.password),
+                        )))
+                        .child(field_cell(field(
+                            "auth-confirm",
+                            "Confirmar contraseña",
+                            "Repite la contraseña",
+                            t,
+                            &s.auth.confirm,
+                            Some(&LOCK_ICON),
+                            true,
+                            Some(Autofill::NewPassword),
+                            None,
+                            |state| Some(&mut state.auth.confirm),
+                        ))),
+                )
                 .child(field(
                     "auth-cedula",
                     "Cédula de Costa Rica",

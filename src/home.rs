@@ -173,60 +173,7 @@ pub(crate) fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
     }
 }
 
-/// Real, catalog-backed promo badge with a Rune light sweep. There are no
-/// fabricated discounts in the snapshot: "Combo" marks the catalogue combo
-/// category and "Envío ₡0" is the app-wide zero-fee express delivery.
-pub(crate) fn promo_label(product: &Product) -> &'static str {
-    if product.category == "Combos" {
-        "Combo"
-    } else {
-        "Envío ₡0"
-    }
-}
-
-pub(crate) fn promo_badge(idx: usize, label: &str, t: &Tokens) -> El {
-    let sheen = el()
-        .key("promo-sheen")
-        .inert()
-        .absolute(0.0, 0.0)
-        .h_full()
-        .w(46.0)
-        .linear_gradient(
-            1.2,
-            [
-                (0.0, t.on_accent.alpha(0.0)),
-                (0.5, t.on_accent.alpha(0.34)),
-                (1.0, t.on_accent.alpha(0.0)),
-            ],
-        )
-        .looping(LoopSpec {
-            delay: 0.8,
-            ..LoopSpec::slide(3.0, [-50.0, 0.0], [190.0, 0.0])
-        });
-    row()
-        .key(format!("product-promo-{idx}"))
-        .h(20.0)
-        .px(7.0)
-        .radius(6.0)
-        .center_y()
-        .clip_rounded(6.0)
-        .linear_gradient(
-            1.35,
-            [(0.0, t.accent_hover), (1.0, t.accent)],
-        )
-        .border_linear_gradient(
-            1.0,
-            1.35,
-            [
-                (0.0, t.on_accent.alpha(0.35)),
-                (1.0, t.on_accent.alpha(0.08)),
-            ],
-        )
-        .child(sheen)
-        .child(text(label).font(theme::SMALL_BOLD).color(t.on_accent))
-}
-
-/// Small tonal capsule that reports a real count next to a section title.
+/// Quiet count caption next to a section title.
 pub(crate) fn count_pill(label: String, t: &Tokens) -> El {
     crate::ui::count_text(label, t)
 }
@@ -868,8 +815,16 @@ fn categories(s: &State, t: &Tokens) -> El {
         .key("categories")
         .w_full()
         .scroll_x()
-        .scroll_edge_fade(16.0)
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(28.0)
         .gap(8.0)
+        .on_scroll_offset_state(
+            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+                if observe_ticker(&mut state.categories_ticker, pos, tx.clock()) {
+                    tx.request_poll();
+                }
+            },
+        )
         .child(all_pill);
     for (idx, (name, count, first_idx)) in listed.iter().enumerate() {
         let selected = s.category == idx + 1;
@@ -1522,23 +1477,8 @@ fn business_strip(s: &State, visible: Vec<(usize, &Business, f32)>, t: &Tokens) 
         .gap(10.0)
         .on_scroll_offset_state(
             |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-                if (pos.max[0] - state.home_biz_scroll_max).abs() > 0.5 {
-                    state.home_biz_scroll_max = pos.max[0];
-                }
-                if matches!(
-                    pos.source,
-                    rune::ScrollSource::Direct
-                        | rune::ScrollSource::Momentum
-                        | rune::ScrollSource::EdgeReturn
-                ) {
-                    state.home_biz_scroll_x = pos.offset[0];
-                    state.home_biz_scroll_hold_until = tx.clock() + 2.5;
-                    state.home_biz_scroll_at = 0.0;
-                    state.home_biz_scroll_dir = if pos.offset[0] < pos.max[0] / 2.0 {
-                        1.0
-                    } else {
-                        -1.0
-                    };
+                if observe_ticker(&mut state.home_biz_ticker, pos, tx.clock()) {
+                    tx.request_poll();
                 }
             },
         );
@@ -1548,59 +1488,126 @@ fn business_strip(s: &State, visible: Vec<(usize, &Business, f32)>, t: &Tokens) 
     grid
 }
 
-/// Slow odometer ticker for the Cliente home business strip: Rune's own scroll
-/// glide drifts the row very slowly from edge to edge, bouncing when it lands.
-/// User wheel/drag wins and pauses the drift for a moment so businesses can be
-/// inspected without the row fighting the pointer.
-pub fn advance_business_marquee(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+/// Slow odometer state for a horizontal product/business strip.
+#[derive(Clone, Copy, Debug)]
+pub struct Ticker {
+    pub x: f32,
+    pub max: f32,
+    pub dir: f32,
+    pub hold_until: f64,
+    pub at: f64,
+}
+
+impl Default for Ticker {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            max: 0.0,
+            dir: 1.0,
+            hold_until: 0.0,
+            at: 0.0,
+        }
+    }
+}
+
+/// Track one horizontal ticker viewport. Returns true when its range changed so
+/// the caller can request a poll and launch the slow glide.
+pub fn observe_ticker(ticker: &mut Ticker, pos: rune::ScrollPos, clock: f64) -> bool {
+    let mut changed = false;
+    if (pos.max[0] - ticker.max).abs() > 0.5 {
+        ticker.max = pos.max[0];
+        changed = true;
+    }
+    if matches!(
+        pos.source,
+        rune::ScrollSource::Direct
+            | rune::ScrollSource::Momentum
+            | rune::ScrollSource::EdgeReturn
+    ) {
+        ticker.x = pos.offset[0];
+        ticker.hold_until = clock + 2.5;
+        ticker.at = 0.0;
+        ticker.dir = if ticker.x < pos.max[0] / 2.0 { 1.0 } else { -1.0 };
+    }
+    changed
+}
+
+fn advance_ticker(ticker: &mut Ticker, key: &str, clock: f64, tx: &mut rune::Tx) -> bool {
+    if ticker.max <= 1.0 {
+        ticker.at = clock;
+        return false;
+    }
+    if ticker.hold_until > clock {
+        ticker.at = clock;
+        let wait = (ticker.hold_until - clock).clamp(0.05, 0.25);
+        tx.wake_after(Duration::from_secs_f64(wait));
+        return false;
+    }
+    // 24 fps content on a 60 Hz UI: one discrete odometer step per 1/24 s.
+    const TICK_SECS: f64 = 1.0 / 24.0;
+    const SPEED: f32 = 24.0;
+    if ticker.at <= 0.0 {
+        ticker.at = clock;
+        tx.wake_after(Duration::from_secs_f64(TICK_SECS));
+        return false;
+    }
+    let elapsed = (clock - ticker.at).max(0.0);
+    if elapsed < TICK_SECS * 0.9 {
+        tx.wake_after(Duration::from_secs_f64(TICK_SECS - elapsed));
+        return false;
+    }
+    // Catch up whole 24 Hz ticks if the frame loop was delayed; never speed up
+    // beyond one constant step per tick.
+    let steps = ((elapsed / TICK_SECS).floor() as u32).clamp(1, 4) as f32;
+    ticker.at += f64::from(steps) * TICK_SECS;
+    let next_wait = (TICK_SECS - (clock - ticker.at).max(0.0)).max(0.004);
+    tx.wake_after(Duration::from_secs_f64(next_wait));
+    let step = SPEED * TICK_SECS as f32 * steps;
+    let max = ticker.max.max(1.0);
+    let mut x = ticker.x + ticker.dir * step;
+    if x >= max - 0.01 {
+        x = max;
+        ticker.dir = -1.0;
+    } else if x <= 0.01 {
+        x = 0.0;
+        ticker.dir = 1.0;
+    }
+    if (x - ticker.x).abs() < 0.001 {
+        return false;
+    }
+    ticker.x = x;
+    tx.scroll_to_x(key, x);
+    true
+}
+
+/// Slow odometer tickers for horizontal product/business strips on Cliente
+/// Inicio. The content rolls at 24 fps (one 1 px step per tick) while Rune
+/// keeps the UI at 60 Hz. User wheel/drag pauses the drift.
+pub fn advance_tickers(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let on_home = s.role == Role::Cliente
         && s.selected == 0
         && s.business_view.is_none()
         && s.search.text.trim().is_empty();
+    let on_storefront = s.role == Role::Cliente && s.business_view.is_some();
     if !on_home {
-        s.home_biz_scroll_at = 0.0;
-        return false;
-    }
-    if s.home_biz_scroll_max <= 1.0 {
-        tx.wake_after(Duration::from_millis(250));
-        return false;
-    }
-    if s.home_biz_scroll_hold_until > clock {
-        let wait = (s.home_biz_scroll_hold_until - clock).clamp(0.05, 0.5);
-        tx.wake_after(Duration::from_secs_f64(wait));
-        return false;
-    }
-    if s.home_biz_scroll_at > clock {
-        tx.wake_after(Duration::from_secs_f64((s.home_biz_scroll_at - clock).clamp(0.1, 1.0)));
-        return false;
-    }
-    let max = s.home_biz_scroll_max.max(1.0);
-    let target = if s.home_biz_scroll_dir >= 0.0 {
-        max
+        s.home_biz_ticker = Ticker::default();
+        s.categories_ticker = Ticker::default();
+        s.picks_ticker = Ticker::default();
+        s.recent_ticker = Ticker::default();
+        s.reorder_ticker = Ticker::default();
     } else {
-        0.0
-    };
-    let start = s.home_biz_scroll_x.clamp(0.0, max);
-    let distance = (target - start).abs();
-    if distance <= 1.0 {
-        s.home_biz_scroll_dir = -s.home_biz_scroll_dir;
-        s.home_biz_scroll_at = clock;
-        tx.wake_after(Duration::from_millis(120));
-        return false;
+        let _ = advance_ticker(&mut s.home_biz_ticker, "business-grid", clock, tx);
+        let _ = advance_ticker(&mut s.categories_ticker, "categories", clock, tx);
+        let _ = advance_ticker(&mut s.picks_ticker, "picks-row", clock, tx);
+        let _ = advance_ticker(&mut s.recent_ticker, "recent-row", clock, tx);
+        let _ = advance_ticker(&mut s.reorder_ticker, "reorder-row", clock, tx);
     }
-    // Very slow drift: ~22 points/second, overdamped so it never snaps.
-    let duration = (distance / 22.0).clamp(4.0, 120.0);
-    let spring = rune::Spring::new(duration, -0.65);
-    tx.scroll_to_glide(
-        "business-grid",
-        target,
-        0.0,
-        rune::ScrollGlide::new().spring(spring).pre_jump(false),
-    );
-    s.home_biz_scroll_x = target;
-    s.home_biz_scroll_dir = -s.home_biz_scroll_dir;
-    s.home_biz_scroll_at = clock + f64::from(duration) + 0.5;
-    tx.wake_after(Duration::from_secs_f64(f64::from(duration) + 0.5));
+    if on_storefront {
+        let _ = advance_ticker(&mut s.storefront_cats_ticker, "storefront-cats", clock, tx);
+    } else {
+        s.storefront_cats_ticker = Ticker::default();
+    }
+    // Scroll requests schedule their own redraw; poll itself does not commit a view.
     false
 }
 

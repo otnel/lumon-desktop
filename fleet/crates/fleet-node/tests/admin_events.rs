@@ -612,7 +612,7 @@ async fn sqlite_persistence_schema_and_restart() {
     let user_version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 2);
     let (cfg_id, cfg_agency, cfg_schema): (String, String, i64) = conn
         .query_row(
             "SELECT id, agency_id, schema_version FROM node_config",
@@ -622,7 +622,7 @@ async fn sqlite_persistence_schema_and_restart() {
         .unwrap();
     assert_eq!(cfg_id, NODE);
     assert_eq!(cfg_agency, AGENCY);
-    assert_eq!(cfg_schema, 1);
+    assert_eq!(cfg_schema, 2);
 
     // Invite stores only the SHA-256 hash, never the token.
     let secret_hash: String = conn

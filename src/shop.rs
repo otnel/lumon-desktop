@@ -26,7 +26,11 @@ use crate::theme::{self, Tokens};
 use crate::toasts;
 use crate::view::{interactive, panel_shell};
 
-const DELIVERY_FEE: i64 = 0;
+/// Offline local quote. The mobile/API checkout uses the business's real
+/// delivery fee or road quote; desktop local orders charge a flat delivery.
+const DELIVERY_FEE: i64 = 1_500;
+/// Fixed platform service fee per order (IVA included), matching LUMON terms.
+pub const SERVICE_FEE: i64 = 150;
 
 /// One-shot confirmation beats: the outer success ring expands and fades once,
 /// while the check circle pops in. Both hold their calm end pose.
@@ -170,7 +174,10 @@ pub struct PlacedOrder {
     pub address: String,
     pub payment_note: String,
     pub subtotal: i64,
+    /// Delivery fee (0 for pickup).
     pub fee: i64,
+    /// Fixed LUMON platform service fee.
+    pub service_fee: i64,
     pub total: i64,
 }
 
@@ -2145,8 +2152,6 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
     let fulfillment = fulfillment_text(flow.fulfillment, &flow.address.text, &s.cart);
     let shipping = if flow.fulfillment == Fulfillment::Pickup {
         "—".to_string()
-    } else if DELIVERY_FEE == 0 {
-        "Gratis".to_string()
     } else {
         format_price(DELIVERY_FEE)
     };
@@ -2155,6 +2160,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
     } else {
         0
     };
+    let total = subtotal + fee + SERVICE_FEE;
 
     body = body
         .child(section_label("Entrega", t))
@@ -2186,13 +2192,14 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .border_layout()
                 .child(summary_line("Subtotal", &format_price(subtotal), false, t))
                 .child(summary_line("Envío", &shipping, false, t))
-                .child(el().w_full().h(1.0).fill(t.panel_border))
                 .child(summary_line(
-                    "Total",
-                    &format_price(subtotal + fee),
-                    true,
+                    "Servicio de plataforma",
+                    &format_price(SERVICE_FEE),
+                    false,
                     t,
-                )),
+                ))
+                .child(el().w_full().h(1.0).fill(t.panel_border))
+                .child(summary_line("Total", &format_price(total), true, t)),
         );
 
     let footer = row()
@@ -2235,6 +2242,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                     } else {
                         0
                     };
+                    let service_fee = SERVICE_FEE;
                     let order = PlacedOrder {
                         number,
                         items: state.cart.clone(),
@@ -2244,7 +2252,8 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                         payment_note,
                         subtotal,
                         fee,
-                        total: subtotal + fee,
+                        service_fee,
+                        total: subtotal + fee + service_fee,
                     };
                     state.orders.insert(0, order.clone());
                     state.cart.clear();
@@ -2368,13 +2377,36 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
             theme::BODY,
             t,
         ))
-        .child(summary_card(
-            "Total",
-            &format_price(order.total),
-            &BAG_ICON,
-            theme::PRICE,
-            t,
-        ));
+        .child(
+            col()
+                .key("done-totals-card")
+                .w_full()
+                .padding(14.0)
+                .gap(8.0)
+                .radius(14.0)
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(summary_line("Subtotal", &format_price(order.subtotal), false, t))
+                .child(summary_line(
+                    "Envío",
+                    &if order.fulfillment == Fulfillment::Delivery {
+                        format_price(order.fee)
+                    } else {
+                        "—".to_string()
+                    },
+                    false,
+                    t,
+                ))
+                .child(summary_line(
+                    "Servicio de plataforma",
+                    &format_price(order.service_fee),
+                    false,
+                    t,
+                ))
+                .child(el().w_full().h(1.0).fill(t.panel_border))
+                .child(summary_line("Total", &format_price(order.total), true, t)),
+        );
     if order.fulfillment == Fulfillment::Delivery {
         done_summary = done_summary.child(location::map_panel(s, t, true));
     }
