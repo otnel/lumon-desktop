@@ -1,7 +1,7 @@
 //! Axum router, listener bootstrap and graceful shutdown.
 
 use axum::middleware;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use fleet_protocol::tokens::unix_millis;
 use fleet_transport::TransportProvider;
@@ -32,6 +32,8 @@ pub fn build_router(state: AppState) -> Router {
             post(courier::create_incident).get(courier::list_my_incidents),
         )
         .route("/fleet/v1/me", get(courier::me))
+        .route("/fleet/v1/me/profile", put(courier::update_profile))
+        .route("/fleet/v1/admin/profile", put(admin::set_profile))
         .route(
             "/fleet/v1/admin/invites",
             post(admin::create_invite).get(admin::list_invites),
@@ -113,6 +115,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
         };
     let store = Store::open(&config.db_path)?;
     let state = AppState::new(config, store).await?;
+    spawn_origin_report(&state);
     spawn_core_relay(&state);
     tracing::info!(
         address = %local_addr,
@@ -127,6 +130,44 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
         let _ = transport.stop().await;
     }
     Ok(())
+}
+
+/// Publish the node's current public origin to LUMON Core so already-linked
+/// couriers can rediscover it if the tunnel hostname ever changes. Uses the
+/// existing per-node bearer token; retries briefly without blocking startup.
+fn spawn_origin_report(state: &AppState) {
+    let (Some(base_url), Some(token), Some(origin)) = (
+        state.config.core_url.clone(),
+        state.config.core_token.clone(),
+        state.config.public_url.clone(),
+    ) else {
+        return;
+    };
+    let endpoint = format!("{}/fleet/v1/nodes/origin", base_url.trim_end_matches('/'));
+    tokio::spawn(async move {
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+        {
+            Ok(client) => client,
+            Err(_) => return,
+        };
+        for attempt in 0..12u8 {
+            let response = client
+                .post(&endpoint)
+                .bearer_auth(&token)
+                .json(&json!({ "origin": origin }))
+                .send()
+                .await;
+            if response.is_ok_and(|res| res.status().is_success()) {
+                return;
+            }
+            if attempt < 11 {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+        tracing::warn!("could not publish Fleet Node origin to LUMON");
+    });
 }
 
 /// Replicate report outbox rows to LUMON Core when both URL and node token are

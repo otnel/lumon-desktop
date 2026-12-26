@@ -88,6 +88,7 @@ impl Appearance {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Tokens {
     /// Base canvas and sidebar — the darkest tone (light mode: the tinted ground).
     pub canvas: Color,
@@ -214,9 +215,9 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#FFFFFF"),
             hover: c("#FFFFFF").alpha(0.06),
             press: c("#FFFFFF").alpha(0.10),
-            focus: c("#4166F5"),
+            focus: c("#C2CEFF"),
             accent: c("#4166F5"),
-            accent_hover: c("#6A87FF"),
+            accent_hover: c("#395DE6"),
             accent_press: c("#3554D9"),
             accent_text: c("#C2CEFF"),
             accent_soft: c("#4166F5").alpha(0.22),
@@ -280,13 +281,13 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#0A1F18"),
             hover: c("#0A1F18").alpha(0.04),
             press: c("#0A1F18").alpha(0.08),
-            focus: c("#0B8A63"),
-            accent: c("#0B8A63"),
-            accent_hover: c("#087553"),
+            focus: c("#087F5B"),
+            accent: c("#087F5B"),
+            accent_hover: c("#076C4D"),
             accent_press: c("#065F44"),
             accent_text: c("#087A59"),
             accent_soft: c("#DFF5EC"),
-            accent_wash: c("#0B8A63").alpha(0.10),
+            accent_wash: c("#087F5B").alpha(0.10),
             on_accent: c("#FFFFFF"),
             hero_from: c("#DDF4EA"),
             hero_to: c("#FFFFFF"),
@@ -379,9 +380,9 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             brand: c("#FFFFFF"),
             hover: c("#FFFFFF").alpha(0.06),
             press: c("#FFFFFF").alpha(0.10),
-            focus: c("#8B5CF6"),
+            focus: c("#D8C8FF"),
             accent: c("#7C3AED"),
-            accent_hover: c("#9161FF"),
+            accent_hover: c("#7132DB"),
             accent_press: c("#6A2ED4"),
             accent_text: c("#D8C8FF"),
             accent_soft: c("#8B5CF6").alpha(0.22),
@@ -465,5 +466,39 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             info_soft: c("#E4EEFF"),
             scrim: c("#070B16").alpha(0.55),
         },
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (la, lb) = (a.luminance(), b.luminance());
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn accent_text_pairs_meet_contrast_in_every_theme() {
+        for dark in [true, false] {
+            for style in [
+                ThemeStyle::Mono,
+                ThemeStyle::Color,
+                ThemeStyle::Emerald,
+                ThemeStyle::Sunset,
+                ThemeStyle::Violet,
+            ] {
+                let t = tokens(dark, style);
+                for fill in [t.accent, t.accent_hover, t.accent_press] {
+                    let ratio = contrast(fill, t.on_accent);
+                    assert!(ratio >= 4.5, "button {style:?} dark={dark} is {ratio:.2}:1");
+                }
+                for bg in [t.canvas, t.panel, t.control] {
+                    assert!(contrast(t.text, bg) >= 4.5);
+                    assert!(contrast(t.text_secondary, bg) >= 4.5, "caption {style:?} dark={dark}");
+                    assert!(contrast(t.focus, bg) >= 3.0, "focus {style:?} dark={dark}");
+                }
+            }
+        }
     }
 }

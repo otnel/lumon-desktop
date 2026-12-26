@@ -12,6 +12,7 @@ use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::interactive;
 
+pub const PRODUCT_CARD_H: f32 = 228.0;
 pub const PRODUCT_CARD_W: f32 = 212.0;
 pub const PRODUCT_PHOTO_H: f32 = 124.0;
 
@@ -108,11 +109,11 @@ pub fn product_card(
             .checked(favorite)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .hover_alone()
             .pin(None, Some(8.0), Some(8.0), None)
-            .size(26.0, 26.0)
-            .radius(13.0)
+            .size(32.0, 32.0)
+            .radius(16.0)
             .center()
             .fill(t.panel)
             .border(1.0, t.panel_border)
@@ -136,7 +137,7 @@ pub fn product_card(
                     );
                 }
             })
-            .child(icon(&HEART_ICON, 13.0).color(if favorite {
+            .child(icon(if favorite { &crate::icons::CHECK_ICON } else { &HEART_ICON }, 15.0).color(if favorite {
                 t.danger
             } else {
                 t.text_secondary
@@ -155,11 +156,11 @@ pub fn product_card(
             .help(quick_label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .hover_alone()
             .pin(None, None, Some(8.0), Some(8.0))
-            .size(28.0, 28.0)
-            .radius(14.0)
+            .size(32.0, 32.0)
+            .radius(16.0)
             .center()
             .fill(t.accent)
             .border(1.0, t.accent)
@@ -188,22 +189,17 @@ pub fn product_card(
         card_label.push_str(&format!(" — {option_count} opciones"));
     }
 
+    let caption = if options.show_category && !p.category.eq_ignore_ascii_case(p.name) {
+        format!("{} · {}", p.business, p.category)
+    } else {
+        p.business.to_owned()
+    };
     let mut meta = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .padding(10.0)
-        .gap(2.0);
-    if options.show_category {
-        meta = meta.child(
-            text(p.category)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .truncate()
-                .help_when_truncated(p.category),
-        );
-    }
-    meta = meta
+        .gap(2.0)
         .child(
             text(p.name)
                 .font(theme::CARD_TITLE)
@@ -213,11 +209,11 @@ pub fn product_card(
                 .help_when_truncated(p.name),
         )
         .child(
-            text(p.business)
+            text(caption.clone())
                 .font(theme::CAPTION)
                 .color(t.text_secondary)
                 .truncate()
-                .help_when_truncated(p.business),
+                .help_when_truncated(caption),
         )
         .child(spacer());
     let mut price_row = row()
@@ -241,10 +237,10 @@ pub fn product_card(
         .label(card_label)
         .focusable(true)
         .press_on_return()
-        .focus_ring(2.0, 2.0, t.accent)
+        .focus_ring(2.0, 2.0, t.focus)
         .min_w(0.0)
-        .h(256.0)
-        .radius(14.0)
+        .h(PRODUCT_CARD_H)
+        .radius(crate::ui::CARD_RADIUS)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
@@ -261,7 +257,7 @@ pub fn product_card(
                 .h(PRODUCT_PHOTO_H)
                 .corners([14.0, 14.0, 0.0, 0.0])
                 .clip_rounded(14.0)
-                .child(image_el(photo, t))
+                .child(image_el(photo.as_ref(), t))
                 .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
                 .child(heart)
                 .child(quick_add),
@@ -313,9 +309,9 @@ pub fn business_card(
             .label(card_label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .w(252.0)
-            .radius(14.0)
+            .radius(crate::ui::CARD_RADIUS)
             .fill(t.control)
             .border(1.0, t.panel_border)
             .border_layout()
@@ -330,7 +326,7 @@ pub fn business_card(
                 el().key("business-photo")
                     .w_full()
                     .h(110.0)
-                    .child(image_el(photo, t))
+                    .child(image_el(photo.as_ref(), t))
                     .child(photo_scrim(52.0, 58.0, t))
                     .child(
                         row()

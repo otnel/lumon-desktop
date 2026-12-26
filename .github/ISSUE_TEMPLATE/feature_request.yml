@@ -1,0 +1,63 @@
+name: Feature request
+description: Propose an improvement or new capability for LUMON Desktop.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the problem first and the change second. LUMON Desktop
+        is source-available under the MIT License plus the usage restriction in
+        `NOTICE.md`, and contributions are accepted on the same terms.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What is hard, missing or unclear today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Cliente (Inicio, Explorar, storefront, Pedidos)
+        - Negocio
+        - Courier admin
+        - Fleet Node / OpenTunnel
+        - Updates and installer
+        - Accessibility, themes or UI polish
+        - Documentation or tooling
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots or references are welcome. Do not include secrets or personal data.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: This request uses real data rather than invented metrics, couriers or testimonials.
+          required: true

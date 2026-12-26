@@ -5,7 +5,7 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Color, Curve, Easing, El, ScrollSpec, SurfaceFit, TextEdit, Transition, col, el, icon,
+    Align, Color, Curve, Easing, El, ScrollSpec, TextEdit, Transition, col, el, icon,
     row, text, text_input,
 };
 
@@ -180,7 +180,7 @@ pub fn focus_px(lat: f32, lng: f32, z: u8) -> (f64, f64) {
     (x, y)
 }
 
-fn lat_lng_from_px(x: f64, y: f64, z: u8) -> (f32, f32) {
+pub(crate) fn lat_lng_from_px(x: f64, y: f64, z: u8) -> (f32, f32) {
     let scale = (1u64 << z) as f64 * 256.0;
     let lng = x / scale * 360.0 - 180.0;
     let n = std::f64::consts::PI - 2.0 * std::f64::consts::PI * y / scale;
@@ -263,20 +263,21 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
             .map(|(_, _, label)| label.clone())
             .unwrap_or_else(|| "Sin ubicación".to_string())
     };
+    let max_z = s.map_layer.max_display_zoom();
     let z = if s.role == crate::Role::Negocio {
-        s.merchant.map_zoom.clamp(11, 18)
+        s.merchant.map_zoom.clamp(11, max_z)
     } else {
-        15u8
+        15u8.min(max_z)
     };
+    let view = crate::map_tiles::TileView::centered(view_lat, view_lng, z);
+    let tile_mode = view.has_tiles(s);
     let (cx, cy) = focus_px(view_lat, view_lng, z);
     let start_x = cx - 768.0 / 2.0;
     let start_y = cy - 310.0 / 2.0;
-    let min_x = start_x.div_euclid(256.0) as i32;
-    let max_x = (start_x + 768.0).div_euclid(256.0) as i32;
-    let min_y = start_y.div_euclid(256.0) as i32;
-    let max_y = (start_y + 310.0).div_euclid(256.0) as i32;
-    let tile_mode = s.photos.as_ref().is_some_and(|photos| photos.has_tiles());
     let project = |lat: f32, lng: f32| -> (f32, f32) {
+        if tile_mode {
+            return view.project(lat, lng);
+        }
         let (wx, wy) = focus_px(lat, lng, z);
         (
             ((wx - start_x) / 768.0) as f32,
@@ -284,52 +285,14 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         )
     };
 
-    let mut map = el()
+    let map = el()
         .key("osm-map")
         .w_full()
         .aspect_ratio(768.0 / 310.0)
         .radius(MAP_RADIUS)
         .clip_rounded(MAP_RADIUS)
         .fill(t.control_strong);
-
-    if tile_mode {
-        if let Some(photos) = s.photos.as_ref() {
-            for ty in min_y..=max_y {
-                for tx in min_x..=max_x {
-                    if tx < 0 || ty < 0 || tx >= (1 << z) || ty >= (1 << z) {
-                        continue;
-                    }
-                    if let Some(tile) = photos.tile(z, tx as u32, ty as u32) {
-                        let fx = ((tx as f64 * 256.0 - start_x) / 768.0) as f32;
-                        let fy = ((ty as f64 * 256.0 - start_y) / 310.0) as f32;
-                        map = map.child(
-                            el().key(format!("map-tile-{tx}-{ty}"))
-                                .inert()
-                                .absolute_frac(fx, fy)
-                                .w_frac(256.0 / 768.0)
-                                .h_frac(256.0 / 310.0)
-                                .child(
-                                    el().key("map-tile-img")
-                                        .w_full()
-                                        .h_full()
-                                        .pixels_fit(tile.pixels(), SurfaceFit::Fill),
-                                ),
-                        );
-                    }
-                }
-            }
-        }
-    } else {
-        map = map.child(match s.photos.as_ref() {
-            Some(photos) => el()
-                .key("map-img")
-                .inert()
-                .w_full()
-                .h_full()
-                .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
-            None => el().key("map-img").inert().w_full().h_full(),
-        });
-    }
+    let mut map: El = view.layer(map, s, "map", "map-img");
 
     let pin_point = if focus_is_business {
         Some((focus_lat, focus_lng, focus_name.clone()))
@@ -401,9 +364,12 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         .center_y()
         .justify_between()
         .child(
-            text("© OpenStreetMap contributors")
+            text(s.map_layer.attribution())
                 .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
+                .color(t.text_secondary)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
         )
         .child(
             text(focus_name)
@@ -421,7 +387,9 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
                     return false;
                 }
                 if e.dy < 0.0 {
-                    state.merchant.map_zoom = (state.merchant.map_zoom + 1).min(18);
+                    let max_z = state.map_layer.max_display_zoom();
+                    state.merchant.map_zoom =
+                        (state.merchant.map_zoom + 1).min(max_z);
                 } else if e.dy > 0.0 {
                     state.merchant.map_zoom = state.merchant.map_zoom.saturating_sub(1).max(11);
                 } else {
@@ -436,7 +404,10 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
             if state.role != crate::Role::Negocio {
                 return;
             }
-            let z = state.merchant.map_zoom.clamp(11, 18);
+            let z = state
+                .merchant
+                .map_zoom
+                .clamp(11, state.map_layer.max_display_zoom());
             match d.phase {
                 rune::Phase::Down => {
                     let (view_lat, view_lng) = map_view_center(state);
@@ -520,8 +491,9 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
                         .hover(t.hover)
                         .press(t.press)
                         .on_press(|state: &mut State| {
+                            let max_z = state.map_layer.max_display_zoom();
                             state.merchant.map_zoom =
-                                (state.merchant.map_zoom + 1).min(18);
+                                (state.merchant.map_zoom + 1).min(max_z);
                             crate::cloud::ensure_map(state);
                         })
                         .child(text("+").font(theme::NUMERIC).color(t.text)),
@@ -611,7 +583,7 @@ pub fn user_location_row(s: &State, t: &Tokens) -> El {
                 .label("Cambiar ubicación")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(32.0)
                 .px(12.0)
                 .radius(16.0)
@@ -638,7 +610,7 @@ fn close_button(t: &Tokens) -> El {
             .help("Cerrar")
             .help_keys(["Esc"])
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .size(30.0, 30.0)
             .radius(15.0)
@@ -726,7 +698,7 @@ fn location_draft_summary(s: &State, t: &Tokens) -> El {
 
 /// User-input location modal: map, address/place, lat/lng, geocode helper and
 /// Cancelar / Usar esta ubicación footer. No hardcoded zones.
-pub fn location_modal(s: &State, t: &Tokens) -> El {
+pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
     let header = row()
         .key("location-header")
         .w_full()
@@ -757,7 +729,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                         .fill(t.control)
                         .border(1.0, t.panel_border)
                         .border_layout()
-                        .focus_within_ring(1.5, 0.0, t.accent)
+                        .focus_within_ring(1.5, 0.0, t.focus)
                         .px(13.0)
                         .py(4.0)
                         .child(location_input(
@@ -788,7 +760,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                                 .fill(t.control)
                                 .border(1.0, t.panel_border)
                                 .border_layout()
-                                .focus_within_ring(1.5, 0.0, t.accent)
+                                .focus_within_ring(1.5, 0.0, t.focus)
                                 .px(13.0)
                                 .py(4.0)
                                 .child(location_input(
@@ -814,7 +786,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                                 .fill(t.control)
                                 .border(1.0, t.panel_border)
                                 .border_layout()
-                                .focus_within_ring(1.5, 0.0, t.accent)
+                                .focus_within_ring(1.5, 0.0, t.focus)
                                 .px(13.0)
                                 .py(4.0)
                                 .child(location_input(
@@ -841,7 +813,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                         .label("Buscar dirección")
                         .focusable(true)
                         .press_on_return()
-                        .focus_ring(2.0, 2.0, t.accent)
+                        .focus_ring(2.0, 2.0, t.focus)
                         .h(36.0)
                         .px(14.0)
                         .gap(6.0)
@@ -867,7 +839,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
                         .label("Usar mi ubicación")
                         .focusable(true)
                         .press_on_return()
-                        .focus_ring(2.0, 2.0, t.accent)
+                        .focus_ring(2.0, 2.0, t.focus)
                         .h(36.0)
                         .px(14.0)
                         .gap(6.0)
@@ -941,11 +913,11 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Cancelar")
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .h(44.0)
             .px(18.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -962,12 +934,12 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Usar esta ubicación")
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .default_button()
             .h(44.0)
             .px(20.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.accent)
             .hover_fill(if contrast_ratio(t.on_accent, t.accent_hover) >= 4.5 {
@@ -1001,7 +973,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
         .role("dialog")
         .label("Elegir ubicación")
         .w(660.0)
-        .h(680.0)
+        .h((window_h - 32.0).min(680.0))
         .radius(20.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
@@ -1013,6 +985,7 @@ pub fn location_modal(s: &State, t: &Tokens) -> El {
             Curve::tween(0.12, Easing::EASE_OUT),
         )
         .modal_tx(true, |state: &mut State, _tx| state.location_modal = false)
+        .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.location_modal = false)
         .child(header)
         .child(body)
         .child(footer);

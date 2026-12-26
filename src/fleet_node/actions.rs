@@ -4,8 +4,9 @@ use std::thread;
 use std::time::Duration;
 
 use fleet_protocol::types::{
-    Incident, InviteCreateRequest, InviteCreated, InviteDeleteResponse,
-    InviteRevokeResponse, InviteSummary, LocationTrailResponse, RetentionReport,
+    CourierRevokeResponse, FleetProfileResponse, Incident, InviteCreateRequest, InviteCreated,
+    InviteDeleteResponse, InviteRevokeResponse, InviteSummary, LocationTrailResponse,
+    RetentionReport,
 };
 
 use super::client::{get_json, http_client, send_json, spawn_rest_fetch, spawn_ws_worker};
@@ -134,6 +135,22 @@ pub fn revoke_invite(s: &mut State, id: String, reason: String) -> Result<(), St
             &serde_json::json!({ "reason": reason }),
         )?;
         Ok(FleetEvent::InviteRevoked(Box::new(response)))
+    })
+}
+
+/// Revoke a Fleet Node courier: removes access, devices, sessions and any
+/// active shift. The node keeps the revoke audit record.
+pub fn revoke_courier(s: &mut State, member_id: String, reason: String) -> Result<(), String> {
+    spawn_action(s, ActionKind::CourierRevoke, move |config| {
+        let client = http_client()?;
+        let response = send_json::<CourierRevokeResponse>(
+            &client,
+            config,
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/couriers/{}/revoke", encode_path(&member_id)),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(FleetEvent::CourierRevoked(Box::new(response)))
     })
 }
 
@@ -337,28 +354,33 @@ fn maybe_refresh_order_metrics(s: &mut State) {
     });
 }
 
-const TRAIL_REFRESH_MS: i64 = 8_000;
-
 /// Fetch the selected courier's rolling ten-minute trail from the node.
+/// Interval comes from the persisted map sync preference (`0` = manual).
 fn maybe_refresh_trail(s: &mut State) {
     if rune::is_headless() || !s.fleet.online() {
         return;
     }
-    let Some(member_id) = s.fleet.selected_member.clone() else {
+    let Some(member_id) = s
+        .fleet
+        .effective_selected_courier()
+        .map(|courier| courier.member.id.clone())
+    else {
         return;
     };
     let Some(config) = s.fleet.config.clone() else {
         return;
     };
     let now = unix_ms();
+    let refresh_ms = i64::from(s.map_sync_secs) * 1000;
     let selection_changed = s.fleet.trail_member.as_deref() != Some(member_id.as_str());
     if selection_changed {
         s.fleet.trail_busy = false;
         s.fleet.trail_error = None;
     }
+    let forced = s.fleet.trail_last_ms == Some(0);
+    let stale = now.saturating_sub(s.fleet.trail_last_ms.unwrap_or(0)) >= refresh_ms;
     if s.fleet.trail_busy
-        || (!selection_changed
-            && now.saturating_sub(s.fleet.trail_last_ms.unwrap_or(0)) < TRAIL_REFRESH_MS)
+        || (!selection_changed && !forced && (refresh_ms == 0 || !stale))
     {
         return;
     }
@@ -379,10 +401,67 @@ fn maybe_refresh_trail(s: &mut State) {
     });
 }
 
+/// Publish the operator's agency name in the Fleet Node's public fleet
+/// profile so couriers see who they register with on mobile. Only sends when
+/// the node does not already show that name; failures stay silent and are
+/// retried after the next rename or launch.
+pub fn sync_fleet_identity(s: &mut State) {
+    if rune::is_headless() {
+        return;
+    }
+    let Some(config) = s.fleet.config.clone() else {
+        return;
+    };
+    let name = s.agency.name.trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    let owner = s
+        .agency
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let published = s.fleet.fleet_profile.clone().unwrap_or_default();
+    let mut profile = published.clone();
+    profile.agency_name = Some(name.clone());
+    if owner.is_some() {
+        profile.operator_name = owner.clone();
+    }
+    let key = format!("{name}\n{}", owner.as_deref().unwrap_or(""));
+    if published == profile {
+        s.fleet.identity_synced_name = Some(key);
+        return;
+    }
+    if s.fleet.identity_synced_name.as_deref() == Some(key.as_str()) {
+        return;
+    }
+    s.fleet.identity_synced_name = Some(key);
+    let tx = s.fleet.tx.clone();
+    thread::spawn(move || {
+        let result = (|| -> Result<FleetProfileResponse, String> {
+            let client = http_client()?;
+            send_json::<FleetProfileResponse>(
+                &client,
+                &config,
+                reqwest::Method::PUT,
+                "/fleet/v1/admin/profile",
+                &profile,
+            )
+        })();
+        let _ = tx.send(FleetEvent::FleetProfileUpdated(result.map(Box::new)));
+    });
+}
+
 pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) {
     match event {
         FleetEvent::RestLoaded(bundle, revision) => {
             s.fleet.rest_busy = false;
+            if s.agency.admin_check_pending {
+                s.agency.admin_check_pending = false;
+                s.agency.admin_check_ok = Some(true);
+            }
             let mutated = s.fleet.live_revision != revision;
             let had_pending_refresh = s.fleet.needs_refresh;
             s.fleet.apply_rest(*bundle);
@@ -394,9 +473,14 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
             } else {
                 s.fleet.needs_refresh = false;
             }
+            sync_fleet_identity(s);
         }
         FleetEvent::RestError(message) => {
             s.fleet.rest_busy = false;
+            if s.agency.admin_check_pending {
+                s.agency.admin_check_pending = false;
+                s.agency.admin_check_ok = Some(false);
+            }
             s.fleet.mark_rest_error(message);
         }
         FleetEvent::WsSnapshot(snapshot) => {
@@ -483,6 +567,35 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 s,
                 tx,
                 "Invitación revocada en el Fleet Node",
+                crate::toasts::ToastKind::Success,
+            );
+        }
+        FleetEvent::CourierRevoked(response) => {
+            s.fleet.action_pending = None;
+            let member_id = response.courier.member.id.clone();
+            if let Some(existing) = s
+                .fleet
+                .couriers
+                .iter_mut()
+                .find(|courier| courier.member.id == member_id)
+            {
+                *existing = response.courier.clone();
+            }
+            if s.fleet.selected_member.as_deref() == Some(member_id.as_str()) {
+                s.fleet.selected_member = None;
+            }
+            s.fleet.trails.remove(&member_id);
+            if s.fleet.trail_member.as_deref() == Some(member_id.as_str()) {
+                s.fleet.trail_member = None;
+                s.fleet.trail_last_ms = None;
+            }
+            s.agency.confirm_modal = None;
+            s.fleet.needs_refresh = true;
+            s.fleet.last_auto_refresh_ms = 0;
+            crate::toasts::push(
+                s,
+                tx,
+                "Courier eliminado del Fleet Node",
                 crate::toasts::ToastKind::Success,
             );
         }
@@ -589,13 +702,21 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 }
                 ActionKind::Retention
                 | ActionKind::InviteRevoke
-                | ActionKind::InviteDelete => {
+                | ActionKind::InviteDelete
+                | ActionKind::CourierRevoke => {
                     if let Some(draft) = s.agency.confirm_modal.as_mut() {
                         draft.error = Some(message.clone());
                     }
                 }
             }
             crate::toasts::push(s, tx, message, crate::toasts::ToastKind::Error);
+        }
+        FleetEvent::FleetProfileUpdated(result) => {
+            if let Ok(response) = result {
+                s.fleet.fleet_profile = response.fleet;
+                s.fleet.needs_refresh = true;
+                s.fleet.last_auto_refresh_ms = 0;
+            }
         }
     }
 }
@@ -637,6 +758,18 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         let invites = invite_signature(&s.fleet);
         if invites != s.fleet.invite_signature {
             s.fleet.invite_signature = invites;
+            changed = true;
+        }
+        let now = s.fleet.node_now_ms();
+        let secret_inactive = s.fleet.created_invite.as_ref().is_some_and(|created| {
+            s.fleet
+                .invites
+                .iter()
+                .find(|invite| invite.id == created.id)
+                .is_some_and(|invite| node_invite_status(invite, now) != "active")
+        });
+        if secret_inactive {
+            s.fleet.clear_secret();
             changed = true;
         }
         maybe_auto_refresh(s);

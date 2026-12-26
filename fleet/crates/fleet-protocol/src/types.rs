@@ -80,6 +80,120 @@ pub struct CapabilitiesFeatures {
     pub qr: bool,
 }
 
+/// Public identity & place of a fleet, published in capabilities and written
+/// by the fleet operator through the admin API.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FleetProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agency_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+impl FleetProfile {
+    /// True when every field is absent or blank.
+    pub fn is_empty(&self) -> bool {
+        [&self.agency_name, &self.node_name, &self.operator_name, &self.location]
+            .into_iter()
+            .all(|value| value.as_deref().map(str::trim).unwrap_or("").is_empty())
+    }
+}
+
+/// `PUT /fleet/v1/admin/profile` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FleetProfileResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<FleetProfile>,
+    pub server_time: i64,
+}
+
+/// Operational numbers the courier chose to share alongside their profile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliveries_total: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliveries_last_30_days: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_average: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_count: Option<i64>,
+}
+
+impl SharedMetrics {
+    /// True when every metric is absent.
+    pub fn is_empty(&self) -> bool {
+        self.deliveries_total.is_none()
+            && self.deliveries_last_30_days.is_none()
+            && self.rating_average.is_none()
+            && self.rating_count.is_none()
+    }
+}
+
+/// Personal details a courier opted in to share with their fleet's desktop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberProfile {
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_plate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<SharedMetrics>,
+    /// Unix epoch milliseconds when the courier last shared these details.
+    pub shared_at: i64,
+}
+
+/// `PUT /fleet/v1/me/profile` request. `profile: null` withdraws sharing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileUpdateRequest {
+    #[serde(default)]
+    pub profile: Option<SharedProfileInput>,
+}
+
+/// What a courier can choose to share; every field is length-checked.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SharedProfileInput {
+    pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub vehicle_name: Option<String>,
+    #[serde(default)]
+    pub vehicle_plate: Option<String>,
+    #[serde(default)]
+    pub service_area: Option<String>,
+    #[serde(default)]
+    pub metrics: Option<SharedMetrics>,
+}
+
+/// `PUT /fleet/v1/me/profile` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileUpdateResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<MemberProfile>,
+    pub server_time: i64,
+}
+
 /// Public node descriptor returned by `GET /fleet/v1/capabilities`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +204,9 @@ pub struct Capabilities {
     pub agency_id: String,
     pub descriptor_epoch: i64,
     pub issuer: String,
+    /// Fleet identity & place, when the operator configured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<FleetProfile>,
     pub server_time: i64,
     pub limits: CapabilitiesLimits,
     pub auth: CapabilitiesAuth,
@@ -366,7 +483,7 @@ pub struct IncidentListResponse {
 }
 
 /// Member summary exposed to admin and to the member themselves.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberSummary {
     pub id: String,
@@ -375,6 +492,9 @@ pub struct MemberSummary {
     pub verification_epoch: u64,
     pub joined_at: i64,
     pub revoked_at: Option<i64>,
+    /// Personal details the courier chose to share with the fleet's desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<MemberProfile>,
 }
 
 /// Device binding (one P-256 thumbprint per device epoch).

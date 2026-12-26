@@ -7,9 +7,9 @@
 
 use std::fs::{self, OpenOptions};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -270,7 +270,7 @@ fn migrate_transport(mut config: ManagedConfig) -> Result<ManagedConfig, String>
 }
 
 fn node_binary() -> Option<PathBuf> {
-    if let Ok(configured) = std::env::var("LUMON_FLEET_NODE_BIN") {
+    if let Some(configured) = crate::dev_env::var("LUMON_FLEET_NODE_BIN") {
         let candidate = PathBuf::from(configured);
         if candidate.is_file() {
             return Some(candidate);
@@ -308,7 +308,105 @@ fn node_binary() -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
+/// Legacy OpenTunnel data roots that earlier builds used implicitly. The
+/// OpenTunnel SDK resolves `$XDG_DATA_HOME` (falling back to `$HOME`, and on
+/// Windows to the process temp directory when `HOME` is absent). Launching
+/// Desktop from a different shell therefore produced a different identity and
+/// a different tunnel hostname. These candidates let the first managed start
+/// adopt the most recently used identity once and keep it under the app's
+/// stable config directory forever after.
+fn legacy_opentunnel_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    if let Some(home) = home {
+        roots.push(
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("opentunnel"),
+        );
+    }
+    roots.push(
+        std::env::temp_dir()
+            .join(".local")
+            .join("share")
+            .join("opentunnel"),
+    );
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+        roots.push(
+            PathBuf::from(local)
+                .join("Temp")
+                .join(".local")
+                .join("share")
+                .join("opentunnel"),
+        );
+    }
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+fn copy_dir_contents(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let destination = target.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_contents(&entry.path(), &destination)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &destination)?;
+        }
+    }
+    Ok(())
+}
+
+/// Pick the most recently modified legacy root that actually contains a
+/// provisioned OpenTunnel identity.
+fn newest_legacy_opentunnel_root(candidates: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for root in candidates {
+        let tunnel = root.join("default").join("tunnel.json");
+        if !tunnel.is_file() {
+            continue;
+        }
+        let modified = fs::metadata(&tunnel)
+            .and_then(|meta| meta.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        if best
+            .as_ref()
+            .is_none_or(|(latest, _)| modified > *latest)
+        {
+            best = Some((modified, root.clone()));
+        }
+    }
+    best.map(|(_, root)| root)
+}
+
+fn ensure_stable_opentunnel_env() -> Option<PathBuf> {
+    let base = config_dir()?.join("opentunnel-data");
+    let open_tunnel_root = base.join("opentunnel");
+    let identity = open_tunnel_root.join("default").join("tunnel.json");
+    if !identity.is_file() {
+        if let Some(legacy) = newest_legacy_opentunnel_root(&legacy_opentunnel_roots()) {
+            let _ = copy_dir_contents(&legacy, &open_tunnel_root);
+        }
+    }
+    fs::create_dir_all(&base).ok()?;
+    Some(base)
+}
+
+fn stable_xdg_dir(base: &Path, name: &str) -> Option<PathBuf> {
+    let dir = base.join(name);
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
 fn node_healthy(base_url: &str) -> bool {
+    super::client::install_tls();
     let Ok(client) = reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(450))
         .build()
@@ -353,6 +451,18 @@ fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
         .stderr(Stdio::from(log_err));
+    // Pin the tunnel identity and its auxiliary XDG state under the app's own
+    // config directory so a restart, crash, different shell or cleaned temp
+    // folder can never rotate the public hostname.
+    if let Some(data_home) = ensure_stable_opentunnel_env() {
+        command.env("XDG_DATA_HOME", &data_home);
+        if let Some(config_home) = stable_xdg_dir(&data_home, "config") {
+            command.env("XDG_CONFIG_HOME", config_home);
+        }
+        if let Some(state_home) = stable_xdg_dir(&data_home, "state") {
+            command.env("XDG_STATE_HOME", state_home);
+        }
+    }
     if let Some(core_token) = &config.core_token {
         command.env("FLEET_CORE_TOKEN", core_token);
     }
@@ -465,4 +575,32 @@ fn activate_local_inner(state: &mut State) -> Result<(), String> {
     };
     connect_config(state, &config)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_legacy_root_prefers_the_most_recent_identity() {
+        let root = std::env::temp_dir().join(format!(
+            "lumon-ot-legacy-test-{}",
+            random_hex(6).expect("random")
+        ));
+        let old = root.join("old");
+        let newer = root.join("newer");
+        let empty = root.join("empty");
+        for (dir, stamp) in [(&old, 1u64), (&newer, 2u64)] {
+            let profile = dir.join("default");
+            fs::create_dir_all(&profile).expect("mkdir");
+            let file = profile.join("tunnel.json");
+            fs::write(&file, b"{}").expect("write");
+            let handle = OpenOptions::new().write(true).open(&file).expect("open");
+            let _ = handle.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp * 60));
+        }
+        fs::create_dir_all(&empty).expect("mkdir empty");
+        let picked = newest_legacy_opentunnel_root(&[empty, old, newer.clone()]);
+        assert_eq!(picked, Some(newer));
+        let _ = fs::remove_dir_all(&root);
+    }
 }

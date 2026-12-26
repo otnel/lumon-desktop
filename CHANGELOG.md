@@ -4,185 +4,403 @@ All notable changes to Lumon Desktop are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+Lumon Desktop is source-available software: the original source code and
+documentation are licensed under the MIT License together with the usage
+restriction in `NOTICE.md`. It is not OSI-approved.
+
 ## [Unreleased]
 
-### Fixed — Delivery and platform service fee
+## [0.2.0] - 2026-12-25
 
-- **Local checkout fees (`src/shop.rs`, `src/tracking.rs`)** — removed the false free-delivery claim and zero fee. Local/offline delivery now charges `₡1.500` and every order charges the fixed `₡150` LUMON platform service fee. Review, confirmation and tracking show `Subtotal`, `Envío`, `Servicio de plataforma` and `Total`; local orders store both `fee` and `service_fee`. Removed the unused `Envío ₡0` promo badge helper. Online mobile/API checkout continues to use the business/road delivery quote plus the platform fee.
-- **Cliente odometer strips (`src/home.rs`, `src/deals.rs`)** — slow, user-pausable odometer glide now also drives `Para ti`, `Vistos recientemente` and `Vuelve a pedir` horizontal product rows, not only the nearby-business strip.
+> Prepared in the repository for version 0.2.0. No `v0.2.0` tag or public
+> release exists yet; publishing is gated on asset clearance in `ASSETS.md`.
 
-### Changed — Quiet Interface UI polish
+### Added
 
-- **Shared primitives** — added `src/ui.rs` (quiet section header, count caption, focus helpers, quiet action, empty block) and `src/marketplace_ui.rs` (single product card + business card) reused by Home, Explorar, Storefront and Favoritos.
-- **Cliente Home** — search/location first, quieter hero without decorative glow/eyebrows/counter/overlay tags, clean section titles without accent bars or count capsules, decluttered product cards (no repeated `Envío ₡0`/options overlays), single-metadata business cards, quieter Favoritos empty state and selected sort pills.
-- **Explorar / Storefront** — duplicate result footer removed, auto-fill grid, active filter chips only when the filter column is collapsed, cleaner product rows, shared storefront card, single-line banner metadata and shorter helpers.
-- **Commerce / overlays** — removed `PASO n DE 4` and duplicate confirmation/tracking status copy, flattened product description surface, shortened cart/payment/chat/notifications/auth/location/onboarding/palette copy and helpers, removed chat info banner; honest labels, keys and disabled states preserved.
-- **Settings / Auth** — removed duplicate settings theme caption, compact theme swatches, distinct reset labels (`Filtros` / `Preferencias`), shorter update toggle copy, full OSM attribution; shorter auth subtitles/footer/verification copy.
-- **Operations** — `merchant_ui::page_header` no longer renders duplicate eyebrows, `roles::section_header` is quiet, KPI labels render sentence case, Administration node rows are compact label/value rows with divider hairlines, duplicate Negocio shortcut deck removed, long merchant/Fleet helper copy trimmed while preserving permission guards, denied states, retention and invite/QR safety.
-- **Shell** — stronger Mono active nav state, focus rings on sidebar/profile/titlebar controls, unified 30 px titlebar controls with 10 px radius, 16 px popovers, panel padding 18 and nav height 36.
-- **Theme swatches / business rail** — fixed selected theme check overflowing its card edge and kept full labels visible; Negocio business picker is now a horizontal slot-roller rail with wheel scrolling, mandatory x-snap, center alignment, edge fades and selection auto-centering for large lists.
-- **Docs** — `DESIGN.md` and mirrored design skill describe Quiet Interface; tests: 154 passing, 1 ignored.
-
-### Added — Signed GitHub Releases updater
-
-- **Updater module (`src/updater/`)** — background checks against
-  `releases/latest/download/manifest.json` + `manifest.sig`; Ed25519 signature
-  verification with an embedded public key (`ring`), semver comparison, capped
-  downloads with progress events, per-artifact SHA-256 + exact-size validation,
-  and staging under `%LOCALAPPDATA%\Lumon\staging`. Manifest/artifact URLs must
-  be HTTPS (loopback HTTP only for local tests). Environment overrides for
-  development/tests: `LUMON_UPDATE_MANIFEST_URL`, `LUMON_UPDATE_SIGNATURE_URL`,
-  `LUMON_UPDATE_INSTALL_ROOT`.
-- **Safe install and rollback** — verified versions activate into
+- **Signed GitHub Releases updater (`src/updater/`)** — interactive launches
+  check the latest GitHub Release `manifest.json` + `manifest.sig` (HTTPS only;
+  loopback HTTP accepted for local tests). The updater verifies the embedded
+  Ed25519 public key, compares semver, downloads with progress and caps, and
+  checks each artifact's SHA-256 and exact size before staging under
+  `%LOCALAPPDATA%\Lumon\staging`. Verified versions activate into
   `versions/<version>/` with both `lumon-desktop.exe` and `fleet-node.exe`; a
-  root launcher reads `update-state.json` and starts the active version. A
-  helper relaunches the new executable after the old process exits. The new
-  version records an attempt at startup and confirms after setup; if it crashes
-  before confirming, the next launch rolls back to the previous version. Config,
-  SQLite DBs and sessions stay in their user directories untouched.
-- **UI** — bottom-left prompt now shows the ready version; accepting plays the
-  lens sequence, commits the update and quits into the helper. **Ajustes →
-  Actualizaciones** shows current version, status/error, download progress,
-  manual **Buscar**, **Reiniciar** when ready, and a persisted **Actualizaciones
-  automáticas** toggle (6-hour interval; also checks at launch). Sidebar and
-  data-card versions now come from `CARGO_PKG_VERSION` instead of hardcoded
-  `v0.1.0`.
-- **Release pipeline** — `.github/workflows/release.yml` builds desktop +
-  `fleet-node` on `v*` tags, verifies the tag matches `Cargo.toml`, writes and
-  signs the manifest via `scripts/release_manifest.mjs`, and publishes immutable
-  GitHub Release assets. Signing private key lives only in the
-  `UPDATE_SIGNING_KEY` GitHub Actions secret; only the public key is embedded.
-- **Tests** — 154 passing, 1 ignored. Added semver/manifest validation,
-  Ed25519 round-trip/tamper rejection, SHA-256 vector, staging/commit success and
-  tamper rejection, launcher rollback/preference, bad-signature early failure,
-  and an end-to-end local HTTP fixture (signed manifest → download → verify →
-  commit), plus persistence round-trip for `auto_update` and prepared-update
-  accept state (normal + Reduce Motion).
+  root launcher reads `update-state.json`, a helper relaunches after the old
+  process exits, and a version that exits before confirming setup rolls back to
+  the previous version on next launch. Config, SQLite databases and sessions
+  stay outside the versioned install directories. Development/test overrides:
+  `LUMON_UPDATE_MANIFEST_URL`, `LUMON_UPDATE_SIGNATURE_URL` and
+  `LUMON_UPDATE_INSTALL_ROOT`.
+- **Update experience (`src/settings.rs`, `src/transition.rs`, `src/view.rs`)**
+  — **Ajustes → Actualizaciones** shows the current version, status/error,
+  download progress, manual **Buscar**, **Reiniciar** when ready and a persisted
+  **Actualizaciones automáticas** toggle (checks at launch and every 6 hours).
+  The bottom-left prompt shows the ready version; accepting plays the 1.7 s
+  glass-lens restart sequence and commits the update before quitting into the
+  helper. Shell navigation, profile/theme/appearance changes and storefront
+  transitions never mask; transparent fallback and Reduce Motion use an instant
+  cut. Sidebar, settings and data-card versions come from `CARGO_PKG_VERSION`.
+- **Release pipeline** — `.github/workflows/release.yml` builds the desktop app
+  and Fleet Node sidecar, verifies the tag matches `Cargo.toml`, writes and
+  signs the manifest with `scripts/release_manifest.mjs`, and publishes the
+  desktop, sidecar, manifest and signature to the GitHub Release. The signing
+  private key exists only in a GitHub Actions secret; only the Ed25519 public
+  key is embedded in the app.
+- **LUMON account authentication (`src/cloud.rs`, `src/auth.rs`)** — LUMON API
+  email/password sign-in, registration, 6-digit email verification/resend,
+  sign-out, role resolution and session bearer storage in the user config
+  directory. The dialog offers **Google** (returns through the registered app
+  URL scheme), **Apple** and **Passkey** (browser sign-in handoffs returned
+  through a single-use ticket; no secrets or tokens in URLs). Headless/offline
+  runs and tests keep the local account store:
+  salted PBKDF2-HMAC-SHA-256 password digests, local `accounts.txt` /
+  `session.txt`, 6-digit code and `email-outbox.txt` delivery preview. Ajustes
+  includes a **Seguridad** card with **Passkeys y seguridad**: it opens browser
+  passkey management when signed in with passkey-capable server support, and
+  otherwise explains availability inline.
+- **Account registration and password controls** — registration asks primer
+  nombre, segundo nombre opcional, primer apellido, segundo apellido, correo
+  con TLD delegado, contraseña de al menos 12 caracteres con confirmación,
+  cédula costarricense válida, perfil, edad, términos y autorización de
+  privacidad; the payload sends the composed name and name parts, cédula,
+  account type and consent flags matching LUMON's contract. Password and
+  confirmation fields include **Mostrar/Ocultar** reveal toggles, and the auth
+  form lays out name and password pairs in two columns.
+- **Five themes** — Monocromo (default monochrome dark/white), Ultramar
+  (`Color`), Esmeralda, Atardecer and Violeta, each with dark and light token
+  ladders. Ajustes shows five swatch cards (`theme-mono`, `theme-color`,
+  `theme-emerald`, `theme-sunset`, `theme-violet`), onboarding exposes theme
+  pills, the command palette cycles all styles, and persistence accepts Spanish
+  aliases. Contrast tests assert accent/on-accent, text, secondary text and
+  focus contrast across every theme and appearance.
+- **User-entered location (`src/location.rs`, `src/cloud.rs`)** — hardcoded
+  delivery zones were replaced by `State.user_location` (label + lat/lng). The
+  location modal accepts an address/place and coordinates, offers **Buscar
+  dirección** (Nominatim geocoding) and **Usar mi ubicación** (Windows device
+  location with OS permission; denied/unavailable errors shown inline), and
+  validates before applying. A saved address from a signed-in LUMON account
+  seeds the location when none is chosen; Home, Explorar, storefront and
+  checkout use haversine distances or show **Sin ubicación**. Business
+  setup/edit configures a real address or lat/lng, previews the interactive map
+  and saves the coordinate through LUMON.
+- **Managed local Fleet Node and LUMON identity
+  (`src/fleet_node/managed.rs`)** — **Activar Fleet Node** in Administration or
+  the Panel no-service state fetches issuer metadata from LUMON API (which acts
+  as the fleet identity issuer, issuing short-lived device-bound courier
+  credentials and publishing the verification keys the Fleet Node checks them
+  against), generates local admin token/node/agency/loopback port/database
+  config, registers the node for report ingestion when signed in,
+  spawns the bundled `fleet-node` sidecar, waits for health, persists
+  `fleet-node.json` in the app config directory and auto-starts it on later
+  launches. The managed node uses **OpenTunnel** by default; older
+  loopback-only configs are migrated and the tunnel identity is pinned under
+  the app folder so its public hostname stays stable. Invite links/QR codes
+  carry the public origin, and the node publishes its origin to LUMON Core so
+  linked couriers can rediscover it. `LUMON_FLEET_NODE_URL` +
+  `LUMON_FLEET_ADMIN_TOKEN` remain developer overrides. Errors appear inline;
+  no fake identity, couriers or metrics are generated.
+- **Self-hosted Fleet Node workspace (`fleet/`)** — optional single-writer Rust
+  service and CLI implementing the Fleet v1 protocol: strict ES256 credentials
+  with DPoP binding and replay protection, one-time QR invitations, latest-only
+  location ingestion, a rolling 10-minute agency trail, incidents, audit,
+  scoped retention, report replication to LUMON Core, admin REST endpoints and
+  a live WebSocket dashboard (snapshot/delta/heartbeat). The workspace forbids
+  `unsafe` and commits no keys or secrets.
+- **Courier admin Panel and roster (`src/agency.rs`)** — node-only KPIs
+  (couriers, active shifts, live locations, open incidents), a courier picker,
+  and a side-by-side layout with the live map and the selected courier detail
+  (member status, location freshness, devices, active sessions, active shift,
+  shared contact/vehicle/zone and shared metrics). Couriers join only by
+  redeeming a one-time invite with an authenticated Lumon mobile session; there
+  is no manual add or sample fleet in product builds. Without a node the Panel
+  and Couriers views show honest **Sin servicio** / **Solo datos locales**
+  states. Positions older than 120 s or disconnected are marked as last signal
+  and never drawn as current.
+- **Fleet map, rolling trail and profile sync (`src/agency.rs`,
+  `src/fleet_node/actions.rs`)** — the selected courier's rolling 10-minute GPS
+  trail is fetched from the Fleet Node on the configured map sync interval,
+  drawn decimated with a distinct trail head and **Ruta 10 min** legend, and
+  purged by the node (never sent to LUMON Core). Map auto-fit follows fresh
+  couriers and the selected trail, with manual pan/zoom, zoom controls and
+  reset/follow; stale fixes never pull the view. The operator's agency name and
+  operator name publish through the fleet profile sync endpoint so mobile
+  couriers see who they register with; couriers can share or withdraw their
+  display name, contact, area, vehicle and optional operational metrics through
+  the courier profile sync endpoint, and the desktop shows what they chose to
+  share.
+- **Map layers, tile cache and map settings (`src/map_tiles.rs`,
+  `src/map_cache.rs`, `src/cloud.rs`, `src/settings.rs`)** — four raster
+  basemaps: **Mínimo** (Esri light gray), **Oscuro** (Esri dark gray),
+  **Calles** (Esri streets) and **OpenStreetMap** (standard OSM), each with
+  provider attribution. Tiles are fetched one zoom above the display level for
+  crisp 2x rendering, centered-out with a one-tile pan margin and bounded
+  parallel workers (6 for Esri layers, 2 for OSM), using a shared HTTP client.
+  A persistent disk cache under the app data `map-cache` folder (atomic writes,
+  2 MB per-tile cap) restores evicted tiles and keeps recent areas available
+  offline. Cached parent/child tiles cover their true bounds while exact tiles
+  load; per-tile failures back off without stalling the map, and stale pan/zoom
+  arrivals are dropped. The bundled Limón raster is only an offline/headless
+  fallback. **Ajustes → Mapa** configures the layer, courier follow mode
+  (follow live couriers or move freely), initial view (Amplia/Barrio/Cercana)
+  and position refresh (5 s, 8 s, 20 s, or only with Actualizar); all map
+  settings persist. Interactive pan, zoom, Ctrl+scroll zoom and click/tap point
+  picking remain available for business setup.
+- **Invitations, courier revocation and invite details
+  (`src/agency_ops.rs`)** — Fleet Node invitations are one-time 10-minute QR or
+  code invites; the created-invite card renders the real QR grid, copies the
+  join link/code, shows the authenticated phone-app instructions and offers
+  **Descartar token** while keeping token/QR memory-only. Invite status follows
+  consume, revoke and expiry and hides the code/QR once inactive. A read-only
+  detail modal shows ID, note, status, creation, expiry, consumption, linked
+  courier, revocation and creator; it never recovers the token/hash. Revoking
+  or deleting an invite and removing a Fleet Node courier require a confirmation
+  with a reason; the node immediately revokes courier access, devices,
+  sessions, the active shift and latest position while keeping the audit trail.
+- **Incidents and consultation (`src/agency_ops.rs`, `fleet/`)** — Fleet Node
+  incidents create/triage through acknowledge, in-progress, resolve with
+  reason, dismiss and reopen transitions with honest offline/error handling;
+  the local fallback keeps Open → Review → Resolved. A read-only **Consultar
+  incidente** sheet shows severity, status, courier, age, description, attached
+  location/accuracy and the reported/updated/resolved timeline, with available
+  management actions in place and permission guards. Incident descriptions are
+  never copied into audit rows.
+- **Reports and LUMON order KPIs (`src/agency_ops.rs`, `fleet/`)** — Reportes
+  copies fleet, incident and audit CSVs to the clipboard with every cell
+  quoted, quotes doubled and formula-injection prefixes neutralized; column
+  summaries match the active headers and row counts use singular/plural labels.
+  CSVs contain no coordinate columns and are not written to disk. A connected
+  Fleet Node separately replicates structured reports through a bounded retry
+  outbox to LUMON Core: membership and shift summaries, incidents (including
+  their explicit location), audit and aggregated metrics; raw GPS samples and
+  the 10-minute trail never leave the node. LUMON report retention defaults to
+  90 days and is configurable per node (7–365). Reportes also shows LUMON
+  order/delivery KPIs attributed to active Fleet shifts for the last 30 days
+  (completed, active and cancelled deliveries, offers received/accepted,
+  acceptance rate, accept-to-pickup, pickup-to-delivery, average total time and
+  customer rating); when LUMON is unreachable the card says so and never
+  invents values.
+- **Merchant operations console (`src/merchant.rs`, `src/roles.rs`,
+  `src/merchant_ui.rs`)** — signed-in Negocio accounts create and own their
+  business and manage a full console: Panel, Pedidos (stage tabs and advance
+  actions), Productos (SKU, inventory tracking, stock, featured, availability,
+  sold-out hidden from the public catalog, category manager), Promociones
+  (coupon CRUD with percent/fixed/free-delivery kinds), Horario (weekly
+  schedule), Ubicaciones (identity, pause/resume, real address/lat/lng and
+  interactive map), Equipo (roles and active state), Analíticas (real KPIs and
+  top products) and Clientes/reviews. Signed-in accounts load their real
+  business, settings, staff, products, categories, promotions, weekly hours,
+  reviews and order queue from LUMON API; remote images load off-thread and
+  map coordinates come from the business record. Local businesses and available
+  products sync into the runtime catalog so Cliente can discover and buy them
+  through Home, Explorar, storefront, search, product window, cart and checkout.
+- **Live LUMON API catalog and server-side checkout (`src/catalog.rs`,
+  `src/cloud.rs`, `src/shop.rs`)** — interactive sessions fetch businesses,
+  products, option groups, and image URLs from the LUMON API and use them as the
+  marketplace base instead of the hardcoded snapshot; favorites, cart lines,
+  orders, product views, and merchant records are remapped when the live base
+  replaces the fallback. Signed-in checkout syncs the cart (`cart.clear` /
+  `cart.addItem`), reads the server quote and payment methods, shows the real
+  SINPE recipient, accepts a user-selected receipt image (PNG/JPG/WebP up to
+  5 MB), uploads it as checkout proof, and places the order with `orders.place`
+  and a client request id. The bundled snapshot and local checkout remain the
+  offline/headless fallback.
+- **Marketplace discovery v0.2 (`src/home.rs`, `src/explore.rs`,
+  `src/storefront.rs`, `src/index.rs`, `src/palette.rs`)** — Home leads with
+  search and location, a compact three-slide hero, category rail, bounded
+  product grid, distance-sorted businesses, **Para ti** picks, **Vuelve a
+  pedir**, **Vistos recientemente** (session-local, max 8) and **Ver todos**
+  hand-offs. Explorar has a collapsible filter column (hierarchical categories,
+  searchable distance-sorted businesses, price and distance bands, sort,
+  Favoritos), active-filter chips and incremental **Cargar más** pagination.
+  Storefronts have an identity banner with real metadata, in-store search,
+  category chips, adaptive product grid, load more and a back control. The
+  command palette records recent searches (max 6, newest first), offers a **Ver
+  resultados en Explorar** hand-off, and the shared `OnceLock` index provides
+  accent-folded multi-token search, category and business lists and distances
+  to the user-entered location. The temporary customer↔courier chat collapses
+  to a titlebar **Mostrar chat** capsule and focus hands off both ways.
+- **Shared Quiet Interface primitives (`src/ui.rs`, `src/marketplace_ui.rs`)**
+  — quiet section headers/count captions, focus helpers, quiet actions, empty
+  blocks, disclosure rows, buttons and shared product/business cards reused by
+  Home, Explorar, Storefront, Favoritos and operations consoles.
 
-### Added — One-click managed Fleet Node + LUMON API identity
+### Changed
 
-- **LUMON API Fleet identity issuer (`packages/trpc-api`)** — new public `GET /fleet/v1/issuer` + `GET /fleet/v1/jwks`, authenticated verified-courier `POST /fleet/v1/credential` signing short-lived ES256 `fleet-courier-v1` JWS (DPoP `cnf.jkt`, pairwise sub, verification epoch, scopes) with Worker secrets `FLEET_CREDENTIAL_PRIVATE_JWK`/`FLEET_PAIRWISE_SECRET`; `courier_profile.fleet_verification_epoch` migration + bump trigger; tests.
-- **Desktop one-click Fleet Node (`src/fleet_node/managed.rs`)** — Administration and Panel show **Activar Fleet Node**; desktop fetches LUMON issuer metadata, auto-generates local admin token/node/agency/port/DB config in app config dir, spawns bundled `fleet-node` sidecar, waits for health, persists `fleet-node.json` and auto-starts on later launches. Env vars remain developer-only overrides. Errors shown inline; no fake identity/metrics.
-- **Sidecar packaging** — release build places `fleet-node(.exe)` next to `lumon-desktop(.exe)`; dev search includes `fleet/target/{debug,release}`.
-- **Copy/UX** — admin/panel no-service copy explains one-click activation instead of env vars.
+- **Quiet Interface UI polish** — the Cliente Home is search/location first,
+  with a quieter hero, clean section headings without accent bars or count
+  capsules, decluttered product cards (no repeated `Envío ₡0` or options
+  overlays), single-metadata business cards, a quieter Favoritos empty state
+  and calmer sort pills. Explorar and Storefront share one product card and
+  storefront layout, drop the duplicate result footer, use auto-fill grids and
+  show active filter chips only when the filter column is collapsed. Commerce,
+  tracking, chat, notifications, auth, location, onboarding and palette copy
+  and surfaces are tighter, with duplicate confirmation/tracking status copy
+  and the chat info banner removed while honest labels, keys and disabled states
+  remain. Ajustes, auth and the operations consoles keep permission guards,
+  denied states, retention and invite/QR safety while removing duplicate
+  headings, eyebrows and long helper text. The shell uses unified 30 px
+  titlebar controls with 10 px radius, 16 px popovers, a stronger active
+  navigation state and focus rings across sidebar, profile, titlebar, dialog
+  and form controls; selected controls use `accent_soft` + `accent_text` +
+  hairline. Theme swatches keep full labels and keep the selected check inside
+  its card.
+- **Theme system** — the Color/Ultramar palette was refined to a deeper
+  ink-navy dark ladder with stronger borders and a crisp cool light canvas;
+  Monocromo remains the default. Dark/light focus and accent steps were tuned
+  so all five themes pass the contrast checks for buttons, body, captions and
+  focus rings.
+- **User-entered location and distances** — removed the hardcoded Centro de
+  Limón, Limoncito and Barrio Quinto zones from UI and query paths; legacy
+  `zone=` preferences are ignored. Home, Explorar, storefront and checkout
+  compute haversine distances from the user's entered point (or show **Sin
+  ubicación**), the location pill shows the chosen label or **Elegir
+  ubicación**, checkout shows the location row, and the catalog index no longer
+  caches per-zone distance orders.
+- **Courier admin Panel and Administración redesign** — the Panel puts the live
+  map and selected courier detail side by side under four KPIs, with a
+  status/connection badge, agency rename, courier picker, refresh control, map
+  legend and honest loading/offline/error/empty states. Administración is
+  reduced to disclosure-based sections: service activation and connection check
+  with expandable technical details and diagnostics; privacy and data cleanup
+  with persisted toggle switches for retention datasets and an expandable scope
+  picker; recent activity with a **Ver toda la actividad** windowed audit list
+  (recent three shown first, virtualized rows once expanded, paged past the
+  first 200 node events); and **Más opciones** with a session-only local role
+  preview and wrapped permission matrix. Role preview is a view-only check, not
+  multi-user auth, and every action guard still lives in Rust. Toggles, cleanup,
+  audit reasons and scoped manual purge record local/node audit events and keep
+  confirmations open with a persistent error until the node answers.
+- **Fleet persistence and lifecycle** — local preferences persist theme,
+  appearance, motion, map layer/detail/follow/sync, user location, sort,
+  favorites, onboarding, auto-update, local merchant data and local Fleet
+  console records (invites, incidents, audit, retention policy, manual
+  retention scope toggles and diagnostics) with sanitization, id sequences and
+  caps (64 invites, 128 incidents, 256 audit events; retention clamped
+  7–365 days). The one-click managed node keeps its generated
+  `fleet-node.json` (admin token and tenant ids) in the user config directory
+  outside the repository and prefs; env-supplied remote tokens, invite tokens
+  and QR payloads stay in memory and are never persisted or logged. Fleet Node
+  state, role preview, drafts, open modals and update progress remain
+  session-only. Legacy manual courier/sample preferences are ignored on load;
+  profile switches, sign-in, sign-out and **Borrar datos de sesión** reset the
+  role preview, close Fleet modals, clear invite secrets and update session
+  dirty flags.
+- **Settings and session safety (`src/settings.rs`, `src/auth.rs`)** — Ajustes
+  adds the **Mapa** card (layer, courier follow, initial view, refresh cadence
+  and **Tu ubicación** row) and the **Seguridad** card with **Passkeys y
+  seguridad**; **Restablecer preferencias** and **Borrar datos de sesión** now
+  open confirmation dialogs with irreversible-action copy, focus on Cancelar
+  and Escape/outside-click dismissal. **Restablecer filtros**, **Limpiar
+  carrito**, **Restablecer preferencias** and **Borrar datos de sesión** disable
+  when they are no-ops. Auth fields clear reveals and password inputs on
+  screen changes, sign-in/registration/verification resets and sign-out.
+- **Merchant console visual refresh and remote data** — Negocio uses the shared
+  merchant UI system: 22 px page rhythm, tonal cards, one page header per
+  screen, quieter section bars, a `STAT` KPI grid, semantic chips, 44/38/34 px
+  buttons, 42 px fields and hairline dividers, with accent limited to primary
+  actions, selection and focus. The Panel, Pedidos, Productos, Promociones,
+  Clientes, Horario, Ubicaciones, Equipo, Analíticas and Ajustes screens share
+  consistent cards, modals and honest empty states, and signed-in accounts
+  render real API data and images when available, falling back to local data
+  only for headless/offline mode.
+- **Windows-first supported path** — the signed release/update path targets
+  Windows x64 (`lumon-desktop.exe` + `fleet-node.exe`), Google return uses the
+  registered Windows URL scheme, device location uses the Windows geolocation
+  permission flow, and the app icon is embedded through the Windows resource.
 
-### Changed — User-entered location (no hardcoded zones)
+### Fixed
 
-- **Removed hardcoded zones** — Centro de Limón, Limoncito and Barrio Quinto removed from `location::ZONES` and all UI/query paths. `State.zone: usize` replaced by `State.user_location: Option<location::UserLocation>` (label + lat/lng) plus `location_draft`; legacy `zone=` prefs are ignored.
-- **Location modal is user input** — map + address/place input, lat/lng inputs, "Buscar dirección" (Nominatim geocode) and "Usar mi ubicación" (Windows OS permission via WinRT `Geolocator.RequestAccessAsync`; denied/unavailable shown inline). Validate label + coordinates before applying; no preset pills.
-- **Courier admin can change location** — Administración includes "Ubicación de la agencia" with `user-location-change`; the location modal now mounts for Cliente and Courier admin.
-- **Distances and displays** — home/Explorar/storefront/checkout use haversine distance to the user's entered point (infinity / "Sin ubicación" when unset); checkout shows the location row; catalogue index no longer caches per-zone distance orders. Home top pill shows the user label or "Elegir ubicación".
-- **Docs/comments** — updated for user-entered location and OS location permission.
+- **Checkout delivery and service fees (`src/shop.rs`, `src/tracking.rs`)** —
+  local/offline delivery now charges the flat `₡1.500` fee instead of falsely
+  claiming free delivery, and every order charges the fixed `₡150` LUMON
+  platform service fee. Review, confirmation and tracking show `Subtotal`,
+  `Envío`, `Servicio de plataforma` and `Total`; local orders store both `fee`
+  and `service_fee`, pickup shows `—` for delivery while still charging the
+  service fee. Online mobile/API checkout continues to use the business/road
+  delivery quote plus the platform fee.
+- **Auth Enter key (`src/auth.rs`)** — pressing Enter in any auth field called
+  the local-store submit instead of the LUMON-aware submit, so the first
+  attempt against a remote account failed before the button was clicked. All
+  auth fields now submit through the active path (LUMON API when enabled, local
+  fallback otherwise).
+- **Fleet Node hardening** — slow REST refreshes no longer overwrite newer
+  WebSocket state; audit fetching pages past the first 200 rows; late invite
+  tokens are dropped if session data is cleared while creation is in flight;
+  created-invite status follows consume/revoke/expiry and hides code/QR once
+  inactive; the pairing code is shown ungrouped for manual entry; fleet config
+  and secret-bearing debug output are redacted; selected pills use
+  `accent_soft` + `accent_text` + hairline; idle invite expiry schedules a
+  bounded redraw; audit reason validation/truncation share one limit; role
+  preview resets on profile/session boundaries.
+- **Map and location reliability** — exact tiles fall back to cached
+  parent/child tiles while loading, stale pan/zoom results are discarded,
+  per-tile retry backoff stops one failed tile from stalling the viewport,
+  disk-cached tiles restore after memory eviction, and the bundled raster is
+  only used for headless/offline builds. The location modal validates label and
+  coordinates, reports geocoding/device-permission failures inline, and no
+  longer offers preset zones.
 
-### Changed — Courier admin real fleet, minimal Administration, manual retention
+### Security
 
-- **Node-only Panel metrics (`src/agency.rs`)** — removed manual courier add, sample fleet actions and local synthetic positions/metrics from product builds. Panel shows KPIs/map/detail only from Fleet Node couriers linked through real invites; shifts, positions and metrics arrive through the configured node transport (OpenTunnel when enabled) while the courier works. Without Fleet Node the panel and Couriers views show polished "Sin servicio" / "Solo datos locales" states with no actions or invented data. Legacy manual courier/sample prefs are ignored on load and no longer written.
-- **Real phone-authenticated invites (`src/agency_ops.rs`)** — no local pre-invitation form or manual courier add. Couriers join only when an authenticated Lumon mobile session redeems a Fleet Node one-time invite via QR or code. The created-invite card now instructs the phone app flow and offers "Copiar código"; invite creation requires a configured/online Fleet Node.
-- **Administration polish + toggle switches (`src/merchant_ui.rs`, `src/agency_ops.rs`)** — new minimal `toggle_switch`/`toggle_row` primitives; Administration header status badges, compact wrapped permission matrix, tighter card rhythm and persisted retention-scope toggles (`agency-retention-scope-*`; six scopes in node mode, the three local scopes in fallback so the confirmation never lists datasets the local purge cannot delete). Toggling records a local audit policy event.
-- **Manual deletion of retained data (`src/agency_ops.rs`, `fleet/crates/fleet-protocol`, `fleet/crates/fleet-node`)** — admin can select retained datasets and immediately delete them. Fleet Node `POST /fleet/v1/admin/retention/apply` now accepts optional `scopes` (`locations`, `sessions`, `replays`, `idempotency`, `invites`, `events`, `audit`, `incidents`; sparse objects only select named scopes, omitting `scopes` keeps the legacy full sweep, unknown keys and all-false are rejected). Sessions revoked older than the retention window are now purged even before natural expiry; audit/event payloads record the admin actor and selected scopes; pending confirmations stay open with a persistent error until the node responds. Desktop sends the selected scope and local fallback honors audit/incidents/invites toggles.
-- **Hardening from review** — Fleet Node audit fetch pages past the first 200 rows so manual purge events stay visible; a slow REST refresh no longer suppresses/overwrites newer WS state (live revision triggers an immediate follow-up); clearing session data while invite creation is in flight drops the late token; created-invite status follows consume/revoke/expiry and hides the code/QR once inactive; the pairing code is shown ungrouped so manual entry matches the raw invite token; fleet Config and secret-bearing DTO/outcome Debug output is redacted; OpenTunnel wording qualifies that it is the optional node transport (direct remains the default).
-- **Docs** — updated `CLAUDE.md`, `AGENTS.md`, `DESIGN.md` and `README.md` for node-only metrics, real invite-only couriers, toggle-based Administration and scoped manual retention.
+- **Signed updates fail closed** — the manifest signature is verified with the
+  embedded Ed25519 public key before any download; every artifact is checked
+  for SHA-256 and exact size; production URLs must be HTTPS; the signing private
+  key lives only in CI and the release workflow fails when it is missing. A
+  version that does not confirm setup is rolled back on next launch.
+- **Fleet Node access and credentials** — courier credentials require ES256
+  verification, exact issuer/audience/tenant checks, DPoP key binding, replay
+  protection and required scopes; admin REST and WebSocket calls require the
+  admin bearer token (never in a URL, constant-time compared); invite tokens
+  are stored only as hashes and shown once in memory; raw GPS history beyond
+  ten minutes is never kept; retention is scoped, audited and guarded; incident
+  descriptions/coordinates are excluded from audit rows; report replication
+  only sends structured reports/metrics and never the GPS trail.
+- **Accounts and sessions** — passwords use salted PBKDF2-HMAC-SHA-256 and are
+  never stored in clear; bearer sessions live outside the repository in the
+  user config directory (or memory for env-supplied node tokens); Google, Apple
+  and passkey handoffs use single-use attempt-bound tickets with no secrets or
+  tokens in URLs; invite QR/token payloads are never logged.
+- **CSV export** — every cell is quoted, quotes are doubled and formula
+  prefixes (`=`, `+`, `-`, `@`, tab, CR) after leading Unicode whitespace are
+  neutralized before copying to the clipboard; no CSV is written to disk or
+  includes coordinates.
 
-### Fixed — authentication attempts
+### Docs
 
-- **Auth form Enter key (`src/auth.rs`)** — pressing Enter in any auth field called the local-store `submit` instead of the cloud-aware `submit_primary`, so the first attempt against a cloud account failed with "Correo o contraseña incorrectos." and only clicking the button worked. All auth field submits now go through `submit_active` (cloud when configured, local fallback otherwise).
+- **Documentation** — `DESIGN.md`, the mirrored design skill, `AGENTS.md`,
+  `CLAUDE.md` and `README.md` describe the Quiet Interface, five themes,
+  user-entered location, signed updater, one-click Fleet Node with OpenTunnel
+  default, invite-only couriers, rolling 10-minute trail, LUMON Core reporting,
+  map layers/settings, retention toggles and the source-available licensing
+  model.
+- **Source-available licensing and asset credits** — LUMON Desktop is
+  documented as source-available (MIT `LICENSE` plus the restriction in
+  `NOTICE.md`), not OSI-approved. Unverified project assets — bundled catalog
+  photos, `landing-hero.webp`, `assets/media/*`, and the LUMON B3 Beacon/app
+  icon artwork — are excluded from public credits and are not redistributed
+  until their provenance and trademark status are confirmed.
+- **Verification** — root test suite: 177 tests (`cargo test`), 176 passed,
+  0 failed and 1 ignored at version 0.2.0. The ignored test requires a live
+  network connection. Fleet Node tests run separately with
+  `cargo test --manifest-path fleet/Cargo.toml`.
 
-### Fixed — registration information
+### Removed
 
-- **Registration contract (`src/auth.rs`, `src/auth_validate.rs`, `src/cloud.rs`)** — sign-up now asks the same information as Core and mobile: primer nombre, segundo nombre opcional, primer apellido, segundo apellido, correo con TLD delegado, contraseña de al menos 12 caracteres + confirmación, cédula costarricense válida, perfil, edad, términos y autorización de privacidad. Payload sends `name` + `firstName`/`middleName`/`lastName`/`secondLastName`, `cedula`, `identityOnboardingRequired: true`, `accountType` and consent flags.
+- **Hardcoded location presets** — Centro de Limón, Limoncito and Barrio Quinto
+  removed from the location UI and query paths; legacy `zone=` preferences are
+  ignored.
+- **Legacy courier/Fleet shortcuts** — manual add-courier, sample fleet actions
+  and the local pre-invitation form were removed from product builds; legacy
+  manual courier and sample fleet preferences are ignored on load, and no fake
+  couriers, positions or metrics are shown.
+- **False free-delivery UI** — removed the `Envío ₡0` promo badge helper and
+  free-delivery copy; local delivery now shows the real fee.
+- **Chat info banner** — the temporary chat no longer renders the info banner.
 
-### Added — Fleet Node integration + Courier admin Fleet console
+## [0.1.0] - 2026-12-21
 
-- **Real Fleet Node bridge (`src/fleet_node/`, `fleet-protocol` + `tungstenite`)** — when `LUMON_FLEET_NODE_URL` and `LUMON_FLEET_ADMIN_TOKEN` are set, interactive launches connect via background workers to the self-hosted Fleet Node (`fleet/`): REST admin endpoints for capabilities, couriers, metrics, incidents, invites and audit, plus the `/fleet/v1/admin/live` WebSocket with `Authorization: Bearer` (token never in URL, never persisted/logged, redacted from debug config). Poll drains snapshots/deltas/heartbeats, applies live location/incident updates, auto-refreshes REST collections, reconnects with bounded backoff, and reports honest Connecting / Online / Reconnecting / Error states. Without both env vars the app makes no Fleet network call and keeps the local fallback labelled "Sin servicio" / "Solo datos locales".
-- **Node-sourced Courier admin UI (`src/agency.rs`)** — dashboard KPIs/map/roster/detail use node couriers and metrics; GPS older than 120 s or disconnected positions render as "Sin señal" with timestamps and are never drawn as current pins. Without a node the panel shows an honest no-service state (no local metrics or manual couriers).
-- **Invitaciones** — node-only creation calls `POST /admin/invites`, displays the returned `qrModules` as a real Rune block grid with tokenized colors, one-time warning, joinUrl/code clipboard copy and "Descartar token" (token/QR only in memory), and list/revoke use the node endpoints. References stay ≤40 chars and reject email/phone-looking aliases; there are no local pre-invitation records in the UI.
-- **Incidentes** — local fallback Open → Review → Resolved; in node mode creation posts `AdminIncidentCreateRequest` and triage uses `PATCH /admin/incidents/{id}` (acknowledge / in_progress / resolve with audit reason / dismiss / reopen) with honest offline/error handling.
-- **Reportes** — fleet, incident and audit CSV (local or node columns) copied to the clipboard (`tx.copy`); every cell quoted, quotes doubled and formula-injection prefixes neutralized for any leading Unicode whitespace before `=`, `+`, `-`, `@`, tab or CR; column summaries exactly match the active CSV headers; row counts use singular/plural labels; no lat/lng columns, disk write or remote export.
-- **Administración** — node status reflects real bridge state (Disabled/Connecting/Online/Reconnecting/Error with error detail), session-only permission preview (`role_view`) with Rust-level `can(role, action)` guards, toggle-scoped manual retention purge (Fleet Node scoped `POST /admin/retention/apply` or local policy), diagnostics and local 256-event or node audit feed.
-- **Persistence (`src/persistence.rs`)** — deterministic local keys (`agency_invite*`, `agency_incident*`, `agency_audit*`, `agency_retention`, `agency_retention_scope`, `agency_diagnostics`) with sanitization, caps and id sequences; node data, admin token and invite token/QR are never persisted. Old manual courier/sample keys are ignored; other old prefs load with defaults.
-- **Lifecycle and verification fixes** — idle invite expiry returns a bounded redraw wake/change from `agency::advance`; audit reason validation and truncation share `MAX_REASON_CHARS`; `role_view` resets on profile switch/sign-in/sign-out/Ajustes session clear and is covered by session dirty flags; selected pills use `accent_soft` + `accent_text` + hairline; invite secret cleared on role switch/sign-out/session clear.
-- **Scenes and tests** — new scenes `courier-invitations`, `courier-incidents`, `courier-reports`, `courier-administration` plus headless tests for node status states, node response/QR mapping, stale GPS, offline blocking, QR/copy UI, all eight verification gaps, persistence and lifecycle. `cargo test`: 129 passing, 1 ignored (live production probe); perf script `over budget 0`.
-
-### Fixed — social and passkey authentication
-
-- **Google return** — interactive launches now register the `pymeshub` URL scheme for the running executable (`register_url_scheme`), so the browser's `pymeshub://auth/google` return reaches `on_open_url` and completes the existing ticket exchange on Windows.
-- **Apple** — replaced the dead native-sheet message with the public site's Better Auth Apple OAuth flow: the desktop calls `/auth/desktop/start` through the browser, the Worker's `/auth/desktop/handoff` turns the first-party web session into a one-time attempt-bound ticket, and `pymeshub://auth/desktop?ticket=…` exchanges it at `/auth/desktop/exchange` for a normal bearer session.
-- **Passkey** — `Iniciar con Passkey` opens the public site's sign-in page on the WebAuthn RP host (`lumon.sh`) so Windows Hello / passkey prompt completes the ceremony; it returns through the same ticket handoff. Signed-in accounts get **Passkeys y seguridad** (`account-passkeys`) in the account popover to create/list/manage passkeys in the browser (backend already reports passkey enabled with RP `lumon.sh`).
-- **Cloud Worker handoff** — added `desktop-auth.ts` and `/auth/desktop/start|handoff|exchange` routes to the API Worker; tickets live in D1 `verification` for two minutes, bind the 256-bit attempt secret, and are single-use. No secrets or tokens are placed in URLs.
-- **Tests** — desktop suite 96 passing (+ desktop handoff parser coverage); Worker typecheck and Apple/passkey auth tests pass; live `/auth/desktop/start|handoff|exchange` probes verified.
-
-### Changed — Color theme refinement
-
-- **Color palette (`src/theme.rs`)** — deeper ink-navy dark ladder (`#070B16` canvas → `#10172A` panel → `#18223A` control → `#243457` control_strong) with stronger hairline/border separation, brighter `#C2CEFF` accent text, richer Electric Ultramarine soft tint and clearer success/warning/danger/info tones. Light Color moved to a crisper cool canvas (`#EEF2FA`) with cleaner control steps, darker semantic tones and a stronger accent text `#2F53DD`. Token set and semantic rules unchanged; Monochrome untouched.
-- **New colourways** — added `Emerald` (Esmeralda, mint/forest), `Sunset` (Atardecer, coral/terracotta) and `Violet` (Violeta) styles with dark + light token ladders. Ajustes now shows five swatch cards (`theme-mono`, `theme-color`, `theme-emerald`, `theme-sunset`, `theme-violet`), onboarding exposes compact theme pills, the command palette cycles through all styles, and persistence stores/reads `emerald`, `sunset`, `violet` (plus Spanish aliases). New snapshot scenes: `emerald-dark/light`, `sunset-dark/light`, `violet-dark/light`.
-
-### Changed — merchant console visual refresh
-
-- **Merchant UI system (`src/merchant_ui.rs`)** — shared Negocio primitives: 22 px page rhythm, 16 px radius-16 tonal cards, one product-title page header per screen, quieter section bars, `STAT` metric grid, semantic status chips, meta chips, info notes, hairline dividers, 44/38/34 px buttons and 42 px fields with consistent focus rings. Accent is limited to primary CTA, selection, active state and focus; zero shadows/glass/neon.
-- **Negocio screens** — Panel now has a 176 px hero banner with status/actions, business switcher pills, 4+3 quick-action deck and responsive catalog/orders workspace split; Pedidos unifies local/cloud order cards with a 4-column stage stepper and line prices; Productos uses photo-first catalog cards, local product cards with metadata chips and an action footer; Promociones/Equipo are card grids; Horario is one weekly schedule card with divider-separated rows; Ubicaciones has a cover/profile card with real metadata grid and map card; Analíticas adds ranked revenue bars; Clientes gets a rating hero card. Modals use a shared icon/eyebrow header with scrollable body and footer divider. Existing keys, handlers, data and honest empty states are preserved.
-
-### Changed — merchant data loaded from Cloudflare API
-
-- **Negocio remote load** — after sign-in/startup with a Negocio session, `cloud.rs` loads `business.myBusinesses`, `business.settings`, `business.staff`, `products.list`, `products.merchantCategories`, `promotions.list`, `reviews.listForBusiness` and `orders.queue` from the Worker and maps them into State: real business identity/address/zone/rating/hours/status, API catalog products, merchant categories, promotions, weekly hours, team roster, online orders (Pedidos + Panel preview), reviews (Clientes) and API order totals (Analíticas). Hardcoded Negocio fallback remains only for headless scenes/tests and offline local mode.
-- **Remote images + real map** — API business/product image URLs are downloaded off-thread and loaded into `Photos` remote cache (`catalog::business_image_url` / `product_image_url`). The OSM map now fetches real raster tiles around `location::map_focus` (Negocio uses real business lat/lng from `business.settings`), projects pins with Web Mercator, and keeps the bundled Limón raster only as offline/headless fallback. Business coordinates use the API lat/lng instead of zone-offset mock positions.
-- **Real business location configuration** — removed the hardcoded delivery-zone picker from business setup/edit. Negocio configures a real address (Nominatim search) or lat/lng, previews the real OSM map, and saves via `cloud::push_business_update` (`business.update`) for cloud-loaded businesses. LocalBusiness persists real lat/lng and image URL; the map focus follows the draft coordinates while configuring.
-- **Interactive map** — dragging pans the OSM tile map live with a continuously updated center (no snap-back) and incrementally fetches only missing tiles with a one-tile prefetch margin, +/− controls zoom 11–18, Ctrl+scroll over the map zooms in/out without scrolling the panel, and click/tap in setup/edit converts local map coordinates to lat/lng and fills the business location fields. Removed generic white snapshot business pins; only one focus marker (panel fill + accent ring/dot) remains. Removed the pulsing zone ring and the moving white map sheen so the map stays static except for user pan/zoom/pick.
-
-### Added — Cloudflare backend auth bridge
-
-- **Worker client (`src/cloud.rs`)** — connects interactive launches to `https://api.pymeshub.lat` (`LUMON_API_URL` override) using reqwest + rustls on worker threads with UI-thread polling. Supports Better Auth email/password sign-in, registration with name/age/terms consent and account role mapping (`customer` / `business` / `courier`), 6-digit email verification/resend, session bearer storage in the config directory, `users.me` role resolution, sign-out and a live `catalog.feed` connectivity probe. Headless snapshots/tests keep deterministic local auth.
-- **Auth methods** — auth dialog exposes `Continuar con Google` (OAuth start + `pymeshub://auth/google` deep link and attempt/ticket exchange; `pymeshub` scheme registered for desktop with single-instance URL handoff), `Continuar con Apple` (public-site Apple OAuth handoff) and `Iniciar con Passkey` (public-site passkey/Windows Hello sign-in handoff). Account popover shows server connection status and **Passkeys y seguridad** for browser passkey management.
-- **Dependencies** — added `reqwest` (blocking/json/rustls-no-provider), `rustls` (ring) and `serde_json`; no unsafe code added.
-
-### Added — merchant operations console
-
-- **Negocio profile expansion (`src/merchant.rs`, `src/roles.rs`, `src/view.rs`)** — sidebar now mirrors the web/mobile merchant console: Panel, Pedidos, Productos, Promociones, Clientes, Horario, Ubicaciones, Equipo, Analíticas, Ajustes.
-- **Productos / categorías** — local product form adds SKU, inventory tracking, stock, featured and availability; sold-out tracked products are hidden from the public runtime catalog. Local category manager supports create/rename/delete with automatic reassignment to Varios.
-- **Promociones** — local coupon CRUD with code validation, percent/fixed/free-delivery kinds, minimum order, active/paused toggle and modal form.
-- **Pedidos** — stage tabs (Todos/Nuevos/Preparando/Listos/Entregados), stage-aware timeline and advance action per order.
-- **Horario** — seven weekday rows with open toggle, opening/closing time modal and validation.
-- **Ubicaciones** — business identity card, pause/resume orders, edit business modal (name/category/address/zone) and OSM map.
-- **Equipo** — local team roster with roles (Propietario/Gerente/Personal), active toggle, remove and add modal.
-- **Analíticas** — real session KPIs (orders, revenue, average ticket, local catalog/promos/open days) and top-selling products.
-- **Clientes/Reseñas** — session KPIs plus real rating summary card; no invented reviews.
-- **Persistence** — local business paused flag, promotions, weekly hours, team and order stages round-trip through the prefs file. New scenes: `merchant-promos`, `merchant-hours`, `merchant-locations`, `merchant-team`, `merchant-analytics`.
-
-### Added — merchant and courier agency profiles
-
-- **Negocio profile (`src/merchant.rs`, `src/roles.rs`, `src/catalog.rs`, `src/index.rs`)** — signed-in Negocio accounts create and own their own business (name, category, address, zone) and manage its editable local catalog with inline validation; wired Panel, Pedidos, Productos, Clientes and Ajustes sections. Owned businesses and available local products are synced into the runtime catalog (with dynamic index rebuilds), so Cliente can discover and buy them through home, Explorar, storefront, search, product window, cart and checkout. Local businesses/products persist in the prefs file.
-- **Courier admin profile (`src/agency.rs`)** — agency-scoped dashboard bound to the signed-in Courier admin account (another account starts a clean agency), editable agency name, fleet KPIs (active, busy, accepted offers + acceptance rate, completed deliveries + pending), a live OpenStreetMap map of active couriers refreshed every 5 minutes (manual refresh included; mandatory OSM attribution), courier roster, add-courier modal, per-courier metrics (presence, offers accepted/denied/pending, acceptance rate, completed deliveries) with local presence and manual offer/delivery recording and wired Panel / Couriers / Entregas / Ajustes sections. Default roster is empty; an explicit "Datos de ejemplo" action loads a labelled sample fleet.
-- **Persistence (`src/persistence.rs`)** — merchant local businesses, products, agency owner/name/sample flag and courier roster round-trip through the local prefs file with sanitization and clamping.
-- **Scenes and tests** — `courier-admin`, `merchant-setup` and `merchant-catalog` scenes; 85 headless tests covering ownership, Client purchase of local merchant products, product CRUD, nav wiring, 5-minute refresh, validation, metrics, agency ownership scoping and persistence round-trip.
-
-### Added — local accounts and verification
-
-- **Authentication (`src/auth.rs`)** — centered auth dialog with sign-in, account registration and email-code verification. Accounts are stored locally in `accounts.txt`; passwords use salted PBKDF2-HMAC-SHA-256 and are never stored or persisted in the clear.
-- **Verification email flow** — registration generates a 6-digit code, writes the verification message to `email-outbox.txt` (local-only transport; no backend/SMTP credentials in the repo), and shows the code as a labeled local delivery preview. Resend and back-to-sign-in actions included.
-- **Role-bound profiles** — registration selects Cliente, Courier admin or Negocio; verification starts a session bound to that role (`session.txt`), signed-in profile chip opens the account popover, and Sign out clears protected UI/session data and returns to auth. Pre-auth/headless scenes keep deterministic profile scenes.
-- **Tests** — 77 headless interaction/unit tests (auth registration, verification, outbox, password hashing, wrong-password/unverified paths, role sessions, account popover and auth screens).
-
-### Added — update prompt and transition
-
-- **`src/transition.rs`** — a Rune `Compositor` runs the full 1.7 s update sequence: “Reiniciando…” prompt frame, near-black canvas with subtle origin glow and particles, expanding spherical glass lens with local blur/refraction/chromatic aberration/prismatic arc and perimeter leaks, then a sharp spatial reveal. Only the new frame is transformed after blackout, so there is no crossfade ghosting or duplicated checkout/tracking content. Shell navigation, profile changes, storefront open/back, theme and appearance changes apply immediately with no mask. The compositor captures the composed frame through a full-window inert `El::effect` backdrop slot, compiles the pipeline on a worker through `Frame::gpu_handle` with Rune's pipeline cache, and falls back to Rune's default pass until ready.
-- **Instant fallback and accessibility** — transparent `effect_fallback` gives CPU/no-GPU frames an instant cut; the update cuts under Reduce Motion (`Cx::is_reduced_motion` or the user override) and still shows the notice. State applies immediately and is never persisted.
-- **Update prompt + notice** — when an update is available (`State::update_available`, set by the update-service hook or `LUMON_UPDATE_AVAILABLE=1` for dev), a bottom-left card reads “Actualización lista / Tus sesiones siguen activas mientras LUMON se reinicia.” with **Reiniciar** / **Después**; accepting runs the lens sequence and then shows “Interfaz actualizada / Tu sesión sigue activa.” briefly. `--scene update` snapshots the prompt.
-- **Tests** — 71 headless interaction/unit tests (update-only state machine, shell changes not masking, prompt accept/dismiss, Reiniciando frame, post-update notice timing/expiry, reduce motion and persistence isolation); the scripted scroll/navigation perf check reports `over budget 0`.
-
-### Changed — information architecture v0.2 (scale-ready)
-
-- **Inicio** rebuilt around discovery: 144 px compact hero carousel, bounded product grid visible on first paint, bounded business strip, "Ver todas / Ver todos" hand-offs to Explorar, "Vuelve a pedir" from real session orders, unified accent-insensitive search mode that lists matching products before businesses and never shows an empty business notice ahead of results.
-- **Explorar** rebuilt as a browsing workspace: collapsible filter column (hierarchical categories by sector, searchable business selector with storefront link, price intervals, distance radius, favorites, 5-way sort), adaptive result grid, active-filter chips, and incremental "Cargar más" pagination.
-- **Storefront**: dedicated business page with identity banner, real distance/prep/rating, in-store search, category chips, product grid and load-more; business cards on Inicio open it.
-- **Global search**: command palette records recent searches (Cliente only), shows them on the empty deck, and offers a "Ver resultados en Explorar" hand-off; catalog index adds multi-token and NFD-tolerant accent folding.
-- **Collapsible chat**: collapse button in the chat header, "Mostrar chat" capsule in the titlebar, focus hand-off both ways and automatic re-open on a new order.
-- **Catalog index** (`src/index.rs`): OnceLock-backed categories, business/category product lists, ranked accent-folded search and cached zone distances used before rendering.
-- **Scripts**: `scripts/perf-scroll.json` committed and documented.
-- **Tests**: 62 headless interaction/unit tests (index unit tests included).
-
-## [0.1.0] — 2026-12-21
-
-First public desktop release of the LUMON neighborhood marketplace, built in
-Rust with the Rune UI framework (no webview, no JavaScript).
+Initial development snapshot of the LUMON neighborhood marketplace, built in
+Rust with the Rune UI framework (no webview, no JavaScript). This snapshot was
+not published as a tagged public release.
 
 ### Added
 
@@ -263,4 +481,3 @@ Rust with the Rune UI framework (no webview, no JavaScript).
   integrated.
 - Single currency (CRC) and single city (Limón, Costa Rica).
 
-[0.1.0]: https://github.com/otnel/lumon-desktop/releases/tag/v0.1.0

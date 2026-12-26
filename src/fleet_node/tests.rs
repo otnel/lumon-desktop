@@ -56,6 +56,7 @@
                 verification_epoch: 1,
                 joined_at: now - 1000,
                 revoked_at: None,
+                profile: None,
             },
             devices: vec![DeviceSummary {
                 id: "dev-1".into(),
@@ -305,6 +306,42 @@
             format_node_timestamp(now),
             "2023-11-14 22:13:20 UTC"
         );
+    }
+
+    #[test]
+    fn last_known_is_drawable_for_ten_minutes_and_relative_age_is_honest() {
+        let now = 1_700_000_000_000;
+        let fresh = courier(now, now - 10_000);
+        let known = courier_last_known(&fresh, now).expect("recent last known");
+        assert_eq!(known.lat, 9.9907);
+        assert_eq!(known.lng, -83.0359);
+        assert_eq!(known.observed_at, now - 10_000);
+        // Beyond the live TTL but inside the ten-minute window it is still a
+        // drawable stale marker (never Live).
+        assert!(matches!(
+            courier_fix(&fresh, now + STALE_AFTER_MS + 1, true),
+            CourierFix::Stale { .. }
+        ));
+        assert!(courier_last_known(&fresh, now + STALE_AFTER_MS + 1).is_some());
+        assert!(
+            courier_last_known(&fresh, now + LAST_KNOWN_AFTER_MS + 1).is_none(),
+            "past ten minutes the last known marker is removed"
+        );
+        // A future observation beyond the allowed skew is never drawn, even
+        // as a stale marker.
+        let future = courier(now, now + FUTURE_SKEW_MS + 5_000);
+        assert!(courier_last_known(&future, now).is_none());
+        let mut no_fix = fresh.clone();
+        no_fix.latest_location = None;
+        assert!(courier_last_known(&no_fix, now).is_none());
+
+        assert_eq!(
+            relative_age_label(now, now - 4_000),
+            "hace unos segundos"
+        );
+        assert_eq!(relative_age_label(now, now - 12_000), "hace 12 s");
+        assert_eq!(relative_age_label(now, now - 125_000), "hace 2 min");
+        assert_eq!(relative_age_label(now, now - 2 * 3_600_000), "hace 2 h");
     }
 
     #[test]
@@ -561,4 +598,39 @@
         assert!(state.fleet.created_invite.is_none(), "late token dropped");
         assert!(state.fleet.action_pending.is_none());
         assert!(!state.fleet.discard_invite_result);
+    }
+
+    #[test]
+    fn shared_profile_names_courier_and_surfaces_metrics() {
+        let now = 1_700_000_000_000;
+        let mut c = courier(now, now);
+        assert_eq!(super::courier_label(&c), "Courier 12345678");
+        assert!(super::courier_shared_summary(&c).is_none());
+        assert!(super::courier_metrics_summary(&c).is_none());
+        c.member.profile = Some(fleet_protocol::types::MemberProfile {
+            display_name: "Ana Rojas".into(),
+            email: Some("ana@example.test".into()),
+            phone: None,
+            vehicle_name: Some("Motocicleta".into()),
+            vehicle_plate: Some("ABC123".into()),
+            service_area: Some("San José centro".into()),
+            metrics: Some(fleet_protocol::types::SharedMetrics {
+                deliveries_total: Some(184),
+                deliveries_last_30_days: Some(37),
+                rating_average: Some(4.8),
+                rating_count: Some(51),
+            }),
+            shared_at: now,
+        });
+        assert_eq!(super::courier_label(&c), "Ana Rojas");
+        assert_eq!(
+            super::courier_shared_summary(&c).as_deref(),
+            Some("San José centro · Motocicleta · ABC123")
+        );
+        let lines = super::courier_shared_contact_lines(&c);
+        assert!(lines.iter().any(|line| line.contains("ana@example.test")));
+        assert_eq!(
+            super::courier_metrics_summary(&c).as_deref(),
+            Some("184 entregas · 37 en 30 días · ★ 4.8 (51)")
+        );
     }

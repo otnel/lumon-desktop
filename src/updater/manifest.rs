@@ -5,7 +5,6 @@
 //! (loopback HTTP is accepted for local integration tests).
 
 use std::cmp::Ordering;
-use std::env;
 
 use reqwest::Url;
 use serde::Deserialize;
@@ -289,8 +288,7 @@ pub fn newer_update(bytes: &[u8], current: &str) -> Result<Option<UpdateInfo>, S
 }
 
 fn env_override(name: &str) -> Option<String> {
-    env::var(name)
-        .ok()
+    crate::dev_env::var(name)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }

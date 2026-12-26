@@ -1,10 +1,19 @@
 /target
 
-# Design references and demo/marketing documentation — local only
+# Design references — local only, not redistributed
 /design/
-/docs/
+
+# Documentation: public docs under docs/ are tracked; internal working notes
+# stay local. `/docs/UI-AUDIT.md` is an internal audit and must not be exposed.
+/docs/internal/
+/docs/private/
+/docs/UI-AUDIT.md
+
+# Claude Code runtime state (project skills stay tracked)
+.claude/scheduled_tasks.lock
 
 # Local demo/export scratch
+/promo/
 *.tmp
 .env
 .env.*

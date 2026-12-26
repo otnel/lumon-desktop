@@ -1,4 +1,7 @@
-# LUMON Desktop — Effects on Rune 0.3
+# Historical effects research — proposal only
+
+> Archived research. Not a statement of shipped features; see [DESIGN.md](../../DESIGN.md) for the current visual contract.
+
 
 Scope: what the pinned Rune revision ships for visual effects, which effects LUMON can ship without breaking DESIGN.md, and the exact Cargo.toml additions. Every API named here exists at git rev `705c95710c6ed650dcb5888081542f3efbd27a1e` in `crates/rune`, `crates/rune-el`, `crates/rune-motion`, `crates/rune-host`, `crates/rune-fx`, `crates/rune-light` and `crates/rune-render-fx`.
 

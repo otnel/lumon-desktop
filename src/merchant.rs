@@ -158,6 +158,7 @@ pub struct HoursDraft {
 }
 
 pub struct TeamDraft {
+    pub business_idx: usize,
     pub name: TextEdit,
     pub role: TeamRole,
     pub error: Option<String>,
@@ -166,6 +167,7 @@ pub struct TeamDraft {
 impl Default for TeamDraft {
     fn default() -> Self {
         Self {
+            business_idx: usize::MAX,
             name: TextEdit::default(),
             role: TeamRole::Staff,
             error: None,
@@ -311,26 +313,56 @@ impl Default for MerchantState {
 /// pre-auth/headless scenes or when the account has not created a business.
 pub fn owned_business_index(s: &State) -> Option<usize> {
     let account = s.account.as_ref()?;
-    if account.role != Role::Negocio {
+    if s.role != Role::Negocio || account.role != Role::Negocio || account.email.trim().is_empty() {
         return None;
     }
     s.merchant
         .local_businesses
         .iter()
-        .position(|b| b.owner_email == account.email)
-        .map(|pos| catalog::SNAPSHOT_BUSINESSES.len() + pos)
+        .enumerate()
+        .filter(|(_, b)| b.owner_email == account.email)
+        .max_by_key(|(_, b)| b.cloud_id.is_some())
+        .map(|(pos, _)| pos)
+        .map(|pos| catalog::business_base() + pos)
+}
+
+/// Never infer ownership from a public name or a persisted selection.
+pub fn owns_product(s: &State, index: usize) -> bool {
+    let Some(owner) = owned_business_index(s) else { return false; };
+    index.checked_sub(catalog::product_base())
+        .and_then(|i| s.local_product_ids.get(i))
+        .is_some_and(|id| s.merchant.products.iter().any(|p| p.id == *id && p.business_idx == owner))
+}
+
+pub fn clear_workspace(state: &mut State) {
+    close_edit_business(state);
+    state.merchant.draft = None;
+    state.merchant.hours_draft = None;
+    state.merchant.promo_draft = None;
+    state.merchant.category_draft = None;
+    state.merchant.team_draft = None;
+    state.merchant.order_filter = 0;
 }
 
 /// Push the local merchant overlay into the runtime catalog. Cliente
 /// surfaces read the same unified catalog indices.
-pub fn sync_catalog(state: &State) {
+pub fn sync_catalog(state: &mut State) {
+    let mut ids = Vec::new();
     let businesses: Vec<catalog::LocalBusinessInput> = state
         .merchant
         .local_businesses
         .iter()
         .map(|b| {
-            let lat = if b.lat.is_finite() && b.lat != 0.0 { b.lat } else { 9.9907 };
-            let lng = if b.lng.is_finite() && b.lng != 0.0 { b.lng } else { -83.0359 };
+            let lat = if b.lat.is_finite() && b.lat != 0.0 {
+                b.lat
+            } else {
+                9.9907
+            };
+            let lng = if b.lng.is_finite() && b.lng != 0.0 {
+                b.lng
+            } else {
+                -83.0359
+            };
             catalog::LocalBusinessInput {
                 name: b.name.clone(),
                 category: b.category.clone(),
@@ -353,15 +385,20 @@ pub fn sync_catalog(state: &State) {
         if !p.available || (p.track_stock && p.stock == 0) {
             continue;
         }
-        let business_name = if p.business_idx < catalog::SNAPSHOT_BUSINESSES.len() {
-            catalog::SNAPSHOT_BUSINESSES[p.business_idx].name.to_string()
+        let business_base = catalog::business_base();
+        let business_name = if p.business_idx < business_base {
+            match catalog::businesses().get(p.business_idx) {
+                Some(business) => business.name.to_string(),
+                None => continue,
+            }
         } else {
-            let local_idx = p.business_idx - catalog::SNAPSHOT_BUSINESSES.len();
+            let local_idx = p.business_idx - business_base;
             match state.merchant.local_businesses.get(local_idx) {
                 Some(b) => b.name.clone(),
                 None => continue,
             }
         };
+        ids.push(p.id);
         products.push(catalog::LocalProductInput {
             name: p.name.clone(),
             description: p.description.clone(),
@@ -375,11 +412,57 @@ pub fn sync_catalog(state: &State) {
             },
         });
     }
+    // Availability and stock change the position of later published products.
+    // Resolve their merchant IDs before replacing the old slice.
+    let base = catalog::product_base();
+    let previous = std::mem::replace(&mut state.local_product_ids, ids);
+    let positions: std::collections::HashMap<_, _> = state
+        .local_product_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, base + i))
+        .collect();
+    let remap = |idx: &mut usize| {
+        if *idx < base {
+            return true;
+        }
+        let Some(&next) = previous.get(*idx - base).and_then(|id| positions.get(id)) else {
+            return false;
+        };
+        *idx = next;
+        true
+    };
+    state.favorites.retain_mut(remap);
+    state.recent.retain_mut(remap);
+    state.cart.retain_mut(|item| remap(&mut item.product_idx));
+    if let Some(view) = state.product_view.as_mut()
+        && !remap(&mut view.idx)
+    {
+        state.product_view = None;
+    }
+    for order in state
+        .orders
+        .iter_mut()
+        .chain(state.flow.iter_mut().filter_map(|f| f.order.as_mut()))
+    {
+        for item in &mut order.items {
+            if !remap(&mut item.product_idx) {
+                item.product_idx = usize::MAX;
+            }
+        }
+    }
     catalog::set_local(&businesses, &products);
 }
 
 /// Create the signed-in Negocio account's own local business.
 pub fn create_business(state: &mut State) {
+    let Some(owner) = state.account.as_ref()
+        .filter(|a| state.role == Role::Negocio && a.role == Role::Negocio && !a.email.trim().is_empty())
+        .map(|a| a.email.clone()) else { return; };
+    if let Some(pos) = state.merchant.editing_business
+        && owned_business_index(state) != Some(catalog::business_base() + pos) {
+        return;
+    }
     let name = state.merchant.business_draft.name.text.trim().to_string();
     if name.is_empty() {
         state.merchant.business_draft.error =
@@ -468,16 +551,11 @@ pub fn create_business(state: &mut State) {
             Some("Se alcanzó el máximo local de 32 negocios.".to_string());
         return;
     }
-    let owner = state
-        .account
-        .as_ref()
-        .map(|a| a.email.clone())
-        .unwrap_or_else(|| "demo@local".to_string());
     if state
         .merchant
         .local_businesses
         .iter()
-        .any(|b| b.owner_email == owner && state.account.is_some())
+        .any(|b| b.owner_email == owner)
     {
         state.merchant.business_draft.error =
             Some("Tu cuenta ya tiene un negocio registrado.".to_string());
@@ -501,8 +579,7 @@ pub fn create_business(state: &mut State) {
         image_url: String::new(),
     });
     let pos = state.merchant.local_businesses.len() - 1;
-    ensure_hours(state, catalog::SNAPSHOT_BUSINESSES.len() + pos);
-    state.negocio_business = catalog::SNAPSHOT_BUSINESSES.len() + pos;
+    ensure_hours(state, catalog::business_base() + pos);
     state.merchant.map_center = Some((lat, lng));
     state.merchant.map_pan = (0.0, 0.0);
     state.merchant.business_draft = BusinessDraft {
@@ -520,7 +597,7 @@ pub fn open_edit_business(state: &mut State) {
     let Some(idx) = owned_business_index(state) else {
         return;
     };
-    let Some(pos) = idx.checked_sub(catalog::SNAPSHOT_BUSINESSES.len()) else {
+    let Some(pos) = idx.checked_sub(catalog::business_base()) else {
         return;
     };
     let Some(b) = state.merchant.local_businesses.get(pos).cloned() else {
@@ -562,7 +639,7 @@ pub fn toggle_business_paused(state: &mut State) {
     let Some(idx) = owned_business_index(state) else {
         return;
     };
-    let Some(pos) = idx.checked_sub(catalog::SNAPSHOT_BUSINESSES.len()) else {
+    let Some(pos) = idx.checked_sub(catalog::business_base()) else {
         return;
     };
     if let Some(b) = state.merchant.local_businesses.get_mut(pos) {
@@ -572,25 +649,17 @@ pub fn toggle_business_paused(state: &mut State) {
 
 pub fn business_paused(state: &State) -> bool {
     owned_business_index(state)
-        .and_then(|idx| idx.checked_sub(catalog::SNAPSHOT_BUSINESSES.len()))
+        .and_then(|idx| idx.checked_sub(catalog::business_base()))
         .and_then(|pos| state.merchant.local_businesses.get(pos))
         .is_some_and(|b| b.paused)
 }
 
-fn default_category(business_idx: usize) -> String {
-    let business = catalog::businesses()
-        .get(business_idx)
-        .map(|b| b.name)
-        .unwrap_or("");
-    catalog::products()
-        .iter()
-        .find(|p| p.business == business)
-        .map(|p| p.category.to_string())
-        .unwrap_or_else(|| "Varios".to_string())
-}
-
 pub fn open_new(state: &mut State, business_idx: usize) {
-    let category = default_category(business_idx);
+    if owned_business_index(state) != Some(business_idx) { return; }
+    let category = state.merchant.products.iter()
+        .find(|p| p.business_idx == business_idx)
+        .map(|p| p.category.clone())
+        .unwrap_or_else(|| "Varios".to_string());
     state.merchant.draft = Some(ProductDraft {
         editing: None,
         business_idx,
@@ -609,7 +678,8 @@ pub fn open_new(state: &mut State, business_idx: usize) {
 }
 
 pub fn open_edit(state: &mut State, id: u32) {
-    let Some(product) = state.merchant.products.iter().find(|p| p.id == id).cloned() else {
+    let Some(owner) = owned_business_index(state) else { return; };
+    let Some(product) = state.merchant.products.iter().find(|p| p.id == id && p.business_idx == owner).cloned() else {
         return;
     };
     state.merchant.draft = Some(ProductDraft {
@@ -634,18 +704,22 @@ pub fn close_form(state: &mut State) {
 }
 
 pub fn delete(state: &mut State, id: u32) {
-    state.merchant.products.retain(|p| p.id != id);
+    let Some(owner) = owned_business_index(state) else { return; };
+    state.merchant.products.retain(|p| p.id != id || p.business_idx != owner);
     sync_catalog(state);
 }
 
 pub fn toggle_available(state: &mut State, id: u32) {
-    if let Some(product) = state.merchant.products.iter_mut().find(|p| p.id == id) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if let Some(product) = state.merchant.products.iter_mut().find(|p| p.id == id && p.business_idx == owner) {
         product.available = !product.available;
     }
     sync_catalog(state);
 }
 
 pub fn save(state: &mut State) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if !state.merchant.draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
     let product_count = state.merchant.products.len();
     let Some(draft) = state.merchant.draft.as_mut() else {
         return;
@@ -726,7 +800,7 @@ pub fn save(state: &mut State) {
     let available = draft.available;
 
     if let Some(id) = editing {
-        if let Some(product) = state.merchant.products.iter_mut().find(|p| p.id == id) {
+        if let Some(product) = state.merchant.products.iter_mut().find(|p| p.id == id && p.business_idx == owner) {
             product.name = name;
             product.description = description;
             product.category = category;
@@ -761,7 +835,7 @@ pub fn save(state: &mut State) {
 }
 
 /// Modal product form for the selected merchant business.
-pub fn product_form(s: &State, t: &Tokens) -> El {
+pub fn product_form(s: &State, t: &Tokens, window_h: f32) -> El {
     let Some(draft) = s.merchant.draft.as_ref() else {
         return col();
     };
@@ -776,7 +850,7 @@ pub fn product_form(s: &State, t: &Tokens) -> El {
             .checked(draft.available)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(38.0)
             .px(12.0)
             .gap(8.0)
@@ -829,29 +903,15 @@ pub fn product_form(s: &State, t: &Tokens) -> El {
         close_form,
     );
     let save_label = if editing { "Guardar producto" } else { "Crear producto" };
-    let save_button = interactive(
-        row()
-            .key("merchant-product-save")
-            .role("button")
-            .label(save_label)
-            .focusable(true)
-            .press_on_return()
-            .default_button()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(44.0)
-            .px(18.0)
-            .radius(22.0)
-            .center_y()
-            .shrink()
-            .fill(t.accent)
-            .border(1.0, t.accent)
-            .border_layout()
-            .hover_fill(t.accent_hover)
-            .hover_border(t.accent_hover)
-            .press_fill(t.accent_press)
-            .on_press(|state: &mut State| save(state))
-            .child(text(save_label).font(theme::BUTTON).color(t.on_accent)),
-    );
+    let save_button = crate::ui::button_tx(
+        "merchant-product-save", save_label, None, crate::ui::ButtonTone::Primary,
+        crate::ui::ButtonSize::Regular, None, t, |state, tx| {
+            save(state);
+            if state.merchant.draft.is_none() {
+                crate::toasts::push(state, tx, "Producto guardado", crate::toasts::ToastKind::Success);
+            }
+        },
+    ).default_button();
 
     let mut body = col()
         .key("merchant-product-form")
@@ -859,11 +919,11 @@ pub fn product_form(s: &State, t: &Tokens) -> El {
         .label(title)
         .w(560.0)
         .max_w(600.0)
-        .radius(22.0)
+        .radius(crate::ui::DIALOG_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .clip_rounded(22.0)
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, |state: &mut State, _tx| close_form(state))
         .on_escape(|state: &mut State, _tx| close_form(state))
         .padding(22.0)
@@ -1036,7 +1096,7 @@ pub fn product_form(s: &State, t: &Tokens) -> El {
         .child(
             col()
                 .w_full()
-                .max_h(500.0)
+                .max_h((window_h - 228.0).min(500.0))
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(14.0)
@@ -1210,6 +1270,7 @@ pub fn add_button(key: &'static str, t: &Tokens, business_idx: usize) -> El {
 // ---------------------------------------------------------------------------
 
 pub fn ensure_hours(state: &mut State, business_idx: usize) {
+    if owned_business_index(state) != Some(business_idx) { return; }
     if state
         .merchant
         .hours
@@ -1250,6 +1311,7 @@ pub fn hours_for(state: &State, business_idx: usize) -> Vec<DayHours> {
 }
 
 pub fn toggle_day(state: &mut State, business_idx: usize, day: u8) {
+    if owned_business_index(state) != Some(business_idx) { return; }
     ensure_hours(state, business_idx);
     if let Some(row) = state
         .merchant
@@ -1262,6 +1324,7 @@ pub fn toggle_day(state: &mut State, business_idx: usize, day: u8) {
 }
 
 pub fn open_hours_edit(state: &mut State, business_idx: usize, day: u8) {
+    if owned_business_index(state) != Some(business_idx) { return; }
     ensure_hours(state, business_idx);
     let Some(row) = state
         .merchant
@@ -1299,6 +1362,8 @@ fn valid_time(value: &str) -> bool {
 }
 
 pub fn save_hours_edit(state: &mut State) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if !state.merchant.hours_draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
     let Some(draft) = state.merchant.hours_draft.as_mut() else {
         return;
     };
@@ -1328,6 +1393,7 @@ pub fn save_hours_edit(state: &mut State) {
 }
 
 pub fn open_new_promo(state: &mut State, business_idx: usize) {
+    if owned_business_index(state) != Some(business_idx) { return; }
     state.merchant.promo_draft = Some(PromoDraft {
         editing: None,
         business_idx,
@@ -1341,7 +1407,8 @@ pub fn open_new_promo(state: &mut State, business_idx: usize) {
 }
 
 pub fn open_edit_promo(state: &mut State, id: u32) {
-    let Some(promo) = state.merchant.promotions.iter().find(|p| p.id == id).cloned() else {
+    let Some(owner) = owned_business_index(state) else { return; };
+    let Some(promo) = state.merchant.promotions.iter().find(|p| p.id == id && p.business_idx == owner).cloned() else {
         return;
     };
     state.merchant.promo_draft = Some(PromoDraft {
@@ -1361,6 +1428,8 @@ pub fn close_promo_form(state: &mut State) {
 }
 
 pub fn save_promo(state: &mut State) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if !state.merchant.promo_draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
     let Some(draft) = state.merchant.promo_draft.as_mut() else {
         return;
     };
@@ -1424,7 +1493,7 @@ pub fn save_promo(state: &mut State) {
         return;
     }
     if let Some(id) = editing {
-        if let Some(promo) = state.merchant.promotions.iter_mut().find(|p| p.id == id) {
+        if let Some(promo) = state.merchant.promotions.iter_mut().find(|p| p.id == id && p.business_idx == owner) {
             promo.code = code;
             promo.kind = kind;
             promo.value = value;
@@ -1448,17 +1517,20 @@ pub fn save_promo(state: &mut State) {
 }
 
 pub fn toggle_promo(state: &mut State, id: u32) {
-    if let Some(promo) = state.merchant.promotions.iter_mut().find(|p| p.id == id) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if let Some(promo) = state.merchant.promotions.iter_mut().find(|p| p.id == id && p.business_idx == owner) {
         promo.active = !promo.active;
     }
 }
 
 pub fn delete_promo(state: &mut State, id: u32) {
-    state.merchant.promotions.retain(|p| p.id != id);
+    let Some(owner) = owned_business_index(state) else { return; };
+    state.merchant.promotions.retain(|p| p.id != id || p.business_idx != owner);
 }
 
 pub fn open_team_form(state: &mut State) {
-    state.merchant.team_draft = Some(TeamDraft::default());
+    let Some(business_idx) = owned_business_index(state) else { return; };
+    state.merchant.team_draft = Some(TeamDraft { business_idx, ..Default::default() });
 }
 
 pub fn close_team_form(state: &mut State) {
@@ -1466,6 +1538,9 @@ pub fn close_team_form(state: &mut State) {
 }
 
 pub fn save_team_member(state: &mut State, business_idx: usize) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if !state.merchant.team_draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
+    if owned_business_index(state) != Some(business_idx) { return; }
     let Some(draft) = state.merchant.team_draft.as_mut() else {
         return;
     };
@@ -1492,13 +1567,15 @@ pub fn save_team_member(state: &mut State, business_idx: usize) {
 }
 
 pub fn toggle_team_member(state: &mut State, id: u32) {
-    if let Some(member) = state.merchant.team.iter_mut().find(|m| m.id == id) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if let Some(member) = state.merchant.team.iter_mut().find(|m| m.id == id && m.business_idx == owner) {
         member.active = !member.active;
     }
 }
 
 pub fn delete_team_member(state: &mut State, id: u32) {
-    state.merchant.team.retain(|m| m.id != id);
+    let Some(owner) = owned_business_index(state) else { return; };
+    state.merchant.team.retain(|m| m.id != id || m.business_idx != owner);
 }
 
 pub fn categories_for(state: &State, business_idx: usize) -> Vec<MerchantCategory> {
@@ -1512,6 +1589,7 @@ pub fn categories_for(state: &State, business_idx: usize) -> Vec<MerchantCategor
 }
 
 pub fn open_new_category(state: &mut State, business_idx: usize) {
+    if owned_business_index(state) != Some(business_idx) { return; }
     state.merchant.category_draft = Some(CategoryDraft {
         editing: None,
         business_idx,
@@ -1521,7 +1599,8 @@ pub fn open_new_category(state: &mut State, business_idx: usize) {
 }
 
 pub fn open_edit_category(state: &mut State, id: u32) {
-    let Some(cat) = state.merchant.categories.iter().find(|c| c.id == id).cloned() else {
+    let Some(owner) = owned_business_index(state) else { return; };
+    let Some(cat) = state.merchant.categories.iter().find(|c| c.id == id && c.business_idx == owner).cloned() else {
         return;
     };
     state.merchant.category_draft = Some(CategoryDraft {
@@ -1537,6 +1616,8 @@ pub fn close_category_form(state: &mut State) {
 }
 
 pub fn save_category(state: &mut State) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if !state.merchant.category_draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
     let Some(draft) = state.merchant.category_draft.as_mut() else {
         return;
     };
@@ -1562,9 +1643,9 @@ pub fn save_category(state: &mut State) {
             .merchant
             .categories
             .iter()
-            .find(|c| c.id == id)
+            .find(|c| c.id == id && c.business_idx == owner)
             .map(|c| c.name.clone());
-        if let Some(cat) = state.merchant.categories.iter_mut().find(|c| c.id == id) {
+        if let Some(cat) = state.merchant.categories.iter_mut().find(|c| c.id == id && c.business_idx == owner) {
             cat.name = name.clone();
         }
         if let Some(old_name) = old_name {
@@ -1588,10 +1669,11 @@ pub fn save_category(state: &mut State) {
 }
 
 pub fn delete_category(state: &mut State, id: u32) {
-    let Some(cat) = state.merchant.categories.iter().find(|c| c.id == id).cloned() else {
+    let Some(owner) = owned_business_index(state) else { return; };
+    let Some(cat) = state.merchant.categories.iter().find(|c| c.id == id && c.business_idx == owner).cloned() else {
         return;
     };
-    state.merchant.categories.retain(|c| c.id != id);
+    state.merchant.categories.retain(|c| c.id != id || c.business_idx != owner);
     for product in &mut state.merchant.products {
         if product.business_idx == cat.business_idx && product.category == cat.name {
             product.category = "Varios".to_string();
@@ -1632,6 +1714,17 @@ pub fn advance_order_stage(state: &mut State, number: &str) {
 /// Signed-in Negocio onboarding: create the account's own business before
 /// managing its catalog. Keeps merchant ownership tied to the account.
 pub fn business_setup_panel(s: &State, t: &Tokens) -> El {
+    if !s.account.as_ref().is_some_and(|a| a.role == Role::Negocio && !a.email.trim().is_empty()) {
+        return panel_shell("panel-left", t).child(merchant_ui::empty_state(
+            "merchant-sign-in", &STORE_ICON, "Tu negocio",
+            "Inicia sesión con tu cuenta de negocio para gestionar tus productos y pedidos.",
+            Some(merchant_ui::button("merchant-sign-in-button", "Iniciar sesión", None, true, t,
+                |state| {
+                    state.auth.open = true;
+                    state.auth.screen = crate::auth::Screen::SignIn;
+                })), t,
+        ));
+    }
     let draft = &s.merchant.business_draft;
 
     let field = |key: &'static str,
@@ -1785,7 +1878,7 @@ pub fn business_setup_panel(s: &State, t: &Tokens) -> El {
             .focusable(true)
             .press_on_return()
             .default_button()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(44.0)
             .px(18.0)
             .radius(22.0)
@@ -1861,13 +1954,6 @@ pub fn business_setup_panel(s: &State, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(scroll)
 }
 
-pub fn active_business_index(s: &State) -> usize {
-    owned_business_index(s).unwrap_or_else(|| {
-        s.negocio_business
-            .min(catalog::businesses().len().saturating_sub(1))
-    })
-}
-
 fn op_button(
     key: String,
     label: &'static str,
@@ -1888,7 +1974,7 @@ fn page_scroll(key: &'static str) -> El {
 // ---------------------------------------------------------------------------
 
 pub fn promotions_panel(s: &State, t: &Tokens) -> El {
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
         .map(|b| b.name)
@@ -2070,7 +2156,7 @@ pub fn promotions_panel(s: &State, t: &Tokens) -> El {
 // ---------------------------------------------------------------------------
 
 pub fn hours_panel(s: &State, t: &Tokens) -> El {
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
         .map(|b| b.name)
@@ -2112,7 +2198,7 @@ pub fn hours_panel(s: &State, t: &Tokens) -> El {
                         .checked(open)
                         .focusable(true)
                         .press_on_return()
-                        .focus_ring(2.0, 2.0, t.accent)
+                        .focus_ring(2.0, 2.0, t.focus)
                         .h(32.0)
                         .px(10.0)
                         .gap(7.0)
@@ -2185,7 +2271,7 @@ pub fn hours_panel(s: &State, t: &Tokens) -> El {
 // ---------------------------------------------------------------------------
 
 pub fn locations_panel(s: &State, t: &Tokens) -> El {
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business = catalog::businesses().get(business_idx);
     let business_name = business.map(|b| b.name).unwrap_or("");
     let category = business.map(|b| b.category).unwrap_or("");
@@ -2385,7 +2471,7 @@ fn initials(name: &str) -> String {
 }
 
 pub fn team_panel(s: &State, t: &Tokens) -> El {
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
         .map(|b| b.name)
@@ -2527,7 +2613,7 @@ pub fn team_panel(s: &State, t: &Tokens) -> El {
 // ---------------------------------------------------------------------------
 
 pub fn analytics_panel(s: &State, t: &Tokens) -> El {
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business = catalog::businesses().get(business_idx);
     let business_name = business.map(|b| b.name).unwrap_or("");
     let orders: Vec<&crate::shop::PlacedOrder> = s
@@ -2535,9 +2621,7 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
         .iter()
         .filter(|order| {
             order.items.iter().any(|item| {
-                catalog::products()
-                    .get(item.product_idx)
-                    .is_some_and(|p| p.business == business_name)
+                owns_product(s, item.product_idx)
             })
         })
         .collect();
@@ -2547,7 +2631,7 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
     for order in &orders {
         for item in &order.items {
             if let Some(product) = catalog::products().get(item.product_idx)
-                && product.business == business_name
+                && owns_product(s, item.product_idx)
             {
                 let line = item.unit_price * item.qty as i64;
                 revenue += line;
@@ -2811,7 +2895,7 @@ fn toggle_field(
             .checked(checked)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(38.0)
             .px(12.0)
             .gap(8.0)
@@ -2898,7 +2982,7 @@ pub fn promo_form(s: &State, t: &Tokens) -> El {
                 .checked(active)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(34.0)
                 .px(11.0)
                 .radius(17.0)
@@ -3044,7 +3128,7 @@ pub fn team_form(s: &State, t: &Tokens) -> El {
     let Some(draft) = s.merchant.team_draft.as_ref() else {
         return col();
     };
-    let business_idx = active_business_index(s);
+    let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let mut body = modal_shell(
         "merchant-team-form",
         "EQUIPO",
@@ -3069,7 +3153,7 @@ pub fn team_form(s: &State, t: &Tokens) -> El {
                 .checked(active)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(34.0)
                 .px(11.0)
                 .radius(17.0)

@@ -7,16 +7,210 @@ use rune::{Color, El, Icon, ScrollSpec, col, el, icon, row, text};
 use crate::State;
 use crate::catalog;
 use crate::home;
+use crate::location;
 use crate::icons::{
-    ACTIVITY_ICON, BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON,
-    MAP_PIN_ICON, MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON,
-    SUN_ICON, TRASH_ICON, USER_ICON,
+    BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON, MAP_PIN_ICON,
+    MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
+    TRASH_ICON, USER_ICON,
 };
+use crate::map_tiles::{MapDetail, MapLayer};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::toasts;
 use crate::view::{interactive, panel_shell};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reset {
+    Preferences,
+    Session,
+}
+
+fn dismiss_reset(s: &mut State, tx: &mut rune::Tx) {
+    let key = match s.disclosure.confirmation.take() {
+        Some(Reset::Preferences) => "settings-reset-prefs",
+        Some(Reset::Session) => "settings-clear-session",
+        None => return,
+    };
+    tx.focus_when_shown(key, true);
+}
+
+fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
+    let Some(reset) = state.disclosure.confirmation.take() else {
+        return;
+    };
+    match reset {
+        Reset::Preferences => {
+            state.theme_style = ThemeStyle::Mono;
+            state.appearance = Appearance::System;
+            state.reduce_motion = false;
+            state.map_layer = MapLayer::Minimal;
+            state.map_detail = MapDetail::Neighborhood;
+            state.map_auto_fit = true;
+            state.map_sync_secs = 8;
+            state.cloud.map_tile_key = None;
+            state.updater.auto_check = true;
+            state.user_location = None;
+            state.location_draft = Default::default();
+            state.sort = 0;
+            state.favorites.clear();
+            state.business_view = None;
+            state.chat_collapsed = false;
+            state.onboarding = false;
+            state.merchant = Default::default();
+            state.agency = Default::default();
+            state.fleet.clear_secret();
+            crate::merchant::sync_catalog(state);
+            crate::persistence::clear();
+            toasts::push(
+                state,
+                tx,
+                "Preferencias restablecidas",
+                toasts::ToastKind::Info,
+            );
+        }
+        Reset::Session => {
+            state.cart.clear();
+            state.favorites.clear();
+            state.orders.clear();
+            state.recent.clear();
+            state.recent_searches.clear();
+            state.draft.replace_text("");
+            state.search.replace_text("");
+            state.pickup_address.replace_text("");
+            state.results = Default::default();
+            state.chat_messages.clear();
+            state.notifications.clear();
+            state.notice_seq = 0;
+            state.active_order = None;
+            state.chat_collapsed = false;
+            state.business_view = None;
+            state.explore_price = 0;
+            state.explore_distance = 0;
+            state.explore_biz_query.replace_text("");
+            state.explore_limit = 24;
+            state.storefront_query.replace_text("");
+            state.storefront_category = 0;
+            state.storefront_limit = 24;
+            state.product_view = None;
+            state.flow = None;
+            state.location_modal = false;
+            state.location_draft = Default::default();
+            state.order_tracking = None;
+            state.command_open = false;
+            state.notifications_open = false;
+            state.merchant.draft = None;
+            state.agency.role_view = crate::agency_ops::FleetRole::Owner;
+            state.fleet.clear_secret();
+            state.agency.invite_modal = None;
+            state.agency.incident_modal = None;
+            state.agency.incident_detail = None;
+            state.agency.confirm_modal = None;
+            state.command_query.replace_text("");
+            state.toasts.clear();
+            toasts::push(
+                state,
+                tx,
+                "Datos de sesión borrados",
+                toasts::ToastKind::Info,
+            );
+        }
+    }
+    tx.focus_when_shown("theme-mono", true);
+}
+
+pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
+    use crate::ui::{ButtonSize, ButtonTone, button_tx};
+    let (title, description, action) = match reset {
+        Reset::Session => (
+            "¿Borrar datos de sesión?",
+            "Se borrarán el carrito, los pedidos, los favoritos, los avisos, el historial y el chat. Esta acción no se puede deshacer.",
+            "Borrar datos",
+        ),
+        Reset::Preferences => (
+            "¿Restablecer preferencias?",
+            "También perderás los favoritos y los datos locales de negocio y agencia. Esta acción no se puede deshacer.",
+            "Restablecer",
+        ),
+    };
+    let dialog = col()
+        .key("settings-reset-dialog")
+        .role("dialog")
+        .label(title)
+        .modal_tx(true, dismiss_reset)
+        .on_escape(dismiss_reset)
+        .w(440.0)
+        .padding(22.0)
+        .gap(16.0)
+        .radius(crate::ui::DIALOG_RADIUS)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(title).font(theme::SECTION_TITLE).color(t.text))
+        .child(
+            text(description)
+                .font(theme::BODY)
+                .color(t.text_secondary)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(button_tx(
+                    "settings-reset-cancel",
+                    "Cancelar",
+                    None,
+                    ButtonTone::Secondary,
+                    ButtonSize::Regular,
+                    None,
+                    t,
+                    dismiss_reset,
+                ))
+                .child(button_tx(
+                    "settings-confirm-reset",
+                    action,
+                    Some(&TRASH_ICON),
+                    ButtonTone::Danger,
+                    ButtonSize::Regular,
+                    None,
+                    t,
+                    confirm_reset,
+                )),
+        );
+    row()
+        .key("settings-reset-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(t.scrim)
+        .child(dialog)
+}
+
+fn style_label(style: ThemeStyle) -> &'static str {
+    match style {
+        ThemeStyle::Mono => "Monocromo",
+        ThemeStyle::Color => "Ultramar",
+        ThemeStyle::Emerald => "Esmeralda",
+        ThemeStyle::Sunset => "Atardecer",
+        ThemeStyle::Violet => "Violeta",
+    }
+}
+
+fn appearance_label(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::System => "Sistema",
+        Appearance::Light => "Claro",
+        Appearance::Dark => "Oscuro",
+    }
+}
+
 pub fn settings_panel(s: &State, t: &Tokens) -> El {
+    let summary = format!(
+        "{} · {}",
+        style_label(s.theme_style),
+        appearance_label(s.appearance)
+    );
     let scroll = col()
         .key("settings-scroll")
         .grow(1.0)
@@ -25,34 +219,55 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
-        .gap(12.0)
+        .gap(14.0)
         .child(
             row()
                 .key("settings-header")
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(text("Ajustes").font(theme::SECTION_TITLE).color(t.text)),
+                .gap(12.0)
+                .child(text("Ajustes").font(theme::SECTION_TITLE).color(t.text))
+                .child(
+                    text(summary)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
         )
         .child(theme_card(s, t))
-        .child(update_card(s, t))
         .child(
             row()
                 .w_full()
                 .flex_wrap()
-                .min_w(340.0)
+                .min_w(320.0)
                 .gap(12.0)
-                .child(profile_card(s, t).grow(1.0))
-                .child(session_card(s, t).grow(1.0)),
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(300.0)
+                        .gap(12.0)
+                        .child(update_card(s, t))
+                        .child(profile_card(s, t)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(300.0)
+                        .gap(12.0)
+                        .child(security_card(s, t))
+                        .child(session_card(s, t)),
+                ),
         )
+        .child(map_card(s, t))
         .child(
             row()
                 .w_full()
                 .flex_wrap()
-                .min_w(340.0)
+                .min_w(320.0)
                 .gap(12.0)
                 .child(shortcuts_card(t).grow(1.0))
-                .child(data_card(t).grow(1.0)),
+                .child(data_card(s, t).grow(1.0)),
         );
 
     panel_shell("panel-left", t).child(scroll)
@@ -63,8 +278,8 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .key(key)
         .w_full()
         .min_w(0.0)
-        .padding(12.0)
-        .gap(6.0)
+        .padding(14.0)
+        .gap(8.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -82,7 +297,7 @@ fn card_header(key: &'static str, glyph: &'static Icon, title: &'static str, t: 
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
-    el().key(key).w_full().h(1.0).fill(t.panel_border)
+    el().key(key).w_full().h(1.0).fill(t.divider)
 }
 
 fn pill(
@@ -101,10 +316,10 @@ fn pill(
         .key(key)
         .role("button")
         .label(a11y)
-        .h(30.0)
+        .h(32.0)
         .px(12.0)
         .gap(6.0)
-        .radius(15.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .center_y()
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -113,7 +328,7 @@ fn pill(
         interactive(
             base.focusable(true)
             .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(if destructive {
@@ -180,6 +395,78 @@ fn mini_theme_panel(dark: bool, style: ThemeStyle) -> El {
         )
 }
 
+fn segmented_track(key: &'static str, children: Vec<El>, t: &Tokens) -> El {
+    let mut track = row()
+        .key(key)
+        .h(34.0)
+        .shrink()
+        .padding(3.0)
+        .gap(2.0)
+        .radius(12.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout();
+    for child in children {
+        track = track.child(child);
+    }
+    track
+}
+
+fn segment_button(
+    key: &'static str,
+    label: &'static str,
+    aria: impl Into<String>,
+    help: Option<&'static str>,
+    glyph: Option<&'static Icon>,
+    selected: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let fg = if selected {
+        t.accent_text
+    } else {
+        t.text_secondary
+    };
+    let mut base = row()
+        .key(key)
+        .role("radio")
+        .label(aria.into())
+        .checked(selected)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, t.focus)
+        .grow(1.0)
+        .h(28.0)
+        .min_w(0.0)
+        .gap(5.0)
+        .radius(9.0)
+        .center()
+        .fill(if selected { t.accent_soft } else { t.control })
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .hover(t.hover)
+        .press(t.press)
+        .hover_fill(if selected {
+            t.accent_wash
+        } else {
+            t.control_strong
+        })
+        .press_fill(if selected { t.accent_wash } else { t.control_strong })
+        .on_press(move |state: &mut State, _tx: &mut rune::Tx| on_press(state));
+    if let Some(help) = help {
+        base = base.help(help);
+    }
+    if let Some(glyph) = glyph {
+        base = base.child(icon(glyph, 13.0).color(fg));
+    }
+    base.child(
+        text(label)
+            .font(theme::TAB_LABEL)
+            .color(fg)
+            .truncate(),
+    )
+}
+
 fn theme_swatch(
     key: &'static str,
     label: &'static str,
@@ -192,6 +479,7 @@ fn theme_swatch(
         el().size(18.0, 18.0)
             .radius(9.0)
             .center()
+            .shrink()
             .fill(t.accent_soft)
             .border(1.0, t.accent)
             .border_layout()
@@ -199,8 +487,8 @@ fn theme_swatch(
     } else {
         el().size(18.0, 18.0)
             .radius(9.0)
-            .center()
-            .fill(t.control)
+            .shrink()
+            .fill(t.panel)
             .border(1.0, t.panel_border)
             .border_layout()
     };
@@ -213,171 +501,372 @@ fn theme_swatch(
         ThemeStyle::Violet => "Violeta",
     };
 
-    interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(format!("Tema {label}"))
-            .help(help)
-            .checked(selected)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .grow(1.0)
-            .min_w(200.0)
-            .center_y()
-            .gap(8.0)
-            .padding(8.0)
-            .radius(12.0)
-            .fill(if selected {
-                t.control_strong
-            } else {
-                t.control
-            })
-            .border(1.0, if selected { t.accent } else { t.panel_border })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(t.control_strong)
-            .on_press(on_press)
-            .child(
-                row()
-                    .key("theme-swatch-previews")
-                    .inert()
-                    .w(80.0)
-                    .shrink()
-                    .gap(4.0)
-                    .child(mini_theme_panel(true, style))
-                    .child(mini_theme_panel(false, style)),
-            )
-            .child(
-                text(label)
-                    .font(theme::CARD_TITLE)
-                    .color(t.text)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(mark.shrink()),
-    )
+    col()
+        .key(key)
+        .role("radio")
+        .label(format!("Tema {label}"))
+        .help(help)
+        .checked(selected)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, t.focus)
+        .grow(1.0)
+        .min_w(120.0)
+        .gap(7.0)
+        .padding(8.0)
+        .radius(12.0)
+        .fill(if selected { t.accent_soft } else { t.panel })
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .hover(t.hover)
+        .press(t.press)
+        .hover_fill(t.control_strong)
+        .press_fill(t.control_strong)
+        .on_press(on_press)
+        .child(
+            row()
+                .key("theme-swatch-previews")
+                .inert()
+                .w_full()
+                .gap(4.0)
+                .child(mini_theme_panel(true, style))
+                .child(mini_theme_panel(false, style)),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(label)
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(mark),
+        )
 }
 
-fn motion_pill(
-    key: &'static str,
-    label: &'static str,
-    help: &'static str,
-    selected: bool,
-    t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
-) -> El {
-    let fg = if selected {
-        t.on_accent
-    } else {
-        t.text_secondary
-    };
-    interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(format!("Movimiento {label}"))
-            .help(help)
-            .checked(selected)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
-            .grow(1.0)
-            .h(26.0)
-            .radius(13.0)
-            .center()
-            .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.control })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if selected {
-                t.accent_hover
-            } else {
-                t.control_strong
-            })
-            .hover_border(if selected {
-                t.accent_hover
-            } else {
-                t.control_strong
-            })
-            .press_fill(if selected {
-                t.accent_press
-            } else {
-                t.control_strong
-            })
-            .press_border(if selected {
-                t.accent_press
-            } else {
-                t.control_strong
-            })
-            .on_press(on_press)
-            .child(text(label).font(theme::TAB_LABEL).color(fg)),
-    )
+fn map_cell(key: &'static str, title: &'static str, control: El, t: &Tokens) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .min_w(280.0)
+        .gap(8.0)
+        .padding(10.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(title).font(theme::CARD_TITLE).color(t.text).truncate())
+        .child(control)
 }
 
-fn appearance_pill(
-    key: &'static str,
-    label: &'static str,
-    glyph: &'static Icon,
-    selected: bool,
-    t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
-) -> El {
-    let fg = if selected {
-        t.on_accent
-    } else {
-        t.text_secondary
-    };
-    interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(format!("Apariencia {label}"))
-            .checked(selected)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
-            .grow(1.0)
-            .h(32.0)
-            .gap(6.0)
-            .radius(16.0)
-            .center()
-            .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.control })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if selected {
-                t.accent_hover
-            } else {
-                t.control_strong
-            })
-            .hover_border(if selected {
-                t.accent_hover
-            } else {
-                t.control_strong
-            })
-            .press_fill(if selected {
-                t.accent_press
-            } else {
-                t.control_strong
-            })
-            .press_border(if selected {
-                t.accent_press
-            } else {
-                t.control_strong
-            })
-            .on_press(on_press)
-            .child(icon(glyph, 14.0).color(fg))
-            .child(text(label).font(theme::TAB_LABEL).color(fg)),
+fn map_layer_key(layer: MapLayer) -> &'static str {
+    match layer {
+        MapLayer::Minimal => "settings-map-layer-minimal",
+        MapLayer::Dark => "settings-map-layer-dark",
+        MapLayer::Streets => "settings-map-layer-streets",
+        MapLayer::Standard => "settings-map-layer-standard",
+    }
+}
+
+fn map_detail_key(detail: MapDetail) -> &'static str {
+    match detail {
+        MapDetail::Wide => "settings-map-detail-wide",
+        MapDetail::Neighborhood => "settings-map-detail-neighborhood",
+        MapDetail::Close => "settings-map-detail-close",
+    }
+}
+
+fn map_sync_key(secs: u8) -> &'static str {
+    match secs {
+        5 => "settings-map-sync-5",
+        8 => "settings-map-sync-8",
+        20 => "settings-map-sync-20",
+        _ => "settings-map-sync-manual",
+    }
+}
+
+fn map_card(s: &State, t: &Tokens) -> El {
+    let layer_pills = MapLayer::ALL
+        .iter()
+        .map(|&layer| {
+            segment_button(
+                map_layer_key(layer),
+                layer.label(),
+                format!("{} · {}", layer.label(), layer.hint()),
+                Some(layer.hint()),
+                None,
+                s.map_layer == layer,
+                t,
+                move |state: &mut State| {
+                    state.map_layer = layer;
+                    state.merchant.map_zoom =
+                        state.merchant.map_zoom.min(layer.max_display_zoom());
+                    state.cloud.map_tile_key = None;
+                    crate::cloud::ensure_map(state);
+                },
+            )
+        })
+        .collect();
+    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w_full();
+
+    let detail_pills = MapDetail::ALL
+        .iter()
+        .map(|&detail| {
+            segment_button(
+                map_detail_key(detail),
+                detail.label(),
+                format!("{} · Zoom automático del mapa", detail.label()),
+                Some("Zoom automático del mapa"),
+                None,
+                s.map_detail == detail,
+                t,
+                move |state: &mut State| {
+                    state.map_detail = detail;
+                    if state.map_auto_fit {
+                        state.agency.map_center = None;
+                        state.agency.map_zoom = None;
+                        state.agency.map_drag_start = None;
+                    } else if state.agency.map_center.is_some() {
+                        state.agency.map_zoom = Some(detail.fallback_zoom());
+                    }
+                    crate::cloud::ensure_map(state);
+                },
+            )
+        })
+        .collect();
+    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w_full();
+
+    let follow_control = segmented_track(
+        "map-follow-pills",
+        vec![
+            segment_button(
+                "settings-map-follow-live",
+                "Seguir a los couriers",
+                "Seguir a los couriers · La vista se ajusta sola para mostrar a todos",
+                Some("La vista se ajusta sola para mostrar a todos"),
+                None,
+                s.map_auto_fit,
+                t,
+                |state: &mut State| {
+                    state.map_auto_fit = true;
+                    state.agency.map_center = None;
+                    state.agency.map_zoom = None;
+                    state.agency.map_drag_start = None;
+                    crate::cloud::ensure_map(state);
+                },
+            ),
+            segment_button(
+                "settings-map-follow-manual",
+                "Mover libremente",
+                "Mover libremente · Tú controlas la vista",
+                Some("Tú controlas la vista"),
+                None,
+                !s.map_auto_fit,
+                t,
+                |state: &mut State| {
+                    let (lat, lng, zoom) = crate::agency::map_view(state);
+                    state.map_auto_fit = false;
+                    state.agency.map_center = Some((lat, lng));
+                    state.agency.map_zoom = Some(zoom);
+                    crate::cloud::ensure_map(state);
+                },
+            ),
+        ],
+        t,
     )
+    .w_full();
+
+    let sync_pills = [(5u8, "5 s"), (8, "8 s"), (20, "20 s"), (0, "Solo con Actualizar")]
+        .into_iter()
+        .map(|(secs, label)| {
+            segment_button(
+                map_sync_key(secs),
+                label,
+                format!("{label} · Cada cuánto se actualiza la posición"),
+                Some("Cada cuánto se actualiza la posición de los couriers"),
+                None,
+                s.map_sync_secs == secs,
+                t,
+                move |state: &mut State| {
+                    state.map_sync_secs = secs;
+                    state.fleet.trail_last_ms = Some(0);
+                },
+            )
+        })
+        .collect();
+    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w_full();
+
+    let advanced = pill(
+        "settings-map-advanced",
+        if s.map_advanced_open {
+            "Ocultar opciones del mapa"
+        } else {
+            "Más opciones del mapa"
+        },
+        "Mostrar u ocultar opciones avanzadas del mapa",
+        None,
+        t.text_secondary,
+        false,
+        true,
+        None,
+        t,
+        |state: &mut State, _tx: &mut rune::Tx| {
+            state.map_advanced_open = !state.map_advanced_open;
+        },
+    );
+    let mut card_col = card("settings-map-card", t)
+        .child(card_header(
+            "settings-map-head",
+            &LAYERS_ICON,
+            "Mapa",
+            t,
+        ))
+        .child(map_cell(
+            "settings-map-layer",
+            "Estilo del mapa",
+            layer_control,
+            t,
+        ));
+    if s.role == crate::Role::CourierAdmin {
+        card_col = card_col
+            .child(map_cell(
+                "settings-map-follow",
+                "Seguir a los couriers",
+                follow_control,
+                t,
+            ))
+            .child(row().w_full().justify_end().child(advanced));
+        if s.map_advanced_open {
+            card_col = card_col
+                .child(map_cell(
+                    "settings-map-detail",
+                    "Vista inicial",
+                    detail_control,
+                    t,
+                ))
+                .child(map_cell(
+                    "settings-map-sync",
+                    "Actualizar posiciones",
+                    sync_control,
+                    t,
+                ));
+        }
+    }
+    card_col
+        .child(hairline("settings-map-divider", t))
+        .child(
+            col()
+                .key("settings-user-location")
+                .w_full()
+                .gap(6.0)
+                .child(text("Tu ubicación").font(theme::CARD_TITLE).color(t.text))
+                .child(location::user_location_row(s, t)),
+        )
 }
 
 fn theme_card(s: &State, t: &Tokens) -> El {
+    let default_theme = s.theme_style == ThemeStyle::Mono
+        && s.appearance == Appearance::System
+        && !s.reduce_motion;
+    let reset = if default_theme {
+        el().key("settings-reset-theme").hidden(true)
+    } else {
+        pill(
+            "settings-reset-theme",
+            "Restablecer",
+            "Restablecer tema y apariencia",
+            Some(&REPEAT_ICON),
+            t.text_secondary,
+            false,
+            true,
+            None,
+            t,
+            |state: &mut State, tx: &mut rune::Tx| {
+                state.theme_style = ThemeStyle::Mono;
+                state.appearance = Appearance::System;
+                state.reduce_motion = false;
+                toasts::push(
+                    state,
+                    tx,
+                    "Tema restablecido",
+                    toasts::ToastKind::Info,
+                );
+            },
+        )
+    };
+
+    let appearance = segmented_track(
+        "appearance-pills",
+        vec![
+            segment_button(
+                "appearance-system",
+                "Sistema",
+                "Apariencia Sistema",
+                None,
+                Some(&MONITOR_ICON),
+                s.appearance == Appearance::System,
+                t,
+                |state: &mut State| state.set_appearance(Appearance::System),
+            ),
+            segment_button(
+                "appearance-light",
+                "Claro",
+                "Apariencia Claro",
+                None,
+                Some(&SUN_ICON),
+                s.appearance == Appearance::Light,
+                t,
+                |state: &mut State| state.set_appearance(Appearance::Light),
+            ),
+            segment_button(
+                "appearance-dark",
+                "Oscuro",
+                "Apariencia Oscuro",
+                None,
+                Some(&MOON_ICON),
+                s.appearance == Appearance::Dark,
+                t,
+                |state: &mut State| state.set_appearance(Appearance::Dark),
+            ),
+        ],
+        t,
+    )
+    .w(300.0);
+
+    let motion = segmented_track(
+        "settings-motion-pills",
+        vec![
+            segment_button(
+                "settings-motion-system",
+                "Sistema",
+                "Movimiento Sistema",
+                Some("Sigue la preferencia de movimiento del sistema"),
+                None,
+                !s.reduce_motion,
+                t,
+                |state: &mut State| state.reduce_motion = false,
+            ),
+            segment_button(
+                "settings-motion-reduced",
+                "Reducido",
+                "Movimiento Reducido",
+                Some("Mantiene las animaciones en reposo"),
+                None,
+                s.reduce_motion,
+                t,
+                |state: &mut State| state.reduce_motion = true,
+            ),
+        ],
+        t,
+    )
+    .w(220.0);
+
     card("settings-theme-card", t)
         .child(
             row()
@@ -391,125 +880,38 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                         .center_y()
                         .gap(8.0)
                         .child(icon(&PALETTE_ICON, 15.0).color(t.text_secondary))
-                        .child(text("Tema").font(theme::PANEL_TITLE).color(t.text))
-                        .child(
-                            if s.theme_style == ThemeStyle::Mono
-                                && s.appearance == Appearance::System
-                                && !s.reduce_motion
-                            {
-                                el().key("settings-reset-theme").hidden(true)
-                            } else {
-                                pill(
-                                    "settings-reset-theme",
-                                    "Restablecer",
-                                    "Restablecer tema y apariencia",
-                                    Some(&REPEAT_ICON),
-                                    t.text_secondary,
-                                    false,
-                                    true,
-                                    None,
-                                    t,
-                                    |state: &mut State, tx: &mut rune::Tx| {
-                                        state.theme_style = ThemeStyle::Mono;
-                                        state.appearance = Appearance::System;
-                                        state.reduce_motion = false;
-                                        toasts::push(
-                                            state,
-                                            tx,
-                                            "Tema restablecido",
-                                            toasts::ToastKind::Info,
-                                        );
-                                    },
-                                )
-                            },
-                        ),
+                        .child(text("Tema").font(theme::PANEL_TITLE).color(t.text)),
                 )
-                .child(
-                    row()
-                        .key("appearance-pills")
-                        .w(300.0)
-                        .h(40.0)
-                        .padding(3.0)
-                        .gap(2.0)
-                        .radius(20.0)
-                        .fill(t.control)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .child(appearance_pill(
-                            "appearance-system",
-                            "Sistema",
-                            &MONITOR_ICON,
-                            s.appearance == Appearance::System,
-                            t,
-                            |state: &mut State| state.set_appearance(Appearance::System),
-                        ))
-                        .child(appearance_pill(
-                            "appearance-light",
-                            "Claro",
-                            &SUN_ICON,
-                            s.appearance == Appearance::Light,
-                            t,
-                            |state: &mut State| state.set_appearance(Appearance::Light),
-                        ))
-                        .child(appearance_pill(
-                            "appearance-dark",
-                            "Oscuro",
-                            &MOON_ICON,
-                            s.appearance == Appearance::Dark,
-                            t,
-                            |state: &mut State| state.set_appearance(Appearance::Dark),
-                        )),
-                ),
+                .child(reset),
         )
+        .child(
+            row()
+                .key("settings-appearance-row")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(text("Apariencia").font(theme::CARD_TITLE).color(t.text))
+                .child(appearance),
+        )
+        .child(hairline("settings-theme-divider-1", t))
         .child(
             row()
                 .key("settings-motion-row")
                 .w_full()
                 .center_y()
                 .justify_between()
-                .gap(8.0)
-                .child(
-                    row()
-                        .center_y()
-                        .gap(8.0)
-                        .child(icon(&ACTIVITY_ICON, 15.0).color(t.text_secondary))
-                        .child(text("Movimiento").font(theme::PANEL_TITLE).color(t.text)),
-                )
-                .child(
-                    row()
-                        .key("settings-motion-pills")
-                        .w(220.0)
-                        .h(32.0)
-                        .padding(3.0)
-                        .gap(2.0)
-                        .radius(16.0)
-                        .fill(t.control)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .child(motion_pill(
-                            "settings-motion-system",
-                            "Sistema",
-                            "Sigue la preferencia de movimiento del sistema",
-                            !s.reduce_motion,
-                            t,
-                            |state: &mut State| state.reduce_motion = false,
-                        ))
-                        .child(motion_pill(
-                            "settings-motion-reduced",
-                            "Reducido",
-                            "Mantiene las animaciones en reposo",
-                            s.reduce_motion,
-                            t,
-                            |state: &mut State| state.reduce_motion = true,
-                        )),
-                ),
+                .gap(12.0)
+                .child(text("Movimiento").font(theme::CARD_TITLE).color(t.text))
+                .child(motion),
         )
+        .child(hairline("settings-theme-divider-2", t))
         .child(
             row()
                 .key("theme-style-pills")
                 .w_full()
                 .flex_wrap()
-                .gap(10.0)
+                .gap(8.0)
                 .child(theme_swatch(
                     "theme-mono",
                     "Monocromo",
@@ -661,6 +1063,98 @@ fn update_card(s: &State, t: &Tokens) -> El {
     ))
 }
 
+fn security_card(s: &State, t: &Tokens) -> El {
+    let passkeys_ready = s.cloud.enabled && s.cloud.providers.passkey;
+    let detail = if passkeys_ready {
+        "Gestiona tus passkeys en el navegador."
+    } else if s.cloud.enabled {
+        "Passkeys no está disponible en este servidor."
+    } else {
+        "Inicia sesión con el servidor para gestionar passkeys."
+    };
+    let action = if passkeys_ready {
+        pill(
+            "settings-passkeys",
+            "Abrir",
+            "Passkeys y seguridad",
+            Some(&SHIELD_ICON),
+            t.text,
+            false,
+            true,
+            None,
+            t,
+            |state: &mut State, tx: &mut rune::Tx| {
+                if let Err(err) = tx.open_url(&crate::cloud::passkey_setup_url()) {
+                    toasts::push(
+                        state,
+                        tx,
+                        format!("No se pudo abrir el navegador: {err}"),
+                        toasts::ToastKind::Error,
+                    );
+                }
+            },
+        )
+    } else {
+        pill(
+            "settings-passkeys",
+            "No disponible",
+            "Passkeys y seguridad",
+            Some(&SHIELD_ICON),
+            t.text_secondary,
+            false,
+            false,
+            Some("Passkeys no disponibles"),
+            t,
+            |_state: &mut State, _tx: &mut rune::Tx| {},
+        )
+    };
+    card("settings-security-card", t)
+        .child(card_header(
+            "settings-security-head",
+            &SHIELD_ICON,
+            "Seguridad",
+            t,
+        ))
+        .child(
+            row()
+                .key("settings-security-passkeys-row")
+                .w_full()
+                .min_w(0.0)
+                .padding(10.0)
+                .radius(12.0)
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    el().size(34.0, 34.0)
+                        .radius(10.0)
+                        .fill(t.control)
+                        .center()
+                        .child(icon(&SHIELD_ICON, 16.0).color(t.text_secondary)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text("Passkeys y seguridad")
+                                .font(theme::CARD_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text(detail)
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary)
+                                .wrap(),
+                        ),
+                )
+                .child(action),
+        )
+}
+
 fn profile_card(s: &State, t: &Tokens) -> El {
     let identity = s
         .account
@@ -805,15 +1299,21 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.category != 0
         || s.business_filter.is_some()
         || s.sort != 0
-        || s.only_favorites;
+        || s.only_favorites
+        || s.explore_distance != 0 || s.explore_price != 0
+        || !s.explore_biz_query.text.trim().is_empty()
+        || !s.storefront_query.text.trim().is_empty() || s.storefront_category != 0;
     let cart_dirty = !s.cart.is_empty();
     let prefs_dirty = s.theme_style != ThemeStyle::Mono
         || s.appearance != Appearance::System
         || s.reduce_motion
+        || s.map_layer != MapLayer::Minimal
+        || s.map_detail != MapDetail::Neighborhood
+        || !s.map_auto_fit
+        || s.map_sync_secs != 8
         || !s.updater.auto_check
         || s.user_location.is_some()
         || s.sort != 0
-        || s.negocio_business != 0
         || !s.favorites.is_empty()
         || s.onboarding
         || !s.merchant.products.is_empty()
@@ -837,6 +1337,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || !s.favorites.is_empty()
         || !s.orders.is_empty()
         || !s.recent.is_empty()
+        || !s.recent_searches.is_empty()
         || !s.chat_messages.is_empty()
         || !s.notifications.is_empty()
         || s.active_order.is_some()
@@ -867,7 +1368,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
             filters_dirty,
             pill(
                 "settings-reset-filters",
-                "Filtros",
+                "Restablecer",
                 "Restablecer filtros",
                 None,
                 t.text,
@@ -922,42 +1423,21 @@ fn session_card(s: &State, t: &Tokens) -> El {
             "settings-session-prefs",
             &REPEAT_ICON,
             "Restablecer preferencias",
-            false,
+            true,
             prefs_dirty,
             pill(
                 "settings-reset-prefs",
-                "Preferencias",
+                "Restablecer",
                 "Restablecer preferencias",
                 None,
-                t.text,
-                false,
+                t.danger,
+                true,
                 prefs_dirty,
                 Some("Las preferencias ya están por defecto"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
-                    state.theme_style = ThemeStyle::Mono;
-                    state.appearance = Appearance::System;
-                    state.reduce_motion = false;
-                    state.updater.auto_check = true;
-                    state.user_location = None;
-                    state.location_draft = Default::default();
-                    state.sort = 0;
-                    state.negocio_business = 0;
-                    state.favorites.clear();
-                    state.business_view = None;
-                    state.chat_collapsed = false;
-                    state.onboarding = false;
-                    state.merchant = Default::default();
-                    state.agency = Default::default();
-                    state.fleet.clear_secret();
-                    crate::merchant::sync_catalog(state);
-                    crate::persistence::clear();
-                    toasts::push(
-                        state,
-                        tx,
-                        "Preferencias restablecidas",
-                        toasts::ToastKind::Info,
-                    );
+                    state.disclosure.confirmation = Some(Reset::Preferences);
+                    tx.focus_when_shown("settings-reset-cancel", true);
                 },
             ),
             t,
@@ -980,44 +1460,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 Some("No hay datos de sesión"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
-                    state.cart.clear();
-                    state.favorites.clear();
-                    state.orders.clear();
-                    state.recent.clear();
-                    state.chat_messages.clear();
-                    state.notifications.clear();
-                    state.notice_seq = 0;
-                    state.active_order = None;
-                    state.chat_collapsed = false;
-                    state.business_view = None;
-                    state.explore_price = 0;
-                    state.explore_distance = 0;
-                    state.explore_biz_query.replace_text("");
-                    state.explore_limit = 24;
-                    state.storefront_query.replace_text("");
-                    state.storefront_category = 0;
-                    state.storefront_limit = 24;
-                    state.product_view = None;
-                    state.flow = None;
-                    state.location_modal = false;
-                    state.location_draft = Default::default();
-                    state.order_tracking = None;
-                    state.command_open = false;
-                    state.notifications_open = false;
-                    state.merchant.draft = None;
-                    state.agency.role_view = crate::agency_ops::FleetRole::Owner;
-                    state.fleet.clear_secret();
-                    state.agency.invite_modal = None;
-                    state.agency.incident_modal = None;
-                    state.agency.confirm_modal = None;
-                    state.command_query.replace_text("");
-                    state.toasts.clear();
-                    toasts::push(
-                        state,
-                        tx,
-                        "Datos de sesión borrados",
-                        toasts::ToastKind::Info,
-                    );
+                    state.disclosure.confirmation = Some(Reset::Session);
+                    tx.focus_when_shown("settings-reset-cancel", true);
                 },
             ),
             t,
@@ -1099,9 +1543,11 @@ fn meta_row(
         )
 }
 
-fn data_card(t: &Tokens) -> El {
-    card("settings-data-card", t)
-        .child(card_header("settings-data-head", &INFO_ICON, "Datos", t))
+fn data_card(s: &State, t: &Tokens) -> El {
+    let mut data = card("settings-data-card", t)
+        .child(card_header("settings-data-head", &INFO_ICON, "Datos", t));
+    if s.role == crate::Role::Cliente {
+        data = data
         .child(meta_row(
             "settings-data-catalog",
             &LAYERS_ICON,
@@ -1113,12 +1559,14 @@ fn data_card(t: &Tokens) -> El {
                 catalog::businesses().len()
             ),
             t,
-        ))
+        ));
+    }
+    data
         .child(meta_row(
             "settings-data-map",
             &MAP_PIN_ICON,
             "Mapa",
-            "© OpenStreetMap contributors".to_string(),
+            s.map_layer.attribution().to_string(),
             t,
         ))
         .child(meta_row(
@@ -1132,7 +1580,14 @@ fn data_card(t: &Tokens) -> El {
             "settings-data-license",
             &SHIELD_ICON,
             "Licencia",
-            "MIT".to_string(),
+            "MIT + NOTICE · código disponible".to_string(),
             t,
         ))
+        .child(
+            text("Gracias a Rune, Anomaly, Inter, Lucide, OpenStreetMap, Esri y al ecosistema Rust. Créditos completos en ACKNOWLEDGEMENTS.md y THIRD_PARTY_NOTICES.md.")
+                .key("settings-data-credits")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+        )
 }

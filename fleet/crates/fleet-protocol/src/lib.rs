@@ -46,6 +46,10 @@ pub const SESSION_TTL_SECS: i64 = 300;
 pub const MAX_ACCURACY_METERS: f64 = 200.0;
 /// A sensor observation may not be more than 60 seconds in the future.
 pub const MAX_OBSERVED_FUTURE_MS: i64 = 60_000;
+/// A sensor observation older than this is not accepted as live telemetry.
+/// Matches the node's ten-minute rolling trail window so a delayed upload or
+/// replay cannot resurrect a position the node would not show anyway.
+pub const MAX_OBSERVED_AGE_MS: i64 = 10 * 60 * 1000;
 /// A DPoP proof `jti` is retained long enough to cover its validity window.
 pub const DPOP_REPLAY_TTL_SECS: i64 = 600;
 /// Service identifier returned in capabilities and health.

@@ -1,4 +1,7 @@
-# DESIGN.md — Hot-Swappable Native Agent Desktop (Rust)
+# Historical design draft — not current architecture
+
+> Archived research draft. The current design contract is [DESIGN.md](../../DESIGN.md) and [AGENTS.md](../../AGENTS.md).
+
 
 > Architecture reference for the agent-desktop direction in this repository.
 > Stack: Rust 2024 + Rune 0.3 (`github.com/anomalyco/rune`, pinned rev `705c95710c6ed650dcb5888081542f3efbd27a1e`), no webview.

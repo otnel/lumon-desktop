@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Scan repository history for secrets
+        run: gitleaks git --no-banner --redact --config .gitleaks.toml --exit-code 1 .
+
+  desktop:
+    name: Desktop (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run tests
+        shell: bash
+        run: cargo test --locked
+
+  fleet:
+    name: Fleet Node (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: fleet
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fleet -> fleet/target
+
+      - name: Run tests
+        shell: bash
+        run: cargo test --workspace --locked
+
+  docs:
+    name: Docs and notice
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify public notice files
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(
+            LICENSE
+            NOTICE.md
+            ACKNOWLEDGEMENTS.md
+            THIRD_PARTY_NOTICES.md
+            PRIVACY.md
+            SECURITY.md
+          )
+          for file in "${required[@]}"; do
+            if [ ! -s "$file" ]; then
+              echo "::error::required public file is missing or empty: $file"
+              exit 1
+            fi
+          done
+          if ! grep -q "source-available" NOTICE.md || ! grep -q "not open-source software" NOTICE.md; then
+            echo "::error::NOTICE.md must keep the source-available usage-restriction clause"
+            exit 1
+          fi
+
+      - name: Keep local-only material out of git
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in design/example.png docs/UI-AUDIT.md docs/internal/UI-AUDIT.md docs/private/notes.md; do
+            if ! git check-ignore -q "$path"; then
+              echo "::error::$path must stay ignored by .gitignore"
+              exit 1
+            fi
+          done
+          if git ls-files --error-unmatch docs/UI-AUDIT.md >/dev/null 2>&1; then
+            echo "::error::docs/UI-AUDIT.md is internal and must not be tracked"
+            exit 1
+          fi
+          if git ls-files design docs/internal | grep -q .; then
+            echo "::error::local-only design/ or docs/internal/ files must not be tracked"
+            exit 1
+          fi
+
+      - name: Check source-available wording
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rniE 'open[ -]?source' \
+            .github/ISSUE_TEMPLATE \
+            .github/PULL_REQUEST_TEMPLATE.md \
+            assets/README.md \
+            assets/icons/README.md; then
+            echo "::error::the project is source-available (MIT LICENSE + NOTICE restriction); update the wording"
+            exit 1
+          fi

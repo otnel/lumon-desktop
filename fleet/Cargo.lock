@@ -363,7 +363,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fleet-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fleet-node",
  "reqwest",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "qrcode",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-transport"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "opentunnel",
  "tokio",

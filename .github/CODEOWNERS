@@ -1,0 +1,21 @@
+# Default owner for the repository.
+* @otnel
+
+# CI, release signing and repository policy
+/.github/ @otnel
+/scripts/release_manifest.mjs @otnel
+
+# Signed updater, manifest verification and install lifecycle
+/src/updater/ @otnel
+
+# Fleet Node sidecar, transport and protocol
+/fleet/ @otnel
+
+# Brand assets, legal terms and disclosure documents
+/assets/ @otnel
+/LICENSE @otnel
+/NOTICE.md @otnel
+/ACKNOWLEDGEMENTS.md @otnel
+/THIRD_PARTY_NOTICES.md @otnel
+/PRIVACY.md @otnel
+/SECURITY.md @otnel

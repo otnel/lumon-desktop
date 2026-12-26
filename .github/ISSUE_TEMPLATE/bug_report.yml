@@ -1,0 +1,91 @@
+name: Bug report
+description: Report a reproducible defect in LUMON Desktop.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. LUMON Desktop is source-available under
+        the MIT License plus the usage restriction in `NOTICE.md`.
+
+        **Do not paste secrets, tokens, invite codes, passwords, email
+        addresses or other personal data.** Report security vulnerabilities
+        privately as described in `SECURITY.md`, not in a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A short summary of the problem.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown in Ajustes → Actualizaciones, or use the release tag.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Windows build and architecture.
+      placeholder: "Windows 11, 24H2 (build 26100), x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile or area
+      options:
+        - Cliente
+        - Courier admin
+        - Negocio
+        - Sign-in / onboarding
+        - Installer / updater
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the exact error message if one is shown.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Redact tokens, invite codes, passwords, email addresses and personal data before posting.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed secrets, tokens, invite codes and personal data from this report.
+          required: true

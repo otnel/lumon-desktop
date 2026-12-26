@@ -65,29 +65,9 @@ fn format_rating(value: f32) -> String {
     format!("{value:.1}").replace('.', ",")
 }
 
-fn selected_business(s: &State) -> usize {
-    if s.account
-        .as_ref()
-        .is_some_and(|a| a.role == crate::Role::Negocio)
-        && let Some(idx) = merchant::owned_business_index(s)
-    {
-        return idx;
-    }
-    s.negocio_business
-        .min(catalog::businesses().len().saturating_sub(1))
-}
-
-/// Orders placed this session that contain at least one product of `business`.
-fn business_orders<'a>(orders: &'a [PlacedOrder], business: &str) -> Vec<&'a PlacedOrder> {
-    orders
-        .iter()
-        .filter(|order| {
-            order.items.iter().any(|item| {
-                catalog::products()
-                    .get(item.product_idx)
-                    .is_some_and(|p| p.business == business)
-            })
-        })
+fn business_orders(s: &State) -> Vec<&PlacedOrder> {
+    s.orders.iter()
+        .filter(|order| order.items.iter().any(|item| merchant::owns_product(s, item.product_idx)))
         .collect()
 }
 
@@ -244,7 +224,7 @@ fn switch_to_cliente_action(key: &'static str, t: &Tokens) -> El {
             .label("Cambiar a Cliente")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(14.0)
             .radius(18.0)
@@ -327,7 +307,7 @@ fn negocio_shortcuts(s: &State, t: &Tokens) -> El {
                     .label(label)
                     .focusable(true)
                     .press_on_return()
-                    .focus_ring(2.0, 2.0, t.accent)
+                    .focus_ring(2.0, 2.0, t.focus)
                     .grow(1.0)
                     .min_w(0.0)
                     .h(58.0)
@@ -412,7 +392,7 @@ fn order_tabs(filter: usize, counts: [usize; 5], t: &Tokens) -> El {
                 .checked(active)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(38.0)
                 .px(14.0)
                 .gap(7.0)
@@ -442,7 +422,7 @@ fn order_tabs(filter: usize, counts: [usize; 5], t: &Tokens) -> El {
 fn cloud_orders_panel(s: &State, t: &Tokens) -> El {
     let filter = s.merchant.order_filter.min(4);
     let all = &s.cloud.merchant_orders;
-    let idx = selected_business(s);
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = catalog::businesses().get(idx);
     let business_name = business.map(|b| b.name).unwrap_or("");
     let mut counts = [0usize; 5];
@@ -471,7 +451,7 @@ fn cloud_orders_panel(s: &State, t: &Tokens) -> El {
             t,
         ),
     );
-    content = content.child(business_pills(s, t)).child(
+    content = content.child(
         merchant_ui::surface("mbiz-order-tabs-card", t)
             .padding(12.0)
             .child(order_tabs(filter, counts, t)),
@@ -595,9 +575,9 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
     if !s.cloud.merchant_orders.is_empty() {
         return cloud_orders_panel(s, t);
     }
-    let idx = selected_business(s);
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = &catalog::businesses()[idx];
-    let all_orders = business_orders(&s.orders, business.name);
+    let all_orders = business_orders(s);
     let filter = s.merchant.order_filter.min(4);
     let mut counts = [0usize; 5];
     counts[0] = all_orders.len();
@@ -628,7 +608,7 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
         ),
     );
     content = content
-        .child(business_pills(s, t))
+        
         .child(
             merchant_ui::surface("mbiz-order-tabs-card", t)
                 .padding(12.0)
@@ -655,7 +635,7 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
         let mut list = col().key("mbiz-orders").w_full().gap(12.0);
         for order in filtered {
             let stage = merchant::order_stage(s, &order.number);
-            list = list.child(business_order_card(order, business.name, stage, t));
+            list = list.child(business_order_card(s, order, stage, t));
         }
         content = content.child(list);
     }
@@ -727,8 +707,9 @@ fn compact_order_preview(
         )
 }
 
-fn preview_product_card(s: &State, idx: usize, product: &Product, t: &Tokens) -> El {
-    let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
+fn preview_product_card(s: &State, product: &MerchantProduct, t: &Tokens) -> El {
+    let idx = product.id;
+    let photo = s.photos.as_ref().and_then(|photos| photos.remote(&product.image_url));
     row()
         .key(format!("negocio-preview-product-{idx}"))
         .w_full()
@@ -755,7 +736,7 @@ fn preview_product_card(s: &State, idx: usize, product: &Product, t: &Tokens) ->
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text(product.name)
+                    text(product.name.clone())
                         .font(theme::CHIP_TITLE)
                         .color(t.text)
                         .truncate(),
@@ -771,11 +752,10 @@ fn preview_product_card(s: &State, idx: usize, product: &Product, t: &Tokens) ->
 fn panel_catalog_preview(
     s: &State,
     business_idx: usize,
-    products: &[(usize, &Product)],
     local_products: &[&MerchantProduct],
     t: &Tokens,
 ) -> El {
-    let total = products.len() + local_products.len();
+    let total = local_products.len();
     let count = match total {
         1 => "1 producto".to_string(),
         n => format!("{n} productos"),
@@ -813,37 +793,25 @@ fn panel_catalog_preview(
             t,
         ));
     } else {
-        if !products.is_empty() {
+        {
             let mut grid = el()
                 .key("negocio-catalog-preview-grid")
                 .w_full()
                 .auto_fit_columns(170.0)
                 .gap(10.0);
-            for (idx, product) in products.iter().take(4) {
-                grid = grid.child(preview_product_card(s, *idx, product, t));
+            for product in local_products.iter().take(4) {
+                grid = grid.child(preview_product_card(s, product, t));
             }
             card = card.child(grid);
-        }
-        if !local_products.is_empty() {
-            card = card.child(merchant_ui::info_note(
-                format!(
-                    "{} {} local{} editable{} en Productos.",
-                    local_products.len(),
-                    if local_products.len() == 1 { "producto" } else { "productos" },
-                    if local_products.len() == 1 { "" } else { "s" },
-                    if local_products.len() == 1 { "" } else { "s" },
-                ),
-                t,
-            ));
         }
     }
     card
 }
 
 fn panel_orders_preview(s: &State, t: &Tokens) -> El {
-    let idx = selected_business(s);
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = &catalog::businesses()[idx];
-    let local_orders = business_orders(&s.orders, business.name);
+    let local_orders = business_orders(s);
     let cloud_orders = &s.cloud.merchant_orders;
     let total = if cloud_orders.is_empty() {
         local_orders.len()
@@ -902,9 +870,7 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
                 .items
                 .iter()
                 .filter(|item| {
-                    catalog::products()
-                        .get(item.product_idx)
-                        .is_some_and(|p| p.business == business.name)
+                    merchant::owns_product(s, item.product_idx)
                 })
                 .map(|item| item.unit_price * item.qty as i64)
                 .sum();
@@ -924,15 +890,14 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
     card
 }
 
-pub fn negocio_panel(s: &State, t: &Tokens) -> El {
-    let idx = selected_business(s);
-    let business = &catalog::businesses()[idx];
+fn merchant_categories<'a>(local: &[&'a MerchantProduct]) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    local.iter().map(|p| p.category.as_str()).filter(|&name| seen.insert(name)).collect()
+}
 
-    let products: Vec<(usize, &Product)> = catalog::products()
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.business == business.name)
-        .collect();
+pub fn negocio_panel(s: &State, t: &Tokens) -> El {
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
+    let business = &catalog::businesses()[idx];
     let local_products: Vec<&MerchantProduct> = s
         .merchant
         .products
@@ -940,19 +905,9 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
         .filter(|p| p.business_idx == idx)
         .collect();
 
-    let mut categories: Vec<String> = Vec::new();
-    for (_, product) in &products {
-        if !categories.iter().any(|c| c == product.category) {
-            categories.push(product.category.to_string());
-        }
-    }
-    for product in &local_products {
-        if !categories.iter().any(|c| c == &product.category) {
-            categories.push(product.category.clone());
-        }
-    }
+    let categories = merchant_categories(&local_products);
 
-    let orders = business_orders(&s.orders, business.name);
+    let orders = business_orders(s);
     let rating_count = match business.rating_count {
         0 => "Sin reseñas".to_string(),
         1 => "1 reseña".to_string(),
@@ -1004,7 +959,6 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
                 .child(panel_catalog_preview(
                     s,
                     idx,
-                    &products,
                     &local_products,
                     t,
                 )),
@@ -1018,7 +972,7 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
 
     let mut content = merchant_ui::page_scroll("negocio-scroll")
         .child(header)
-        .child(business_pills(s, t))
+        
         .child(business_banner(s, idx, business, t))
         .child(merchant_ui::metric_grid(
             "biz-kpis",
@@ -1026,7 +980,7 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
                 Metric {
                     key: "biz-kpi-products",
                     eyebrow: "PRODUCTOS",
-                    value: (products.len() + local_products.len()).to_string(),
+                    value: local_products.len().to_string(),
                     detail: if local_products.is_empty() {
                         "En el catálogo".to_string()
                     } else {
@@ -1063,71 +1017,6 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(content)
 }
 
-/// Business picker as horizontal pills, each with a tiny 26 px photo thumb.
-fn business_pills(s: &State, t: &Tokens) -> El {
-    let selected = selected_business(s);
-    let indices: Vec<usize> = if s.account.is_some() {
-        merchant::owned_business_index(s).into_iter().collect()
-    } else {
-        (0..catalog::businesses().len()).collect()
-    };
-    let mut pills = row().key("biz-pills").w_full().flex_wrap().gap(8.0);
-    if indices.len() <= 1 {
-        return pills;
-    }
-    for idx in indices {
-        let business = &catalog::businesses()[idx];
-        let active = selected == idx;
-        let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
-        let fallback = if active {
-            t.control_strong
-        } else {
-            t.panel
-        };
-        pills = pills.child(interactive(
-            row()
-                .key(format!("biz-pick-{idx}"))
-                .role("button")
-                .label(format!("{}, {}", business.name, business.category))
-                .checked(active)
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
-                .h(40.0)
-                .pl(6.0)
-                .pr(12.0)
-                .gap(8.0)
-                .radius(20.0)
-                .center_y()
-                .fill(if active { t.accent_soft } else { t.control })
-                .border(1.0, if active { t.accent } else { t.panel_border })
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .hover_fill(if active { t.accent_soft } else { t.control_strong })
-                .on_press(move |state: &mut State| state.negocio_business = idx)
-                .child(
-                    el().key("thumb")
-                        .size(26.0, 26.0)
-                        .radius(8.0)
-                        .clip_rounded(8.0)
-                        .fill(fallback)
-                        .child(image_el(photo, fallback)),
-                )
-                .child(
-                    text(business.name)
-                        .font(theme::TAB_LABEL)
-                        .color(if active { t.accent_text } else { t.text })
-                        .truncate()
-                        .help_when_truncated(business.name),
-                ),
-        ));
-    }
-    pills
-}
-
-/// Hero banner: 176 px business photo with a bottom-only scrim, identity and
-/// real status/actions over the photo.
 fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
     let address = if b.address.trim().is_empty() {
@@ -1256,84 +1145,143 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
             el().key("biz-banner-photo")
                 .w_full()
                 .h_full()
-                .child(image_el(photo, t.control_strong)),
+                .child(image_el(photo.as_ref(), t.control_strong)),
         )
         .child(scrim)
         .child(overlay)
 }
 
+const MERCHANT_PAGE: usize = 24;
+
 fn catalog_section(
     s: &State,
-    business_idx: usize,
-    products: &[(usize, &Product)],
+    local: &[&MerchantProduct],
     t: &Tokens,
 ) -> El {
-    let local: Vec<&MerchantProduct> = s
-        .merchant
-        .products
+    let query = crate::index::fold(s.disclosure.product_query.text.trim());
+    let matches = |value: &str| query.is_empty() || crate::index::fold(value).contains(&query);
+    let local: Vec<_> = local
         .iter()
-        .filter(|p| p.business_idx == business_idx)
+        .copied()
+        .filter(|p| matches(&p.name) || matches(&p.category) || matches(&p.sku))
         .collect();
-    let total = products.len() + local.len();
-    let count = match total {
-        1 => "1 producto".to_string(),
-        n => format!("{n} productos"),
-    };
-
-    let mut body = col().w_full().gap(12.0);
-    if products.is_empty() && local.is_empty() {
-        body = body.child(merchant_ui::empty_state(
+    let total = local.len();
+    let pages = total.div_ceil(MERCHANT_PAGE);
+    let page = s
+        .disclosure
+        .product_page
+        .as_ref()
+        .filter(|(term, _)| term == &query)
+        .map_or(0, |(_, page)| (*page).min(pages.saturating_sub(1)));
+    let start = page * MERCHANT_PAGE;
+    let mut header = row()
+        .key("mcatalog-header")
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .h(40.0)
+                .center_y()
+                .px(10.0)
+                .radius(crate::ui::CONTROL_RADIUS)
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .focus_within_ring(1.5, 0.0, t.focus)
+                .child(
+                    rune::text_input(&s.disclosure.product_query, theme::BODY)
+                        .key("merchant-product-search")
+                        .label("Buscar por producto, categoría o SKU")
+                        .placeholder("Buscar por producto, categoría o SKU", t.text_secondary)
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(36.0)
+                        .align_y(Align::Center)
+                        .on_edit(|state: &mut State| &mut state.disclosure.product_query),
+                ),
+        );
+    if !query.is_empty() {
+        header = header.child(merchant_ui::button(
+            "merchant-clear-query",
+            "Limpiar",
+            None,
+            false,
+            t,
+            |state| {
+                state.disclosure.product_query.replace_text("");
+                state.disclosure.product_page = None;
+            },
+        ));
+    }
+    let mut body = col().key("mcatalog").w_full().gap(12.0).child(header);
+    if total == 0 {
+        let (title, hint) = if query.is_empty() {
+            (
+                "Sin productos en el catálogo",
+                "Agrega tu primer producto para publicarlo en este negocio.",
+            )
+        } else {
+            (
+                "Sin coincidencias",
+                "Prueba con otro nombre o limpia la búsqueda.",
+            )
+        };
+        return body.child(merchant_ui::empty_state(
             "mcatalog-empty",
             &PRODUCTS_ICON,
-            "Sin productos en el catálogo",
-            "Agrega tu primer producto para publicarlo en este negocio.",
+            title,
+            hint,
             None,
             t,
         ));
-    } else {
-        if !products.is_empty() {
-            let mut list = el()
-                .key("mcatalog-grid")
-                .w_full()
-                .auto_fit_columns(220.0)
-                .gap(12.0);
-            for (idx, product) in products {
-                list = list.child(merchant_product_card(s, *idx, product, t));
-            }
-            body = body.child(list);
+    }
+    if pages > 1 || !query.is_empty() {
+        let end = (start + MERCHANT_PAGE).min(total);
+        let mut controls = row().w_full().center_y().gap(8.0).child(
+            text(format!("{}–{end} de {total}", start + 1))
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .grow(1.0),
+        );
+        if page > 0 {
+            let term = query.clone();
+            controls = controls.child(merchant_ui::button(
+                "merchant-prev",
+                "Anterior",
+                None,
+                false,
+                t,
+                move |state| state.disclosure.product_page = Some((term.clone(), page - 1)),
+            ));
         }
-        if !local.is_empty() {
-            let mut local_list = col().key("mcatalog-local").w_full().gap(12.0);
-            for product in local {
-                local_list = local_list.child(merchant::local_product_row(product, t));
-            }
-            body = body.child(local_list);
+        if end < total {
+            controls = controls.child(merchant_ui::button(
+                "merchant-next",
+                "Siguiente",
+                None,
+                false,
+                t,
+                move |state| state.disclosure.product_page = Some((query.clone(), page + 1)),
+            ));
         }
+        body = body.child(controls);
     }
 
-    col()
-        .key("mcatalog")
-        .w_full()
-        .gap(12.0)
-        .child(merchant_ui::section_bar(
-            "mcatalog-header",
-            "Catálogo publicado",
-            count,
-            None,
-            t,
-        ))
-        .child(body)
+    let mut rows = col().key("mcatalog-local").w_full().gap(12.0);
+    for product in local.iter().skip(start).take(MERCHANT_PAGE) {
+        rows = rows.child(merchant::local_product_row(product, t));
+    }
+    body.child(rows)
 }
 
 /// Negocio -> Productos section.
 pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
-    let idx = selected_business(s);
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = &catalog::businesses()[idx];
-    let products: Vec<(usize, &Product)> = catalog::products()
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.business == business.name)
-        .collect();
     let local: Vec<&MerchantProduct> = s
         .merchant
         .products
@@ -1341,17 +1289,7 @@ pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
         .filter(|p| p.business_idx == idx)
         .collect();
 
-    let mut categories: Vec<String> = Vec::new();
-    for (_, product) in &products {
-        if !categories.iter().any(|c| c == product.category) {
-            categories.push(product.category.to_string());
-        }
-    }
-    for product in &local {
-        if !categories.iter().any(|c| c == &product.category) {
-            categories.push(product.category.clone());
-        }
-    }
+    let categories = merchant_categories(&local);
 
     let mut content = merchant_ui::page_scroll("merchant-catalog-scroll")
         .child(merchant_ui::page_header(
@@ -1361,21 +1299,28 @@ pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
             format!(
                 "{} · {} productos · {} categorías",
                 business.name,
-                products.len() + local.len(),
+                local.len(),
                 categories.len()
             ),
             Some(merchant::add_button("merchant-add-product-page", t, idx)),
             t,
         ))
-        .child(business_pills(s, t));
+        ;
 
-    if !categories.is_empty() {
+    content = content.child(crate::ui::disclosure(
+        "merchant-toggle-categories",
+        "Gestionar categorías",
+        s.disclosure.categories,
+        t,
+        |state| state.disclosure.categories = !state.disclosure.categories,
+    ));
+    if s.disclosure.categories && !categories.is_empty() {
         let mut category_chips = row()
             .key("merchant-categories")
             .w_full()
             .flex_wrap()
             .gap(8.0);
-        for category in &categories {
+        for &category in &categories {
             category_chips = category_chips.child(
                 row()
                     .h(28.0)
@@ -1386,7 +1331,7 @@ pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
                     .border(1.0, t.panel_border)
                     .border_layout()
                     .child(
-                        text(category.clone())
+                        text(category.to_owned())
                             .font(theme::CHIP_SUB)
                             .color(t.text_secondary),
                     ),
@@ -1406,13 +1351,16 @@ pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
                 .child(category_chips),
         );
     }
-    content = content
-        .child(merchant::category_manager(s, idx, t))
-        .child(merchant_ui::info_note(
-            "Los productos locales se guardan en este dispositivo y se muestran en tu catálogo de Negocio. La publicación en el catálogo público del Cliente llegará con el backend.",
+    if s.disclosure.categories {
+        content = content.child(merchant::category_manager(s, idx, t));
+    }
+    if !local.is_empty() {
+        content = content.child(merchant_ui::info_note(
+            "Cliente puede comprar los productos disponibles en este dispositivo.",
             t,
-        ))
-        .child(catalog_section(s, idx, &products, t));
+        ));
+    }
+    content = content.child(catalog_section(s, &local, t));
     panel_shell("panel-left", t).child(content)
 }
 
@@ -1524,15 +1472,14 @@ fn reviews_card(s: &State, business: &Business, t: &Tokens) -> El {
 /// Negocio -> Clientes section: honest session-level customer summary derived
 /// only from orders placed in this session (no invented profiles).
 pub fn negocio_customers_panel(s: &State, t: &Tokens) -> El {
-    let idx = selected_business(s);
+    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = &catalog::businesses()[idx];
-    let orders = business_orders(&s.orders, business.name);
+    let orders = business_orders(s);
     let mut units: i64 = 0;
     let mut revenue: i64 = 0;
     for order in &orders {
         for item in &order.items {
-            if let Some(product) = catalog::products().get(item.product_idx)
-                && product.business == business.name
+            if merchant::owns_product(s, item.product_idx)
             {
                 units += item.qty as i64;
                 revenue += item.unit_price * item.qty as i64;
@@ -1551,14 +1498,14 @@ pub fn negocio_customers_panel(s: &State, t: &Tokens) -> El {
             &CUSTOMERS_ICON,
             "Sin clientes aún",
             "Los pedidos de esta sesión alimentan este resumen. Los perfiles e historial de clientes llegarán cuando se conecte el backend.",
-            Some(switch_to_cliente_action("mbiz-customers-empty-action", t)),
+            None,
             t,
         )
     } else {
         let mut list = col().key("mbiz-customers-orders").w_full().gap(12.0);
         for order in &orders {
             let stage = merchant::order_stage(s, &order.number);
-            list = list.child(business_order_card(order, business.name, stage, t));
+            list = list.child(business_order_card(s, order, stage, t));
         }
         list
     };
@@ -1577,7 +1524,7 @@ pub fn negocio_customers_panel(s: &State, t: &Tokens) -> El {
             None,
             t,
         ))
-        .child(business_pills(s, t))
+        
         .child(merchant_ui::metric_grid(
             "mbiz-customers-kpis",
             [
@@ -1632,55 +1579,6 @@ pub fn negocio_customers_panel(s: &State, t: &Tokens) -> El {
 }
 
 /// Catalog card: photo-first, category, name and price.
-fn merchant_product_card(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
-    let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
-    col()
-        .key(format!("mprod-{idx}"))
-        .w_full()
-        .min_w(0.0)
-        .radius(14.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .clip_rounded(14.0)
-        .child(
-            el()
-                .w_full()
-                .h(116.0)
-                .fill(t.control_strong)
-                .clip_rounded(14.0)
-                .child(image_el(photo, t.control_strong)),
-        )
-        .child(
-            col()
-                .w_full()
-                .padding(12.0)
-                .gap(4.0)
-                .child(
-                    text(p.category)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate(),
-                )
-                .child(
-                    text(p.name)
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .wrap()
-                        .max_lines(2)
-                        .help_when_truncated(p.name),
-                )
-                .child(
-                    text(format_price(p.price))
-                        .font(theme::PRICE)
-                        .color(t.text),
-                ),
-        )
-}
-
-/// Dots-and-segments progress timeline; stage 0 (Confirmado) is active for
-/// every session order. Pickup orders use pickup-specific labels for the last
-/// two stages, matching the tracking dialog.
 fn order_stage_label(fulfillment: Fulfillment, stage: u8) -> &'static str {
     match (stage, fulfillment) {
         (2, Fulfillment::Pickup) => "Listo para retirar",
@@ -1739,14 +1637,14 @@ fn order_timeline(number: &str, fulfillment: Fulfillment, stage: u8, t: &Tokens)
     steps
 }
 
-fn business_order_card(order: &PlacedOrder, business: &str, stage: u8, t: &Tokens) -> El {
+fn business_order_card(s: &State, order: &PlacedOrder, stage: u8, t: &Tokens) -> El {
     let items: Vec<(u32, &Product, i64)> = order
         .items
         .iter()
         .filter_map(|item| {
             catalog::products()
                 .get(item.product_idx)
-                .filter(|p| p.business == business)
+                .filter(|_| merchant::owns_product(s, item.product_idx))
                 .map(|p| (item.qty, p, item.unit_price * item.qty as i64))
         })
         .collect();
@@ -2080,7 +1978,7 @@ fn track_button(number: &str, tracked: bool, t: &Tokens) -> El {
             .checked(tracked)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(34.0)
             .px(12.0)
             .gap(6.0)

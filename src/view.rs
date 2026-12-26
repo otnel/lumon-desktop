@@ -222,6 +222,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // panel always takes the full width.
     let chat_available = s.role == Role::Cliente && s.active_order.is_some();
     let chat_open = chat_available && !s.chat_collapsed;
+    let available = window_w - sidebar_w - if s.sidebar_open { OUTER_PAD } else { OUTER_PAD * 2.0 };
+    let panel_width = if chat_open { (available - PANEL_GAP) / 2.0 } else { available };
+    let content_width = panel_width - 2.0 * (PANEL_PAD + 1.0);
     let mut panels = row()
         .key("panels")
         .grow(1.0)
@@ -232,7 +235,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
         .pr(OUTER_PAD)
         .pb(OUTER_PAD)
-        .child(left_panel(s, &t));
+        .child(left_panel(s, &t, content_width));
     if chat_open {
         panels = panels.child(chat::panel(s, &t));
     }
@@ -269,28 +272,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(shop::checkout_modal(s, &t));
     }
     if matches!(s.role, Role::Cliente | Role::CourierAdmin) && s.location_modal {
-        root = root.child(crate::location::location_modal(s, &t));
+        root = root.child(crate::location::location_modal(s, &t, cx.window_height()));
     }
-    if s.order_tracking.is_some() {
+    if s.role == Role::Cliente && s.order_tracking.is_some() {
         root = root.child(tracking::detail_modal(s, &t));
     }
-    if s.role == Role::Negocio && s.merchant.draft.is_some() {
-        root = root.child(crate::merchant::product_form(s, &t));
+    if let Some(owner) = crate::merchant::owned_business_index(s) {
+    if s.merchant.draft.as_ref().is_some_and(|d| d.business_idx == owner) {
+        root = root.child(crate::merchant::product_form(s, &t, cx.window_height()));
     }
-    if s.role == Role::Negocio && s.merchant.promo_draft.is_some() {
+    if s.merchant.promo_draft.as_ref().is_some_and(|d| d.business_idx == owner) {
         root = root.child(crate::merchant::promo_form(s, &t));
     }
-    if s.role == Role::Negocio && s.merchant.hours_draft.is_some() {
+    if s.merchant.hours_draft.as_ref().is_some_and(|d| d.business_idx == owner) {
         root = root.child(crate::merchant::hours_form(s, &t));
     }
-    if s.role == Role::Negocio && s.merchant.team_draft.is_some() {
+    if s.merchant.team_draft.as_ref().is_some_and(|d| d.business_idx == owner) {
         root = root.child(crate::merchant::team_form(s, &t));
     }
-    if s.role == Role::Negocio && s.merchant.business_edit_open {
+    if s.merchant.business_edit_open && s.merchant.editing_business == owner.checked_sub(crate::catalog::business_base()) {
         root = root.child(crate::merchant::business_edit_form(s, &t));
     }
-    if s.role == Role::Negocio && s.merchant.category_draft.is_some() {
+    if s.merchant.category_draft.as_ref().is_some_and(|d| d.business_idx == owner) {
         root = root.child(crate::merchant::category_form(s, &t));
+    }
     }
     if s.role == Role::CourierAdmin && s.agency.rename_open {
         root = root.child(crate::agency::rename_modal(s, &t));
@@ -304,8 +309,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.role == Role::CourierAdmin && s.agency.incident_modal.is_some() {
         root = root.child(crate::agency_ops::incident_modal(s, &t));
     }
+    if s.role == Role::CourierAdmin && s.agency.incident_detail.is_some() {
+        root = root.child(crate::agency_ops::incident_detail_modal(s, &t));
+    }
     if s.role == Role::CourierAdmin && s.agency.confirm_modal.is_some() {
         root = root.child(crate::agency_ops::confirm_modal(s, &t));
+    }
+    if let Some(reset) = s.disclosure.confirmation {
+        root = root.child(crate::settings::reset_dialog(reset, &t));
     }
     if s.command_open {
         root = root.child(palette::command_palette(s, &t));
@@ -321,14 +332,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.update_notice_until.is_some() && !s.onboarding {
         root = root.child(update_notice_card(&t));
     }
-    if s.notifications_open {
+    if s.role == Role::Cliente && s.notifications_open {
         root = root.child(notifications::panel(s, &t));
     }
     if s.account_menu_open && s.account.is_some() && !s.auth.open {
         root = root.child(account_menu(s, &t));
     }
     if s.auth.open && !s.onboarding {
-        root = root.child(crate::auth::overlay(s, &t));
+        root = root.child(crate::auth::overlay(s, &t, cx.window_height()));
     }
     root = root.child(toasts::view(s, &t));
     let swap_data = if s.swap_active() && !cx.is_reduced_motion() {
@@ -352,7 +363,7 @@ fn account_menu(s: &State, t: &Tokens) -> El {
             .label("Cerrar sesión")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(14.0)
             .radius(18.0)
@@ -377,7 +388,7 @@ fn account_menu(s: &State, t: &Tokens) -> El {
             .label("Cancelar")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(12.0)
             .radius(18.0)
@@ -401,6 +412,10 @@ fn account_menu(s: &State, t: &Tokens) -> El {
         .role("dialog")
         .label("Cuenta y perfil")
         .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.account_menu_open = false)
+        .modal_tx(true, |state: &mut State, _tx: &mut rune::Tx| {
+            state.account_menu_open = false;
+        })
+        .focus_return("profile-chip")
         .pin(Some(16.0), None, None, Some(92.0))
         .w(300.0)
         .radius(crate::ui::POPOVER_RADIUS)
@@ -429,45 +444,6 @@ fn account_menu(s: &State, t: &Tokens) -> El {
             .font(theme::CAPTION)
             .color(t.text_secondary),
         );
-    if s.cloud.enabled && s.cloud.providers.passkey {
-        menu = menu.child(interactive(
-            row()
-                .key("account-passkeys")
-                .role("button")
-                .label("Passkeys y seguridad")
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
-                .w_full()
-                .h(36.0)
-                .px(12.0)
-                .gap(8.0)
-                .radius(18.0)
-                .center_y()
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(|state: &mut State, tx: &mut rune::Tx| {
-                    state.account_menu_open = false;
-                    if let Err(err) = tx.open_url(&crate::cloud::passkey_setup_url()) {
-                        crate::toasts::push(
-                            state,
-                            tx,
-                            format!("No se pudo abrir el navegador: {err}"),
-                            crate::toasts::ToastKind::Error,
-                        );
-                    }
-                })
-                .child(icon(&SETTINGS_ICON, 14.0).color(t.text_secondary))
-                .child(
-                    text("Passkeys y seguridad")
-                        .font(theme::TAB_LABEL)
-                        .color(t.text),
-                ),
-        ));
-    }
     menu.child(row().w_full().gap(8.0).child(sign_out).child(close))
 }
 
@@ -502,7 +478,7 @@ fn update_popup(s: &State, t: &Tokens) -> El {
             .help(primary_help)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(14.0)
             .gap(6.0)
@@ -534,7 +510,7 @@ fn update_popup(s: &State, t: &Tokens) -> El {
             .label("Después")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(12.0)
             .radius(18.0)
@@ -659,7 +635,7 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
             .help(toggle_label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
+            .focus_ring(1.5, 1.0, t.focus)
             .no_window_drag()
             .size(30.0, 30.0)
             .radius(10.0)
@@ -724,7 +700,7 @@ fn chat_expand_button(t: &Tokens) -> El {
             .help("Mostrar chat")
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
+            .focus_ring(1.5, 1.0, t.focus)
             .no_window_drag()
             .h(30.0)
             .px(10.0)
@@ -779,7 +755,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .checked(active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
+            .focus_ring(1.5, 1.0, t.focus)
             .w_full()
             .h(NAV_H)
             .px(10.0)
@@ -855,7 +831,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             })
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.5, 1.0, t.accent)
+            .focus_ring(1.5, 1.0, t.focus)
             .w_full()
             .h(48.0)
             .px(8.0)
@@ -967,24 +943,21 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .gap(12.0)
 }
 
-fn left_panel(s: &State, t: &Tokens) -> El {
+fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
     // A Cliente business storefront takes over the left panel while the
     // sidebar keeps its current selection; the storefront's own back control
     // clears `business_view` to return to the underlying section.
-    if let (Role::Cliente, Some(biz)) = (s.role, s.business_view) {
-        return crate::storefront::panel(s, t, biz);
+    if let (Role::Cliente, Some(biz)) = (s.role, s.business_view)
+        && crate::catalog::businesses().get(biz).is_some()
+    {
+        return crate::storefront::panel(s, t, biz, width);
     }
     if s.role == Role::Negocio {
-        if s.account
-            .as_ref()
-            .is_some_and(|a| a.role == Role::Negocio)
-            && crate::merchant::owned_business_index(s).is_none()
-        {
-            return if s.selected == 9 {
-                settings::settings_panel(s, t)
-            } else {
-                crate::merchant::business_setup_panel(s, t)
-            };
+        if s.selected == 9 {
+            return settings::settings_panel(s, t);
+        }
+        if crate::merchant::owned_business_index(s).is_none() {
+            return crate::merchant::business_setup_panel(s, t);
         }
         return match s.selected {
             0 => roles::negocio_panel(s, t),
@@ -1021,7 +994,7 @@ fn left_panel(s: &State, t: &Tokens) -> El {
         };
     }
     if s.role == Role::Cliente && s.selected == 1 {
-        return explore::explore_panel(s, t);
+        return explore::explore_panel(s, t, width);
     }
     if s.role == Role::Cliente && s.selected == 2 {
         return shop::orders_panel(s, t);

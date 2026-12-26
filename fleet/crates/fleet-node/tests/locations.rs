@@ -398,6 +398,7 @@ async fn location_batch_limits_validation_and_ownership() {
     let bad_lng = generate_uuid_v4();
     let bad_acc = generate_uuid_v4();
     let bad_future = generate_uuid_v4();
+    let bad_old = generate_uuid_v4();
     let too_long_id = "x".repeat(129);
     let batch = location_batch(
         &shift.id,
@@ -407,6 +408,7 @@ async fn location_batch_limits_validation_and_ownership() {
             json!({"eventId": bad_lng, "seq": 23, "observedAt": now, "lat": 9.9, "lng": 181.0, "accuracyMeters": 10}),
             json!({"eventId": bad_acc, "seq": 24, "observedAt": now, "lat": 9.9, "lng": -84.0, "accuracyMeters": 250}),
             json!({"eventId": bad_future, "seq": 25, "observedAt": now + 120_000, "lat": 9.9, "lng": -84.0, "accuracyMeters": 10}),
+            json!({"eventId": bad_old, "seq": 26, "observedAt": now - 11 * 60_000, "lat": 9.9, "lng": -84.0, "accuracyMeters": 10}),
             sample_location(&valid_id, 30, now - 300, 9.935, -84.085),
         ],
     );
@@ -422,7 +424,7 @@ async fn location_batch_limits_validation_and_ownership() {
     assert_eq!(resp.status(), 200);
     let ack: LocationBatchAck = resp.json().await.unwrap();
     assert_eq!(ack.accepted, vec![valid_id.clone()]);
-    assert_eq!(ack.rejected.len(), 5);
+    assert_eq!(ack.rejected.len(), 6);
     let codes: std::collections::HashMap<_, _> = ack
         .rejected
         .iter()
@@ -434,6 +436,7 @@ async fn location_batch_limits_validation_and_ownership() {
     assert_eq!(codes[&bad_lng], "invalid_longitude");
     assert_eq!(codes[&bad_acc], "invalid_accuracy");
     assert_eq!(codes[&bad_future], "observed_in_future");
+    assert_eq!(codes[&bad_old], "observed_too_old");
     assert_eq!(ack.last_accepted_seq, 30);
 
     // A valid event id with an empty id is rejected as invalid_event_id.

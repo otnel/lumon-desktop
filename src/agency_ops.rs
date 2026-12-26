@@ -14,17 +14,18 @@
 //! an OS security boundary; reports copy CSV to the clipboard with
 //! formula-injection mitigation.
 
-use rune::{Color, El, Icon, TextEdit, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, TextEdit, col, el, icon, row, text};
 
 use crate::State;
 use crate::fleet_node::{self, FleetStatus};
 use crate::icons::{
-    ACTIVITY_ICON, CLOCK_ICON, COPY_ICON, DOWNLOAD_ICON, LIST_ICON, LOCK_ICON, MAIL_ICON,
-    MAP_PIN_ICON, SHIELD_ICON, TRASH_ICON,
+    ACTIVITY_ICON, CHECK_ICON, CLOCK_ICON, COPY_ICON, DOWNLOAD_ICON, LIST_ICON, LOCK_ICON,
+    MAIL_ICON, MAP_PIN_ICON, SHIELD_ICON, TRASH_ICON, X_ICON,
 };
 use crate::location;
 use crate::merchant_ui::{self, Tone};
 use crate::theme::{self, Tokens};
+use crate::ui::{self, ButtonSize, ButtonTone};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
 
@@ -501,6 +502,7 @@ pub enum ConfirmKind {
     RevokeNodeInvite(String),
     DeleteNodeInvite(String),
     RemoveCourier(u32),
+    RemoveNodeCourier(String),
     ApplyRetention,
 }
 
@@ -869,6 +871,7 @@ pub fn close_all_modals(s: &mut State) {
     s.agency.invite_modal = None;
     s.agency.invite_detail = None;
     s.agency.incident_modal = None;
+    s.agency.incident_detail = None;
     s.agency.confirm_modal = None;
 }
 
@@ -878,6 +881,7 @@ pub fn clear_operational_records(s: &mut State) {
     s.agency.invites.clear();
     s.agency.incidents.clear();
     s.agency.incident_modal = None;
+    s.agency.incident_detail = None;
     s.agency.incident_filter = IncidentFilter::All;
     s.agency.invite_modal = None;
     s.agency.invite_detail = None;
@@ -1124,10 +1128,26 @@ pub fn set_incident_filter(s: &mut State, filter: IncidentFilter) {
     s.agency.incident_filter = filter;
 }
 
+pub fn open_incident_detail(s: &mut State, id: &str) {
+    if !can(s.agency.role_view, FleetAction::ViewIncidents) {
+        return;
+    }
+    if s.fleet.incidents.iter().any(|incident| incident.id == id) {
+        s.agency.incident_detail = Some(id.to_string());
+        s.agency.incident_modal = None;
+        s.agency.confirm_modal = None;
+    }
+}
+
+pub fn close_incident_detail(s: &mut State) {
+    s.agency.incident_detail = None;
+}
+
 pub fn open_new_incident(s: &mut State) {
     if !can(s.agency.role_view, FleetAction::ManageIncidents) {
         return;
     }
+    s.agency.incident_detail = None;
     if s.fleet.configured() {
         let first = s.fleet.couriers.first().map(|c| c.member.id.clone());
         s.agency.incident_modal = Some(IncidentModal::New(IncidentDraft {
@@ -1304,6 +1324,7 @@ pub fn open_resolve_node_incident(s: &mut State, id: &str) {
         .find(|incident| incident.id == id)
         .is_some_and(|incident| !matches!(incident.status.as_str(), "resolved" | "dismissed"));
     if resolvable {
+        s.agency.incident_detail = None;
         s.agency.incident_modal = Some(IncidentModal::Resolve(IncidentResolveDraft {
             incident_id: 0,
             node_incident_id: Some(id.to_string()),
@@ -2149,6 +2170,26 @@ pub fn open_confirm_remove_courier(s: &mut State, id: u32) {
     s.agency.confirm_modal = Some(ConfirmDraft::new(ConfirmKind::RemoveCourier(id)));
 }
 
+pub fn open_confirm_remove_node_courier(s: &mut State, member_id: &str) {
+    if !can(s.agency.role_view, FleetAction::ManageCouriers) {
+        return;
+    }
+    let Some(courier) = s
+        .fleet
+        .couriers
+        .iter()
+        .find(|courier| courier.member.id == member_id)
+    else {
+        return;
+    };
+    if courier.member.status != "active" {
+        return;
+    }
+    s.agency.confirm_modal = Some(ConfirmDraft::new(ConfirmKind::RemoveNodeCourier(
+        member_id.to_string(),
+    )));
+}
+
 pub fn open_confirm_retention(s: &mut State) {
     if !can(s.agency.role_view, FleetAction::ApplyRetention) {
         return;
@@ -2189,6 +2230,7 @@ pub fn save_confirm(s: &mut State) -> bool {
             &kind,
             ConfirmKind::RevokeNodeInvite(_)
                 | ConfirmKind::DeleteNodeInvite(_)
+                | ConfirmKind::RemoveNodeCourier(_)
                 | ConfirmKind::ApplyRetention
         );
     let ok = match kind {
@@ -2258,6 +2300,24 @@ pub fn save_confirm(s: &mut State) -> bool {
                 false
             }
         }
+        ConfirmKind::RemoveNodeCourier(id) => {
+            if !can(s.agency.role_view, FleetAction::ManageCouriers) {
+                if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                    draft.error = Some("Sin permiso para eliminar couriers.".to_string());
+                }
+                false
+            } else {
+                match fleet_node::revoke_courier(s, id, reason.clone()) {
+                    Ok(()) => true,
+                    Err(message) => {
+                        if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                            draft.error = Some(message);
+                        }
+                        false
+                    }
+                }
+            }
+        }
         ConfirmKind::ApplyRetention => {
             if !can(s.agency.role_view, FleetAction::ApplyRetention) {
                 if let Some(draft) = s.agency.confirm_modal.as_mut() {
@@ -2301,6 +2361,7 @@ pub fn save_confirm(s: &mut State) -> bool {
 // Scene/test fixture — seeded through the same actions so caps and audit apply
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
 pub fn seed_scene_data(s: &mut State) {
     for label in [
         "Turno tarde · Andrea",
@@ -2451,33 +2512,7 @@ fn radio_pill(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let (fill, fg, border) = radio_pill_colors(selected, t);
-    interactive(
-        row()
-            .key(key)
-            .role("radio")
-            .label(label.clone())
-            .checked(selected)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(32.0)
-            .px(12.0)
-            .gap(6.0)
-            .radius(16.0)
-            .center_y()
-            .fill(fill)
-            .border(1.0, border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(move |state: &mut State| on_press(state))
-            .child(
-                text(label)
-                    .font(theme::TAB_LABEL)
-                    .color(fg),
-            ),
-    )
+    ui::choice_pill(key, label.clone(), label, selected, t, on_press)
 }
 
 fn tx_button(
@@ -2488,44 +2523,21 @@ fn tx_button(
     t: &Tokens,
     on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> El {
-    let mut button = interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(if primary { 44.0 } else { 38.0 })
-            .px(if primary { 18.0 } else { 14.0 })
-            .gap(6.0)
-            .radius(if primary { 22.0 } else { 19.0 })
-            .center_y()
-            .shrink()
-            .fill(if primary { t.accent } else { t.panel })
-            .border(1.0, if primary { t.accent } else { t.panel_border })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if primary { t.accent_hover } else { t.control_strong })
-            .press_fill(if primary { t.accent_press } else { t.control_strong })
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| on_press(state, tx)),
-    );
-    if let Some(glyph) = glyph {
-        button = button.child(icon(glyph, 14.0).color(if primary {
-            t.on_accent
-        } else {
-            t.text_secondary
-        }));
-    }
-    button.child(
-        text(label)
-            .font(if primary {
-                theme::BUTTON
-            } else {
-                theme::TAB_LABEL
-            })
-            .color(if primary { t.on_accent } else { t.text }),
+    use crate::ui::{ButtonSize, ButtonTone, button_tx};
+    let tone = if primary {
+        ButtonTone::Primary
+    } else {
+        ButtonTone::Secondary
+    };
+    button_tx(
+        key,
+        label,
+        glyph,
+        tone,
+        ButtonSize::Regular,
+        None,
+        t,
+        on_press,
     )
 }
 
@@ -3862,9 +3874,22 @@ fn node_incidents_panel(s: &State, t: &Tokens) -> El {
                 t,
             ));
         }
+        let view_id = incident.id.clone();
+        let mut actions = row()
+            .w_full()
+            .flex_wrap()
+            .justify_end()
+            .gap(6.0)
+            .child(merchant_ui::button(
+                format!("agency-incident-view-{idx}"),
+                "Consultar",
+                Some(&LIST_ICON),
+                false,
+                t,
+                move |state| open_incident_detail(state, &view_id),
+            ));
         if can_manage {
             let id = incident.id.clone();
-            let mut actions = row().w_full().flex_wrap().justify_end().gap(6.0);
             match incident.status.as_str() {
                 "open" => {
                     let ack_id = id.clone();
@@ -3961,8 +3986,8 @@ fn node_incidents_panel(s: &State, t: &Tokens) -> El {
                     ));
                 }
             }
-            card = card.child(actions);
         }
+        card = card.child(actions);
         list = list.child(card);
     }
     scroll = scroll.child(list);
@@ -4276,6 +4301,417 @@ fn resolve_incident_form(draft: &IncidentResolveDraft, node: bool, t: &Tokens) -
     modal_scrim("agency-incident-scrim", t, body)
 }
 
+fn incident_fact(
+    key: String,
+    label: &'static str,
+    value: String,
+    t: &Tokens,
+) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .min_w(168.0)
+        .padding(12.0)
+        .gap(3.0)
+        .radius(12.0)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(text(label).font(theme::EYEBROW).color(t.text_secondary))
+        .child(text(value).font(theme::CARD_TITLE).color(t.text).wrap())
+}
+
+fn incident_timeline_step(
+    key: &'static str,
+    title: &'static str,
+    time: String,
+    detail: String,
+    tone: Tone,
+    t: &Tokens,
+) -> El {
+    let dot = match tone {
+        Tone::Success => t.success,
+        Tone::Warning => t.warning,
+        Tone::Danger => t.danger,
+        Tone::Accent => t.accent,
+        Tone::Neutral => t.text_secondary,
+    };
+    row()
+        .key(key)
+        .w_full()
+        .gap(10.0)
+        .padding(12.0)
+        .child(
+            el()
+                .size(10.0, 10.0)
+                .radius(5.0)
+                .fill(dot)
+                .border(2.0, t.panel),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            text(title)
+                                .font(theme::CARD_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text(time)
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary),
+                        ),
+                )
+                .child(
+                    text(detail)
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        )
+}
+
+/// Premium read-only consult sheet for a Fleet Node incident. Management
+/// actions stay available without leaving the detail view.
+pub fn incident_detail_modal(s: &State, t: &Tokens) -> El {
+    let Some(id) = s.agency.incident_detail.as_deref() else {
+        return col();
+    };
+    let Some(incident) = s
+        .fleet
+        .incidents
+        .iter()
+        .find(|incident| incident.id == id)
+        .cloned()
+    else {
+        return col();
+    };
+    let can_manage = can(s.agency.role_view, FleetAction::ManageIncidents);
+    let now = s.fleet.node_now_ms();
+    let status_label = fleet_node::node_incident_status_label(&incident.status);
+    let severity = fleet_node::node_severity(&incident.severity);
+    let courier = incident
+        .member_id
+        .as_deref()
+        .map(|member_id| {
+            s.fleet
+                .couriers
+                .iter()
+                .find(|courier| courier.member.id == member_id)
+                .map(fleet_node::courier_label)
+                .unwrap_or_else(|| format!("Courier {}", fleet_node::short_id(member_id)))
+        })
+        .unwrap_or_else(|| "Sin courier".to_string());
+    let category = fleet_node::node_category_label(&incident.category);
+    let created = fleet_node::format_node_timestamp(incident.created_at);
+    let updated = fleet_node::format_node_timestamp(incident.updated_at);
+    let resolved = incident
+        .resolved_at
+        .map(fleet_node::format_node_timestamp)
+        .unwrap_or_else(|| "Pendiente".to_string());
+    let short = fleet_node::short_id(&incident.id);
+    let age = age_label(
+        fleet_node::node_time_secs(now),
+        fleet_node::node_time_secs(incident.created_at),
+    );
+
+    let mut body = merchant_ui::modal_shell(
+        "agency-incident-detail",
+        "CONSULTAR INCIDENTE",
+        format!("#{short} · {category}"),
+        &SHIELD_ICON,
+        600.0,
+        "agency-incident-detail-x",
+        close_incident_detail,
+        t,
+    );
+    body = body.child(
+        row()
+            .key("agency-incident-detail-summary")
+            .w_full()
+            .flex_wrap()
+            .center_y()
+            .gap(6.0)
+            .child(keyed_badge(
+                "agency-incident-detail-severity".to_string(),
+                severity.label(),
+                severity_tone(severity),
+                t,
+            ))
+            .child(keyed_badge(
+                "agency-incident-detail-status".to_string(),
+                status_label,
+                node_incident_status_tone(&incident.status),
+                t,
+            ))
+            .child(merchant_ui::meta_chip(
+                &LIST_ICON,
+                courier.clone(),
+                t,
+            ))
+            .child(merchant_ui::meta_chip(&CLOCK_ICON, age, t)),
+    );
+    body = body.child(
+        col()
+            .key("agency-incident-detail-description")
+            .w_full()
+            .padding(14.0)
+            .gap(6.0)
+            .radius(14.0)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(
+                text(incident.description.clone())
+                    .font(theme::BODY)
+                    .color(t.text)
+                    .wrap(),
+            ),
+    );
+
+    if let (Some(lat), Some(lng)) = (incident.lat, incident.lng) {
+        let accuracy = incident
+            .accuracy_meters
+            .map(|meters| format!(" (±{meters:.0} m)"))
+            .unwrap_or_default();
+        body = body.child(incident_fact(
+            "agency-incident-detail-fact-location".to_string(),
+            "UBICACIÓN ADJUNTA",
+            format!("{lat:.5}, {lng:.5}{accuracy}"),
+            t,
+        ));
+    }
+
+    let resolution_tone = match incident.status.as_str() {
+        "resolved" => Tone::Success,
+        "dismissed" => Tone::Neutral,
+        "acknowledged" | "in_progress" => Tone::Accent,
+        _ => Tone::Warning,
+    };
+    body = body.child(
+        col()
+            .key("agency-incident-detail-timeline")
+            .w_full()
+            .gap(0.0)
+            .radius(14.0)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(incident_timeline_step(
+                "agency-incident-detail-step-created",
+                "Reportado",
+                created,
+                format!("Creado por {}", incident.created_by),
+                Tone::Accent,
+                t,
+            ))
+            .child(el().w_full().h(1.0).fill(t.panel_border))
+            .child(incident_timeline_step(
+                "agency-incident-detail-step-updated",
+                "Última actualización",
+                updated,
+                format!("Estado actual: {status_label}"),
+                resolution_tone,
+                t,
+            ))
+            .child(el().w_full().h(1.0).fill(t.panel_border))
+            .child(incident_timeline_step(
+                "agency-incident-detail-step-resolved",
+                "Resolución",
+                resolved,
+                if incident.resolved_at.is_some() {
+                    "Incidente cerrado en el Fleet Node.".to_string()
+                } else {
+                    "Aún sin resolución registrada.".to_string()
+                },
+                if incident.resolved_at.is_some() {
+                    Tone::Success
+                } else {
+                    Tone::Neutral
+                },
+                t,
+            )),
+    );
+
+    if let Some(error) = &s.fleet.action_error {
+        body = body.child(merchant_ui::modal_error(
+            "agency-incident-detail-error",
+            error,
+            t,
+        ));
+    }
+    if matches!(
+        s.fleet.action_pending,
+        Some(
+            fleet_node::ActionKind::IncidentCreate
+                | fleet_node::ActionKind::IncidentResolve
+                | fleet_node::ActionKind::IncidentTriage
+        )
+    ) {
+        body = body.child(keyed_info_note(
+            "agency-incident-detail-pending",
+            "Actualizando el incidente en el Fleet Node…",
+            t,
+        ));
+    }
+
+    let busy = matches!(
+        s.fleet.action_pending,
+        Some(
+            fleet_node::ActionKind::IncidentCreate
+                | fleet_node::ActionKind::IncidentResolve
+                | fleet_node::ActionKind::IncidentTriage
+        )
+    );
+    let busy_reason = busy.then_some("Actualizando en el Fleet Node…");
+    if can_manage {
+        let id = incident.id.clone();
+        let mut actions = row().w_full().flex_wrap().justify_end().gap(8.0);
+        match incident.status.as_str() {
+            "open" => {
+                let start_id = id.clone();
+                let ack_id = id.clone();
+                let resolve_id = id.clone();
+                let dismiss_id = id.clone();
+                actions = actions
+                    .child(ui::button(
+                        "agency-incident-detail-start",
+                        "Iniciar revisión",
+                        None,
+                        ButtonTone::Primary,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| {
+                            let _ = start_node_incident_review(state, &start_id);
+                        },
+                    ))
+                    .child(ui::button(
+                        "agency-incident-detail-ack",
+                        "Reconocer",
+                        None,
+                        ButtonTone::Secondary,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| {
+                            let _ = acknowledge_node_incident(state, &ack_id);
+                        },
+                    ))
+                    .child(ui::button(
+                        "agency-incident-detail-resolve",
+                        "Resolver",
+                        None,
+                        ButtonTone::Secondary,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| open_resolve_node_incident(state, &resolve_id),
+                    ))
+                    .child(ui::button(
+                        "agency-incident-detail-dismiss",
+                        "Descartar",
+                        None,
+                        ButtonTone::Danger,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| {
+                            let _ = dismiss_node_incident(state, &dismiss_id);
+                        },
+                    ));
+            }
+            "acknowledged" | "in_progress" => {
+                let resolve_id = id.clone();
+                let dismiss_id = id.clone();
+                if incident.status == "acknowledged" {
+                    let start_id = id.clone();
+                    actions = actions.child(ui::button(
+                        "agency-incident-detail-start",
+                        "Iniciar revisión",
+                        None,
+                        ButtonTone::Primary,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| {
+                            let _ = start_node_incident_review(state, &start_id);
+                        },
+                    ));
+                }
+                actions = actions
+                    .child(ui::button(
+                        "agency-incident-detail-resolve",
+                        "Resolver",
+                        None,
+                        if incident.status == "in_progress" {
+                            ButtonTone::Primary
+                        } else {
+                            ButtonTone::Secondary
+                        },
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| open_resolve_node_incident(state, &resolve_id),
+                    ))
+                    .child(ui::button(
+                        "agency-incident-detail-dismiss",
+                        "Descartar",
+                        None,
+                        ButtonTone::Danger,
+                        ButtonSize::Regular,
+                        busy_reason,
+                        t,
+                        move |state| {
+                            let _ = dismiss_node_incident(state, &dismiss_id);
+                        },
+                    ));
+            }
+            _ => {
+                let reopen_id = id.clone();
+                actions = actions.child(ui::button(
+                    "agency-incident-detail-reopen",
+                    "Reabrir",
+                    None,
+                    ButtonTone::Secondary,
+                    ButtonSize::Regular,
+                    busy_reason,
+                    t,
+                    move |state| {
+                        let _ = reopen_node_incident(state, &reopen_id);
+                    },
+                ));
+            }
+        }
+        body = body.child(actions);
+    }
+    body = body.child(
+        row()
+            .w_full()
+            .justify_end()
+            .child(ui::button(
+                "agency-incident-detail-close",
+                "Cerrar",
+                None,
+                ButtonTone::Quiet,
+                ButtonSize::Compact,
+                None,
+                t,
+                |state| close_incident_detail(state),
+            )),
+    );
+
+    modal_scrim("agency-incident-detail-scrim", t, body)
+}
+
 pub fn incident_modal(s: &State, t: &Tokens) -> El {
     let node = s.fleet.configured();
     match s.agency.incident_modal.as_ref() {
@@ -4583,136 +5019,309 @@ fn retention_scope_toggles(s: &State, t: &Tokens, node: bool, enabled: bool) -> 
     list
 }
 
+// ---------------------------------------------------------------------------
+// Audit log (virtualized)
+// ---------------------------------------------------------------------------
+
+const AUDIT_ROW_H: f32 = 78.0;
+const AUDIT_ROW_GAP: f32 = 8.0;
+const AUDIT_ROW_STRIDE: f32 = AUDIT_ROW_H + AUDIT_ROW_GAP;
+const AUDIT_VIEWPORT_H: f32 = 360.0;
+
+fn node_audit_row(
+    event: &fleet_protocol::types::AuditEvent,
+    now: u64,
+    t: &Tokens,
+) -> El {
+    let target = event
+        .target_id
+        .as_deref()
+        .map(fleet_node::short_id)
+        .filter(|target| !target.is_empty())
+        .unwrap_or_else(|| "—".to_string());
+    let mut entry = col()
+        .key(format!("agency-audit-entry-{}", event.id))
+        .w_full()
+        .h(AUDIT_ROW_H)
+        .padding(10.0)
+        .gap(2.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(audit_action_copy(&event.action))
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate()
+                        .help(event.action.clone()),
+                )
+                .child(
+                    text(target)
+                        .font(theme::CHIP_TITLE)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
+        )
+        .child(
+            text(format!(
+                "{} · {}",
+                event.actor_id,
+                age_label(now, fleet_node::node_time_secs(event.created_at))
+            ))
+            .font(theme::CHIP_SUB)
+            .color(t.text_secondary)
+            .truncate(),
+        );
+    if let Some(reason) = event.reason.as_deref().filter(|reason| !reason.is_empty()) {
+        entry = entry.child(
+            text(reason.to_string())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate()
+                .help(reason),
+        );
+    }
+    entry
+}
+
+fn local_audit_row(event: &AuditEvent, now: u64, t: &Tokens) -> El {
+    let target = if event.target.is_empty() {
+        "—".to_string()
+    } else {
+        event.target.clone()
+    };
+    let mut entry = col()
+        .key(format!("agency-audit-entry-{}", event.id))
+        .w_full()
+        .h(AUDIT_ROW_H)
+        .padding(10.0)
+        .gap(2.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(event.action.label())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    text(target)
+                        .font(theme::CHIP_TITLE)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
+        )
+        .child(
+            text(format!(
+                "{} · {} · {}",
+                event.actor,
+                event.role.label(),
+                age_label(now, event.at)
+            ))
+            .font(theme::CHIP_SUB)
+            .color(t.text_secondary)
+            .truncate(),
+        );
+    if !event.reason.is_empty() {
+        entry = entry.child(
+            text(event.reason.clone())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate()
+                .help(event.reason.clone()),
+        );
+    }
+    entry
+}
+
+fn audit_row_slot(entry: El) -> El {
+    col()
+        .w_full()
+        .h(AUDIT_ROW_STRIDE)
+        .pb(AUDIT_ROW_GAP)
+        .child(entry)
+}
+
+fn audit_viewport(list: El, t: &Tokens) -> El {
+    col()
+        .key("agency-audit-viewport")
+        .w_full()
+        .h(AUDIT_VIEWPORT_H)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
+        .child(list)
+}
+
+fn admin_disclosure(
+    key: &'static str,
+    label: impl Into<String>,
+    open: bool,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.clone())
+            .expanded(open)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
+            .px(8.0)
+            .gap(6.0)
+            .radius(10.0)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(t.control_strong)
+            .on_press(move |state: &mut State| on_press(state))
+            .child(
+                icon(
+                    if open {
+                        &crate::icons::CHEVRON_DOWN_ICON
+                    } else {
+                        &crate::icons::CHEVRON_RIGHT_ICON
+                    },
+                    13.0,
+                )
+                .color(t.text_secondary),
+            )
+            .child(text(label).font(theme::TAB_LABEL).color(t.text)),
+    )
+}
+
+fn friendly_admin_status(s: &State) -> (Tone, &'static str, &'static str) {
+    match s.fleet.status {
+        FleetStatus::Disabled => (
+            Tone::Neutral,
+            "Servicio desactivado",
+            "Los couriers y las invitaciones no están disponibles hasta activarlo.",
+        ),
+        FleetStatus::Connecting => (
+            Tone::Warning,
+            "Iniciando el servicio",
+            "Puede tardar unos segundos.",
+        ),
+        FleetStatus::Online => (
+            Tone::Success,
+            "Servicio activo",
+            "Todo listo para trabajar con tus couriers.",
+        ),
+        FleetStatus::Reconnecting => (
+            Tone::Warning,
+            "Recuperando la conexión",
+            "Los datos pueden estar desactualizados.",
+        ),
+        FleetStatus::Error(_) => (
+            Tone::Danger,
+            "No se pudo conectar",
+            "Revisa tu conexión e inténtalo de nuevo.",
+        ),
+    }
+}
+
+fn audit_action_copy(code: &str) -> String {
+    match code {
+        "incident.updated" => "Incidente actualizado".to_string(),
+        "incident.created" => "Incidente creado".to_string(),
+        "invite.created" => "Invitación creada".to_string(),
+        "invite.revoked" => "Invitación revocada".to_string(),
+        "invite.deleted" => "Invitación eliminada".to_string(),
+        "courier.revoked" => "Courier eliminado".to_string(),
+        "shift.started" => "Turno iniciado".to_string(),
+        "shift.ended" => "Turno finalizado".to_string(),
+        "retention.applied" => "Limpieza aplicada".to_string(),
+        other => AuditAction::from_code(other)
+            .map(|action| action.label().to_string())
+            .unwrap_or_else(|| "Actividad del servicio".to_string()),
+    }
+}
+
+fn admin_selected_scopes(s: &State, node: bool) -> usize {
+    RetentionTarget::all()
+        .into_iter()
+        .filter(|target| node || target.local_only())
+        .filter(|target| target.enabled(s.agency.retention_scope))
+        .count()
+}
+
 pub fn administration_panel(s: &State, t: &Tokens) -> El {
     let node = s.fleet.configured();
-    let snap = node_snapshot(s);
-    let owner = s.agency.role_view == FleetRole::Owner;
-    let rows = diagnostics_rows(s);
-    let last_check_copy = rows
-        .get(9)
-        .map(|(_, value)| value.clone())
-        .unwrap_or_else(|| last_check_label(s));
-    let node_tone = match s.fleet.status {
-        FleetStatus::Disabled => Tone::Neutral,
-        FleetStatus::Connecting | FleetStatus::Reconnecting => Tone::Warning,
-        FleetStatus::Online => Tone::Success,
-        FleetStatus::Error(_) => Tone::Danger,
-    };
-    let header_actions = row()
-        .center_y()
-        .gap(8.0)
-        .child(keyed_badge(
-            "agency-admin-status".to_string(),
-            s.fleet.status.badge_label(),
-            node_tone,
-            t,
-        ))
-        .child(merchant_ui::badge(
-            if node { "Fleet Node" } else { "Solo datos locales" },
-            if node { Tone::Accent } else { Tone::Neutral },
-            t,
-        ));
-
+    let (status_tone, status_title, status_detail) = friendly_admin_status(s);
+    let header_actions = row().center_y().child(keyed_badge(
+        "agency-node-badge".to_string(),
+        status_title,
+        status_tone,
+        t,
+    ));
     let mut scroll = merchant_ui::page_scroll("agency-admin-scroll").child(
         merchant_ui::page_header(
             "agency-admin-head",
             "CONTROL DE AGENCIA",
             "Administración",
-            "",
+            "Servicio, datos y actividad de tu agencia.",
             Some(header_actions),
             t,
         ),
     );
-    scroll = scroll.child(keyed_info_note(
-        "agency-admin-info",
-        if node {
-            "El token viaja solo en cabeceras; nunca se guarda en preferencias."
-        } else {
-            "Sin servicio. Activa Fleet Node local con un clic."
-        },
-        t,
-    ));
-    scroll = scroll.child(
-        tonal_card("agency-location-card", t)
-            .child(card_header_row(
-                &MAP_PIN_ICON,
-                "Ubicación de la agencia",
-                None,
-                t,
-            ))
-            .child(location::user_location_row(s, t)),
-    );
-    if node && let Some(error) = &s.fleet.action_error {
-        scroll = scroll.child(merchant_ui::modal_error(
-            "agency-admin-action-error",
-            error,
-            t,
-        ));
+
+    if s.agency.role_view != FleetRole::Owner {
+        scroll = scroll.child(
+            tonal_card("agency-role-preview-banner", t)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .gap(10.0)
+                        .child(
+                            text(format!(
+                                "Estás viendo la app como {}. Es una vista previa; tus permisos reales no cambiaron.",
+                                s.agency.role_view.label()
+                            ))
+                            .font(theme::CHIP_TITLE)
+                            .color(t.text)
+                            .wrap()
+                            .grow(1.0),
+                        )
+                        .child(merchant_ui::button(
+                            "agency-role-exit",
+                            "Volver a mi vista",
+                            Some(&LOCK_ICON),
+                            false,
+                            t,
+                            |state| { exit_role_preview(state); },
+                        )),
+                ),
+        );
     }
 
-    // 1. Estado del nodo
-    let mut node_card = tonal_card("agency-node-card", t)
-        .child(card_header_row(
-            &ACTIVITY_ICON,
-            "Estado del nodo",
-            Some(keyed_badge(
-                "agency-node-badge".to_string(),
-                s.fleet.status.badge_label(),
-                node_tone,
-                t,
-            )),
-            t,
-        ))
-        .child(
-            row()
-                .key("agency-node-status")
-                .w_full()
-                .child(
-                    text(s.fleet.status.detail_label())
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .wrap(),
-                ),
-        )
-        .child(node_row(
-            "agency-node-row-service",
-            format!("Servicio Fleet Node: {}", snap.service),
-            t,
-        ))
-        .child(node_row(
-            "agency-node-row-backend",
-            format!("Backend Fleet: {}", snap.backend),
-            t,
-        ))
-        .child(node_row(
-            "agency-node-row-storage",
-            format!("Almacén: {}", snap.storage),
-            t,
-        ))
-        .child(node_row(
-            "agency-node-row-counts",
-            format!(
-                "{} · {} · {}",
-                plural(snap.couriers, "courier", "couriers"),
-                plural(snap.pending_invites, "invitación pendiente", "invitaciones pendientes"),
-                plural(snap.open_incidents, "incidente abierto", "incidentes abiertos")
-            ),
-            t,
-        ))
-        .child(node_row(
-            "agency-node-row-last",
-            if node {
-                last_check_label(s)
-            } else {
-                match snap.last_check {
-                    Some(ts) => format!("Última comprobación: {}", format_timestamp(ts)),
-                    None => "Última comprobación: sin comprobar".to_string(),
-                }
-            },
-            t,
-        ));
+    // 1. Servicio de tu agencia
     let env_configured = matches!(crate::fleet_node::FleetConfig::from_env(), Ok(Some(_)));
     let can_activate = !env_configured && (!node || s.fleet.config_error.is_some());
+    let can_manage_agency = can(s.agency.role_view, FleetAction::ManageAgency);
+    let can_diag = can(s.agency.role_view, FleetAction::RunDiagnostics);
     let error_detail = s.fleet.action_error.clone().or_else(|| {
         if node {
             s.fleet
@@ -4724,18 +5333,77 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
             None
         }
     });
-    if let Some(error) = error_detail {
-        node_card = node_card.child(merchant_ui::modal_error(
+    let mut service_card = tonal_card("agency-node-card", t)
+        .child(card_header_row(
+            &ACTIVITY_ICON,
+            "Servicio de tu agencia",
+            None,
+            t,
+        ))
+        .child(
+            text(status_detail)
+                .key("agency-node-status")
+                .font(theme::CARD_TITLE)
+                .color(t.text)
+                .wrap(),
+        );
+    if s.agency.admin_check_pending {
+        service_card = service_card.child(keyed_info_note(
+            "agency-node-check-pending",
+            "Comprobando la conexión…",
+            t,
+        ));
+    } else if let Some(ok) = s.agency.admin_check_ok {
+        let (tone, glyph, label) = if ok {
+            (Tone::Success, &CHECK_ICON, "Conexión verificada")
+        } else {
+            (Tone::Danger, &X_ICON, "No se pudo comprobar la conexión")
+        };
+        let when = s
+            .agency
+            .admin_check_at
+            .map(fleet_node::format_node_timestamp)
+            .unwrap_or_default();
+        service_card = service_card.child(
+            row()
+                .key("agency-node-check-result")
+                .w_full()
+                .center_y()
+                .flex_wrap()
+                .gap(8.0)
+                .child(icon(glyph, 15.0).color(if ok { t.success } else { t.danger }))
+                .child(
+                    text(label)
+                        .font(theme::CHIP_TITLE)
+                        .color(if ok { t.success } else { t.danger }),
+                )
+                .child(
+                    text(if when.is_empty() {
+                        String::new()
+                    } else {
+                        format!("· {when}")
+                    })
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary),
+                ),
+        );
+    }
+    if error_detail.is_some() {
+        service_card = service_card.child(merchant_ui::modal_error(
             "agency-node-error-detail",
-            &error,
+            "No se pudo conectar. Revisa tu conexión e inténtalo de nuevo.",
             t,
         ));
     }
-    if can_activate && can(s.agency.role_view, FleetAction::ManageAgency) {
-        node_card = node_card.child(
+    if can_activate && can_manage_agency {
+        service_card = service_card.child(
             row().w_full().justify_end().child(tx_button(
                 "agency-node-enable".to_string(),
-                if node { "Reintentar" } else { "Activar Fleet Node" },
+                if node {
+                    "Reintentar conexión"
+                } else {
+                    "Activar servicio"
+                },
                 Some(&ACTIVITY_ICON),
                 true,
                 t,
@@ -4743,518 +5411,546 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
                     Ok(()) => toasts::push(
                         state,
                         tx,
-                        "Activando Fleet Node local…",
+                        "Activando el servicio…",
                         ToastKind::Info,
                     ),
                     Err(message) => toasts::push(state, tx, message, ToastKind::Error),
                 },
             )),
         );
-    } else if can(s.agency.role_view, FleetAction::RunDiagnostics) {
-        node_card = node_card.child(
-            row().w_full().justify_end().child(tx_button(
-                "agency-node-check".to_string(),
-                "Comprobar ahora",
+    } else if can_diag {
+        let checking = s.agency.admin_check_pending;
+        service_card = service_card.child(
+            row().w_full().justify_end().child(ui::button(
+                "agency-node-check",
+                if checking {
+                    "Comprobando…"
+                } else {
+                    "Comprobar conexión"
+                },
                 Some(&ACTIVITY_ICON),
-                false,
+                ButtonTone::Secondary,
+                ButtonSize::Regular,
+                checking.then_some("Comprobando la conexión…"),
                 t,
-                |state, tx| {
+                |state| {
+                    let node = state.fleet.configured();
                     if run_diagnostics(state) {
-                        toasts::push(
-                            state,
-                            tx,
-                            if state.fleet.configured() {
-                                "Comprobación solicitada al Fleet Node"
-                            } else {
-                                "Comprobación local registrada"
-                            },
-                            ToastKind::Info,
-                        );
+                        state.agency.admin_check_pending = node;
+                        state.agency.admin_check_ok = if node { None } else { Some(true) };
+                        state.agency.admin_check_at = Some(fleet_node::unix_ms());
                     }
                 },
             )),
         );
     } else {
-        node_card = node_card.child(denied_row(
+        service_card = service_card.child(denied_row(
             "agency-node-denied",
-            "Sin permiso para ejecutar diagnóstico en tu rol local.",
+            "Sin permiso para comprobar el servicio en tu vista actual.",
             t,
         ));
     }
-    scroll = scroll.child(node_card);
-
-    // 2. Permisos locales
-    let mut role_card = tonal_card("agency-role-card", t)
-        .child(card_header_row(
-            &LOCK_ICON,
-            "Permisos locales",
-            Some(keyed_badge(
-                "agency-role-current".to_string(),
-                s.agency.role_view.label(),
-                Tone::Accent,
+    service_card = service_card.child(admin_disclosure(
+        "admin-tech-open",
+        if s.agency.admin_tech_open {
+            "Ocultar detalles técnicos"
+        } else {
+            "Ver detalles técnicos"
+        },
+        s.agency.admin_tech_open,
+        t,
+        |state| state.agency.admin_tech_open = !state.agency.admin_tech_open,
+    ));
+    if s.agency.admin_tech_open {
+        let snap = node_snapshot(s);
+        let mut tech = col().key("agency-admin-tech").w_full().gap(8.0);
+        if let Some(error) = &error_detail {
+            tech = tech.child(merchant_ui::modal_error(
+                "agency-admin-tech-error",
+                error,
                 t,
-            )),
+            ));
+        }
+        tech = tech
+            .child(node_row(
+                "agency-node-row-service",
+                format!("Servicio: {}", snap.service),
+                t,
+            ))
+            .child(node_row(
+                "agency-node-row-backend",
+                format!("Conexión: {}", snap.backend),
+                t,
+            ))
+            .child(node_row(
+                "agency-node-row-storage",
+                format!("Almacén: {}", snap.storage),
+                t,
+            ))
+            .child(node_row(
+                "agency-node-row-counts",
+                format!(
+                    "{} · {} · {}",
+                    plural(snap.couriers, "courier", "couriers"),
+                    plural(
+                        snap.pending_invites,
+                        "invitación pendiente",
+                        "invitaciones pendientes"
+                    ),
+                    plural(
+                        snap.open_incidents,
+                        "incidente abierto",
+                        "incidentes abiertos"
+                    )
+                ),
+                t,
+            ))
+            .child(node_row(
+                "agency-node-row-last",
+                last_check_label(s),
+                t,
+            ));
+        let rows = diagnostics_rows(s);
+        let mut diag_card = tonal_card("agency-diagnostics-card", t)
+            .child(card_header_row(
+                &ACTIVITY_ICON,
+                "Información técnica",
+                None,
+                t,
+            ))
+            .child(
+                row()
+                    .key("agency-diagnostics-last")
+                    .w_full()
+                    .child(
+                        text(last_check_label(s))
+                            .font(theme::CARD_TITLE)
+                            .color(t.text)
+                            .wrap(),
+                    ),
+            );
+        let diag_keys = [
+            "agency-diag-owner",
+            "agency-diag-couriers",
+            "agency-diag-invites",
+            "agency-diag-incidents",
+            "agency-diag-audit",
+            "agency-diag-retention",
+            "agency-diag-network",
+            "agency-diag-gps",
+            "agency-diag-storage",
+        ];
+        let mut diag_list = col().key("agency-diagnostics-list").w_full().gap(6.0);
+        for (idx, key) in diag_keys.iter().enumerate() {
+            if let Some((label, value)) = rows.get(idx) {
+                diag_list = diag_list.child(
+                    row()
+                        .key(*key)
+                        .w_full()
+                        .flex_wrap()
+                        .gap(6.0)
+                        .child(
+                            text(format!("{label}:"))
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary),
+                        )
+                        .child(
+                            text(value.clone())
+                                .font(theme::CHIP_TITLE)
+                                .color(t.text)
+                                .wrap(),
+                        ),
+                );
+            }
+        }
+        diag_card = diag_card.child(diag_list);
+        service_card = service_card.child(tech).child(diag_card);
+    }
+    scroll = scroll.child(service_card);
+
+    // 2. Privacidad y datos
+    let can_retention = can(s.agency.role_view, FleetAction::ApplyRetention);
+    let selected_scopes = admin_selected_scopes(s, node);
+    let mut data_card = tonal_card("agency-retention-card", t)
+        .child(card_header_row(
+            &CLOCK_ICON,
+            "Privacidad y datos",
+            None,
             t,
         ))
-        .child(
-            row()
-                .key("agency-role-note")
-                .w_full()
-                .child(
-                    text("Vista de permisos local. No es autenticación multiusuario ni un límite de seguridad del sistema operativo.")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                ),
-        );
-    if owner {
-        role_card = role_card.child(role_pill_row(s, t));
-    } else {
-        role_card = role_card.child(
-            row().w_full().child(merchant_ui::button(
-                "agency-role-exit",
-                "Volver a propietario (vista local)",
-                Some(&LOCK_ICON),
-                false,
-                t,
-                |state| {
-                    exit_role_preview(state);
-                },
-            )),
-        );
-    }
-    let mut matrix = row()
-        .key("agency-role-matrix")
-        .w_full()
-        .flex_wrap()
-        .gap(8.0);
-    for role in FleetRole::all() {
-        let allowed: Vec<&'static str> = FleetAction::all()
-            .into_iter()
-            .filter(|action| can(role, *action))
-            .map(|action| action.label())
-            .collect();
-        let actions_copy = if allowed.is_empty() {
-            "Sin acciones".to_string()
-        } else {
-            allowed.join(", ")
-        };
-        matrix = matrix.child(
-            col()
-                .key(format!("agency-role-row-{}", role.code()))
-                .min_w(260.0)
-                .grow(1.0)
-                .padding(10.0)
-                .gap(2.0)
-                .radius(12.0)
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text(role.label())
-                        .font(theme::CARD_TITLE)
-                        .color(t.text),
-                )
-                .child(
-                    text(actions_copy)
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                ),
-        );
-    }
-    role_card = role_card.child(matrix);
-    scroll = scroll.child(role_card);
-
-    // 3. Retención y borrado manual
-    let can_retention = can(s.agency.role_view, FleetAction::ApplyRetention);
-    let mut retention_card = if node {
-        let last = match s.fleet.retention_last_ms {
+        .child(hint(
+            if node {
+                "Solo se borra lo que el servicio ya considera vencido. La limpieza queda registrada."
+            } else {
+                "Estos datos están solo en este equipo. No se borran solos."
+            },
+            t,
+        ));
+    let last = if node {
+        match s.fleet.retention_last_ms {
             Some(ms) => format!(
                 "Última limpieza: {} · {} registros eliminados",
                 fleet_node::format_node_timestamp(ms),
                 s.fleet.retention_deleted
             ),
-            None => "Sin limpiezas manuales en el Fleet Node".to_string(),
-        };
-        let mut card = tonal_card("agency-retention-card", t)
-            .child(card_header_row(
-                &CLOCK_ICON,
-                "Datos retenidos",
-                Some(merchant_ui::badge("Nodo", Tone::Neutral, t)),
-                t,
-            ))
-            .child(hint(
-                "Elige qué datos vencidos eliminar. El nodo registra la limpieza en auditoría.",
-                t,
-            ))
-            .child(retention_scope_toggles(s, t, true, can_retention))
-            .child(
-                row().key("agency-retention-last").w_full().child(
-                    text(last)
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                ),
-            );
-        if can_retention {
-            card = card.child(
-                row().w_full().justify_end().child(merchant_ui::button(
-                    "agency-retention-apply",
-                    "Eliminar datos retenidos",
-                    Some(&TRASH_ICON),
-                    false,
-                    t,
-                    |state| open_confirm_retention(state),
-                )),
-            );
-        } else {
-            card = card.child(denied_row(
-                "agency-retention-denied",
-                "Sin permiso para eliminar datos retenidos en tu rol local.",
-                t,
-            ));
+            None => "Sin limpiezas manuales todavía".to_string(),
         }
-        card
     } else {
-        let mut card = tonal_card("agency-retention-card", t)
-            .child(card_header_row(
-                &CLOCK_ICON,
-                "Datos retenidos",
-                Some(merchant_ui::badge(
-                    format!(
-                        "{} / {} días",
-                        s.agency.retention.audit_days, s.agency.retention.incident_days
-                    ),
-                    Tone::Neutral,
-                    t,
-                )),
-                t,
-            ))
-            .child(hint(
-                "Solo datos locales: auditoría, incidentes resueltos e invitaciones antiguas.",
-                t,
-            ));
-        if can_retention {
-            card = card
-                .child(
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .child(field_label("Auditoría", t))
-                        .child(retention_preset_row(s, t, true, true)),
-                )
-                .child(
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .child(field_label("Incidentes resueltos", t))
-                        .child(retention_preset_row(s, t, false, true)),
-                )
-                .child(retention_scope_toggles(s, t, false, true));
-        } else {
-            card = card
-                .child(hint(
-                    format!(
-                        "Auditoría {} días · incidentes resueltos {} días",
-                        s.agency.retention.audit_days, s.agency.retention.incident_days
-                    ),
-                    t,
-                ))
-                .child(denied_row(
-                    "agency-retention-denied",
-                    "Sin permiso para modificar la retención local.",
-                    t,
-                ));
-        }
-        let retention_last = match s.agency.retention.last_applied_at {
+        match s.agency.retention.last_applied_at {
             Some(ts) => format!(
                 "Última limpieza: {} · {} registros eliminados",
                 format_timestamp(ts),
                 s.agency.retention.last_removed
             ),
-            None => "Sin limpiezas manuales".to_string(),
-        };
-        card = card.child(
-            row().key("agency-retention-last").w_full().child(
-                text(retention_last)
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary),
-            ),
-        );
-        if can_retention {
-            card = card.child(
-                row().w_full().justify_end().child(merchant_ui::button(
+            None => "Sin limpiezas manuales todavía".to_string(),
+        }
+    };
+    data_card = data_card.child(
+        row().key("agency-retention-last").w_full().child(
+            text(last)
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .wrap(),
+        ),
+    );
+    if can_retention {
+        let disabled_reason = (selected_scopes == 0)
+            .then_some("Selecciona al menos un tipo de dato para limpiar.");
+        data_card = data_card
+            .child(
+                text(if selected_scopes == 0 {
+                    "No hay datos seleccionados.".to_string()
+                } else {
+                    format!("Se incluyen {selected_scopes} tipos de datos.")
+                })
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+            )
+            .child(
+                row().w_full().justify_end().child(ui::button(
                     "agency-retention-apply",
-                    "Eliminar datos retenidos",
+                    "Limpiar datos vencidos…",
                     Some(&TRASH_ICON),
-                    false,
+                    ButtonTone::Danger,
+                    ButtonSize::Regular,
+                    disabled_reason,
                     t,
                     |state| open_confirm_retention(state),
                 )),
-            );
+            )
+            .child(admin_disclosure(
+                "admin-cleanup-open",
+                if s.agency.admin_cleanup_open {
+                    "Ocultar opciones de limpieza"
+                } else if node {
+                    "Elegir qué se limpia"
+                } else {
+                    "Cambiar tiempos y qué se limpia"
+                },
+                s.agency.admin_cleanup_open,
+                t,
+                |state| state.agency.admin_cleanup_open = !state.agency.admin_cleanup_open,
+            ));
+        if s.agency.admin_cleanup_open {
+            let mut cleanup = col().key("agency-admin-cleanup").w_full().gap(8.0);
+            if !node {
+                cleanup = cleanup
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(6.0)
+                            .child(field_label("Historial de cambios", t))
+                            .child(retention_preset_row(s, t, true, true)),
+                    )
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(6.0)
+                            .child(field_label("Incidentes resueltos", t))
+                            .child(retention_preset_row(s, t, false, true)),
+                    );
+            }
+            cleanup = cleanup
+                .child(retention_scope_toggles(s, t, node, true))
+                .child(hint(
+                    "Estos cambios se aplican a la próxima limpieza.",
+                    t,
+                ));
+            data_card = data_card.child(cleanup);
         }
-        card
-    };
-    scroll = scroll.child(retention_card);
+    } else {
+        data_card = data_card.child(denied_row(
+            "agency-retention-denied",
+            "Sin permiso para limpiar datos en tu vista actual.",
+            t,
+        ));
+    }
+    scroll = scroll.child(data_card);
 
-    // 4. Diagnóstico
-    let mut diag_card = tonal_card("agency-diagnostics-card", t)
+    // 3. Actividad reciente
+    let can_audit = can(s.agency.role_view, FleetAction::ReadAudit);
+    let audit_count = if node {
+        s.fleet.audit.len()
+    } else {
+        s.agency.audit.len()
+    };
+    let mut audit_card = tonal_card("agency-audit-card", t)
         .child(card_header_row(
-            &ACTIVITY_ICON,
-            if node {
-                "Diagnóstico del Fleet Node"
+            &LIST_ICON,
+            "Actividad reciente",
+            Some(count_chip(
+                "agency-audit-count".to_string(),
+                format!(
+                    "{} {}",
+                    audit_count,
+                    if audit_count == 1 { "evento" } else { "eventos" }
+                ),
+                t,
+            )),
+            t,
+        ))
+        .child(hint(
+            "Sin ubicaciones, tokens, credenciales ni documentos.",
+            t,
+        ));
+    if !can_audit {
+        audit_card = audit_card.child(denied_row(
+            "agency-audit-denied",
+            "Sin permiso para ver la actividad en tu vista actual.",
+            t,
+        ));
+    } else if audit_count == 0 {
+        audit_card = audit_card.child(merchant_ui::empty_state(
+            "agency-audit-empty",
+            &LIST_ICON,
+            "Sin actividad todavía",
+            "Las acciones de tu agencia aparecerán aquí.",
+            None,
+            t,
+        ));
+    } else {
+        if !s.agency.admin_audit_open {
+            let now = if node {
+                fleet_node::node_time_secs(s.fleet.node_now_ms())
             } else {
-                "Diagnóstico local"
+                s.agency.now_epoch
+            };
+            let row_tokens = *t;
+            let mut recent = col().key("agency-audit-recent").w_full().gap(8.0);
+            if node {
+                for event in s.fleet.audit.iter().rev().take(3) {
+                    recent = recent.child(node_audit_row(event, now, &row_tokens));
+                }
+            } else {
+                for event in s.agency.audit.iter().rev().take(3) {
+                    recent = recent.child(local_audit_row(event, now, &row_tokens));
+                }
+            }
+            audit_card = audit_card.child(recent);
+        }
+        audit_card = audit_card.child(merchant_ui::button(
+            "admin-audit-open",
+            if s.agency.admin_audit_open {
+                "Ocultar actividad".to_string()
+            } else {
+                format!("Ver toda la actividad ({audit_count})")
             },
+            None,
+            false,
+            t,
+            |state| state.agency.admin_audit_open = !state.agency.admin_audit_open,
+        ));
+        if s.agency.admin_audit_open {
+            if node {
+                let now = fleet_node::node_time_secs(s.fleet.node_now_ms());
+                let row_tokens = *t;
+                let count = s.fleet.audit.len();
+                let list = col()
+                    .key("agency-audit-list")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        AUDIT_ROW_STRIDE,
+                        |state: &State, i| {
+                            let idx = state
+                                .fleet
+                                .audit
+                                .len()
+                                .saturating_sub(1)
+                                .saturating_sub(i);
+                            format!(
+                                "agency-audit-{}",
+                                state
+                                    .fleet
+                                    .audit
+                                    .get(idx)
+                                    .map(|event| event.id)
+                                    .unwrap_or(-1)
+                            )
+                            .into()
+                        },
+                        move |state: &State, i| {
+                            let idx = state
+                                .fleet
+                                .audit
+                                .len()
+                                .saturating_sub(1)
+                                .saturating_sub(i);
+                            state
+                                .fleet
+                                .audit
+                                .get(idx)
+                                .map(|event| {
+                                    audit_row_slot(node_audit_row(event, now, &row_tokens))
+                                })
+                                .unwrap_or_else(|| el().w_full().h(AUDIT_ROW_STRIDE))
+                        },
+                    );
+                audit_card = audit_card.child(audit_viewport(list, t));
+            } else {
+                let now = s.agency.now_epoch;
+                let row_tokens = *t;
+                let count = s.agency.audit.len();
+                let list = col()
+                    .key("agency-audit-list")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        AUDIT_ROW_STRIDE,
+                        |state: &State, i| {
+                            let idx = state
+                                .agency
+                                .audit
+                                .len()
+                                .saturating_sub(1)
+                                .saturating_sub(i);
+                            format!(
+                                "agency-audit-{}",
+                                state
+                                    .agency
+                                    .audit
+                                    .get(idx)
+                                    .map(|event| event.id)
+                                    .unwrap_or(0)
+                            )
+                            .into()
+                        },
+                        move |state: &State, i| {
+                            let idx = state
+                                .agency
+                                .audit
+                                .len()
+                                .saturating_sub(1)
+                                .saturating_sub(i);
+                            state
+                                .agency
+                                .audit
+                                .get(idx)
+                                .map(|event| {
+                                    audit_row_slot(local_audit_row(event, now, &row_tokens))
+                                })
+                                .unwrap_or_else(|| el().w_full().h(AUDIT_ROW_STRIDE))
+                        },
+                    );
+                audit_card = audit_card.child(audit_viewport(list, t));
+            }
+        }
+    }
+    scroll = scroll.child(audit_card);
+
+    // 4. Más opciones (role preview)
+    let mut advanced = tonal_card("agency-advanced-card", t)
+        .child(card_header_row(
+            &LOCK_ICON,
+            "Más opciones",
             None,
             t,
         ))
-        .child(
-            row()
-                .key("agency-diagnostics-last")
-                .w_full()
-                .child(
-                    text(last_check_copy)
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .wrap(),
-                ),
-        );
-    if can(s.agency.role_view, FleetAction::RunDiagnostics) {
-        diag_card = diag_card.child(
-            row().w_full().justify_end().child(merchant_ui::button(
-                "agency-diagnostics-run",
-                "Ejecutar diagnóstico",
-                Some(&ACTIVITY_ICON),
-                false,
+        .child(admin_disclosure(
+            "admin-advanced-open",
+            if s.agency.admin_advanced_open {
+                "Ocultar opciones"
+            } else {
+                "Mostrar opciones"
+            },
+            s.agency.admin_advanced_open,
+            t,
+            |state| state.agency.admin_advanced_open = !state.agency.admin_advanced_open,
+        ));
+    if s.agency.admin_advanced_open {
+        let mut role_card = tonal_card("agency-role-card", t)
+            .child(card_header_row(
+                &LOCK_ICON,
+                "Probar cómo lo ven otros roles",
+                Some(keyed_badge(
+                    "agency-role-current".to_string(),
+                    s.agency.role_view.label(),
+                    Tone::Accent,
+                    t,
+                )),
                 t,
-                |state| {
-                    let _ = run_diagnostics(state);
-                },
-            )),
-        );
-    }
-    let diag_keys = [
-        "agency-diag-owner",
-        "agency-diag-couriers",
-        "agency-diag-invites",
-        "agency-diag-incidents",
-        "agency-diag-audit",
-        "agency-diag-retention",
-        "agency-diag-network",
-        "agency-diag-gps",
-        "agency-diag-storage",
-    ];
-    let mut diag_list = col().key("agency-diagnostics-list").w_full().gap(6.0);
-    for (idx, key) in diag_keys.iter().enumerate() {
-        if let Some((label, value)) = rows.get(idx) {
-            diag_list = diag_list.child(
+            ))
+            .child(
                 row()
-                    .key(*key)
+                    .key("agency-role-note")
                     .w_full()
-                    .flex_wrap()
-                    .gap(6.0)
                     .child(
-                        text(format!("{label}:"))
+                        text("Solo cambia lo que ves en esta sesión. No crea usuarios ni cambia permisos reales.")
                             .font(theme::CHIP_SUB)
-                            .color(t.text_secondary),
+                            .color(t.text_secondary)
+                            .wrap(),
+                    ),
+            )
+            .child(role_pill_row(s, t));
+        let mut matrix = row()
+            .key("agency-role-matrix")
+            .w_full()
+            .flex_wrap()
+            .gap(8.0);
+        for role in FleetRole::all() {
+            let allowed: Vec<&'static str> = FleetAction::all()
+                .into_iter()
+                .filter(|action| can(role, *action))
+                .map(|action| action.label())
+                .collect();
+            let actions_copy = if allowed.is_empty() {
+                "Sin acciones".to_string()
+            } else {
+                allowed.join(", ")
+            };
+            matrix = matrix.child(
+                col()
+                    .key(format!("agency-role-row-{}", role.code()))
+                    .min_w(260.0)
+                    .grow(1.0)
+                    .padding(10.0)
+                    .gap(2.0)
+                    .radius(12.0)
+                    .fill(t.panel)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .child(
+                        text(role.label())
+                            .font(theme::CARD_TITLE)
+                            .color(t.text),
                     )
                     .child(
-                        text(value.clone())
-                            .font(theme::CHIP_TITLE)
-                            .color(t.text)
+                        text(actions_copy)
+                            .font(theme::CHIP_SUB)
+                            .color(t.text_secondary)
                             .wrap(),
                     ),
             );
         }
+        role_card = role_card.child(matrix);
+        advanced = advanced.child(role_card);
     }
-    diag_card = diag_card.child(diag_list);
-    scroll = scroll.child(diag_card);
-
-    // 5. Auditoría
-    if node {
-        let mut audit_card = tonal_card("agency-audit-card", t)
-            .child(card_header_row(
-                &LIST_ICON,
-                "Auditoría del Fleet Node",
-                Some(count_chip(
-                    "agency-audit-count".to_string(),
-                    format!("{} eventos", s.fleet.audit.len()),
-                    t,
-                )),
-                t,
-            ))
-            .child(hint(
-                "Datos del Fleet Node. Sin ubicaciones, tokens, credenciales ni documentos.",
-                t,
-            ));
-        if !can(s.agency.role_view, FleetAction::ReadAudit) {
-            audit_card = audit_card.child(denied_row(
-                "agency-audit-denied",
-                "Sin permiso para leer la auditoría en tu rol local.",
-                t,
-            ));
-        } else if s.fleet.audit.is_empty() {
-            audit_card = audit_card.child(merchant_ui::empty_state(
-                "agency-audit-empty",
-                &LIST_ICON,
-                "Sin eventos de auditoría del nodo",
-                "Las acciones del Fleet Node aparecerán aquí con actor, acción y motivo.",
-                None,
-                t,
-            ));
-        } else {
-            let now = fleet_node::node_time_secs(s.fleet.node_now_ms());
-            let mut list = col().key("agency-audit-list").w_full().gap(8.0);
-            for event in s.fleet.audit.iter().rev().take(40) {
-                let mut entry = col()
-                    .key(format!("agency-audit-{}", event.id))
-                    .w_full()
-                    .padding(10.0)
-                    .gap(2.0)
-                    .radius(12.0)
-                    .fill(t.panel)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .child(
-                        row()
-                            .w_full()
-                            .flex_wrap()
-                            .center_y()
-                            .gap(6.0)
-                            .child(
-                                text(event.action.clone())
-                                    .font(theme::CARD_TITLE)
-                                    .color(t.text),
-                            )
-                            .child(
-                                text(event
-                                    .target_id
-                                    .as_deref()
-                                    .map(fleet_node::short_id)
-                                    .filter(|target| !target.is_empty())
-                                    .unwrap_or_else(|| "—".to_string()))
-                                .font(theme::CHIP_TITLE)
-                                .color(t.text_secondary),
-                            ),
-                    )
-                    .child(
-                        text(format!(
-                            "{} · {}",
-                            event.actor_id,
-                            age_label(now, fleet_node::node_time_secs(event.created_at))
-                        ))
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                    );
-                if let Some(reason) = event.reason.as_deref().filter(|reason| !reason.is_empty()) {
-                    entry = entry.child(
-                        text(reason.to_string())
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary)
-                            .wrap(),
-                    );
-                }
-                list = list.child(entry);
-            }
-            audit_card = audit_card.child(list);
-        }
-        scroll = scroll.child(audit_card);
-    } else {
-        let mut audit_card = tonal_card("agency-audit-card", t)
-            .child(card_header_row(
-                &LIST_ICON,
-                "Auditoría local",
-                Some(count_chip(
-                    "agency-audit-count".to_string(),
-                    format!("{} / {}", s.agency.audit.len(), MAX_AUDIT),
-                    t,
-                )),
-                t,
-            ))
-            .child(hint(
-                "Sin ubicaciones, tokens ni documentos. Se conservan los últimos 256 eventos.",
-                t,
-            ));
-        if !can(s.agency.role_view, FleetAction::ReadAudit) {
-            audit_card = audit_card.child(denied_row(
-                "agency-audit-denied",
-                "Sin permiso para leer la auditoría en tu rol local.",
-                t,
-            ));
-        } else if s.agency.audit.is_empty() {
-            audit_card = audit_card.child(merchant_ui::empty_state(
-                "agency-audit-empty",
-                &LIST_ICON,
-                "Sin eventos de auditoría",
-                "Las acciones locales de la flota aparecerán aquí con actor, acción y motivo.",
-                None,
-                t,
-            ));
-        } else {
-            let now = s.agency.now_epoch;
-            let mut list = col().key("agency-audit-list").w_full().gap(8.0);
-            for event in s.agency.audit.iter().rev().take(40) {
-                let mut entry = col()
-                    .key(format!("agency-audit-{}", event.id))
-                    .w_full()
-                    .padding(10.0)
-                    .gap(2.0)
-                    .radius(12.0)
-                    .fill(t.panel)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .child(
-                        row()
-                            .w_full()
-                            .flex_wrap()
-                            .center_y()
-                            .gap(6.0)
-                            .child(
-                                text(event.action.label())
-                                    .font(theme::CARD_TITLE)
-                                    .color(t.text),
-                            )
-                            .child(
-                                text(if event.target.is_empty() {
-                                    "—".to_string()
-                                } else {
-                                    event.target.clone()
-                                })
-                                .font(theme::CHIP_TITLE)
-                                .color(t.text_secondary),
-                            ),
-                    )
-                    .child(
-                        text(format!(
-                            "{} · {} · {}",
-                            event.actor,
-                            event.role.label(),
-                            age_label(now, event.at)
-                        ))
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                    );
-                if !event.reason.is_empty() {
-                    entry = entry.child(
-                        text(event.reason.clone())
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary)
-                            .wrap(),
-                    );
-                }
-                list = list.child(entry);
-            }
-            audit_card = audit_card.child(list);
-        }
-        scroll = scroll.child(audit_card);
-    }
+    scroll = scroll.child(advanced);
 
     panel_shell("panel-left", t).child(scroll)
 }
-
 fn node_row(key: &'static str, copy: String, t: &Tokens) -> El {
     let mut row = row()
         .key(key)
@@ -5368,6 +6064,22 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
                 ),
             )
         }
+        ConfirmKind::RemoveNodeCourier(id) => {
+            let name = s
+                .fleet
+                .couriers
+                .iter()
+                .find(|courier| courier.member.id == id)
+                .map(fleet_node::courier_label)
+                .unwrap_or_else(|| format!("Courier {}", fleet_node::short_id(&id)));
+            (
+                "Eliminar courier",
+                "Eliminar",
+                format!(
+                    "Courier: {name}. Se revoca su acceso, se cierran sus dispositivos y sesiones y se termina su turno activo. El Fleet Node conserva el registro de auditoría."
+                ),
+            )
+        }
         ConfirmKind::ApplyRetention => {
             let node = s.fleet.configured();
             let selected: Vec<&'static str> = RetentionTarget::all()
@@ -5422,7 +6134,7 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
         "agency-confirm-form",
         "CONFIRMACIÓN",
         title,
-        &LOCK_ICON,
+        &TRASH_ICON,
         460.0,
         "agency-confirm-close",
         close_confirm,
@@ -5442,6 +6154,9 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
         ConfirmKind::DeleteNodeInvite(_) => {
             s.fleet.action_pending == Some(fleet_node::ActionKind::InviteDelete)
         }
+        ConfirmKind::RemoveNodeCourier(_) => {
+            s.fleet.action_pending == Some(fleet_node::ActionKind::CourierRevoke)
+        }
         ConfirmKind::ApplyRetention => {
             s.fleet.configured()
                 && s.fleet.action_pending == Some(fleet_node::ActionKind::Retention)
@@ -5455,7 +6170,8 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
             t,
         ));
     }
-    body = body.child(hint(description, t));
+    body = body
+        .child(text(description.clone()).font(theme::BODY).color(t.text).wrap());
     let node_retention =
         matches!(&draft.kind, ConfirmKind::ApplyRetention) && s.fleet.configured();
     if node_retention {
@@ -5467,7 +6183,7 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
         body = body
             .child(merchant_ui::field(
                 "agency-confirm-reason",
-                "Motivo",
+                "Motivo (obligatorio)",
                 "Explica por qué…",
                 &draft.reason,
                 |state| {
@@ -5489,17 +6205,39 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
                 t,
             ));
     }
-    body = body.child(merchant_ui::modal_actions(
-            "agency-confirm-cancel",
-            "Cancelar",
-            close_confirm,
-            "agency-confirm-save",
-            save_label,
-            |state| {
-                let _ = save_confirm(state);
-            },
-            t,
-        ));
+    let pending_reason = pending.then_some("Procesando en el Fleet Node…");
+    body = body
+        .child(merchant_ui::divider(t))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_end()
+                .flex_wrap()
+                .gap(8.0)
+                .child(ui::button(
+                    "agency-confirm-cancel",
+                    "Cancelar",
+                    None,
+                    ButtonTone::Secondary,
+                    ButtonSize::Regular,
+                    pending_reason,
+                    t,
+                    close_confirm,
+                ))
+                .child(ui::button(
+                    "agency-confirm-save",
+                    save_label,
+                    None,
+                    ButtonTone::Danger,
+                    ButtonSize::Regular,
+                    pending_reason,
+                    t,
+                    |state| {
+                        let _ = save_confirm(state);
+                    },
+                )),
+        );
     modal_scrim("agency-confirm-scrim", t, body)
 }
 
@@ -6262,6 +7000,7 @@ mod tests {
                 verification_epoch: 1,
                 joined_at: now - 1000,
                 revoked_at: None,
+                profile: None,
             },
             devices: Vec::new(),
             active_shift: Some(fleet_protocol::types::Shift {

@@ -9,16 +9,17 @@
 
 use std::time::Duration;
 
-use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Align, El, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::agency_ops;
 use crate::fleet_node::{self, CourierFix, FleetStatus};
 use crate::icons::{
-    ACTIVITY_ICON, BANKNOTE_ICON, CHECK_ICON, CUSTOMERS_ICON, LOCK_ICON, REPEAT_ICON,
-    TRUCK_ICON, X_ICON,
+    ACTIVITY_ICON, CHECK_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOADER_ICON, LOCATE_ICON, LOCK_ICON,
+    MAP_PIN_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON, SHIELD_ICON, STAR_ICON, TRUCK_ICON, X_ICON,
 };
 use crate::location;
+use crate::merchant_ui;
 use crate::roles::{Kpi, empty_state, kpi_row, section_header};
 use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
@@ -112,6 +113,8 @@ pub struct AgencyState {
     pub next_invite_id: u32,
     pub incidents: Vec<agency_ops::Incident>,
     pub incident_modal: Option<agency_ops::IncidentModal>,
+    /// Fleet Node incident id open in the read-only consult modal (session-only).
+    pub incident_detail: Option<String>,
     pub incident_filter: agency_ops::IncidentFilter,
     pub next_incident_id: u32,
     pub audit: Vec<agency_ops::AuditEvent>,
@@ -123,6 +126,19 @@ pub struct AgencyState {
     pub retention_scope: agency_ops::RetentionScope,
     pub diagnostics_last: Option<u64>,
     pub confirm_modal: Option<agency_ops::ConfirmDraft>,
+    /// Session-only Administración disclosures; never persisted.
+    pub admin_tech_open: bool,
+    pub admin_cleanup_open: bool,
+    pub admin_audit_open: bool,
+    pub admin_advanced_open: bool,
+    /// Result of the most recent manual connection check (session-only).
+    pub admin_check_pending: bool,
+    pub admin_check_ok: Option<bool>,
+    pub admin_check_at: Option<i64>,
+    /// Session-only manual map view. `None` follows the live auto-fit.
+    pub map_center: Option<(f32, f32)>,
+    pub map_zoom: Option<u8>,
+    pub map_drag_start: Option<(f64, f64)>,
     /// Transient wall-clock seconds refreshed by `advance` and mutations.
     pub now_epoch: u64,
 }
@@ -149,6 +165,7 @@ impl Default for AgencyState {
             next_invite_id: 1,
             incidents: Vec::new(),
             incident_modal: None,
+            incident_detail: None,
             incident_filter: agency_ops::IncidentFilter::All,
             next_incident_id: 1,
             audit: Vec::new(),
@@ -158,6 +175,16 @@ impl Default for AgencyState {
             retention_scope: agency_ops::RetentionScope::default(),
             diagnostics_last: None,
             confirm_modal: None,
+            admin_tech_open: false,
+            admin_cleanup_open: false,
+            admin_audit_open: false,
+            admin_advanced_open: false,
+            admin_check_pending: false,
+            admin_check_ok: None,
+            admin_check_at: None,
+            map_center: None,
+            map_zoom: None,
+            map_drag_start: None,
             now_epoch: agency_ops::unix_now(),
         }
     }
@@ -196,6 +223,7 @@ pub fn bind_owner(state: &mut State, email: &str) {
             next_invite_id: state.agency.next_invite_id,
             incidents: state.agency.incidents.clone(),
             incident_modal: None,
+            incident_detail: None,
             incident_filter: agency_ops::IncidentFilter::All,
             next_incident_id: state.agency.next_incident_id,
             audit: state.agency.audit.clone(),
@@ -205,6 +233,16 @@ pub fn bind_owner(state: &mut State, email: &str) {
             retention_scope: state.agency.retention_scope,
             diagnostics_last: state.agency.diagnostics_last,
             confirm_modal: None,
+            admin_tech_open: false,
+            admin_cleanup_open: false,
+            admin_audit_open: false,
+            admin_advanced_open: false,
+            admin_check_pending: false,
+            admin_check_ok: None,
+            admin_check_at: None,
+            map_center: None,
+            map_zoom: None,
+            map_drag_start: None,
             now_epoch: agency_ops::unix_now(),
         };
     }
@@ -383,6 +421,7 @@ pub fn save_rename(s: &mut State) {
         "Agencia",
         name,
     );
+    crate::fleet_node::sync_fleet_identity(s);
 }
 
 pub(crate) fn remove_courier_with_reason(s: &mut State, id: u32, reason: &str) -> bool {
@@ -610,33 +649,18 @@ fn pill_button(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let is_default = key == "agency-add-save" || key == "agency-rename-save";
-    let mut button = interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(34.0)
-            .px(12.0)
-            .gap(6.0)
-            .radius(17.0)
-            .center_y()
-            .fill(if primary { t.accent } else { t.panel })
-            .border(1.0, if primary { t.accent } else { t.panel_border })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if primary { t.accent_hover } else { t.control_strong })
-            .press_fill(if primary { t.accent_press } else { t.control_strong })
-            .on_press(move |state: &mut State| on_press(state))
-            .child(
-                text(label)
-                    .font(theme::TAB_LABEL)
-                    .color(if primary { t.on_accent } else { t.text }),
-            ),
-    );
+    use crate::ui::{ButtonSize, ButtonTone, button};
+    let tone = if primary {
+        ButtonTone::Primary
+    } else {
+        ButtonTone::Secondary
+    };
+    let size = if primary {
+        ButtonSize::Regular
+    } else {
+        ButtonSize::Compact
+    };
+    let mut button = button(key, label, None, tone, size, None, t, on_press);
     if is_default {
         button = button.default_button();
     }
@@ -652,7 +676,7 @@ fn badge(label: String, t: &Tokens) -> El {
         .fill(t.control_strong)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
+        .child(text(label).font(theme::CHIP_SUB).color(t.text))
 }
 
 /// Courier admin dashboard: real Fleet Node metrics only.
@@ -666,8 +690,8 @@ pub fn dashboard_panel(s: &State, t: &Tokens) -> El {
         "agency-scroll",
         "agency-empty",
         "Sin servicio",
-        "Sin couriers vinculados",
-        "Solo se muestran couriers reales vinculados con invitación QR o código. Activa Fleet Node para encender el servicio local.",
+        "Fleet Node desactivado",
+        "Activa el servicio para ver couriers, mapa y métricas en vivo.",
     )
 }
 
@@ -689,7 +713,7 @@ fn service_unavailable_panel(
         s.agency.role_view,
         agency_ops::FleetAction::ManageAgency,
     );
-    let mut actions = row().flex_wrap().gap(8.0);
+    let mut actions = row().center_y().flex_wrap().gap(8.0);
     if can_manage_agency {
         actions = actions.child(pill_button(
             "agency-node-enable".to_string(),
@@ -719,31 +743,31 @@ fn service_unavailable_panel(
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
-        .gap(18.0)
+        .gap(22.0)
         .child(
             row()
                 .key("agency-head")
                 .w_full()
+                .flex_wrap()
                 .center_y()
                 .justify_between()
                 .gap(10.0)
                 .child(
                     col()
-                        .gap(1.0)
-                        .child(
-                            text("AGENCIA")
-                                .font(theme::EYEBROW)
-                                .color(t.accent_text),
-                        )
+                        .grow(1.0)
+                        .min_w(0.0)
                         .child(
                             text(s.agency.name.clone())
-                                .font(theme::SECTION_TITLE)
+                                .font(theme::PRODUCT_TITLE)
                                 .color(t.text)
-                                .truncate(),
+                                .wrap()
+                                .max_lines(2)
+                                .help_when_truncated(s.agency.name.clone()),
                         ),
                 )
                 .child(
                     row()
+                        .flex_wrap()
                         .center_y()
                         .gap(8.0)
                         .child(badge("Solo datos locales".to_string(), t))
@@ -800,7 +824,7 @@ pub(crate) fn node_status_colors(
     t: &Tokens,
 ) -> (rune::Color, rune::Color, rune::Color) {
     match status {
-        FleetStatus::Disabled => (t.control_strong, t.text_secondary, t.text_secondary),
+        FleetStatus::Disabled => (t.control_strong, t.text, t.text_secondary),
         FleetStatus::Connecting | FleetStatus::Reconnecting => {
             (t.warning_soft, t.warning, t.warning)
         }
@@ -834,6 +858,7 @@ pub(crate) fn node_status_badge(key: String, fleet: &fleet_node::FleetState, t: 
 fn node_fix_copy(
     courier: &fleet_protocol::types::CourierSummary,
     fix: CourierFix,
+    now: i64,
 ) -> (&'static str, String) {
     if courier.member.status != "active" {
         return (
@@ -848,9 +873,8 @@ fn node_fix_copy(
                 .as_ref()
                 .map(|location| {
                     format!(
-                        "En vivo · observado {} · recibido {} · precisión {:.0} m",
-                        fleet_node::format_node_timestamp(location.observed_at),
-                        fleet_node::format_node_timestamp(location.received_at),
+                        "En vivo · {} · ±{:.0} m",
+                        fleet_node::relative_age_label(now, location.observed_at),
                         location.accuracy_meters
                     )
                 })
@@ -861,14 +885,22 @@ fn node_fix_copy(
             let prefix = if courier.active_shift.is_none() {
                 "Fuera de turno"
             } else {
-                "Sin señal"
+                "Última señal"
+            };
+            let age = fleet_node::relative_age_label(now, observed_at);
+            let shown = fleet_node::courier_last_known(courier, now).is_some();
+            let suffix = if shown {
+                "se muestra atenuada, no como actual"
+            } else {
+                "ya no se muestra en el mapa"
             };
             (
-                "Sin señal",
-                format!(
-                    "{prefix} · última señal {} (no se muestra como actual)",
-                    fleet_node::format_node_timestamp(observed_at)
-                ),
+                if courier.active_shift.is_none() {
+                    "Fuera de turno"
+                } else {
+                    "Última señal"
+                },
+                format!("{prefix} · hace {age} ({suffix})"),
             )
         }
         CourierFix::None => {
@@ -881,15 +913,42 @@ fn node_fix_copy(
     }
 }
 
-fn node_empty_or_loading(s: &State, t: &Tokens, key: &'static str) -> El {
+fn node_empty_or_loading(
+    s: &State,
+    t: &Tokens,
+    key_override: Option<&'static str>,
+) -> El {
     let can_check = agency_ops::can(
         s.agency.role_view,
         agency_ops::FleetAction::RunDiagnostics,
     );
-    let action = if can_check {
+    let (key, glyph, title, body, retry) = match s.fleet.status {
+        FleetStatus::Error(_) => (
+            "agency-node-error",
+            &SHIELD_ICON,
+            "Sin conexión con el Fleet Node",
+            "Revisa tu conexión e inténtalo de nuevo.",
+            true,
+        ),
+        FleetStatus::Reconnecting => (
+            "agency-node-loading",
+            &LOADER_ICON,
+            "Reconectando con el Fleet Node",
+            "Los datos pueden estar desactualizados.",
+            false,
+        ),
+        _ => (
+            "agency-node-loading",
+            &LOADER_ICON,
+            "Conectando al Fleet Node",
+            "Esperando datos del nodo.",
+            false,
+        ),
+    };
+    let action = if retry && can_check {
         Some(pill_button(
             "agency-node-retry".to_string(),
-            "Comprobar ahora",
+            "Reintentar",
             t,
             true,
             |state| {
@@ -899,18 +958,31 @@ fn node_empty_or_loading(s: &State, t: &Tokens, key: &'static str) -> El {
     } else {
         None
     };
-    let (title, body) = if matches!(s.fleet.status, FleetStatus::Error(_)) {
-        (
-            "Sin conexión con el Fleet Node",
-            "No hay datos del nodo todavía. Comprueba la URL y el token de administración y vuelve a intentar.",
-        )
-    } else {
-        (
-            "Conectando al Fleet Node",
-            "Esperando datos del nodo.",
-        )
-    };
-    empty_state(key, &ACTIVITY_ICON, title, body, action, t)
+    merchant_ui::empty_state(key_override.unwrap_or(key), glyph, title, body, action, t)
+}
+
+/// Human agency name for the node headers: the operator's own name first
+/// (renames show immediately), then the name published by the node, and only
+/// then the raw agency id.
+fn agency_display_name(s: &State) -> String {
+    let local = s.agency.name.trim();
+    if !local.is_empty() {
+        return local.to_string();
+    }
+    if let Some(name) = s
+        .fleet
+        .fleet_profile
+        .as_ref()
+        .and_then(|profile| profile.agency_name.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_string();
+    }
+    s.fleet
+        .agency_id
+        .clone()
+        .unwrap_or_else(|| "Fleet Node".to_string())
 }
 
 fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
@@ -935,30 +1007,16 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
         s.agency.role_view,
         agency_ops::FleetAction::ViewRoster,
     );
-    let title = fleet
-        .agency_id
-        .clone()
-        .unwrap_or_else(|| "Fleet Node".to_string());
     let can_manage_agency = agency_ops::can(
         s.agency.role_view,
         agency_ops::FleetAction::ManageAgency,
     );
-    let mut head_actions = row()
-        .center_y()
-        .gap(8.0)
-        .child(node_status_badge(
-            "agency-node-head-badge".to_string(),
-            fleet,
-            t,
-        ))
-        .child(badge(
-            if online {
-                "Datos del nodo".to_string()
-            } else {
-                "Última señal".to_string()
-            },
-            t,
-        ));
+    let title = agency_display_name(s);
+    let mut head_actions = row().center_y().gap(8.0).child(node_status_badge(
+        "agency-node-head-badge".to_string(),
+        fleet,
+        t,
+    ));
     if can_manage_agency {
         head_actions = head_actions.child(pill_button(
             "agency-rename-open".to_string(),
@@ -968,53 +1026,58 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
             open_rename,
         ));
     }
+    let mut content = merchant_ui::page_scroll("agency-scroll").child(
+        merchant_ui::page_header(
+            "agency-head",
+            "",
+            title,
+            "",
+            Some(head_actions),
+            t,
+        ),
+    );
 
-    let mut content = col()
-        .key("agency-scroll")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(16.0)
-        .gap(18.0)
-        .child(
+    if let Some(error) = &fleet.action_error {
+        content = content.child(
             row()
-                .key("agency-head")
+                .key("agency-node-action-error")
                 .w_full()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(
-                    col()
-                        .gap(1.0)
-                        .child(
-                            text("AGENCIA · FLEET NODE")
-                                .font(theme::EYEBROW)
-                                .color(t.accent_text),
-                        )
-                        .child(
-                            text(title)
-                                .font(theme::SECTION_TITLE)
-                                .color(t.text)
-                                .truncate(),
-                        ),
-                )
-                .child(head_actions),
+                .child(merchant_ui::info_note(error.clone(), t)),
         );
+    }
 
     if !fleet.has_data() {
-        let key = if matches!(fleet.status, FleetStatus::Error(_)) {
-            "agency-node-error"
+        let state_el = if matches!(fleet.status, FleetStatus::Disabled) {
+            let can_admin = agency_ops::can(
+                s.agency.role_view,
+                agency_ops::FleetAction::RunDiagnostics,
+            );
+            let action = can_admin.then(|| {
+                pill_button(
+                    "agency-open-admin".to_string(),
+                    "Abrir Administración",
+                    t,
+                    true,
+                    |state| state.selected = 6,
+                )
+            });
+            merchant_ui::empty_state(
+                "agency-node-disabled",
+                &ACTIVITY_ICON,
+                "Servicio desactivado",
+                "Actívalo desde Administración para ver couriers y métricas.",
+                action,
+                t,
+            )
         } else {
-            "agency-node-loading"
+            node_empty_or_loading(s, t, None)
         };
-        return panel_shell("panel-left", t).child(content.child(node_empty_or_loading(s, t, key)));
+        return panel_shell("panel-left", t).child(content.child(state_el));
     }
 
     if !online {
-        content = content.child(crate::merchant_ui::info_note(
-            "Sin conexión en vivo: las posiciones se muestran como sin señal, nunca como actuales.",
+        content = content.child(merchant_ui::info_note(
+            "Sin conexión en vivo: las posiciones se muestran como última señal, nunca como actuales.",
             t,
         ));
     }
@@ -1035,28 +1098,23 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
         } else {
             None
         };
-        content = content.child(empty_state(
+        content = content.child(merchant_ui::empty_state(
             "agency-node-empty-couriers",
             &CUSTOMERS_ICON,
-            "Sin couriers vinculados",
-            "El panel solo muestra métricas de couriers reales. Genera una invitación QR o código y que el courier la canjee desde su sesión autenticada en la app Lumon móvil.",
+            "Aún no hay couriers",
+            "Invita a tu primer courier con un QR o código de un solo uso.",
             action,
             t,
         ));
         return panel_shell("panel-left", t).child(content);
     }
 
-    content = content.child(crate::merchant_ui::info_note(
-        "Métricas del Fleet Node para couriers vinculados a tu agencia.",
-        t,
-    ));
-
     let metrics = fleet.metrics.as_ref();
     let (couriers_value, couriers_delta) = metrics
         .map(|m| {
             (
                 m.couriers_total.to_string(),
-                format!("{} activos · {} revocados", m.couriers_active, m.couriers_revoked),
+                format!("{} con acceso · {} revocados", m.couriers_active, m.couriers_revoked),
             )
         })
         .unwrap_or_else(|| ("—".to_string(), "Sin métricas del nodo".to_string()));
@@ -1071,190 +1129,777 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
             )
         })
         .unwrap_or_else(|| ("—".to_string(), "Sin métricas del nodo".to_string()));
-
-    content = content.child(kpi_row(
+    let locations_delta = if total == 0 {
+        "Sin couriers".to_string()
+    } else if stale == 0 {
+        format!("{} con última señal", total.saturating_sub(fresh) + stale)
+    } else {
+        format!("{} con última señal · {} sin señal", stale, total.saturating_sub(fresh + stale))
+    };
+    content = content.child(merchant_ui::metric_grid_min(
         "agency-kpis",
         [
-            Kpi {
+            merchant_ui::Metric {
                 key: "agency-kpi-active",
-                eyebrow: "COURIERS VINCULADOS",
+                eyebrow: "Couriers",
                 value: couriers_value,
-                delta: couriers_delta,
-                icon: &ACTIVITY_ICON,
+                detail: couriers_delta,
+                icon: &CUSTOMERS_ICON,
             },
-            Kpi {
+            merchant_ui::Metric {
                 key: "agency-kpi-shifts",
-                eyebrow: "EN TURNO",
+                eyebrow: "Turnos activos",
                 value: shifts_value,
-                delta: shifts_delta,
-                icon: &TRUCK_ICON,
+                detail: shifts_delta,
+                icon: &CLOCK_ICON,
             },
-            Kpi {
+            merchant_ui::Metric {
                 key: "agency-kpi-locations",
-                eyebrow: "UBICACIONES VIGENTES",
+                eyebrow: "Ubicaciones en vivo",
                 value: fresh.to_string(),
-                delta: format!("{} sin señal · {} total", stale, total),
-                icon: &CHECK_ICON,
+                detail: locations_delta,
+                icon: &MAP_PIN_ICON,
             },
-            Kpi {
+            merchant_ui::Metric {
                 key: "agency-kpi-incidents",
-                eyebrow: "INCIDENTES ABIERTOS",
+                eyebrow: "Incidentes abiertos",
                 value: incidents_value,
-                delta: incidents_delta,
-                icon: &BANKNOTE_ICON,
+                detail: incidents_delta,
+                icon: &SHIELD_ICON,
             },
         ],
+        190.0,
         t,
     ));
 
+    if can_view_roster {
+        content = content.child(node_courier_picker(s, t, now, online));
+    }
+
+    let mut columns = row().w_full().flex_wrap().gap(22.0);
     if can_view_map {
-        content = content.child(
+        columns = columns.child(
             col()
                 .key("agency-map-section")
-                .w_full()
-                .gap(8.0)
-                .child(section_header(
+                .grow(1.6)
+                .min_w(440.0)
+                .gap(10.0)
+                .child(merchant_ui::section_bar(
                     "agency-map-header",
-                    "MAPA EN VIVO",
-                    "Couriers del Fleet Node",
-                    format!("{} en vivo · {} sin señal", fresh, stale),
+                    "Couriers en el mapa",
+                    format!("{fresh} en vivo · {stale} última señal"),
+                    None,
                     t,
                 ))
                 .child(node_fleet_map(s, t))
                 .child(node_map_caption(s, t, fresh, stale)),
         );
     } else {
-        content = content.child(
+        columns = columns.child(
             col()
                 .key("agency-map-denied")
-                .w_full()
-                .child(crate::merchant_ui::info_note(
+                .grow(1.0)
+                .min_w(320.0)
+                .child(merchant_ui::info_note(
                     "Tu rol local ve agregados sin ubicación.",
                     t,
                 )),
         );
     }
-
     if can_view_roster {
-        let selected = fleet
-            .selected_courier()
-            .or_else(|| fleet.couriers.first());
-        if let Some(courier) = selected {
+        if let Some(courier) = fleet.effective_selected_courier() {
             let fix = fleet_node::courier_fix(courier, now, online);
-            content = content.child(node_courier_detail(courier, fix, online, t));
-        } else if fleet.has_data() {
-            content = content.child(empty_state(
-                "agency-node-no-couriers",
-                &CUSTOMERS_ICON,
-                "Sin couriers en el Fleet Node",
-                "Los couriers aparecen aquí cuando se vinculan al nodo con una invitación de un solo uso.",
-                None,
-                t,
-            ));
+            columns = columns.child(
+                col()
+                    .grow(1.0)
+                    .min_w(320.0)
+                    .gap(10.0)
+                    .child(merchant_ui::section_bar(
+                        "agency-node-detail-header",
+                        "Courier seleccionado",
+                        String::new(),
+                        None,
+                        t,
+                    ))
+                    .child(node_courier_detail(courier, fix, online, now, t)),
+            );
         }
     }
+    content = content.child(columns);
 
     panel_shell("panel-left", t).child(content)
 }
 
+fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
+    let fleet = &s.fleet;
+    let selected = fleet.effective_selected_courier().map(|c| c.member.id.as_str());
+    let mut options: Vec<El> = Vec::new();
+    for (idx, courier) in fleet.couriers.iter().enumerate() {
+        let fix = fleet_node::courier_fix(courier, now, online);
+        let (short, _) = node_fix_copy(courier, fix, now);
+        let label = fleet_node::courier_label(courier);
+        let id = courier.member.id.clone();
+        let is_selected = selected == Some(courier.member.id.as_str());
+        options.push(
+            interactive(
+                row()
+                    .key(format!("agency-node-picker-{idx}"))
+                    .role("radio")
+                    .label(format!("{label}, {short}"))
+                    .checked(is_selected)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .h(34.0)
+                    .px(11.0)
+                    .gap(6.0)
+                    .radius(17.0)
+                    .center_y()
+                    .fill(if is_selected { t.accent_soft } else { t.control })
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .hover(t.hover)
+                    .press(t.press)
+                    .hover_fill(if is_selected { t.accent_wash } else { t.control_strong })
+                    .on_press(move |state: &mut State| {
+                        state.fleet.selected_member = Some(id.clone());
+                    })
+                    .child(el().size(7.0, 7.0).radius(3.5).fill(if is_selected {
+                        t.accent
+                    } else {
+                        t.text_secondary
+                    }))
+                    .child(text(label).font(theme::TAB_LABEL).color(t.text).truncate())
+                    .child(
+                        text(short)
+                            .font(theme::CHIP_SUB)
+                            .color(t.text_secondary),
+                    ),
+            ),
+        );
+    }
+    crate::ui::choice_group(
+        "agency-node-picker",
+        "Elegir courier",
+        true,
+        options,
+    )
+}
+
+const AGENCY_MAP_MIN_ZOOM: u8 = 9;
+/// Manual zoom can still go closer than the auto-fit detail setting.
+const AGENCY_MAP_MAX_MANUAL_ZOOM: u8 = 17;
+
+/// Center and logical zoom for the agency live map (manual view when the admin
+/// has panned/zoomed, otherwise auto-fit). Only fresh courier fixes and the
+/// selected trail influence auto-fit; stale positions never pull the map as
+/// if current.
+pub(crate) fn map_view(s: &State) -> (f32, f32, u8) {
+    if let Some(center) = s.agency.map_center {
+        let max_manual = s
+            .map_layer
+            .max_display_zoom()
+            .min(AGENCY_MAP_MAX_MANUAL_ZOOM);
+        let zoom = s
+            .agency
+            .map_zoom
+            .unwrap_or(s.map_detail.max_zoom())
+            .clamp(AGENCY_MAP_MIN_ZOOM, max_manual);
+        return (center.0, center.1, zoom);
+    }
+    if !s.map_auto_fit {
+        if let Some(location) = &s.user_location {
+            return (
+                location.lat,
+                location.lng,
+                s.map_detail
+                    .fallback_zoom()
+                    .min(s.map_layer.max_display_zoom()),
+            );
+        }
+        let (lat, lng) = location::map_bounds_center();
+        return (
+            lat,
+            lng,
+            s.map_detail
+                .fallback_zoom()
+                .min(s.map_layer.max_display_zoom()),
+        );
+    }
+    let max_zoom = s
+        .map_detail
+        .max_zoom()
+        .min(s.map_layer.max_display_zoom());
+    let online = s.fleet.online();
+    let now = s.fleet.node_now_ms();
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    for courier in &s.fleet.couriers {
+        if let CourierFix::Live { lat, lng } = fleet_node::courier_fix(courier, now, online)
+            && location::valid_coords(lat as f32, lng as f32)
+        {
+            points.push((lat as f32, lng as f32));
+        }
+    }
+    // Without a live fix, frame the last known position instead of falling
+    // back to the generic map center: the selected courier first, otherwise
+    // every active courier with a recent last signal.
+    if points.is_empty() {
+        let mut framed_selected = false;
+        if let Some(selected) = s.fleet.selected_member.as_deref()
+            && let Some(courier) = s.fleet.couriers.iter().find(|c| c.member.id == selected)
+            && let Some(known) = fleet_node::courier_last_known(courier, now)
+            && location::valid_coords(known.lat as f32, known.lng as f32)
+        {
+            points.push((known.lat as f32, known.lng as f32));
+            framed_selected = true;
+        }
+        if !framed_selected {
+            for courier in &s.fleet.couriers {
+                if courier.member.status != "active" {
+                    continue;
+                }
+                if let Some(known) = fleet_node::courier_last_known(courier, now)
+                    && location::valid_coords(known.lat as f32, known.lng as f32)
+                {
+                    points.push((known.lat as f32, known.lng as f32));
+                }
+            }
+        }
+    }
+    if let Some(selected) = s.fleet.selected_member.as_deref()
+        && let Some(samples) = s.fleet.trails.get(selected)
+    {
+        let cutoff = now.saturating_sub(10 * 60 * 1000);
+        for sample in samples {
+            let lat = sample.lat as f32;
+            let lng = sample.lng as f32;
+            if sample.observed_at >= cutoff && location::valid_coords(lat, lng) {
+                points.push((lat, lng));
+            }
+        }
+    }
+    if points.is_empty() {
+        if let Some(location) = &s.user_location {
+            return (location.lat, location.lng, s.map_detail.fallback_zoom());
+        }
+        let (lat, lng) = location::map_bounds_center();
+        return (lat, lng, s.map_detail.fallback_zoom());
+    }
+    let mut min_lat = f32::INFINITY;
+    let mut max_lat = f32::NEG_INFINITY;
+    let mut min_lng = f32::INFINITY;
+    let mut max_lng = f32::NEG_INFINITY;
+    for &(lat, lng) in &points {
+        min_lat = min_lat.min(lat);
+        max_lat = max_lat.max(lat);
+        min_lng = min_lng.min(lng);
+        max_lng = max_lng.max(lng);
+    }
+    let center_lat = (min_lat + max_lat) / 2.0;
+    let center_lng = (min_lng + max_lng) / 2.0;
+    let (x0, y0) = location::focus_px(min_lat, min_lng, 0);
+    let (x1, y1) = location::focus_px(max_lat, max_lng, 0);
+    let span_x = (x1 - x0).abs();
+    let span_y = (y0 - y1).abs();
+    let fit_w = crate::map_tiles::MAP_W as f64 * 0.72;
+    let fit_h = crate::map_tiles::MAP_H as f64 * 0.72;
+    let zoom = if span_x < 0.01 && span_y < 0.01 {
+        max_zoom
+    } else {
+        let zx = if span_x > 1e-6 {
+            (fit_w / span_x).log2()
+        } else {
+            20.0
+        };
+        let zy = if span_y > 1e-6 {
+            (fit_h / span_y).log2()
+        } else {
+            20.0
+        };
+        zx.min(zy).floor().clamp(9.0, max_zoom as f64) as u8
+    };
+    (center_lat, center_lng, zoom)
+}
+
+fn zoom_agency_map(state: &mut State, delta: i8) {
+    let (lat, lng, zoom) = map_view(state);
+    let max_manual = state
+        .map_layer
+        .max_display_zoom()
+        .min(AGENCY_MAP_MAX_MANUAL_ZOOM);
+    let next = if delta > 0 {
+        (zoom + 1).min(max_manual)
+    } else {
+        zoom.saturating_sub(1).max(AGENCY_MAP_MIN_ZOOM)
+    };
+    if next == zoom {
+        return;
+    }
+    state.agency.map_center = Some((lat, lng));
+    state.agency.map_zoom = Some(next);
+    crate::cloud::ensure_map(state);
+}
+
+fn reset_agency_map(state: &mut State) {
+    state.agency.map_center = None;
+    state.agency.map_zoom = None;
+    state.agency.map_drag_start = None;
+    crate::cloud::ensure_map(state);
+}
+
+fn map_courier_label(courier: &fleet_protocol::types::CourierSummary) -> String {
+    let raw = fleet_node::courier_label(courier);
+    let mut chars = raw.chars();
+    let short: String = chars.by_ref().take(16).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        raw
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NodeMarkerKind {
+    Live,
+    Selected,
+    Ghost,
+    Trail,
+    TrailHead,
+}
+
+#[derive(Clone, Copy)]
+struct NodeMarkerStyle {
+    fill: rune::Color,
+    border: rune::Color,
+    foreground: rune::Color,
+    focus: rune::Color,
+    size: f32,
+    trail_alpha: f32,
+}
+
+fn node_marker(kind: NodeMarkerKind, t: &Tokens) -> NodeMarkerStyle {
+    match kind {
+        NodeMarkerKind::Live => NodeMarkerStyle {
+            fill: t.text,
+            border: t.panel,
+            foreground: t.panel,
+            focus: t.focus,
+            size: 24.0,
+            trail_alpha: 0.55,
+        },
+        NodeMarkerKind::Selected => NodeMarkerStyle {
+            fill: t.accent,
+            border: t.panel,
+            foreground: t.on_accent,
+            focus: t.focus,
+            size: 28.0,
+            trail_alpha: 0.55,
+        },
+        NodeMarkerKind::Ghost => NodeMarkerStyle {
+            fill: t.panel_alt,
+            border: t.text_secondary,
+            foreground: t.text_secondary,
+            focus: t.focus,
+            size: 22.0,
+            trail_alpha: 0.55,
+        },
+        NodeMarkerKind::Trail => NodeMarkerStyle {
+            fill: t.accent,
+            border: t.panel,
+            foreground: t.on_accent,
+            focus: t.focus,
+            size: 6.0,
+            trail_alpha: 0.55,
+        },
+        NodeMarkerKind::TrailHead => NodeMarkerStyle {
+            fill: t.accent,
+            border: t.panel,
+            foreground: t.on_accent,
+            focus: t.focus,
+            size: 9.0,
+            trail_alpha: 0.95,
+        },
+    }
+}
+
+fn select_courier(state: &mut State, member_id: &str) {
+    state.fleet.selected_member = Some(member_id.to_string());
+}
+
+fn node_label_offsets(x: f32, y: f32, selected: bool) -> (f32, f32) {
+    let (ox, oy) = if x > 0.70 { (-92.0, -12.0) } else if selected { (20.0, -12.0) } else { (16.0, -12.0) };
+    let clamp_y = y.clamp(0.10, 0.86);
+    (ox, oy + (clamp_y - y) * 310.0)
+}
+
 fn node_fleet_map(s: &State, t: &Tokens) -> El {
-    let mut map = el()
+    let (view_lat, view_lng, display_zoom) = map_view(s);
+    let view = crate::map_tiles::TileView::centered(view_lat, view_lng, display_zoom);
+    let tile_mode = view.has_tiles(s);
+    let project = |lat: f32, lng: f32| -> (f32, f32) {
+        if tile_mode {
+            view.project(lat, lng)
+        } else {
+            location::map_frac(lat, lng)
+        }
+    };
+    let map = el()
         .key("agency-map")
+        .role("group")
+        .label("Mapa de couriers en vivo")
         .w_full()
         .aspect_ratio(768.0 / 310.0)
         .radius(16.0)
         .clip_rounded(16.0)
         .fill(t.control_strong);
+    let mut map = view.layer(map, s, "agency", "agency-map-img");
+    let online = s.fleet.online();
+    let now = s.fleet.node_now_ms();
+    let selected_idx = s.fleet.effective_selected_index();
 
-    map = map.child(match s.photos.as_ref() {
-        Some(photos) => el()
-            .key("agency-map-img")
-            .w_full()
-            .h_full()
-            .pixels_fit(photos.map().pixels(), SurfaceFit::Fill),
-        None => el().key("agency-map-img").w_full().h_full(),
-    });
-
-    // Rolling ten-minute trace for the selected courier, drawn under the live
-    // pins so the trail never obscures another courier's current position.
-    if let Some(selected) = s.fleet.selected_member.as_deref()
-        && let Some(samples) = s.fleet.trails.get(selected)
+    // Rolling ten-minute trace for the selected courier; decimated so a long
+    // trail never costs hundreds of nodes during a drag.
+    if let Some(selected) = s.fleet.effective_selected_courier()
+        && let Some(samples) = s.fleet.trails.get(&selected.member.id)
     {
-        let cutoff = s.fleet.node_now_ms().saturating_sub(10 * 60 * 1000);
+        let cutoff = now.saturating_sub(10 * 60 * 1000);
         let recent: Vec<_> = samples
             .iter()
             .filter(|sample| sample.observed_at >= cutoff)
             .collect();
-        let skip = recent.len().saturating_sub(240);
+        let skip = recent.len().saturating_sub(120);
+        let trail = node_marker(NodeMarkerKind::Trail, t);
+        let head = node_marker(NodeMarkerKind::TrailHead, t);
         for (idx, sample) in recent.iter().enumerate().skip(skip) {
-            let (x, y) = location::map_frac(sample.lat as f32, sample.lng as f32);
+            let (x, y) = project(sample.lat as f32, sample.lng as f32);
             let is_last = idx + 1 == recent.len();
+            let style = if is_last { head } else { trail };
             map = map.child(
                 el().key(format!("agency-trail-dot-{idx}"))
                     .inert()
                     .absolute_frac(x, y)
-                    .offset(if is_last { -4.0 } else { -3.0 }, if is_last { -4.0 } else { -3.0 })
-                    .size(if is_last { 8.0 } else { 6.0 }, if is_last { 8.0 } else { 6.0 })
-                    .radius(if is_last { 4.0 } else { 3.0 })
-                    .fill(t.accent.alpha(if is_last { 0.95 } else { 0.42 }))
-                    .border(1.0, t.panel),
+                    .offset(-style.size / 2.0, -style.size / 2.0)
+                    .size(style.size, style.size)
+                    .radius(style.size / 2.0)
+                    .fill(style.fill.alpha(style.trail_alpha))
+                    .border(1.0, style.border),
             );
         }
     }
 
-    let online = s.fleet.online();
-    let now = s.fleet.node_now_ms();
+    struct MarkerEntry<'a> {
+        idx: usize,
+        selected: bool,
+        live: bool,
+        lat: f64,
+        lng: f64,
+        label: String,
+        short: String,
+        courier: &'a fleet_protocol::types::CourierSummary,
+    }
+    let mut entries: Vec<MarkerEntry> = Vec::new();
     for (idx, courier) in s.fleet.couriers.iter().enumerate() {
-        let CourierFix::Live { lat, lng } = fleet_node::courier_fix(courier, now, online) else {
-            continue;
-        };
-        let (x, y) = location::map_frac(lat as f32, lng as f32);
-        let selected = s
-            .fleet
-            .selected_member
-            .as_deref()
-            .is_some_and(|id| id == courier.member.id);
-        let coord = format!("{lat:.4}, {lng:.4}");
-        let label = format!(
-            "{} · En vivo · {coord}",
-            fleet_node::courier_label(courier)
+        let selected = selected_idx == Some(idx);
+        let label = fleet_node::courier_label(courier);
+        let short = map_courier_label(courier);
+        match fleet_node::courier_fix(courier, now, online) {
+            CourierFix::Live { lat, lng } => entries.push(MarkerEntry {
+                idx,
+                selected,
+                live: true,
+                lat,
+                lng,
+                label,
+                short,
+                courier,
+            }),
+            _ => {
+                if courier.member.status == "active"
+                    && let Some(known) = fleet_node::courier_last_known(courier, now)
+                {
+                    entries.push(MarkerEntry {
+                        idx,
+                        selected,
+                        live: false,
+                        lat: known.lat,
+                        lng: known.lng,
+                        label,
+                        short,
+                        courier,
+                    });
+                }
+            }
+        }
+    }
+    // Non-selected first; the selected courier paints last so nothing covers it.
+    entries.sort_by_key(|entry| entry.selected);
+
+    let label_limit = 6usize;
+    let show_all_labels = entries.len() <= label_limit;
+
+    for entry in entries.iter().filter(|entry| !entry.selected) {
+        let (x, y) = project(entry.lat as f32, entry.lng as f32);
+        let style = node_marker(
+            if entry.live {
+                NodeMarkerKind::Live
+            } else {
+                NodeMarkerKind::Ghost
+            },
+            t,
         );
-        let member_id = courier.member.id.clone();
-        let pin = el()
-            .key(format!("agency-node-pin-{idx}"))
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .absolute_frac(x, y)
-            .offset(-12.0, -12.0)
-            .size(24.0, 24.0)
-            .radius(12.0)
-            .center()
-            .fill(t.accent)
-            .border(if selected { 2.5 } else { 1.5 }, if selected { t.text } else { t.panel })
-            .child(text("C").font(theme::SMALL_BOLD).color(t.on_accent))
-            .help(label)
-            .on_press(move |state: &mut State| {
-                state.fleet.selected_member = Some(member_id.clone());
-            });
-        map = map.child(interactive(pin));
+        let member_id = entry.courier.member.id.clone();
+        let pin_key = if entry.live {
+            format!("agency-node-pin-{}", entry.idx)
+        } else {
+            format!("agency-node-ghost-pin-{}", entry.idx)
+        };
+        let full = if entry.live {
+            format!("{} · En vivo", entry.label)
+        } else {
+            format!("{} · Última señal", entry.label)
+        };
+        map = map.child(
+            interactive(
+                row()
+                    .key(pin_key)
+                    .role("button")
+                    .label(full.clone())
+                    .checked(false)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, style.focus)
+                    .absolute_frac(x, y)
+                    .offset(-17.0, -17.0)
+                    .size(34.0, 34.0)
+                    .center()
+                    .on_press(move |state: &mut State| {
+                        select_courier(state, &member_id);
+                    })
+                    .help(full)
+                    .child(
+                        el().size(style.size, style.size)
+                            .radius(style.size / 2.0)
+                            .center()
+                            .fill(style.fill)
+                            .border(2.0, style.border)
+                            .border_layout()
+                            .child(icon(&TRUCK_ICON, style.size * 0.5).color(style.foreground)),
+                    ),
+            ),
+        );
+        if show_all_labels && entry.live || entry.selected {
+            let (ox, oy) = node_label_offsets(x, y, entry.selected);
+            let member_id = entry.courier.member.id.clone();
+            let short = entry.short.clone();
+            let label_key = if entry.live {
+                format!("agency-node-label-{}", entry.idx)
+            } else {
+                format!("agency-node-ghost-label-{}", entry.idx)
+            };
+            map = map.child(
+                interactive(
+                    row()
+                        .key(label_key)
+                        .role("button")
+                        .label(format!("Seleccionar {}", entry.label))
+                        .checked(false)
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, style.focus)
+                        .absolute_frac(x, y)
+                        .offset(ox, oy)
+                        .h(24.0)
+                        .px(8.0)
+                        .gap(5.0)
+                        .radius(12.0)
+                        .center_y()
+                        .fill(t.panel)
+                        .border(1.0, if entry.live { style.border } else { style.border })
+                        .border_layout()
+                        .hover(t.hover)
+                        .press(t.press)
+                        .on_press(move |state: &mut State| {
+                            select_courier(state, &member_id);
+                        })
+                        .child(el().size(6.0, 6.0).radius(3.0).fill(style.fill))
+                        .child(
+                            text(short)
+                                .font(theme::SMALL_BOLD)
+                                .color(if entry.live { t.text } else { t.text_secondary }),
+                        ),
+                ),
+            );
+        }
     }
 
-    if let Some(courier) = s.fleet.selected_courier()
-        && let CourierFix::Live { lat, lng } = fleet_node::courier_fix(courier, now, online)
-    {
-        let (x, y) = location::map_frac(lat as f32, lng as f32);
+    // Selected halo + selected pin/label last.
+    if let Some(entry) = entries.iter().find(|entry| entry.selected) {
+        let (x, y) = project(entry.lat as f32, entry.lng as f32);
+        let selected_style = node_marker(
+            if entry.live {
+                NodeMarkerKind::Selected
+            } else {
+                NodeMarkerKind::Ghost
+            },
+            t,
+        );
+        if entry.live {
+            map = map.child(
+                el().key("agency-node-pin-halo")
+                    .inert()
+                    .absolute_frac(x, y)
+                    .offset(-22.0, -22.0)
+                    .size(44.0, 44.0)
+                    .radius(22.0)
+                    .border(2.0, selected_style.fill.alpha(0.8))
+                    .fill(selected_style.fill.alpha(0.12)),
+            );
+        }
+        let member_id = entry.courier.member.id.clone();
+        let pin_key = if entry.live {
+            format!("agency-node-pin-{}", entry.idx)
+        } else {
+            format!("agency-node-ghost-pin-{}", entry.idx)
+        };
+        let full = if entry.live {
+            format!("{} · En vivo", entry.label)
+        } else {
+            format!("{} · Última señal", entry.label)
+        };
         map = map.child(
-            el().key("agency-node-pin-halo")
-                .inert()
-                .absolute_frac(x, y)
-                .offset(-18.0, -18.0)
-                .size(36.0, 36.0)
-                .radius(18.0)
-                .border(1.5, t.accent.alpha(0.75))
-                .fill(t.accent.alpha(0.08)),
+            interactive(
+                row()
+                    .key(pin_key)
+                    .role("button")
+                    .label(full.clone())
+                    .checked(true)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .absolute_frac(x, y)
+                    .offset(-17.0, -17.0)
+                    .size(34.0, 34.0)
+                    .center()
+                    .on_press(move |state: &mut State| {
+                        select_courier(state, &member_id);
+                    })
+                    .help(full)
+                    .child(
+                        el().size(selected_style.size, selected_style.size)
+                            .radius(selected_style.size / 2.0)
+                            .center()
+                            .fill(selected_style.fill)
+                            .border(2.5, selected_style.border)
+                            .border_layout()
+                            .child(
+                                icon(&TRUCK_ICON, selected_style.size * 0.5)
+                                    .color(selected_style.foreground),
+                            ),
+                    ),
+            ),
+        );
+        let (ox, oy) = node_label_offsets(x, y, true);
+        let member_id = entry.courier.member.id.clone();
+        let short = entry.short.clone();
+        let label_key = if entry.live {
+            format!("agency-node-label-{}", entry.idx)
+        } else {
+            format!("agency-node-ghost-label-{}", entry.idx)
+        };
+        map = map.child(
+            interactive(
+                row()
+                    .key(label_key)
+                    .role("button")
+                    .label(format!("Seleccionar {}", entry.label))
+                    .checked(true)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .absolute_frac(x, y)
+                    .offset(ox, oy)
+                    .h(24.0)
+                    .px(8.0)
+                    .gap(5.0)
+                    .radius(12.0)
+                    .center_y()
+                    .fill(t.panel)
+                    .border(1.5, selected_style.fill)
+                    .border_layout()
+                    .hover(t.hover)
+                    .press(t.press)
+                    .on_press(move |state: &mut State| {
+                        select_courier(state, &member_id);
+                    })
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(selected_style.fill))
+                    .child(
+                        text(short)
+                            .font(theme::SMALL_BOLD)
+                            .color(t.text),
+                    ),
+            ),
+        );
+    }
+
+    let (_, _, zoom) = map_view(s);
+    let max_manual = s
+        .map_layer
+        .max_display_zoom()
+        .min(AGENCY_MAP_MAX_MANUAL_ZOOM);
+    let zoom_in_disabled = zoom >= max_manual;
+    let zoom_out_disabled = zoom <= AGENCY_MAP_MIN_ZOOM;
+    let center_disabled = s.agency.map_center.is_none();
+    let controls = col()
+        .key("agency-map-controls")
+        .pin(None, Some(12.0), Some(12.0), None)
+        .gap(6.0)
+        .child(merchant_ui::icon_button_state(
+            "agency-map-zoom-in",
+            "Acercar mapa",
+            &PLUS_ICON,
+            zoom_in_disabled,
+            zoom_in_disabled.then_some("Zoom máximo de esta capa."),
+            t,
+            |state| zoom_agency_map(state, 1),
+        ))
+        .child(merchant_ui::icon_button_state(
+            "agency-map-zoom-out",
+            "Alejar mapa",
+            &MINUS_ICON,
+            zoom_out_disabled,
+            zoom_out_disabled.then_some("Zoom mínimo del mapa."),
+            t,
+            |state| zoom_agency_map(state, -1),
+        ))
+        .child(merchant_ui::icon_button_state(
+            "agency-map-center",
+            "Centrar mapa en los couriers",
+            &LOCATE_ICON,
+            center_disabled,
+            center_disabled.then_some("La vista ya sigue a los couriers."),
+            t,
+            |state| reset_agency_map(state),
+        ));
+
+    let mut overlay = controls;
+    if !online {
+        overlay = overlay.child(
+            row()
+                .key("agency-map-offline")
+                .pin(Some(12.0), None, Some(12.0), None)
+                .h(28.0)
+                .px(10.0)
+                .radius(14.0)
+                .center_y()
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(t.warning))
+                .child(
+                    text("Sin conexión")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text),
+                ),
         );
     }
 
@@ -1264,30 +1909,90 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
         .radius(16.0)
         .border(1.0, t.panel_border)
         .inert();
-    map.child(frame)
+    map.child(overlay)
+        .child(frame)
+        .touch_drags_at_once()
+        .on_wheel(|state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx| -> bool {
+            if e.dy == 0.0 {
+                return false;
+            }
+            zoom_agency_map(state, if e.dy < 0.0 { 1 } else { -1 });
+            true
+        })
+        .on_drag(|state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+            let (lat, lng, z) = map_view(state);
+            match d.phase {
+                rune::Phase::Down => {
+                    let (cx, cy) = location::focus_px(lat, lng, z);
+                    state.agency.map_center = Some((lat, lng));
+                    state.agency.map_zoom = Some(z);
+                    state.agency.map_drag_start = Some((cx, cy));
+                }
+                rune::Phase::Move => {
+                    if d.w > 0.0
+                        && d.h > 0.0
+                        && let Some((start_cx, start_cy)) = state.agency.map_drag_start
+                    {
+                        let dx = (d.dx / d.w) as f64 * crate::map_tiles::MAP_W as f64;
+                        let dy = (d.dy / d.h) as f64 * crate::map_tiles::MAP_H as f64;
+                        let (next_lat, next_lng) =
+                            location::lat_lng_from_px(start_cx - dx, start_cy - dy, z);
+                        state.agency.map_center = Some((next_lat, next_lng));
+                        state.agency.map_zoom = Some(z);
+                        crate::cloud::ensure_map(state);
+                    }
+                }
+                rune::Phase::Up => {
+                    if d.cancelled()
+                        && let Some((start_cx, start_cy)) = state.agency.map_drag_start
+                    {
+                        let (next_lat, next_lng) =
+                            location::lat_lng_from_px(start_cx, start_cy, z);
+                        state.agency.map_center = Some((next_lat, next_lng));
+                    }
+                    state.agency.map_drag_start = None;
+                    crate::cloud::ensure_map(state);
+                }
+            }
+        })
 }
 
-fn node_map_caption(s: &State, t: &Tokens, fresh: usize, stale: usize) -> El {
+fn node_map_caption(s: &State, t: &Tokens, fresh: usize, _stale: usize) -> El {
     let fleet = &s.fleet;
+    let now = fleet.node_now_ms();
     let last = fleet
         .last_sync_ms
-        .map(fleet_node::format_node_timestamp)
+        .map(|ms| fleet_node::relative_age_label(now, ms))
         .unwrap_or_else(|| "sin sincronizar".to_string());
     let status_copy = if fleet.online() {
-        format!("En vivo · sync {last}")
+        format!("En vivo · actualizado {last}")
     } else {
         format!("Sin conexión · última sync {last}")
     };
+    let ghost_count = fleet
+        .couriers
+        .iter()
+        .filter(|courier| courier.member.status == "active")
+        .filter(|courier| {
+            !matches!(
+                fleet_node::courier_fix(courier, now, fleet.online()),
+                CourierFix::Live { .. }
+            ) && fleet_node::courier_last_known(courier, now).is_some()
+        })
+        .count();
+    let live = node_marker(NodeMarkerKind::Live, t);
+    let ghost = node_marker(NodeMarkerKind::Ghost, t);
+    let trail = node_marker(NodeMarkerKind::Trail, t);
     let mut legend = row()
         .key("agency-node-legend")
         .flex_wrap()
         .center_y()
-        .gap(10.0)
+        .gap(12.0)
         .child(
             row()
                 .center_y()
                 .gap(5.0)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(t.accent))
+                .child(el().size(9.0, 9.0).radius(4.5).fill(live.fill))
                 .child(
                     text(format!("{fresh} en vivo"))
                         .font(theme::CHIP_SUB)
@@ -1298,18 +2003,32 @@ fn node_map_caption(s: &State, t: &Tokens, fresh: usize, stale: usize) -> El {
             row()
                 .center_y()
                 .gap(5.0)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(t.text_secondary))
+                .child(el().size(9.0, 9.0).radius(4.5).fill(ghost.fill).border(1.0, ghost.border))
                 .child(
-                    text(format!("{stale} sin señal"))
+                    text(format!("{ghost_count} última señal"))
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary),
                 ),
         );
-    if !fleet.online() {
+    let has_trail = fleet
+        .effective_selected_courier()
+        .and_then(|courier| fleet.trails.get(&courier.member.id))
+        .is_some_and(|samples| {
+            samples
+                .iter()
+                .any(|sample| sample.observed_at >= now.saturating_sub(10 * 60 * 1000))
+        });
+    if has_trail {
         legend = legend.child(
-            text("Posiciones sin conexión no se muestran como actuales")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
+            row()
+                .center_y()
+                .gap(5.0)
+                .child(el().size(7.0, 7.0).radius(3.5).fill(trail.fill.alpha(0.7)))
+                .child(
+                    text("Ruta 10 min")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
         );
     }
     col()
@@ -1323,9 +2042,12 @@ fn node_map_caption(s: &State, t: &Tokens, fresh: usize, stale: usize) -> El {
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    text("© OpenStreetMap contributors")
+                    text(s.map_layer.attribution())
                         .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
+                        .color(t.text_secondary)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
                 )
                 .child(
                     row()
@@ -1336,114 +2058,103 @@ fn node_map_caption(s: &State, t: &Tokens, fresh: usize, stale: usize) -> El {
                                 .font(theme::CHIP_SUB)
                                 .color(t.text_secondary),
                         )
-                        .child(
-                            interactive(
-                                row()
-                                    .key("agency-refresh")
-                                    .role("button")
-                                    .label("Actualizar datos del Fleet Node")
-                                    .focusable(true)
-                                    .press_on_return()
-                                    .focus_ring(2.0, 2.0, t.accent)
-                                    .h(28.0)
-                                    .px(10.0)
-                                    .gap(5.0)
-                                    .radius(14.0)
-                                    .center_y()
-                                    .fill(t.panel)
-                                    .border(1.0, t.panel_border)
-                                    .border_layout()
-                                    .hover(t.hover)
-                                    .press(t.press)
-                                    .on_press(|state: &mut State| {
-                                        let _ = fleet_node::request_refresh(state);
-                                    })
-                                    .child(icon(&REPEAT_ICON, 12.0).color(t.text_secondary))
-                                    .child(
-                                        text("Actualizar")
-                                            .font(theme::CHIP_SUB)
-                                            .color(t.text),
-                                    ),
-                            ),
-                        ),
+                        .child(merchant_ui::icon_button_state(
+                            "agency-refresh",
+                            "Actualizar datos del Fleet Node",
+                            &REPEAT_ICON,
+                            s.fleet.rest_busy,
+                            s.fleet.rest_busy.then_some("Actualizando datos…"),
+                            t,
+                            |state| {
+                                let _ = fleet_node::request_refresh(state);
+                                state.fleet.trail_last_ms = Some(0);
+                            },
+                        )),
                 ),
         )
         .child(legend)
 }
 
+fn compact_shift(started_at_ms: i64, now_ms: i64) -> String {
+    let mins = now_ms.saturating_sub(started_at_ms).max(0) / 60_000;
+    match mins {
+        0..=0 => "Hace menos de 1 min".to_string(),
+        1..=59 => format!("Hace {mins} min"),
+        m if m < 60 * 24 => {
+            let h = m / 60;
+            let rem = m % 60;
+            if rem == 0 {
+                format!("Hace {h} h")
+            } else {
+                format!("Hace {h} h {rem} min")
+            }
+        }
+        m => format!("Hace {} d", m / (60 * 24)),
+    }
+}
+
 fn node_courier_detail(
     courier: &fleet_protocol::types::CourierSummary,
     fix: CourierFix,
-    online: bool,
+    _online: bool,
+    now: i64,
     t: &Tokens,
 ) -> El {
-    let (fix_short, fix_detail) = node_fix_copy(courier, fix);
+    let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
     let label = fleet_node::courier_label(courier);
+    let shared_lines = fleet_node::courier_shared_contact_lines(courier);
+    let courier_code = format!("Courier {}", fleet_node::short_id(&courier.member.id));
     let status = if courier.member.status == "active" {
-        "Activo"
+        "Miembro activo"
     } else {
-        "Revocado"
+        "Acceso revocado"
     };
-    let zone = match fix {
-        CourierFix::Live { lat, lng } | CourierFix::Stale { lat, lng, .. } => {
-            format!("{lat:.4}, {lng:.4}")
-        }
-        CourierFix::None => "Sin ubicación".to_string(),
-    };
-    let shift = match &courier.active_shift {
-        Some(shift) => format!(
-            "Activo desde {}",
-            fleet_node::format_node_timestamp(shift.started_at)
+    let (shift_value, shift_help) = match &courier.active_shift {
+        Some(shift) => (
+            compact_shift(shift.started_at, now),
+            format!(
+                "En turno desde {}",
+                fleet_node::format_node_timestamp(shift.started_at)
+            ),
         ),
-        None => "Sin turno".to_string(),
+        None => ("Sin turno".to_string(), "Sin turno activo".to_string()),
     };
     let mut stat_row = row().w_full().flex_wrap().gap(8.0);
-    for (label, value, key) in [
-        ("Estado miembro", status.to_string(), "member"),
-        ("Ubicación", fix_short.to_string(), "fix"),
-        ("Dispositivos", courier.devices.len().to_string(), "devices"),
+    for (label, value, help, key) in [
+        ("Estado", status.to_string(), status.to_string(), "member"),
+        ("Ubicación", fix_short.to_string(), fix_detail.clone(), "fix"),
+        ("Dispositivos", courier.devices.len().to_string(), String::new(), "devices"),
         (
             "Sesiones activas",
             courier.active_session_count.max(0).to_string(),
+            String::new(),
             "sessions",
         ),
-        ("Turno", shift, "shift"),
+        ("Turno", shift_value, shift_help, "shift"),
     ] {
-        stat_row = stat_row.child(
-            col()
-                .key(format!("agency-node-stat-{key}"))
-                .min_w(112.0)
-                .grow(1.0)
-                .px(12.0)
-                .py(10.0)
-                .gap(2.0)
-                .radius(12.0)
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text(label)
-                        .font(theme::EYEBROW)
-                        .color(t.text_secondary)
-                        .truncate(),
-                )
-                .child(
-                    text(value)
-                        .font(theme::PRICE_LG)
-                        .color(t.text)
-                        .truncate(),
-                ),
-        );
+        let mut stat = col()
+            .key(format!("agency-node-stat-{key}"))
+            .min_w(118.0)
+            .grow(1.0)
+            .gap(1.0)
+            .child(
+                text(label)
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary)
+                    .truncate(),
+            )
+            .child(
+                text(value)
+                    .font(theme::CARD_TITLE)
+                    .color(t.text)
+                    .truncate(),
+            );
+        if !help.is_empty() {
+            stat = stat.help(help);
+        }
+        stat_row = stat_row.child(stat);
     }
-    let mut detail = col()
-        .key("agency-node-detail")
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(14.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
+    let mut detail = merchant_ui::surface("agency-node-detail", t)
         .child(
             row()
                 .w_full()
@@ -1468,40 +2179,59 @@ fn node_courier_detail(
                                 .truncate(),
                         )
                         .child(
-                            text(format!("{zone} · {fix_short}"))
+                            text(courier_code)
                                 .font(theme::CAPTION)
                                 .color(t.text_secondary)
                                 .truncate(),
                         ),
-                )
-                .child(badge(status.to_string(), t)),
+                ),
         )
         .child(stat_row)
         .child(
             text(fix_detail)
-                .font(theme::CHIP_SUB)
+                .font(theme::CAPTION)
                 .color(t.text_secondary)
                 .wrap(),
         );
-    if !online {
+    if !shared_lines.is_empty() {
+        detail = detail
+            .child(merchant_ui::divider(t))
+            .child(
+                text("Contacto compartido")
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary),
+            );
+        for line in &shared_lines {
+            detail = detail.child(
+                text(line.clone())
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary)
+                    .wrap(),
+            );
+        }
+    }
+    if let Some(metrics) = fleet_node::courier_metrics_summary(courier) {
+        let metrics = metrics.trim_start_matches('★').trim().to_string();
         detail = detail.child(
-            text("Sin conexión en vivo: esta última señal no se muestra como ubicación actual.")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary)
-                .wrap(),
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(icon(&STAR_ICON, 13.0).color(t.text_secondary))
+                .child(
+                    text(metrics)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
         );
     }
     col()
         .key("agency-node-detail-section")
         .w_full()
         .gap(8.0)
-        .child(section_header(
-            "agency-node-detail-header",
-            "COURIER DEL NODO",
-            "Datos del nodo",
-            status.to_string(),
-            t,
-        ))
         .child(detail)
 }
 
@@ -1514,11 +2244,20 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         s.agency.role_view,
         agency_ops::FleetAction::ManageInvites,
     );
-    let total = s.fleet.couriers.len();
+    let total = s
+        .fleet
+        .couriers
+        .iter()
+        .filter(|courier| courier.member.status == "active")
+        .count();
     let count = match total {
-        1 => "1 courier".to_string(),
-        n => format!("{n} couriers"),
+        1 => "1 courier activo".to_string(),
+        n => format!("{n} couriers activos"),
     };
+    let can_manage = agency_ops::can(
+        s.agency.role_view,
+        agency_ops::FleetAction::ManageCouriers,
+    );
     let mut header_actions = row().center_y().gap(8.0).child(node_status_badge(
         "agency-node-roster-badge".to_string(),
         &s.fleet,
@@ -1558,11 +2297,11 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         node_empty_or_loading(
             s,
             t,
-            if matches!(s.fleet.status, FleetStatus::Error(_)) {
+            Some(if matches!(s.fleet.status, FleetStatus::Error(_)) {
                 "agency-node-roster-error"
             } else {
                 "agency-node-roster-loading"
-            },
+            }),
         )
     } else if total == 0 {
         let action = if can_invite {
@@ -1588,12 +2327,20 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         let online = s.fleet.online();
         let now = s.fleet.node_now_ms();
         let mut list = col().key("agency-node-roster-list").w_full().gap(10.0);
-        for (idx, courier) in s.fleet.couriers.iter().enumerate() {
+        for (idx, courier) in s
+            .fleet
+            .couriers
+            .iter()
+            .filter(|courier| courier.member.status == "active")
+            .enumerate()
+        {
             let fix = fleet_node::courier_fix(courier, now, online);
-            let (fix_short, fix_detail) = node_fix_copy(courier, fix);
+            let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
             let label = fleet_node::courier_label(courier);
+            let shared = fleet_node::courier_shared_summary(courier);
             let selected = s.fleet.selected_member.as_deref().is_some_and(|id| id == courier.member.id);
             let member_id = courier.member.id.clone();
+            let remove_id = courier.member.id.clone();
             let shift = match &courier.active_shift {
                 Some(shift) => format!(
                     "Turno activo desde {}",
@@ -1601,22 +2348,27 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                 ),
                 None => "Sin turno activo".to_string(),
             };
-            list = list.child(interactive(
-                col()
+            let mut card = col()
+                .key(format!("agency-node-courier-card-{idx}"))
+                .w_full()
+                .padding(12.0)
+                .gap(6.0)
+                .radius(14.0)
+                .fill(if selected { t.accent_soft } else { t.control })
+                .border(1.0, t.panel_border)
+                .border_layout();
+            let select = interactive(
+                row()
                     .key(format!("agency-node-courier-{idx}"))
                     .role("button")
-                    .label(format!("{label}, {fix_short}"))
+                    .label(format!("Ver {label} en el mapa, {fix_short}"))
                     .checked(selected)
                     .focusable(true)
                     .press_on_return()
-                    .focus_ring(2.0, 2.0, t.accent)
+                    .focus_ring(2.0, 2.0, t.focus)
                     .w_full()
-                    .padding(12.0)
-                    .gap(6.0)
-                    .radius(14.0)
-                    .fill(if selected { t.accent_soft } else { t.control })
-                    .border(1.0, t.panel_border)
-                    .border_layout()
+                    .center_y()
+                    .gap(10.0)
                     .hover(t.hover)
                     .press(t.press)
                     .on_press(move |state: &mut State| {
@@ -1624,65 +2376,113 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                         state.selected = 0;
                     })
                     .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(10.0)
+                        el().size(38.0, 38.0)
+                            .radius(12.0)
+                            .center()
+                            .fill(t.panel)
+                            .border(1.0, t.panel_border)
+                            .border_layout()
+                            .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(1.0)
                             .child(
-                                el().size(38.0, 38.0)
-                                    .radius(12.0)
-                                    .center()
-                                    .fill(t.panel)
-                                    .border(1.0, t.panel_border)
-                                    .border_layout()
-                                    .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
+                                text(label.clone())
+                                    .font(theme::CARD_TITLE)
+                                    .color(t.text)
+                                    .truncate(),
                             )
                             .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .gap(1.0)
-                                    .child(
-                                        text(label)
-                                            .font(theme::CARD_TITLE)
-                                            .color(t.text)
-                                            .truncate(),
-                                    )
-                                    .child(
-                                        text(format!(
-                                            "{} · {} · {}",
-                                            if courier.member.status == "active" {
-                                                "Activo"
-                                            } else {
-                                                "Revocado"
-                                            },
-                                            courier.devices.len(),
-                                            plural_text(courier.active_session_count.max(0) as usize, "sesión", "sesiones")
-                                        ))
-                                        .font(theme::CHIP_SUB)
-                                        .color(t.text_secondary)
-                                        .truncate(),
+                                text(format!(
+                                    "{} · {} · {}{}",
+                                    if courier.member.status == "active" {
+                                        "Activo"
+                                    } else {
+                                        "Revocado"
+                                    },
+                                    courier.devices.len(),
+                                    plural_text(
+                                        courier.active_session_count.max(0) as usize,
+                                        "sesión",
+                                        "sesiones"
                                     ),
-                            )
-                            .child(badge(fix_short.to_string(), t)),
+                                    shared
+                                        .as_deref()
+                                        .map(|value| format!(" · {value}"))
+                                        .unwrap_or_default()
+                                ))
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary)
+                                .truncate(),
+                            ),
                     )
-                    .child(
-                        text(fix_detail)
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary)
-                            .wrap(),
-                    )
-                    .child(
-                        text(shift)
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary)
-                            .wrap(),
-                    ),
-            ));
+                    .child(badge(fix_short.to_string(), t)),
+            );
+            card = card
+                .child(select)
+                .child(
+                    text(fix_detail)
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                )
+                .child(
+                    text(shift)
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                );
+            if can_manage {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .child(crate::ui::button(
+                            format!("agency-node-remove-{idx}"),
+                            "Eliminar",
+                            Some(&X_ICON),
+                            crate::ui::ButtonTone::Danger,
+                            crate::ui::ButtonSize::Compact,
+                            None,
+                            t,
+                            move |state: &mut State| {
+                                agency_ops::open_confirm_remove_node_courier(
+                                    state,
+                                    &remove_id,
+                                );
+                            },
+                        )),
+                );
+            }
+            list = list.child(card);
         }
         list
     };
 
+    let mut roster_title = col()
+        .gap(1.0)
+        .child(
+            text("FLEET NODE")
+                .font(theme::EYEBROW)
+                .color(t.accent_text),
+        )
+        .child(
+            text(agency_display_name(s))
+                .font(theme::SECTION_TITLE)
+                .color(t.text)
+                .truncate(),
+        );
+    if let Some(id) = s.fleet.agency_id.clone() {
+        roster_title = roster_title.child(
+            text(id)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .truncate(),
+        );
+    }
     let mut content = col()
         .key("agency-roster-scroll")
         .grow(1.0)
@@ -1698,26 +2498,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .justify_between()
                 .gap(10.0)
-                .child(
-                    col()
-                        .gap(1.0)
-                        .child(
-                            text("FLEET NODE")
-                                .font(theme::EYEBROW)
-                                .color(t.accent_text),
-                        )
-                        .child(
-                            text(
-                                s.fleet
-                                    .agency_id
-                                    .clone()
-                                    .unwrap_or_else(|| "Fleet Node".to_string()),
-                            )
-                            .font(theme::SECTION_TITLE)
-                            .color(t.text)
-                            .truncate(),
-                        ),
-                )
+                .child(roster_title)
                 .child(header_actions),
         )
         .child(section_header(
@@ -1760,7 +2541,7 @@ pub fn rename_modal(s: &State, t: &Tokens) -> El {
             .label("Cerrar")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .size(30.0, 30.0)
             .radius(15.0)
             .center()
@@ -1840,7 +2621,7 @@ pub fn rename_modal(s: &State, t: &Tokens) -> El {
                 .fill(t.control)
                 .border(1.0, t.panel_border)
                 .border_layout()
-                .focus_within_ring(1.5, 0.0, t.accent)
+                .focus_within_ring(1.5, 0.0, t.focus)
                 .px(13.0)
                 .py(4.0)
                 .child(name_input),

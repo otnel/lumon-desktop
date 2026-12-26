@@ -28,8 +28,16 @@ const PRODUCT_CARD_H: f32 = 256.0;
 /// Minimum card width for the storefront product grid.
 const GRID_MIN_W: f32 = 220.0;
 
+pub(crate) struct Listing {
+    subcategories: Vec<String>,
+    effective_category: usize,
+    visible: Vec<usize>,
+    all_count: usize,
+    sub_counts: Vec<usize>,
+}
+
 /// Dedicated business storefront rendered in the left panel.
-pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
+pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
     let Some(business) = catalog::businesses().get(biz_idx) else {
         return unavailable_panel(t);
     };
@@ -39,60 +47,59 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
 
     let business_products = index::business_products(biz_idx);
     let total = business_products.len();
-    let subcategories = business_subcategories(business_products);
+    let query_active = !s.storefront_query.text.trim().is_empty();
+    let listing = s.results.storefront.get(s, || {
+        let subcategories = business_subcategories(business_products);
 
-    // 1-based index into the sorted subcategory list; stale indices fall back
-    // to "Todas" so a chip can never filter against a category that is absent.
-    let effective_category =
-        if s.storefront_category >= 1 && s.storefront_category <= subcategories.len() {
-            s.storefront_category
-        } else {
-            0
+        // 1-based index into the sorted subcategory list; stale indices fall back
+        // to "Todas" so a chip can never filter against a category that is absent.
+        let effective_category =
+            if s.storefront_category >= 1 && s.storefront_category <= subcategories.len() {
+                s.storefront_category
+            } else {
+                0
+            };
+        let selected_sub = effective_category
+            .checked_sub(1)
+            .and_then(|pos| subcategories.get(pos))
+            .map(String::as_str);
+
+        let trimmed_query = s.storefront_query.text.trim();
+        let folded_query = index::fold(trimmed_query);
+        let query_match = |p: &Product| -> bool {
+            folded_query.is_empty()
+                || index::fold(p.name).contains(folded_query.as_str())
+                || index::fold(p.category).contains(folded_query.as_str())
         };
-    let selected_sub = effective_category
-        .checked_sub(1)
-        .and_then(|pos| subcategories.get(pos))
-        .map(String::as_str);
 
-    let trimmed_query = s.storefront_query.text.trim();
-    let query_active = !trimmed_query.is_empty();
-    let folded_query = index::fold(trimmed_query);
-    let query_match = |p: &Product| -> bool {
-        folded_query.is_empty()
-            || index::fold(p.name).contains(folded_query.as_str())
-            || index::fold(p.category).contains(folded_query.as_str())
-    };
-
-    let visible: Vec<usize> = business_products
-        .iter()
-        .copied()
-        .filter(|idx| {
-            catalog::products().get(*idx).is_some_and(|p| {
-                query_match(p) && selected_sub.is_none_or(|name| p.category.trim() == name)
-            })
-        })
-        .collect();
+        let mut visible = Vec::new();
+        let mut counts = std::collections::HashMap::new();
+        let mut all_count = 0;
+        for &idx in business_products {
+            let p = &catalog::products()[idx];
+            if query_match(p) {
+                all_count += 1;
+                *counts.entry(p.category.trim()).or_insert(0usize) += 1;
+                if selected_sub.is_none_or(|name| name == p.category.trim()) {
+                    visible.push(idx);
+                }
+            }
+        }
+        let sub_counts = subcategories
+            .iter()
+            .map(|name| counts.get(name.as_str()).copied().unwrap_or(0))
+            .collect();
+        Listing {
+            subcategories,
+            effective_category,
+            visible,
+            all_count,
+            sub_counts,
+        }
+    });
+    let effective_category = listing.effective_category;
+    let visible = &listing.visible;
     let filters_dirty = query_active || effective_category != 0;
-
-    let all_count = business_products
-        .iter()
-        .copied()
-        .filter(|idx| catalog::products().get(*idx).is_some_and(|p| query_match(p)))
-        .count();
-    let sub_counts: Vec<usize> = subcategories
-        .iter()
-        .map(|name| {
-            business_products
-                .iter()
-                .copied()
-                .filter(|idx| {
-                    catalog::products()
-                        .get(*idx)
-                        .is_some_and(|p| p.category.trim() == name.as_str() && query_match(p))
-                })
-                .count()
-        })
-        .collect();
 
     let count_label = if filters_dirty {
         format!("{} de {}", visible.len(), products_label(total))
@@ -105,11 +112,11 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
         .w_full()
         .gap(8.0)
         .child(search_capsule(s, t, business, query_active));
-    if !subcategories.is_empty() {
+    if !listing.subcategories.is_empty() {
         controls = controls.child(category_rail(
-            &subcategories,
-            &sub_counts,
-            all_count,
+            &listing.subcategories,
+            &listing.sub_counts,
+            listing.all_count,
             effective_category,
             t,
         ));
@@ -124,50 +131,54 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize) -> El {
     let products_body = if visible.is_empty() {
         empty_state(total, filters_dirty, t)
     } else {
-        // `auto_fill_columns` keeps each card at one column's width even when a
-        // filter narrows the result to a single product (unlike auto-fit, which
-        // would stretch it across the whole panel).
         let limit = s.storefront_limit.max(24);
-        let mut grid = el()
+        let keys = listing.clone();
+        let tiles = listing.clone();
+        let tokens = *t;
+        let grid = col()
             .key("storefront-grid")
             .w_full()
-            .auto_fill_columns(GRID_MIN_W)
-            .gap(10.0);
-        for idx in visible.iter().take(limit) {
-            if let Some(product) = catalog::products().get(*idx) {
-                grid = grid.child(product_card(s, *idx, product, t));
-            }
-        }
+            .gap(12.0)
+            .virtual_grid(
+                visible.len().min(limit),
+                (
+                    crate::ui::grid_width(width, GRID_MIN_W),
+                    crate::marketplace_ui::PRODUCT_CARD_H,
+                ),
+                move |_: &State, i| format!("storefront-product-{}", keys.visible[i]).into(),
+                move |state: &State, i| {
+                    let idx = tiles.visible[i];
+                    product_card(state, idx, &catalog::products()[idx], &tokens)
+                },
+            )
+            .virtual_overscan(480.0, 240.0);
         let mut block = col().w_full().gap(10.0).child(grid);
         if visible.len() > limit {
             block = block.child(
-                row().w_full().justify_center().child(
-                    interactive(
-                        row()
-                            .key("storefront-more")
-                            .role("button")
-                            .label(format!("Cargar más productos, {} restantes", visible.len() - limit))
-                            .focusable(true)
-                            .press_on_return()
-                            .focus_ring(2.0, 2.0, t.accent)
-                            .h(34.0)
-                            .px(16.0)
-                            .radius(17.0)
-                            .center_y()
-                            .fill(t.control)
-                            .border(1.0, t.panel_border)
-                            .border_layout()
-                            .hover(t.hover)
-                            .hover_fill(t.control_strong)
-                            .press(t.press)
-                            .on_press(|state: &mut State| state.storefront_limit += 24)
-                            .child(
-                                text("Cargar más")
-                                    .font(theme::TAB_LABEL)
-                                    .color(t.text),
-                            ),
-                    ),
-                ),
+                row().w_full().justify_center().child(interactive(
+                    row()
+                        .key("storefront-more")
+                        .role("button")
+                        .label(format!(
+                            "Cargar más productos, {} restantes",
+                            visible.len() - limit
+                        ))
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, t.focus)
+                        .h(34.0)
+                        .px(16.0)
+                        .radius(17.0)
+                        .center_y()
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .hover(t.hover)
+                        .hover_fill(t.control_strong)
+                        .press(t.press)
+                        .on_press(|state: &mut State| state.storefront_limit += 24)
+                        .child(text("Cargar más").font(theme::TAB_LABEL).color(t.text)),
+                )),
             );
         }
         block
@@ -226,7 +237,7 @@ fn toolbar(zone_name: &str, t: &Tokens) -> El {
                 .help("Cambiar ubicación")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(28.0)
                 .px(10.0)
                 .gap(6.0)
@@ -257,7 +268,7 @@ fn back_button(t: &Tokens) -> El {
             .help("Volver")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(32.0)
             .pl(8.0)
             .pr(12.0)
@@ -317,8 +328,8 @@ fn identity_banner(
             std::f32::consts::PI,
             [
                 (0.0, rune::Color::TRANSPARENT),
-                (0.30, rune::Color::BLACK.alpha(0.0)),
-                (0.64, rune::Color::BLACK.alpha(0.52)),
+                (0.30, rune::Color::BLACK.alpha(0.58)),
+                (0.64, rune::Color::BLACK.alpha(0.72)),
                 (1.0, rune::Color::BLACK.alpha(0.92)),
             ],
         );
@@ -389,7 +400,7 @@ fn identity_banner(
             el().key("storefront-banner-photo")
                 .w_full()
                 .h_full()
-                .child(image_el(photo, t)),
+                .child(image_el(photo.as_ref(), t)),
         )
         .child(scrim)
         .child(overlay)
@@ -400,12 +411,12 @@ fn search_capsule(s: &State, t: &Tokens, business: &Business, query_active: bool
     let mut capsule = row()
         .key("storefront-search")
         .w_full()
-        .h(46.0)
-        .radius(23.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .focus_within_ring_except("storefront-search-clear")
         .px(15.0)
         .gap(10.0)
@@ -431,7 +442,7 @@ fn search_capsule(s: &State, t: &Tokens, business: &Business, query_active: bool
                 .help("Limpiar búsqueda")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .size(26.0, 26.0)
                 .radius(13.0)
                 .center()
@@ -460,14 +471,6 @@ fn category_rail(
         .scroll_x_wheel(true)
         .scroll_edge_fade(28.0)
         .gap(6.0)
-        .on_scroll_offset_state(
-            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-                if crate::home::observe_ticker(&mut state.storefront_cats_ticker, pos, tx.clock())
-                {
-                    tx.request_poll();
-                }
-            },
-        )
         .child(filter_chip(
             "storefront-cat-all".to_string(),
             "Todas".to_string(),
@@ -502,9 +505,9 @@ fn filter_chip(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let name_fg = if selected { t.on_accent } else { t.text };
+    let name_fg = if selected { t.accent_text } else { t.text };
     let count_fg = if selected {
-        t.on_accent.alpha(0.78)
+        t.accent_text
     } else {
         t.text_secondary
     };
@@ -516,25 +519,23 @@ fn filter_chip(
             .checked(selected)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(32.0)
             .px(12.0)
             .gap(6.0)
             .radius(16.0)
             .center_y()
-            .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .fill(if selected { t.accent_soft } else { t.control })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .hover_fill(if selected {
-                t.accent_hover
+                t.accent_wash
             } else {
                 t.control_strong
             })
-            .hover_border(if selected { t.accent_hover } else { t.accent })
-            .press_fill(if selected { t.accent_press } else { t.press })
-            .press_border(if selected { t.accent_press } else { t.accent })
+            .press_fill(if selected { t.accent_wash } else { t.press })
             .hover_group()
             .on_press(on_press)
             .child(text(label).font(theme::TAB_LABEL).color(name_fg))
@@ -543,7 +544,7 @@ fn filter_chip(
                     .font(theme::CHIP_SUB)
                     .color(count_fg)
                     .group_color(if selected {
-                        t.on_accent.alpha(0.78)
+                        t.accent_text
                     } else {
                         t.text
                     }),
@@ -617,7 +618,7 @@ fn empty_state(total: usize, filters_dirty: bool, t: &Tokens) -> El {
                 .label("Limpiar filtros")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(34.0)
                 .px(14.0)
                 .gap(6.0)
@@ -646,7 +647,7 @@ fn header_clear_chip(t: &Tokens) -> El {
             .label("Limpiar filtros")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(28.0)
             .px(11.0)
             .gap(6.0)

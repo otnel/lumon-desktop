@@ -156,9 +156,18 @@ pub fn icon_tile(glyph: &'static Icon, size: f32, t: &Tokens) -> El {
         .child(icon(glyph, (size * 0.46).round()).color(t.accent_text))
 }
 
+pub fn badge_keyed(
+    key: impl Into<String> + rune::IntoMemoKey,
+    label: impl Into<String>,
+    tone: Tone,
+    t: &Tokens,
+) -> El {
+    badge(label, tone, t).key(key)
+}
+
 pub fn badge(label: impl Into<String>, tone: Tone, t: &Tokens) -> El {
     let (fill, fg, dot) = match tone {
-        Tone::Neutral => (t.control_strong, t.text_secondary, t.text_secondary),
+        Tone::Neutral => (t.control_strong, t.text, t.text_secondary),
         Tone::Success => (t.success_soft, t.success, t.success),
         Tone::Warning => (t.warning_soft, t.warning, t.warning),
         Tone::Accent => (t.accent_soft, t.accent_text, t.accent),
@@ -282,49 +291,21 @@ pub fn button<K: Into<String> + rune::IntoMemoKey>(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let label = label.into();
-    let mut button = interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(if primary { 44.0 } else { 38.0 })
-            .px(if primary { 18.0 } else { 14.0 })
-            .gap(6.0)
-            .radius(if primary { 22.0 } else { 19.0 })
-            .center_y()
-            .shrink()
-            .fill(if primary { t.accent } else { t.panel })
-            .border(1.0, if primary { t.accent } else { t.panel_border })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if primary { t.accent_hover } else { t.control_strong })
-            .press_fill(if primary {
-                t.accent_press
-            } else {
-                t.control_strong
-            })
-            .on_press(move |state: &mut State| on_press(state)),
-    );
-    if let Some(glyph) = glyph {
-        button = button.child(icon(glyph, 14.0).color(if primary {
-            t.on_accent
-        } else {
-            t.text_secondary
-        }));
-    }
-    button.child(
-        text(label)
-            .font(if primary {
-                theme::BUTTON
-            } else {
-                theme::TAB_LABEL
-            })
-            .color(if primary { t.on_accent } else { t.text }),
+    use crate::ui::{ButtonSize, ButtonTone, button};
+    let tone = if primary {
+        ButtonTone::Primary
+    } else {
+        ButtonTone::Secondary
+    };
+    button(
+        key,
+        label,
+        glyph,
+        tone,
+        ButtonSize::Regular,
+        None,
+        t,
+        on_press,
     )
 }
 
@@ -335,26 +316,46 @@ pub fn icon_button<K: Into<String> + rune::IntoMemoKey>(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    icon_button_state(key, label, glyph, false, None, t, on_press)
+}
+
+pub fn icon_button_state<K: Into<String> + rune::IntoMemoKey>(
+    key: K,
+    label: impl Into<String>,
+    glyph: &'static Icon,
+    disabled: bool,
+    disabled_reason: Option<&'static str>,
+    t: &Tokens,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let label = label.into();
+    let base = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .size(34.0, 34.0)
+        .radius(crate::ui::CONTROL_RADIUS)
+        .center()
+        .shrink()
+        .fill(if disabled { t.control } else { t.panel })
+        .border(1.0, t.panel_border)
+        .border_layout();
+    if disabled {
+        let mut out = base.disabled(true);
+        if let Some(reason) = disabled_reason {
+            out = out.help(reason);
+        }
+        return out.child(icon(glyph, 14.0).color(t.text_secondary));
+    }
     interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
+        base.focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .size(34.0, 34.0)
-            .radius(17.0)
-            .center()
-            .shrink()
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
-            .border_layout()
+            .focus_ring(2.0, 2.0, t.focus)
             .hover(t.hover)
             .press(t.press)
-            .on_press(move |state: &mut State| on_press(state))
-            .child(icon(glyph, 14.0).color(t.text_secondary)),
+            .on_press(move |state: &mut State| on_press(state)),
     )
+    .child(icon(glyph, 14.0).color(t.text_secondary))
 }
 
 /// Minimal toggle switch used for admin settings. Hover changes colour only;
@@ -408,7 +409,7 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
     interactive(
         track
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .hover_fill(if checked { t.accent_hover } else { t.hover })
             .press_fill(if checked {
                 t.accent_press
@@ -431,7 +432,8 @@ pub fn toggle_row(
     on_toggle: impl Fn(&mut State) + 'static,
 ) -> El {
     let title = title.into();
-    row()
+    let detail = detail.into();
+    let mut row = row()
         .key(format!("{key}-row"))
         .w_full()
         .center_y()
@@ -450,11 +452,11 @@ pub fn toggle_row(
                 .child(
                     text(title.clone())
                         .font(theme::CARD_TITLE)
-                        .color(t.text)
+                        .color(if disabled { t.text_secondary } else { t.text })
                         .truncate(),
                 )
                 .child(
-                    text(detail.into())
+                    text(detail.clone())
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary)
                         .wrap(),
@@ -467,7 +469,11 @@ pub fn toggle_row(
             disabled,
             t,
             on_toggle,
-        ))
+        ));
+    if disabled {
+        row = row.help(detail);
+    }
+    row
 }
 
 pub fn field(
@@ -487,7 +493,7 @@ pub fn field(
         .align_y(Align::Center)
         .grow(1.0)
         .shrink()
-        .h(if multiline { 84.0 } else { 42.0 })
+        .h(if multiline { 84.0 } else { 40.0 })
         .on_edit_opt(bind);
     if !multiline {
         input = input.single_line();
@@ -500,13 +506,13 @@ pub fn field(
         .child(
             row()
                 .w_full()
-                .radius(14.0)
+                .radius(crate::ui::CONTROL_RADIUS)
                 .fill(t.panel)
                 .border(1.0, t.panel_border)
                 .border_layout()
-                .focus_within_ring(1.5, 0.0, t.accent)
+                .focus_within_ring(1.5, 0.0, t.focus)
                 .px(14.0)
-                .py(if multiline { 10.0 } else { 4.0 })
+                .py(if multiline { 10.0 } else { 0.0 })
                 .child(input),
         )
 }
@@ -514,24 +520,25 @@ pub fn field(
 pub fn modal_shell(
     key: &'static str,
     eyebrow: &'static str,
-    title: &'static str,
+    title: impl Into<String>,
     glyph: &'static Icon,
     width: f32,
     close_key: &'static str,
     close_fn: fn(&mut State),
     t: &Tokens,
 ) -> El {
+    let title = title.into();
     col()
         .key(key)
         .role("dialog")
-        .label(title)
+        .label(title.clone())
         .w(width)
         .max_w(640.0)
-        .radius(22.0)
+        .radius(20.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .clip_rounded(22.0)
+        .clip_rounded(20.0)
         .modal_tx(true, move |state: &mut State, _tx| close_fn(state))
         .on_escape(move |state: &mut State, _tx| close_fn(state))
         .padding(22.0)
@@ -606,34 +613,42 @@ pub fn modal_actions(
     save: impl Fn(&mut State) + 'static,
     t: &Tokens,
 ) -> El {
-    col()
-        .w_full()
-        .gap(14.0)
-        .child(divider(t))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_end()
-                .flex_wrap()
-                .gap(8.0)
-                .child(button(
-                    cancel_key,
-                    cancel_label,
-                    None,
-                    false,
-                    t,
-                    cancel,
-                ))
-                .child(button(
-                    save_key,
-                    save_label,
-                    None,
-                    true,
-                    t,
-                    save,
-                )),
-        )
+    col().w_full().gap(14.0).child(divider(t)).child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_end()
+            .flex_wrap()
+            .gap(8.0)
+            .child(button(cancel_key, cancel_label, None, false, t, cancel))
+            .child(crate::ui::button_tx(
+                save_key,
+                save_label,
+                None,
+                crate::ui::ButtonTone::Primary,
+                crate::ui::ButtonSize::Regular,
+                None,
+                t,
+                move |state, tx| {
+                    save(state);
+                    let m = &state.merchant;
+                    if state.role == crate::Role::Negocio
+                        && m.promo_draft.is_none()
+                        && m.hours_draft.is_none()
+                        && m.team_draft.is_none()
+                        && m.category_draft.is_none()
+                        && !m.business_edit_open
+                    {
+                        crate::toasts::push(
+                            state,
+                            tx,
+                            "Cambios guardados",
+                            crate::toasts::ToastKind::Success,
+                        );
+                    }
+                },
+            )),
+    )
 }
 
 pub fn sentence_case(value: &str) -> String {
@@ -656,7 +671,20 @@ pub struct Metric {
 }
 
 pub fn metric_grid(key: &'static str, tiles: [Metric; 4], t: &Tokens) -> El {
-    let mut out = el().key(key).w_full().auto_fit_columns(230.0).gap(GRID_GAP);
+    metric_grid_min(key, tiles, 230.0, t)
+}
+
+pub fn metric_grid_min(
+    key: &'static str,
+    tiles: [Metric; 4],
+    min_col: f32,
+    t: &Tokens,
+) -> El {
+    let mut out = el()
+        .key(key)
+        .w_full()
+        .auto_fit_columns(min_col)
+        .gap(GRID_GAP);
     for tile in tiles {
         out = out.child(metric_tile(tile, t));
     }

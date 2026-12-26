@@ -1,35 +1,10 @@
-//! LUMON catalog snapshot exported from a catalog data export.
-//! Source tables: `category` (18 root sectors), `business` (active + listed,
-//! excluding the `Demo` business), `product` (active, with descriptions and
-//! `product_option_group` / `product_option` rows).
-//! Images are the real `/files/:id` uploads, resized and bundled in `assets/photos/`.
-//! Regenerate this file when the catalog export changes; do not hand-edit values.
-
-pub struct Category {
-    pub name: &'static str,
-    pub image: Option<&'static [u8]>,
-}
-
-pub const CATEGORIES: &[Category] = &[
-    Category { name: "Comida y Bebidas", image: Some(include_bytes!("../assets/photos/categories/food-beverage.webp")) },
-    Category { name: "Ropa y Moda", image: Some(include_bytes!("../assets/photos/categories/clothing-fashion.webp")) },
-    Category { name: "Electrónica y Tecnología", image: Some(include_bytes!("../assets/photos/categories/electronics-technology.webp")) },
-    Category { name: "Hogar, Muebles y Decoración", image: Some(include_bytes!("../assets/photos/categories/home-furniture-decor.webp")) },
-    Category { name: "Belleza, Salud y Cuidado Personal", image: Some(include_bytes!("../assets/photos/categories/beauty-health-personal-care.webp")) },
-    Category { name: "Deportes, Aire Libre y Recreación", image: Some(include_bytes!("../assets/photos/categories/sports-outdoors-recreation.webp")) },
-    Category { name: "Automotriz", image: Some(include_bytes!("../assets/photos/categories/automotive.webp")) },
-    Category { name: "Juguetes, Pasatiempos y Coleccionables", image: Some(include_bytes!("../assets/photos/categories/toys-hobbies-collectibles.webp")) },
-    Category { name: "Libros, Medios y Entretenimiento", image: Some(include_bytes!("../assets/photos/categories/books-media-entertainment.webp")) },
-    Category { name: "Mascotas: Productos y Servicios", image: Some(include_bytes!("../assets/photos/categories/pet-supplies-services.webp")) },
-    Category { name: "Jardín, DIY y Mejoras del Hogar", image: None },
-    Category { name: "Oficina, Papelería y Suministros", image: None },
-    Category { name: "Joyería, Relojes y Lujo", image: None },
-    Category { name: "Viajes, Hotelería y Turismo", image: None },
-    Category { name: "Servicios Financieros y Seguros", image: None },
-    Category { name: "Educación y Capacitación", image: None },
-    Category { name: "Agro, Industria y B2B", image: None },
-    Category { name: "Varios y Especialidad", image: None },
-];
+//! LUMON marketplace catalog.
+//!
+//! Production builds ship no bundled businesses or products: the desktop
+//! downloads them from LUMON Core (`businesses.list`, `products.list` and
+//! `products.byId`), caches the response on disk, and renders that runtime
+//! catalog. The `#[cfg(test)]` constants below are deterministic test fixtures
+//! only and are not compiled into the application binary.
 
 pub struct Business {
     pub name: &'static str,
@@ -43,15 +18,6 @@ pub struct Business {
     pub lat: f32,
     pub lng: f32,
 }
-
-pub const SNAPSHOT_BUSINESSES: &[Business] = &[
-    Business { name: "Adictooss Food", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 3, image: include_bytes!("../assets/photos/businesses/b0.webp"), address: "Avenida Delfín 471", lat: 9.9977537, lng: -83.0479545 },
-    Business { name: "Creaciones Roxi", city: "Limón", category: "Bebidas", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b1.webp"), address: "XXR8+9GC", lat: 9.9913897, lng: -83.0348245 },
-    Business { name: "Mr. Sabor", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b2.webp"), address: "XXG6+P25", lat: 9.9766767, lng: -83.0410822 },
-    Business { name: "Panadería y cafetería BM", city: "Limón", category: "Café y cafeterías", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b3.webp"), address: "XWQW+G94", lat: 9.9888572, lng: -83.0539052 },
-    Business { name: "Pollo Kerrico", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 2, image: include_bytes!("../assets/photos/businesses/b4.webp"), address: "XXV9+63C", lat: 9.9932252, lng: -83.0324246 },
-    Business { name: "Sweet's & Fast Food", city: "Limón", category: "Restaurantes", prep_minutes: 25, rating: 5.0, rating_count: 1, image: include_bytes!("../assets/photos/businesses/b5.webp"), address: "Limoncito de la cancha de futbol 100metros al oeste departamento de leones grandes", lat: 9.9773251, lng: -83.0402945 },
-];
 
 pub struct OptionChoice {
     pub name: &'static str,
@@ -77,116 +43,284 @@ pub struct Product {
     pub image: &'static [u8],
 }
 
-pub const SNAPSHOT_PRODUCTS: &[Product] = &[
-    Product { name: "Chicharrones", description: "Chicharrón con patacón o yuca, ensalada, frijoles y salsas. Incluye fresco.", price: 4000, business: "Adictooss Food", category: "Chicharrones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p00.webp") },
-    Product { name: "Fajitas mixtas", description: "Fajitas de pollo y res con ensalada, salsas y opción de patacón o papas. Incluye fresco.", price: 4000, business: "Adictooss Food", category: "Fajitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p01.webp") },
-    Product { name: "Nachos", description: "Nachos con frijoles, carne desmechada, lechuga, pico de gallo y salsas. Incluye fresco.", price: 3500, business: "Adictooss Food", category: "Nachos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p02.webp") },
-    Product { name: "Papanacho", description: "Papas con carne desmechada, frijoles, lechuga, pico de gallo, queso y salsas. Incluye fresco.", price: 3500, business: "Adictooss Food", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p03.webp") },
-    Product { name: "Papas Adictooss", description: "Papas con salchicha, chicharrón, tocino, queso mozzarella y salsas. Incluye fresco.", price: 4000, business: "Adictooss Food", category: "Salchipapas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p04.webp") },
-    Product { name: "Papas Atlantis", description: "Papas con lomito, camarones al ajillo, tocino, queso mozzarella y salsas. Incluye fresco.", price: 6000, business: "Adictooss Food", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p05.webp") },
-    Product { name: "Patacón con salchichon", description: "Patacones con salchichón frito o en salsa y salsas de la casa. Incluye fresco.", price: 3000, business: "Adictooss Food", category: "Patacones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p06.webp") },
-    Product { name: "Patacón jumbo", description: "Patacón XL con frijoles, carne desmechada, lechuga, pico de gallo, salsas, tortillas y papas. Incluye fresco.", price: 3500, business: "Adictooss Food", category: "Patacones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p07.webp") },
-    Product { name: "Salchipapa Grande", description: "Papas fritas con salchicha y salsas de la casa. Incluye fresco.", price: 3000, business: "Adictooss Food", category: "Salchipapas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p08.webp") },
-    Product { name: "Salchipapa pequeña", description: "Papas fritas con salchicha y salsas de la casa. Incluye fresco.", price: 1500, business: "Adictooss Food", category: "Salchipapas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p09.webp") },
-    Product { name: "Tabla Grande", description: "Patacón, nachos, yuca, papas, frijoles, pico de gallo, ensalada, fajitas mixtas, salchichón, chicharrón, dedos de pescado, alitas, chorizo y salsas. Incluye fresco.", price: 22000, business: "Adictooss Food", category: "Entradas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p10.webp") },
-    Product { name: "Tacos", description: "Tacos con carne desmechada, repollo y salsas, acompañados de papas. Incluye fresco.", price: 3500, business: "Adictooss Food", category: "Tacos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p11.webp") },
-    Product { name: "Batido verde", description: "", price: 1600, business: "Creaciones Roxi", category: "Smoothies", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p12.webp") },
-    Product { name: "Chamoyada de Mango", description: "Delicioso Batido de mango con trocitos de mango ,chamoy ,salsa Valentina y Tajín , acompañado de pajilla de Tajín", price: 2300, business: "Creaciones Roxi", category: "Chamoyadas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p13.webp") },
-    Product { name: "Chamoyada de fresa", description: "", price: 2300, business: "Creaciones Roxi", category: "Chamoyadas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p14.webp") },
-    Product { name: "Frappé de chocolate", description: "", price: 2500, business: "Creaciones Roxi", category: "Frappés", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p15.webp") },
-    Product { name: "Frappé de oreo", description: "Delicioso Batido de galleta oreo y chocolate", price: 2500, business: "Creaciones Roxi", category: "Frappés", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p16.webp") },
-    Product { name: "Granizado de fresa", description: "", price: 2000, business: "Creaciones Roxi", category: "Granizados", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p17.webp") },
-    Product { name: "Maracumango", description: "", price: 2000, business: "Creaciones Roxi", category: "Granizados", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p18.webp") },
-    Product { name: "Minidonas", description: "Minidonas cubiertas de leche condensada cocina y dulce de leche \nCon topping de maní y masmelos", price: 1500, business: "Creaciones Roxi", category: "Minidonas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p19.webp") },
-    Product { name: "Smoothie mango y piña", description: "", price: 1300, business: "Creaciones Roxi", category: "Smoothies", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p20.webp") },
-    Product { name: "Smothies de sandía con limón", description: "Delicioso Batido de sandía con limón sabroso y refrescante", price: 1300, business: "Creaciones Roxi", category: "Smoothies", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p21.webp") },
-    Product { name: "Smothies fresa-piña", description: "Delicioso batido de fresa y piña natural", price: 1300, business: "Creaciones Roxi", category: "Smoothies", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p22.webp") },
-    Product { name: "Chocobanano", description: "", price: 1000, business: "Mr. Sabor", category: "Chocobanano", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p23.webp") },
-    Product { name: "Churros enteros", description: "", price: 1000, business: "Mr. Sabor", category: "Churros", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p24.webp") },
-    Product { name: "Hamburguesa con papas fritas", description: "", price: 2500, business: "Mr. Sabor", category: "Hamburguesas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p25.webp") },
-    Product { name: "Orden de chicharrones", description: "", price: 4500, business: "Mr. Sabor", category: "Chicharrones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p26.webp") },
-    Product { name: "Papanachos", description: "", price: 3500, business: "Mr. Sabor", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p27.webp") },
-    Product { name: "Papas M.r Antojo", description: "", price: 3500, business: "Mr. Sabor", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p28.webp") },
-    Product { name: "Pataconacho", description: "Crujientes patacones, carne mechada, lechuga fresca y pico de gallo.", price: 3500, business: "Mr. Sabor", category: "Patacones", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p29.webp") },
-    Product { name: "Puntas de ala con BBQ", description: "", price: 3500, business: "Mr. Sabor", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p30.webp") },
-    Product { name: "Puntas de ala con salsa Buffalo", description: "", price: 3500, business: "Mr. Sabor", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p31.webp") },
-    Product { name: "Puntas fritas", description: "5 por 1000", price: 1000, business: "Mr. Sabor", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p32.webp") },
-    Product { name: "Salchipapa pequeña", description: "", price: 1500, business: "Mr. Sabor", category: "Salchipapas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p33.webp") },
-    Product { name: "Taco doble con papas fritas", description: "", price: 2500, business: "Mr. Sabor", category: "Tacos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p34.webp") },
-    Product { name: "Baguette", description: "", price: 800, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[OptionGroup { name: "Baguette", required: false, multi: false, max: 1, choices: &[OptionChoice { name: "Con queso", delta: 0 }, OptionChoice { name: "Sin queso", delta: 0 }] }], image: include_bytes!("../assets/photos/products/p35.webp") },
-    Product { name: "Bebida Caliente Grande", description: "", price: 1850, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[OptionGroup { name: "Opción de bebida grande", required: false, multi: false, max: 1, choices: &[OptionChoice { name: "Capuccino", delta: 0 }, OptionChoice { name: "Mocaccino", delta: 0 }, OptionChoice { name: "Chocolate", delta: 0 }, OptionChoice { name: "Late vainilla", delta: 0 }, OptionChoice { name: "Cafe con leche", delta: 0 }] }], image: include_bytes!("../assets/photos/products/p36.webp") },
-    Product { name: "Bebida Caliente pequeña", description: "", price: 1600, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[OptionGroup { name: "Opción de bebida pequeña", required: false, multi: false, max: 1, choices: &[OptionChoice { name: "Capuccino", delta: 0 }, OptionChoice { name: "Mocaccino", delta: 0 }, OptionChoice { name: "Café con leche", delta: 0 }, OptionChoice { name: "Chocolate", delta: 0 }, OptionChoice { name: "Late vainilla", delta: 0 }] }], image: include_bytes!("../assets/photos/products/p37.webp") },
-    Product { name: "Bonete", description: "", price: 150, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p38.webp") },
-    Product { name: "Budín", description: "", price: 1000, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p39.webp") },
-    Product { name: "Enchiladas", description: "", price: 1000, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p40.webp") },
-    Product { name: "Manita de pan", description: "", price: 800, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[OptionGroup { name: "Manita", required: false, multi: false, max: 1, choices: &[OptionChoice { name: "Con queso", delta: 0 }, OptionChoice { name: "Sin queso", delta: 0 }] }], image: include_bytes!("../assets/photos/products/p41.webp") },
-    Product { name: "Sandwich", description: "Elige el sandwich de tu preferencia.\n\n- Pan, salsas, queso y proteína", price: 1600, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[OptionGroup { name: "Sandwich proteínas", required: true, multi: false, max: 1, choices: &[OptionChoice { name: "Jamón", delta: 0 }, OptionChoice { name: "Pollo", delta: 400 }, OptionChoice { name: "Carne", delta: 900 }, OptionChoice { name: "Mixto", delta: 600 }] }], image: include_bytes!("../assets/photos/products/p42.webp") },
-    Product { name: "Tamal asado", description: "", price: 1000, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p43.webp") },
-    Product { name: "Trenza", description: "", price: 1200, business: "Panadería y cafetería BM", category: "Café y cafeterías", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p44.webp") },
-    Product { name: "10 piezas de pollo", description: "", price: 9400, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p45.webp") },
-    Product { name: "12 piezas de pollo frito", description: "12 piezas de pollo frito\n\n- 8 unidades de tortiricas", price: 11000, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p46.webp") },
-    Product { name: "2 piezas (Muslo y cadera)", description: "- Tortilla", price: 2150, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p47.webp") },
-    Product { name: "2 piezas (Pechuga y Ala)", description: "Tortilla", price: 2500, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p48.webp") },
-    Product { name: "4 piezas de pollo", description: "", price: 4100, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p49.webp") },
-    Product { name: "6 piezas de pollo", description: "", price: 5950, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p50.webp") },
-    Product { name: "8 piezas de pollo", description: "", price: 7600, business: "Pollo Kerrico", category: "Pollo y alitas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p51.webp") },
-    Product { name: "Combo #1 personal", description: "Combo #1 personal cadera muslo, papas y refresco 600ml", price: 3950, business: "Pollo Kerrico", category: "Combos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p52.webp") },
-    Product { name: "Combo Familiar #1", description: "8 piezas \n1 coca cola 2.5l", price: 9300, business: "Pollo Kerrico", category: "Combos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p53.webp") },
-    Product { name: "Combo familiar #2", description: "- 4 piezas una de cada una, tortirricas, coca cola 2.5l", price: 5950, business: "Pollo Kerrico", category: "Combos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p54.webp") },
-    Product { name: "Combo familiar #3", description: "8 piezas \n1 papa grande \n1 paq de tortillas \n1 coca cola 2.5l", price: 11250, business: "Pollo Kerrico", category: "Combos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p55.webp") },
-    Product { name: "Combo familiar #4", description: "10 piezas \n2 papas grandes \n1 paq de tortillas fritas\n1 coca cola 2.5 L", price: 13775, business: "Pollo Kerrico", category: "Combos", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p56.webp") },
-    Product { name: "Ensalada Pequeña", description: "Dejar nota de la ensalada que deseas", price: 700, business: "Pollo Kerrico", category: "Ensaladas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p57.webp") },
-    Product { name: "Papas fritas grandes", description: "", price: 1700, business: "Pollo Kerrico", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p58.webp") },
-    Product { name: "Papas fritas pequeñas", description: "", price: 1300, business: "Pollo Kerrico", category: "Papas fritas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p59.webp") },
-    Product { name: "Banana Split", description: "", price: 2500, business: "Sweet's & Fast Food", category: "Banana split", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p60.webp") },
-    Product { name: "Canasta de galleta", description: "", price: 1600, business: "Sweet's & Fast Food", category: "Postres", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p61.webp") },
-    Product { name: "Crepa con fruta", description: "", price: 3500, business: "Sweet's & Fast Food", category: "Crepas y waffles", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p62.webp") },
-    Product { name: "Crepa sencilla", description: "No incluye fruta", price: 3000, business: "Sweet's & Fast Food", category: "Crepas y waffles", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p63.webp") },
-    Product { name: "Ensalada de frutas", description: "", price: 3500, business: "Sweet's & Fast Food", category: "Ensalada de frutas", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p64.webp") },
-    Product { name: "Gelatina Bomba", description: "", price: 2500, business: "Sweet's & Fast Food", category: "Postres", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p65.webp") },
-    Product { name: "Rollitos de crepa", description: "", price: 3500, business: "Sweet's & Fast Food", category: "Crepas y waffles", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p66.webp") },
-    Product { name: "Salpi Helado", description: "", price: 2500, business: "Sweet's & Fast Food", category: "Helados", sector: "Comida y Bebidas", options: &[], image: include_bytes!("../assets/photos/products/p67.webp") },
-];
-
 // ---------------------------------------------------------------------------
 // Runtime catalog overlay
 //
-// The bundled snapshot above stays immutable. Merchants can create their own
-// local businesses and products; those are appended here so every Cliente
+// The bundled snapshot above is the offline/headless fallback. An interactive
+// session replaces it with the live LUMON catalog (businesses, products and
+// their option groups fetched from the API) and appends the signed-in
+// Negocio account's local businesses and products on top so every Cliente
 // surface (home, Explorar, storefront, search, product window, cart, checkout
 // and orders) sees and can buy them through the same catalog indices.
 // ---------------------------------------------------------------------------
 
 use std::cell::RefCell;
 
+#[derive(Clone, Debug)]
+pub struct RemoteOptionChoice {
+    pub name: String,
+    pub delta: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteOptionGroup {
+    pub name: String,
+    pub required: bool,
+    pub multi: bool,
+    pub max: usize,
+    pub choices: Vec<RemoteOptionChoice>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteBusinessInput {
+    pub name: String,
+    pub city: String,
+    pub category: String,
+    pub prep_minutes: u32,
+    pub rating: f32,
+    pub rating_count: u32,
+    pub address: String,
+    pub lat: f32,
+    pub lng: f32,
+    pub image_url: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteProductInput {
+    pub name: String,
+    pub description: String,
+    pub price: i64,
+    pub business: String,
+    pub category: String,
+    pub sector: String,
+    pub options: Vec<RemoteOptionGroup>,
+    pub image_url: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct LocalBusinessInput {
+    pub name: String,
+    pub category: String,
+    pub address: String,
+    pub prep_minutes: u32,
+    pub rating_avg: f32,
+    pub rating_count: u32,
+    pub lat: f32,
+    pub lng: f32,
+    pub image_url: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct LocalProductInput {
+    pub name: String,
+    pub description: String,
+    pub price: i64,
+    pub business: String,
+    pub category: String,
+    pub image_url: Option<String>,
+}
+
+#[cfg(test)]
+fn leaked(value: String) -> &'static str {
+    Box::leak(value.into_boxed_str())
+}
+
+#[cfg(test)]
+fn fixture_business_name(index: usize) -> String {
+    match index {
+        0 => "Negocio de prueba 0".to_string(),
+        1 => "Negocio de prueba 1".to_string(),
+        2 => "Negocio de prueba 2".to_string(),
+        3 => "Panadería de prueba".to_string(),
+        4 => "Negocio Pollo".to_string(),
+        _ => "Negocio de prueba 5".to_string(),
+    }
+}
+
+/// Deterministic synthetic catalog for unit tests. These are placeholder
+/// records, never real LUMON businesses or products, and this module is not
+/// compiled into the release binary.
+#[cfg(test)]
+fn fixture_businesses() -> &'static [Business] {
+    static FIXTURE: std::sync::OnceLock<Vec<Business>> = std::sync::OnceLock::new();
+    FIXTURE
+        .get_or_init(|| {
+            (0..6)
+                .map(|index| Business {
+                    name: leaked(fixture_business_name(index)),
+                    city: "Limón",
+                    category: "Categoría de prueba",
+                    prep_minutes: 25,
+                    rating: 4.0,
+                    rating_count: 1,
+                    image: &[],
+                    address: "Dirección de prueba",
+                    lat: 9.99 + index as f32 * 0.001,
+                    lng: -83.03 - index as f32 * 0.001,
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
+#[cfg(test)]
+fn fixture_products() -> &'static [Product] {
+    static FIXTURE: std::sync::OnceLock<Vec<Product>> = std::sync::OnceLock::new();
+    FIXTURE
+        .get_or_init(|| {
+            (0..68)
+                .map(|index| {
+                    let name = match index {
+                        0 => "Pollo asado de prueba".to_string(),
+                        2 => "Nachos de prueba".to_string(),
+                        3 => "Tacos de prueba".to_string(),
+                        4 => "Batido de piña".to_string(),
+                        5 => "Batido de fresa".to_string(),
+                        42 => "Producto con opciones".to_string(),
+                        _ => format!("Producto de prueba {index}"),
+                    };
+                    let options: &'static [OptionGroup] = if index == 42 {
+                        let choices = Box::leak(
+                            vec![
+                                OptionChoice {
+                                    name: "Opción A",
+                                    delta: 0,
+                                },
+                                OptionChoice {
+                                    name: "Opción B",
+                                    delta: 400,
+                                },
+                            ]
+                            .into_boxed_slice(),
+                        );
+                        Box::leak(
+                            vec![OptionGroup {
+                                name: "Grupo requerido",
+                                required: true,
+                                multi: false,
+                                max: 1,
+                                choices,
+                            }]
+                            .into_boxed_slice(),
+                        )
+                    } else {
+                        &[]
+                    };
+                    Product {
+                        name: leaked(name),
+                        description: leaked(format!("Descripción de prueba {index}")),
+                        price: 1000 + index as i64 * 100,
+                        business: leaked(fixture_business_name(if index == 0 {
+                            0
+                        } else if index == 1 {
+                            1
+                        } else if index == 2 {
+                            4
+                        } else if index == 3 || index == 4 || index == 5 {
+                            3
+                        } else {
+                            index % 6
+                        })),
+                        category: leaked(match index {
+                            1 => "Pollo".to_string(),
+                            _ => format!("Categoría de prueba {}", index % 8),
+                        }),
+                        sector: leaked(format!("Sector de prueba {}", index % 3)),
+                        options,
+                        image: &[],
+                    }
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
+fn fallback_businesses() -> &'static [Business] {
+    #[cfg(test)]
+    {
+        fixture_businesses()
+    }
+    #[cfg(not(test))]
+    {
+        &[]
+    }
+}
+
+fn fallback_products() -> &'static [Product] {
+    #[cfg(test)]
+    {
+        fixture_products()
+    }
+    #[cfg(not(test))]
+    {
+        &[]
+    }
+}
+
 struct RuntimeCatalog {
     businesses: &'static [Business],
     products: &'static [Product],
     business_images: Vec<Option<String>>,
     product_images: Vec<Option<String>>,
+    live_businesses: Vec<RemoteBusinessInput>,
+    live_products: Vec<RemoteProductInput>,
+    local_businesses: Vec<LocalBusinessInput>,
+    local_products: Vec<LocalProductInput>,
+    base_businesses: usize,
+    base_products: usize,
     revision: u64,
 }
 
-thread_local! {
-    static RUNTIME: RefCell<RuntimeCatalog> = const {
-        RefCell::new(RuntimeCatalog {
-            businesses: SNAPSHOT_BUSINESSES,
-            products: SNAPSHOT_PRODUCTS,
+impl RuntimeCatalog {
+    fn new() -> Self {
+        Self {
+            businesses: fallback_businesses(),
+            products: fallback_products(),
             business_images: Vec::new(),
             product_images: Vec::new(),
+            live_businesses: Vec::new(),
+            live_products: Vec::new(),
+            local_businesses: Vec::new(),
+            local_products: Vec::new(),
+            base_businesses: fallback_businesses().len(),
+            base_products: fallback_products().len(),
             revision: 0,
-        })
-    };
+        }
+    }
 }
 
-/// Unified businesses: bundled snapshot plus local merchant businesses.
+thread_local! {
+    static RUNTIME: RefCell<RuntimeCatalog> = RefCell::new(RuntimeCatalog::new());
+}
+
+/// Unified businesses: live LUMON catalog when loaded, otherwise the bundled
+/// fallback, followed by local merchant businesses.
 pub fn businesses() -> &'static [Business] {
     RUNTIME.with(|cell| cell.borrow().businesses)
 }
 
-/// Unified products: bundled snapshot plus available local merchant products.
+/// Unified products: live LUMON catalog when loaded, otherwise the bundled
+/// fallback, followed by available local merchant products.
 pub fn products() -> &'static [Product] {
     RUNTIME.with(|cell| cell.borrow().products)
+}
+
+/// Number of businesses before the local merchant overlay.
+pub fn business_base() -> usize {
+    RUNTIME.with(|cell| cell.borrow().base_businesses)
+}
+
+/// Number of products before the local merchant overlay.
+pub fn product_base() -> usize {
+    RUNTIME.with(|cell| cell.borrow().base_products)
+}
+
+/// True once the live LUMON catalog has replaced the bundled fallback.
+pub fn live_loaded() -> bool {
+    RUNTIME.with(|cell| {
+        let catalog = cell.borrow();
+        !catalog.live_businesses.is_empty() || !catalog.live_products.is_empty()
+    })
 }
 
 /// Monotonic catalog revision; indexes rebuild when this changes.
@@ -204,106 +338,207 @@ pub fn product_image_url(idx: usize) -> Option<String> {
     RUNTIME.with(|cell| cell.borrow().product_images.get(idx).cloned().flatten())
 }
 
-pub struct LocalBusinessInput {
-    pub name: String,
-    pub category: String,
-    pub address: String,
-    pub prep_minutes: u32,
-    pub rating_avg: f32,
-    pub rating_count: u32,
-    pub lat: f32,
-    pub lng: f32,
-    pub image_url: Option<String>,
+fn leak(value: &str) -> &'static str {
+    Box::leak(value.to_string().into_boxed_str())
 }
 
-pub struct LocalProductInput {
-    pub name: String,
-    pub description: String,
-    pub price: i64,
-    pub business: String,
-    pub category: String,
-    pub image_url: Option<String>,
-}
-
-/// Replace the local overlay and rebuild the unified catalog. Existing
-/// snapshot indices (0..SNAPSHOT_PRODUCTS.len()) never move.
-pub fn set_local(businesses_in: &[LocalBusinessInput], products_in: &[LocalProductInput]) {
-    let mut all_businesses: Vec<Business> = SNAPSHOT_BUSINESSES
-        .iter()
-        .map(|b| Business {
-            name: b.name,
-            city: b.city,
-            category: b.category,
-            prep_minutes: b.prep_minutes,
-            rating: b.rating,
-            rating_count: b.rating_count,
-            image: b.image,
-            address: b.address,
-            lat: b.lat,
-            lng: b.lng,
-        })
-        .collect();
-    for b in businesses_in {
+fn build_runtime_catalog(
+    live_businesses: &[RemoteBusinessInput],
+    live_products: &[RemoteProductInput],
+    local_businesses: &[LocalBusinessInput],
+    local_products: &[LocalProductInput],
+) -> (
+    Vec<Business>,
+    Vec<Product>,
+    Vec<Option<String>>,
+    Vec<Option<String>>,
+) {
+    let live_mode = !live_businesses.is_empty() || !live_products.is_empty();
+    let mut all_businesses: Vec<Business> = Vec::new();
+    let mut business_images: Vec<Option<String>> = Vec::new();
+    if live_mode {
+        for b in live_businesses {
+            all_businesses.push(Business {
+                name: leak(&b.name),
+                city: leak(&b.city),
+                category: leak(&b.category),
+                prep_minutes: b.prep_minutes,
+                rating: b.rating,
+                rating_count: b.rating_count,
+                image: &[],
+                address: leak(&b.address),
+                lat: b.lat,
+                lng: b.lng,
+            });
+            business_images.push(b.image_url.clone().filter(|u| !u.trim().is_empty()));
+        }
+    } else {
+        for b in fallback_businesses() {
+            all_businesses.push(Business {
+                name: b.name,
+                city: b.city,
+                category: b.category,
+                prep_minutes: b.prep_minutes,
+                rating: b.rating,
+                rating_count: b.rating_count,
+                image: b.image,
+                address: b.address,
+                lat: b.lat,
+                lng: b.lng,
+            });
+            business_images.push(None);
+        }
+    }
+    for b in local_businesses {
         all_businesses.push(Business {
-            name: Box::leak(b.name.clone().into_boxed_str()),
+            name: leak(&b.name),
             city: "Limón",
-            category: Box::leak(b.category.clone().into_boxed_str()),
+            category: leak(&b.category),
             prep_minutes: b.prep_minutes,
             rating: b.rating_avg,
             rating_count: b.rating_count,
             image: &[],
-            address: Box::leak(b.address.clone().into_boxed_str()),
+            address: leak(&b.address),
             lat: b.lat,
             lng: b.lng,
         });
+        business_images.push(b.image_url.clone().filter(|u| !u.trim().is_empty()));
     }
 
-    let mut all_products: Vec<Product> = SNAPSHOT_PRODUCTS
-        .iter()
-        .map(|p| Product {
-            name: p.name,
-            description: p.description,
-            price: p.price,
-            business: p.business,
-            category: p.category,
-            sector: p.sector,
-            options: p.options,
-            image: p.image,
-        })
-        .collect();
-    for p in products_in {
+    let mut all_products: Vec<Product> = Vec::new();
+    let mut product_images: Vec<Option<String>> = Vec::new();
+    if live_mode {
+        for p in live_products {
+            let groups: Vec<OptionGroup> = p
+                .options
+                .iter()
+                .filter(|g| !g.choices.is_empty())
+                .map(|g| {
+                    let choices: Vec<OptionChoice> = g
+                        .choices
+                        .iter()
+                        .map(|c| OptionChoice {
+                            name: leak(&c.name),
+                            delta: c.delta,
+                        })
+                        .collect();
+                    OptionGroup {
+                        name: leak(&g.name),
+                        required: g.required,
+                        multi: g.multi,
+                        max: g.max.max(1),
+                        choices: Box::leak(choices.into_boxed_slice()),
+                    }
+                })
+                .collect();
+            let options: &'static [OptionGroup] = if groups.is_empty() {
+                &[]
+            } else {
+                Box::leak(groups.into_boxed_slice())
+            };
+            all_products.push(Product {
+                name: leak(&p.name),
+                description: leak(&p.description),
+                price: p.price,
+                business: leak(&p.business),
+                category: leak(&p.category),
+                sector: leak(&p.sector),
+                options,
+                image: &[],
+            });
+            product_images.push(p.image_url.clone().filter(|u| !u.trim().is_empty()));
+        }
+    } else {
+        for p in fallback_products() {
+            all_products.push(Product {
+                name: p.name,
+                description: p.description,
+                price: p.price,
+                business: p.business,
+                category: p.category,
+                sector: p.sector,
+                options: p.options,
+                image: p.image,
+            });
+            product_images.push(None);
+        }
+    }
+    for p in local_products {
         all_products.push(Product {
-            name: Box::leak(p.name.clone().into_boxed_str()),
-            description: Box::leak(p.description.clone().into_boxed_str()),
+            name: leak(&p.name),
+            description: leak(&p.description),
             price: p.price,
-            business: Box::leak(p.business.clone().into_boxed_str()),
-            category: Box::leak(p.category.clone().into_boxed_str()),
+            business: leak(&p.business),
+            category: leak(&p.category),
             sector: "Varios y Especialidad",
             options: &[],
             image: &[],
         });
+        product_images.push(p.image_url.clone().filter(|u| !u.trim().is_empty()));
     }
+    (all_businesses, all_products, business_images, product_images)
+}
 
+fn rebuild_runtime() {
+    let (live_businesses, live_products, local_businesses, local_products) =
+        RUNTIME.with(|cell| {
+            let catalog = cell.borrow();
+            (
+                catalog.live_businesses.clone(),
+                catalog.live_products.clone(),
+                catalog.local_businesses.clone(),
+                catalog.local_products.clone(),
+            )
+        });
+    let (all_businesses, all_products, business_images, product_images) =
+        build_runtime_catalog(&live_businesses, &live_products, &local_businesses, &local_products);
+    // build_runtime_catalog appended local entries after the base slice.
+    let base_businesses = all_businesses.len() - local_businesses.len();
+    let base_products = all_products.len() - local_products.len();
     let businesses: &'static [Business] = Box::leak(all_businesses.into_boxed_slice());
     let products: &'static [Product] = Box::leak(all_products.into_boxed_slice());
-    let mut business_images: Vec<Option<String>> =
-        vec![None; SNAPSHOT_BUSINESSES.len() + businesses_in.len()];
-    for (i, b) in businesses_in.iter().enumerate() {
-        business_images[SNAPSHOT_BUSINESSES.len() + i] =
-            b.image_url.clone().filter(|u| !u.trim().is_empty());
-    }
-    let mut product_images: Vec<Option<String>> =
-        vec![None; SNAPSHOT_PRODUCTS.len() + products_in.len()];
-    for (i, p) in products_in.iter().enumerate() {
-        product_images[SNAPSHOT_PRODUCTS.len() + i] =
-            p.image_url.clone().filter(|u| !u.trim().is_empty());
-    }
     RUNTIME.with(|cell| {
         let mut catalog = cell.borrow_mut();
         catalog.businesses = businesses;
         catalog.products = products;
         catalog.business_images = business_images;
         catalog.product_images = product_images;
+        catalog.base_businesses = base_businesses;
+        catalog.base_products = base_products;
         catalog.revision += 1;
     });
+}
+
+/// Replace the bundled catalog base with the live LUMON marketplace. Local
+/// merchant businesses/products stay appended after it.
+pub fn set_live(businesses_in: Vec<RemoteBusinessInput>, products_in: Vec<RemoteProductInput>) {
+    if businesses_in.is_empty() && products_in.is_empty() {
+        return;
+    }
+    RUNTIME.with(|cell| {
+        let mut catalog = cell.borrow_mut();
+        catalog.live_businesses = businesses_in;
+        catalog.live_products = products_in;
+    });
+    rebuild_runtime();
+}
+
+/// Drop the live catalog and return to the bundled fallback.
+pub fn clear_live() {
+    RUNTIME.with(|cell| {
+        let mut catalog = cell.borrow_mut();
+        catalog.live_businesses.clear();
+        catalog.live_products.clear();
+    });
+    rebuild_runtime();
+}
+
+/// Replace the local overlay and rebuild the unified catalog.
+pub fn set_local(businesses_in: &[LocalBusinessInput], products_in: &[LocalProductInput]) {
+    RUNTIME.with(|cell| {
+        let mut catalog = cell.borrow_mut();
+        catalog.local_businesses = businesses_in.to_vec();
+        catalog.local_products = products_in.to_vec();
+    });
+    rebuild_runtime();
 }

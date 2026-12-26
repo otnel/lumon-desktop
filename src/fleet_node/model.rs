@@ -3,7 +3,8 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use fleet_protocol::types::{
-    AuditEvent, AuditListResponse, Capabilities, CourierListResponse, CourierSummary, Incident,
+    AuditEvent, AuditListResponse, Capabilities, CourierListResponse, CourierRevokeResponse,
+    CourierSummary, Incident,
     IncidentListResponse, InviteCreated, InviteDeleteResponse, InviteListResponse,
     InviteRevokeResponse, InviteSummary,
     LiveDelta, LiveHeartbeat, LiveSnapshot, LocationSample, LocationTrailResponse, Metrics,
@@ -13,7 +14,7 @@ use fleet_protocol::Problem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::config::{FleetConfig, FUTURE_SKEW_MS, STALE_AFTER_MS};
+use super::config::{FleetConfig, FUTURE_SKEW_MS, LAST_KNOWN_AFTER_MS, STALE_AFTER_MS};
 use crate::agency_ops;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +195,7 @@ pub enum ActionKind {
     IncidentResolve,
     IncidentTriage,
     Retention,
+    CourierRevoke,
 }
 
 pub enum FleetEvent {
@@ -206,6 +208,7 @@ pub enum FleetEvent {
     InviteCreated(Box<InviteCreated>),
     InviteRevoked(Box<InviteRevokeResponse>),
     InviteDeleted(Box<InviteDeleteResponse>),
+    CourierRevoked(Box<CourierRevokeResponse>),
     IncidentUpdated(Box<Incident>),
     RetentionApplied(RetentionReport),
     OrderMetricsLoaded(Result<Box<OrderMetricsEnvelope>, String>),
@@ -214,6 +217,7 @@ pub enum FleetEvent {
         result: Result<Box<LocationTrailResponse>, String>,
     },
     ActionFailed { kind: ActionKind, message: String },
+    FleetProfileUpdated(Result<Box<fleet_protocol::types::FleetProfileResponse>, String>),
 }
 
 pub struct FleetState {
@@ -226,6 +230,10 @@ pub struct FleetState {
     pub live: bool,
     pub node_id: Option<String>,
     pub agency_id: Option<String>,
+    /// Public fleet identity & place last reported by the node's capabilities.
+    pub fleet_profile: Option<fleet_protocol::types::FleetProfile>,
+    /// Last agency name sent to the node, to avoid repeated profile PUTs.
+    pub identity_synced_name: Option<String>,
     pub couriers: Vec<CourierSummary>,
     pub metrics: Option<Metrics>,
     pub incidents: Vec<Incident>,
@@ -285,6 +293,8 @@ impl Default for FleetState {
             live: false,
             node_id: None,
             agency_id: None,
+            fleet_profile: None,
+            identity_synced_name: None,
             couriers: Vec::new(),
             metrics: None,
             incidents: Vec::new(),
@@ -374,6 +384,7 @@ impl FleetState {
         if let Some(caps) = &bundle.capabilities {
             self.node_id = Some(caps.node_id.clone());
             self.agency_id = Some(caps.agency_id.clone());
+            self.fleet_profile = caps.fleet.clone();
             self.anchor_clock(caps.server_time);
         }
         self.couriers = bundle.couriers.couriers;
@@ -512,6 +523,20 @@ impl FleetState {
             .iter()
             .find(|courier| courier.member.id == id)
     }
+
+    /// One effective selection shared by the map, trail and detail card:
+    /// the explicit member if still present, otherwise the first courier.
+    /// Read-only: rendering never mutates selected_member.
+    pub fn effective_selected_courier(&self) -> Option<&CourierSummary> {
+        self.selected_courier().or_else(|| self.couriers.first())
+    }
+
+    pub fn effective_selected_index(&self) -> Option<usize> {
+        let selected = self.effective_selected_courier()?;
+        self.couriers
+            .iter()
+            .position(|courier| courier.member.id == selected.member.id)
+    }
 }
 
 pub(super) fn upsert_incident(incidents: &mut Vec<Incident>, incident: Incident) {
@@ -535,7 +560,7 @@ pub fn unix_ms() -> i64 {
 /// UTC timestamp with seconds for GPS freshness markers.
 pub fn format_node_timestamp(ms: i64) -> String {
     if ms <= 0 {
-        return "—".to_string();
+        return "-".to_string();
     }
     let secs = (ms / 1000) as u64;
     let days = (secs / 86_400) as i64;
@@ -558,6 +583,24 @@ pub fn format_node_timestamp(ms: i64) -> String {
     )
 }
 
+/// Human age for a GPS observation: "hace unos segundos", "hace 3 min",
+/// "hace 2 h". Relative labels avoid timezone ambiguity between the node's
+/// UTC timestamps and the operator's local clock.
+pub fn relative_age_label(now_ms: i64, observed_at: i64) -> String {
+    let age = now_ms.saturating_sub(observed_at).max(0);
+    if age < 10_000 {
+        "hace unos segundos".to_string()
+    } else if age < 60_000 {
+        format!("hace {} s", age / 1000)
+    } else if age < 3_600_000 {
+        format!("hace {} min", age / 60_000)
+    } else if age < 86_400_000 {
+        format!("hace {} h", age / 3_600_000)
+    } else {
+        format!("hace {} días", age / 86_400_000)
+    }
+}
+
 pub fn node_time_secs(ms: i64) -> u64 {
     (ms.max(0) / 1000) as u64
 }
@@ -567,7 +610,87 @@ pub fn short_id(value: &str) -> String {
 }
 
 pub fn courier_label(courier: &CourierSummary) -> String {
+    if let Some(profile) = &courier.member.profile {
+        let name = profile.display_name.trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
     format!("Courier {}", short_id(&courier.member.id))
+}
+
+/// Secondary roster line: shared vehicle/zone, or nothing when not shared.
+pub fn courier_shared_summary(courier: &CourierSummary) -> Option<String> {
+    let profile = courier.member.profile.as_ref()?;
+    let parts: Vec<&str> = [
+        profile.service_area.as_deref(),
+        profile.vehicle_name.as_deref(),
+        profile.vehicle_plate.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .filter(|part| !part.is_empty())
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Compact metrics line for the detail panel: deliveries, last 30 days, rating.
+pub fn courier_metrics_summary(courier: &CourierSummary) -> Option<String> {
+    let metrics = courier.member.profile.as_ref()?.metrics.as_ref()?;
+    let mut parts = Vec::new();
+    if let Some(total) = metrics.deliveries_total {
+        parts.push(format!("{total} entregas"));
+    }
+    if let Some(recent) = metrics.deliveries_last_30_days {
+        parts.push(format!("{recent} en 30 días"));
+    }
+    if let Some(rating) = metrics.rating_average {
+        let count = metrics
+            .rating_count
+            .map(|count| format!(" ({count})"))
+            .unwrap_or_default();
+        parts.push(format!("★ {rating:.1}{count}"));
+    } else if let Some(count) = metrics.rating_count {
+        parts.push(format!("{count} valoraciones"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Contact lines shared by the courier for the detail panel.
+pub fn courier_shared_contact_lines(courier: &CourierSummary) -> Vec<String> {
+    let Some(profile) = courier.member.profile.as_ref() else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if let Some(email) = profile.email.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        lines.push(format!("Correo: {email}"));
+    }
+    if let Some(phone) = profile.phone.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        lines.push(format!("Teléfono: {phone}"));
+    }
+    let vehicle = [
+        profile.vehicle_name.as_deref(),
+        profile.vehicle_plate.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .filter(|v| !v.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    if !vehicle.is_empty() {
+        lines.push(format!("Vehículo: {vehicle}"));
+    }
+    if let Some(area) = profile
+        .service_area
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        lines.push(format!("Zona: {area}"));
+    }
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -604,6 +727,40 @@ pub fn courier_fix(courier: &CourierSummary, now_ms: i64, online: bool) -> Couri
             observed_at: location.observed_at,
         }
     }
+}
+
+/// A last known position that may still be drawn as an explicitly stale
+/// marker: valid, not from the future, and within the rolling ten-minute
+/// window. Independent of `online`/shift so Desktop can stop hiding the pin
+/// after two minutes, while every caller treats it as historical and never
+/// as a live position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LastKnown {
+    pub lat: f64,
+    pub lng: f64,
+    pub observed_at: i64,
+}
+
+pub fn courier_last_known(courier: &CourierSummary, now_ms: i64) -> Option<LastKnown> {
+    let location = courier.latest_location.as_ref()?;
+    if location.observed_at > now_ms.saturating_add(FUTURE_SKEW_MS) {
+        return None;
+    }
+    if now_ms.saturating_sub(location.observed_at) > LAST_KNOWN_AFTER_MS {
+        return None;
+    }
+    if !location.lat.is_finite()
+        || !location.lng.is_finite()
+        || !(-90.0..=90.0).contains(&location.lat)
+        || !(-180.0..=180.0).contains(&location.lng)
+    {
+        return None;
+    }
+    Some(LastKnown {
+        lat: location.lat,
+        lng: location.lng,
+        observed_at: location.observed_at,
+    })
 }
 
 pub fn node_invite_status(invite: &InviteSummary, now_ms: i64) -> &'static str {

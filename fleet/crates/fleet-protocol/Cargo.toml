@@ -2,7 +2,7 @@
 name = "fleet-protocol"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
 description = "LUMON Fleet v1 wire types, JWS/DPoP verification, token helpers and QR generation"
 

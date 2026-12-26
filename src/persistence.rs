@@ -13,6 +13,7 @@ use crate::State;
 use crate::agency_ops;
 use crate::catalog;
 use crate::location;
+use crate::map_tiles;
 use crate::merchant;
 use crate::theme::{Appearance, ThemeStyle};
 
@@ -126,7 +127,10 @@ pub fn encode(s: &State) -> String {
     let favorites = s
         .favorites
         .iter()
-        .map(|idx| idx.to_string())
+        .filter_map(|&idx| match idx.checked_sub(catalog::product_base()) {
+            None => Some(idx.to_string()),
+            Some(i) => s.local_product_ids.get(i).map(|id| format!("local:{id}")),
+        })
         .collect::<Vec<_>>()
         .join(",");
 
@@ -137,6 +141,13 @@ pub fn encode(s: &State) -> String {
         "motion={}\n",
         if s.reduce_motion { "reduced" } else { "system" }
     ));
+    out.push_str(&format!("map_layer={}\n", s.map_layer.key()));
+    out.push_str(&format!("map_detail={}\n", s.map_detail.key()));
+    out.push_str(&format!(
+        "map_auto_fit={}\n",
+        if s.map_auto_fit { "true" } else { "false" }
+    ));
+    out.push_str(&format!("map_sync={}\n", s.map_sync_secs));
     if let Some(location) = &s.user_location {
         out.push_str(&format!(
             "location={}|{:.6}|{:.6}\n",
@@ -146,6 +157,7 @@ pub fn encode(s: &State) -> String {
         ));
     }
     out.push_str(&format!("sort={}\n", s.sort));
+    out.push_str(&format!("catalog_biz_base={}\n", catalog::business_base()));
     for business in &s.merchant.local_businesses {
         out.push_str(&format!(
             "merchant_business={}|{}|{}|{}|{}|{}|{}|{}|{:.6}|{:.6}|{}\n",
@@ -226,7 +238,6 @@ pub fn encode(s: &State) -> String {
             hex_encode(&cat.name)
         ));
     }
-    out.push_str(&format!("negocio_business={}\n", s.negocio_business));
     out.push_str(&format!("favorites={favorites}\n"));
     out.push_str(&format!("onboarding_seen={seen}\n"));
     out.push_str(&format!("auto_update={}\n", s.updater.auto_check));
@@ -313,8 +324,24 @@ fn parse_bool(value: &str) -> Option<bool> {
 }
 
 pub(crate) fn apply_text(state: &mut State, text: &str) {
+    let mut saved_favorites = None;
     let mut onboarding_seen: Option<bool> = None;
     let mut first_run = false;
+    // Absolute business indices for local merchant records are rebased when the
+    // live catalog changes how many base businesses precede the local overlay.
+    let saved_biz_base = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("catalog_biz_base="))
+        .find_map(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let current_biz_base = catalog::business_base();
+    let normalize_business = |idx: usize| -> usize {
+        if saved_biz_base > 0 && idx >= saved_biz_base {
+            current_biz_base + (idx - saved_biz_base)
+        } else {
+            idx
+        }
+    };
 
     for line in text.lines() {
         let line = line.trim();
@@ -348,6 +375,29 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "system" | "sistema" => state.reduce_motion = false,
                 _ => {}
             },
+            "map_layer" => {
+                if let Some(layer) = map_tiles::MapLayer::from_key(&lower) {
+                    state.map_layer = layer;
+                }
+            }
+            "map_detail" => {
+                if let Some(detail) = map_tiles::MapDetail::from_key(&lower) {
+                    state.map_detail = detail;
+                }
+            }
+            "map_auto_fit" => {
+                state.map_auto_fit =
+                    !matches!(lower.as_str(), "0" | "false" | "off" | "manual");
+            }
+            "map_sync" => {
+                state.map_sync_secs = match value.trim().parse::<u8>() {
+                    Ok(5) => 5,
+                    Ok(8) => 8,
+                    Ok(20) => 20,
+                    Ok(0) => 0,
+                    _ => 8,
+                };
+            }
             // Legacy hardcoded-zone index: ignored; location is user-entered.
             "zone" => {}
             "location" => {
@@ -435,42 +485,12 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                     }
                 }
             }
-            "negocio_business" => {
-                if let Ok(v) = value.parse::<usize>() {
-                    let max = catalog::SNAPSHOT_BUSINESSES
-                        .len()
-                        .saturating_add(state.merchant.local_businesses.len())
-                        .saturating_sub(1);
-                    state.negocio_business = v.min(max);
-                }
-            }
-            "favorites" => {
-                let mut favorites: Vec<usize> = Vec::new();
-                for token in value.split(',') {
-                    let token = token.trim();
-                    if token.is_empty() {
-                        continue;
-                    }
-                    let Ok(idx) = token.parse::<usize>() else {
-                        continue;
-                    };
-                    if idx >= catalog::SNAPSHOT_PRODUCTS.len() + state.merchant.products.len() {
-                        continue;
-                    }
-                    if favorites.len() >= 64 {
-                        break;
-                    }
-                    if !favorites.contains(&idx) {
-                        favorites.push(idx);
-                    }
-                }
-                state.favorites = favorites;
-            }
+            "favorites" => saved_favorites = Some(value),
             "merchant_product" => {
                 let parts: Vec<&str> = value.split('|').collect();
                 if (7..=12).contains(&parts.len()) && state.merchant.products.len() < 256 {
                     let id = parts[0].parse::<u32>().ok();
-                    let business_idx = parts[1].parse::<usize>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok().map(normalize_business);
                     let name = hex_decode(parts[2]).map(|v| safe_text(&v, 80));
                     let description = hex_decode(parts[3]).map(|v| safe_text(&v, 400));
                     let category = hex_decode(parts[4]).map(|v| safe_text(&v, 60));
@@ -502,8 +522,7 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                         price,
                         available,
                     ) {
-                        let max_business = catalog::SNAPSHOT_BUSINESSES
-                            .len()
+                        let max_business = catalog::business_base()
                             .saturating_add(state.merchant.local_businesses.len());
                         let valid = !name.is_empty()
                             && price > 0
@@ -541,11 +560,10 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 let parts: Vec<&str> = value.split('|').collect();
                 if parts.len() == 3 && state.merchant.categories.len() < 64 {
                     let id = parts[0].parse::<u32>().ok();
-                    let business_idx = parts[1].parse::<usize>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok().map(normalize_business);
                     let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
                     if let (Some(id), Some(business_idx), Some(name)) = (id, business_idx, name) {
-                        let max_business = catalog::SNAPSHOT_BUSINESSES
-                            .len()
+                        let max_business = catalog::business_base()
                             .saturating_add(state.merchant.local_businesses.len());
                         if !name.is_empty()
                             && business_idx < max_business
@@ -566,7 +584,7 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 let parts: Vec<&str> = value.split('|').collect();
                 if parts.len() == 7 && state.merchant.promotions.len() < 128 {
                     let id = parts[0].parse::<u32>().ok();
-                    let business_idx = parts[1].parse::<usize>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok().map(normalize_business);
                     let code = hex_decode(parts[2]).map(|v| safe_text(&v, 20));
                     let kind = merchant::PromoKind::from_code(parts[3]);
                     let value = parts[4].parse::<i64>().ok();
@@ -582,8 +600,7 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                         Some(active),
                     ) = (id, business_idx, code, kind, value, min_order, active)
                     {
-                        let max_business = catalog::SNAPSHOT_BUSINESSES
-                            .len()
+                        let max_business = catalog::business_base()
                             .saturating_add(state.merchant.local_businesses.len());
                         let valid = code.len() >= 3
                             && value >= 0
@@ -611,7 +628,7 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
             "merchant_hours" => {
                 let parts: Vec<&str> = value.split('|').collect();
                 if parts.len() == 5 && state.merchant.hours.len() < 64 {
-                    let business_idx = parts[0].parse::<usize>().ok();
+                    let business_idx = parts[0].parse::<usize>().ok().map(normalize_business);
                     let day = parts[1].parse::<u8>().ok();
                     let open = parse_bool(parts[2]);
                     let from = hex_decode(parts[3]).map(|v| safe_text(&v, 5));
@@ -619,8 +636,7 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                     if let (Some(business_idx), Some(day), Some(open), Some(from), Some(to)) =
                         (business_idx, day, open, from, to)
                     {
-                        let max_business = catalog::SNAPSHOT_BUSINESSES
-                            .len()
+                        let max_business = catalog::business_base()
                             .saturating_add(state.merchant.local_businesses.len());
                         if day < 7
                             && business_idx < max_business
@@ -645,15 +661,14 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 let parts: Vec<&str> = value.split('|').collect();
                 if parts.len() == 5 && state.merchant.team.len() < 64 {
                     let id = parts[0].parse::<u32>().ok();
-                    let business_idx = parts[1].parse::<usize>().ok();
+                    let business_idx = parts[1].parse::<usize>().ok().map(normalize_business);
                     let name = hex_decode(parts[2]).map(|v| safe_text(&v, 60));
                     let role = merchant::TeamRole::from_code(parts[3]);
                     let active = parse_bool(parts[4]);
                     if let (Some(id), Some(business_idx), Some(name), Some(role), Some(active)) =
                         (id, business_idx, name, role, active)
                     {
-                        let max_business = catalog::SNAPSHOT_BUSINESSES
-                            .len()
+                        let max_business = catalog::business_base()
                             .saturating_add(state.merchant.local_businesses.len());
                         if !name.is_empty()
                             && business_idx < max_business
@@ -953,6 +968,24 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
     state.agency.next_incident_id = state.agency.next_incident_id.max(1);
     state.agency.next_audit_id = state.agency.next_audit_id.max(1);
     merchant::sync_catalog(state);
+    // The favorites line can precede the local catalog records in older files.
+    if let Some(saved) = saved_favorites {
+        state.favorites.clear();
+        for token in saved.split(',').map(str::trim) {
+            let idx = if let Some(raw) = token.strip_prefix("local:") {
+                let Ok(id) = raw.parse::<u32>() else { continue };
+                let Some(pos) = state.local_product_ids.iter().position(|&v| v == id) else { continue };
+                catalog::product_base() + pos
+            } else {
+                let Ok(idx) = token.parse::<usize>() else { continue };
+                idx
+            };
+            if idx < catalog::products().len() && !state.favorites.contains(&idx) {
+                state.favorites.push(idx);
+                if state.favorites.len() == 64 { break; }
+            }
+        }
+    }
 }
 
 /// Remember the current state as the last-saved text so the next [`autosave`]
@@ -1013,7 +1046,6 @@ mod tests {
             lng: -83.0341,
         });
         state.sort = 2;
-        state.negocio_business = 1;
         state.favorites = vec![3, 7, 42];
 
         let encoded = encode(&state);
@@ -1024,9 +1056,34 @@ mod tests {
         assert_eq!(loaded.appearance, Appearance::Dark);
         assert_eq!(loaded.user_location, state.user_location);
         assert_eq!(loaded.sort, 2);
-        assert_eq!(loaded.negocio_business, 1);
         assert_eq!(loaded.favorites, vec![3, 7, 42]);
         assert!(!loaded.onboarding);
+    }
+
+    #[test]
+    fn map_preferences_round_trip_and_validate() {
+        let mut state = State::default();
+        state.map_layer = map_tiles::MapLayer::Streets;
+        state.map_detail = map_tiles::MapDetail::Close;
+        state.map_auto_fit = false;
+        state.map_sync_secs = 20;
+        let encoded = encode(&state);
+        let mut loaded = State::default();
+        apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.map_layer, map_tiles::MapLayer::Streets);
+        assert_eq!(loaded.map_detail, map_tiles::MapDetail::Close);
+        assert!(!loaded.map_auto_fit);
+        assert_eq!(loaded.map_sync_secs, 20);
+
+        let mut bogus = State::default();
+        apply_text(
+            &mut bogus,
+            "map_layer=nope\nmap_detail=nope\nmap_auto_fit=maybe\nmap_sync=999\n",
+        );
+        assert_eq!(bogus.map_layer, map_tiles::MapLayer::Minimal);
+        assert_eq!(bogus.map_detail, map_tiles::MapDetail::Neighborhood);
+        assert!(bogus.map_auto_fit);
+        assert_eq!(bogus.map_sync_secs, 8);
     }
 
     #[test]
@@ -1041,7 +1098,7 @@ mod tests {
         assert_eq!(state.appearance, Appearance::Dark);
         assert!(state.user_location.is_none(), "legacy hardcoded zone ignored");
         assert_eq!(state.sort, 2);
-        assert_eq!(state.negocio_business, catalog::businesses().len() - 1);
+        assert!(!encode(&state).contains("negocio_business="));
         assert_eq!(state.favorites, vec![3, 7]);
         assert!(!state.onboarding, "no first_run key means no auto-open");
     }
@@ -1167,7 +1224,7 @@ mod tests {
         assert_eq!(business.name, "Panadería La Marina");
         assert_eq!(business.prep_minutes, 30);
         assert_eq!(loaded.merchant.next_business_id, 8);
-        assert_eq!(catalog::businesses().len(), catalog::SNAPSHOT_BUSINESSES.len() + 1);
+        assert_eq!(catalog::businesses().len(), catalog::business_base() + 1);
 
         assert_eq!(loaded.agency.owner.as_deref(), Some("courier@lumon.cr"));
         assert_eq!(loaded.agency.name, "Agencia Limón");

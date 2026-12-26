@@ -35,6 +35,96 @@ fn product_count_label(count: usize) -> String {
     }
 }
 
+fn ranked_picks(s: &State, affinity: &[&str]) -> Vec<(usize, i32)> {
+    // Within a category all ordinary items have equal weight. Only its
+    // first six can win a tie. Score favorites and cart items separately.
+    let mut special = std::collections::HashMap::<usize, i32>::new();
+    for &idx in &s.favorites {
+        special.insert(idx, 1);
+    }
+    for item in &s.cart {
+        special.insert(
+            item.product_idx,
+            i32::from(s.favorites.contains(&item.product_idx)) - 2,
+        );
+    }
+    let mut scored = Vec::new();
+    for (pos, category) in crate::index::categories().iter().enumerate() {
+        let base = if affinity.binary_search(&category.name).is_ok() {
+            3
+        } else {
+            i32::from(pos < 2)
+        };
+        let mut ordinary = 0;
+        for &idx in crate::index::category_products(pos + 1) {
+            if !special.contains_key(&idx) {
+                scored.push((idx, base));
+                ordinary += 1;
+                if ordinary == MAX_PICKS {
+                    break;
+                }
+            }
+        }
+    }
+    let fallback = crate::index::categories().iter().take(2);
+    for (idx, adjustment) in special {
+        if let Some(product) = catalog::products().get(idx) {
+            let base = if affinity.binary_search(&product.category).is_ok() {
+                3
+            } else {
+                i32::from(fallback.clone().any(|c| c.name == product.category))
+            };
+            scored.push((idx, base + adjustment));
+        }
+    }
+    let rank = |a: &(usize, i32), b: &(usize, i32)| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0));
+    if scored.len() > MAX_PICKS {
+        scored.select_nth_unstable_by(MAX_PICKS, rank);
+        scored.truncate(MAX_PICKS);
+    }
+    scored.sort_by(rank);
+    scored
+}
+
+#[test]
+fn indexed_picks_match_full_ranking() {
+    let mut state = State::default();
+    crate::apply_scene("cart", &mut state);
+    let categories = crate::index::categories();
+    let products = catalog::products();
+    for favorites in [vec![], vec![0, 42, products.len() - 1], (0..30).collect()] {
+        state.favorites = favorites;
+        let mut affinity: Vec<_> = state
+            .favorites
+            .iter()
+            .map(|&i| products[i].category)
+            .collect();
+        affinity.sort_unstable();
+        let mut full: Vec<_> = products
+            .iter()
+            .enumerate()
+            .map(|(i, product)| {
+                let base = if affinity.contains(&product.category) {
+                    3
+                } else {
+                    i32::from(
+                        categories
+                            .iter()
+                            .take(2)
+                            .any(|c| c.name == product.category),
+                    )
+                };
+                let score = base + i32::from(state.favorites.contains(&i))
+                    - 2 * i32::from(state.cart.iter().any(|line| line.product_idx == i));
+                (i, score)
+            })
+            .collect();
+        full.sort_by_key(|&(i, score)| (-score, i));
+        full.truncate(MAX_PICKS);
+        assert_eq!(ranked_picks(&state, &affinity), full);
+    }
+}
+
 /// Personalized "Para ti" section shown on the Cliente home.
 pub fn picks_section(s: &State, t: &Tokens) -> El {
     // Affinity set: categories of favorite products and ordered products.
@@ -59,45 +149,11 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     affinity.dedup();
     let personalized = has_favorites || has_orders;
 
-    // Fallback categories: the two largest real catalog categories. They carry
-    // a lower weight than history so remaining slots still have a real reason.
-    let fallback_categories: Vec<String> = home::product_categories()
-        .into_iter()
-        .take(2)
-        .map(|(name, _, _)| name)
-        .collect();
-
-    // Score every product: affinity category +3, favorite +1, already in cart
-    // -2, fallback category +1. Keep all products; the top six by score win
-    // (ties keep catalog order).
-    let mut scored: Vec<(usize, i32)> = catalog::products()
-        .iter()
-        .enumerate()
-        .map(|(idx, product)| {
-            let mut score = 0;
-            if affinity.contains(&product.category) {
-                score += 3;
-            } else if fallback_categories
-                .iter()
-                .any(|name| name.as_str() == product.category)
-            {
-                score += 1;
-            }
-            if s.favorites.contains(&idx) {
-                score += 1;
-            }
-            if s.cart.iter().any(|item| item.product_idx == idx) {
-                score -= 2;
-            }
-            (idx, score)
-        })
-        .collect();
-    scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    scored.truncate(MAX_PICKS);
+    let scored = ranked_picks(s, &affinity);
     let picks_count = scored.len();
     let count_label = product_count_label(picks_count);
 
-    let title = if personalized { "Para ti" } else { "Lo más pedido" };
+    let title = if personalized { "Para ti" } else { "Descubre productos" };
     let caption = if personalized {
         match (has_favorites, has_orders) {
             (true, true) => "Según tus favoritos y pedidos",
@@ -128,12 +184,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .gap(10.0)
         .scroll_x()
         .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0)
-        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-            if home::observe_ticker(&mut state.picks_ticker, pos, tx.clock()) {
-                tx.request_poll();
-            }
-        });
+        .scroll_edge_fade(28.0);
     for (idx, _) in scored {
         strip = strip.child(pick_card(s, idx, t));
     }
@@ -283,12 +334,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
         .gap(10.0)
         .scroll_x()
         .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0)
-        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-            if home::observe_ticker(&mut state.recent_ticker, pos, tx.clock()) {
-                tx.request_poll();
-            }
-        });
+        .scroll_edge_fade(28.0);
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
@@ -326,7 +372,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                         .clip_rounded(10.0)
                         .fill(t.control_strong)
                         .border_layout()
-                        .child(home::image_el(photo, t)),
+                        .child(home::image_el(photo.as_ref(), t)),
                 )
                 .child(
                     col()
@@ -438,12 +484,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
         .gap(10.0)
         .scroll_x()
         .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0)
-        .on_scroll_offset_state(|state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-            if home::observe_ticker(&mut state.reorder_ticker, pos, tx.clock()) {
-                tx.request_poll();
-            }
-        });
+        .scroll_edge_fade(28.0);
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
@@ -481,7 +522,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
                         .clip_rounded(10.0)
                         .fill(t.control_strong)
                         .border_layout()
-                        .child(home::image_el(photo, t)),
+                        .child(home::image_el(photo.as_ref(), t)),
                 )
                 .child(
                     col()

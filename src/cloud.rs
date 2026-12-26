@@ -1,21 +1,23 @@
-//! Cloudflare Worker backend bridge.
+//! LUMON API bridge.
 //!
-//! Talks to the production PymesHub/LUMON Cloudflare Worker (`api.pymeshub.lat`
-//! by default, override with `LUMON_API_URL`). Authentication uses the Worker's
-//! Better Auth routes plus its Apple/Google/passkey routes; data uses its tRPC
-//! endpoint with the same superjson wire envelope as the web and mobile clients.
+//! Talks to the LUMON API (`api.pymeshub.lat` by default, override with
+//! `LUMON_API_URL`). Authentication uses the API's auth routes plus its
+//! Apple/Google/passkey routes; data uses its JSON RPC endpoint with the same
+//! superjson wire envelope as the web and mobile clients.
 //!
 //! All network work runs on worker threads; the UI thread only drains results in
-//! `cloud::poll`. No secrets are embedded or logged. The bearer token is stored
-//! only in the local config directory.
+//! `cloud::poll`. No secrets are embedded or logged. On Windows the bearer
+//! token is stored in Credential Manager (encrypted by the OS); non-Windows
+//! development builds keep it in the user config directory.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -24,6 +26,10 @@ use serde_json::{Value, json};
 use crate::Role;
 use crate::State;
 use crate::auth_validate;
+use crate::shop::{
+    Fulfillment, Payment, PrepareCheckoutRequest, PreparedCheckout, RemoteOrderItem,
+    RemoteOrderRequest,
+};
 
 const DEFAULT_API_URL: &str = "https://api.pymeshub.lat";
 const CLIENT_KIND: &str = "desktop";
@@ -60,6 +66,7 @@ pub enum CloudEvent {
         notice: String,
     },
     AuthError(String),
+    SignInLimited(Option<u64>),
     Providers(Providers),
     OpenUrl {
         url: String,
@@ -71,10 +78,15 @@ pub enum CloudEvent {
         role: Option<Role>,
         name: Option<String>,
     },
-    CatalogSummary {
-        products: usize,
-        businesses: usize,
+    LiveCatalog {
+        businesses: Vec<crate::catalog::RemoteBusinessInput>,
+        products: Vec<crate::catalog::RemoteProductInput>,
     },
+    CachedCatalog {
+        businesses: Vec<crate::catalog::RemoteBusinessInput>,
+        products: Vec<crate::catalog::RemoteProductInput>,
+    },
+    CatalogUnavailable,
     MerchantData {
         business: Option<CloudBusinessData>,
         products: Vec<CloudProductData>,
@@ -85,6 +97,9 @@ pub enum CloudEvent {
         key: String,
         bytes: Vec<u8>,
         scaled: bool,
+    },
+    TileFailed {
+        key: String,
     },
     GeocodeResult {
         lat: f32,
@@ -106,6 +121,19 @@ pub enum CloudEvent {
         label: String,
         lat: f32,
         lng: f32,
+    },
+    CheckoutPrepared(PreparedCheckout),
+    CheckoutFailed(String),
+    OrderPlaced {
+        reference: String,
+        total: i64,
+        subtotal: i64,
+        fee: i64,
+        service_fee: i64,
+    },
+    OrderFailed {
+        message: String,
+        proof_id: Option<String>,
     },
     Toast(String),
 }
@@ -180,16 +208,25 @@ pub struct CloudState {
     pub token: Option<String>,
     pub status: CloudStatus,
     pub busy: bool,
+    pub sign_in_retry_at: Option<Instant>,
     pub providers: Providers,
     pub providers_loaded: bool,
     pub google_attempt: Option<String>,
     pub desktop_attempt: Option<String>,
     pub last_catalog: Option<(usize, usize)>,
+    pub catalog_loaded: bool,
+    pub catalog_loading: bool,
     pub merchant_loaded: bool,
     pub merchant_orders: Vec<CloudOrderData>,
     pub merchant_reviews: Vec<CloudReviewData>,
-    pub map_tile_key: Option<(i32, i32, i32, i32, u8)>,
+    pub map_tile_key: Option<(String, i32, i32, i32, i32, u8)>,
     pub requested_tiles: HashSet<String>,
+    /// Tile keys required by the current viewport. Stale arrivals are ignored.
+    pub active_tiles: HashSet<String>,
+    /// Per-tile retry deadline. A failed tile never pauses unrelated tiles.
+    pub tile_failures: HashMap<String, Instant>,
+    /// Number of tile jobs currently queued or in flight (drives 16 ms wakes).
+    pub tile_inflight: usize,
     rx: Receiver<CloudEvent>,
     tx: Sender<CloudEvent>,
 }
@@ -203,25 +240,31 @@ impl Default for CloudState {
             token: None,
             status: CloudStatus::Disabled,
             busy: false,
+            sign_in_retry_at: None,
             providers: Providers::default(),
             providers_loaded: false,
             google_attempt: None,
             desktop_attempt: None,
             last_catalog: None,
+            catalog_loaded: false,
+            catalog_loading: false,
             merchant_loaded: false,
             merchant_orders: Vec::new(),
             merchant_reviews: Vec::new(),
             map_tile_key: None,
             requested_tiles: HashSet::new(),
+            active_tiles: HashSet::new(),
+            tile_failures: HashMap::new(),
+            tile_inflight: 0,
             rx,
             tx,
         }
     }
 }
 
-/// Public LUMON API base URL (default production, overridable by LUMON_API_URL).
+/// Public LUMON API base URL (default production; `LUMON_API_URL` only in debug builds).
 pub(crate) fn api_base_url() -> String {
-    if let Ok(url) = std::env::var("LUMON_API_URL") {
+    if let Some(url) = crate::dev_env::var("LUMON_API_URL") {
         let trimmed = url.trim().trim_end_matches('/');
         if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
             return trimmed.to_string();
@@ -233,7 +276,7 @@ pub(crate) fn api_base_url() -> String {
 impl CloudState {
     pub fn enable(&mut self) {
         self.enabled = true;
-        if let Ok(url) = std::env::var("LUMON_API_URL") {
+        if let Some(url) = crate::dev_env::var("LUMON_API_URL") {
             let trimmed = url.trim().trim_end_matches('/');
             if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
                 self.base_url = trimmed.to_string();
@@ -265,27 +308,94 @@ fn token_path() -> Option<PathBuf> {
     None
 }
 
-fn read_token() -> Option<String> {
+/// Windows Credential Manager entry for the API bearer token.
+///
+/// The token is encrypted by the OS with the signed-in user's credentials and
+/// never written to `%APPDATA%` in plaintext. `cloud-token.txt` is only read
+/// once to migrate an older install, then deleted.
+#[cfg(windows)]
+const KEYRING_SERVICE: &str = "lat.pymeshub.desktop";
+#[cfg(windows)]
+const KEYRING_ACCOUNT: &str = "api-bearer";
+
+#[cfg(windows)]
+fn credential_entry() -> Option<keyring::Entry> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).ok()
+}
+
+fn read_plaintext_token() -> Option<String> {
     let path = token_path()?;
     let text = fs::read_to_string(path).ok()?;
     let token = text.trim().to_string();
     if token.is_empty() { None } else { Some(token) }
 }
 
-pub fn store_token(token: &str) {
-    let Some(path) = token_path() else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    let _ = fs::write(path, format!("{}\n", token.trim()).as_bytes());
-}
-
-pub fn clear_token() {
+fn remove_plaintext_token() {
     if let Some(path) = token_path() {
         let _ = fs::remove_file(path);
     }
+}
+
+fn read_token() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if let Some(entry) = credential_entry() {
+            if let Ok(stored) = entry.get_password() {
+                let token = stored.trim().to_string();
+                if !token.is_empty() {
+                    // Clean up any legacy file even when the credential exists.
+                    remove_plaintext_token();
+                    return Some(token);
+                }
+            }
+        }
+        // One-time migration from the legacy plaintext file. If storing in the
+        // Credential Manager fails, keep the file so the next launch can retry.
+        let token = read_plaintext_token()?;
+        if let Some(entry) = credential_entry() {
+            if entry.set_password(&token).is_ok() {
+                remove_plaintext_token();
+            }
+        }
+        return Some(token);
+    }
+    #[cfg(not(windows))]
+    {
+        read_plaintext_token()
+    }
+}
+
+pub fn store_token(token: &str) {
+    let token = token.trim();
+    if token.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        // Session-only fallback when the OS store is unavailable: the token
+        // stays in memory and no plaintext copy is written.
+        if let Some(entry) = credential_entry() {
+            let _ = entry.set_password(token);
+        }
+        remove_plaintext_token();
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(path) = token_path() {
+            if let Some(dir) = path.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let _ = fs::write(path, format!("{token}\n").as_bytes());
+        }
+    }
+}
+
+pub fn clear_token() {
+    #[cfg(windows)]
+    if let Some(entry) = credential_entry() {
+        let _ = entry.delete_credential();
+    }
+    remove_plaintext_token();
 }
 
 /// Best-effort server-side sign-out; local token/session are cleared regardless.
@@ -293,6 +403,16 @@ pub fn sign_out(state: &mut State) {
     if !state.cloud.enabled {
         return;
     }
+    // Retire the previous session's event queue, including in-flight merchant reads.
+    (state.cloud.tx, state.cloud.rx) = mpsc::channel();
+    state.cloud.merchant_loaded = false;
+    state.cloud.merchant_orders.clear();
+    state.cloud.merchant_reviews.clear();
+    state.cloud.requested_tiles.clear();
+    state.cloud.map_tile_key = None;
+    state.cloud.tile_inflight = 0;
+    state.cloud.busy = false;
+    state.cloud_user_name = None;
     let token = state.cloud.token.take().or_else(read_token);
     clear_token();
     let Some(token) = token else {
@@ -308,7 +428,7 @@ pub fn sign_out(state: &mut State) {
 }
 
 #[allow(deprecated)]
-fn install_tls() {
+pub(crate) fn install_tls() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -360,6 +480,14 @@ fn auth_headers(token: Option<&str>) -> HeaderMap {
 }
 
 fn error_message(status: u16, body: &Value) -> String {
+    if status == 429 {
+        return "Demasiados intentos. Espera antes de volver a intentarlo.".into();
+    }
+    if body.get("code").and_then(Value::as_str) == Some("INVALID_EMAIL_OR_PASSWORD")
+        || body.get("message").and_then(Value::as_str) == Some("Invalid email or password")
+    {
+        return "Correo o contraseña incorrectos. Usa Mostrar para comprobar tu contraseña.".into();
+    }
     if let Some(message) = body
         .get("message")
         .and_then(Value::as_str)
@@ -404,6 +532,16 @@ fn post_json(
     token: Option<&str>,
     body: &Value,
 ) -> Result<(u16, Value, Option<String>), String> {
+    post_json_with_retry(client, url, token, body, &mut None)
+}
+
+fn post_json_with_retry(
+    client: &Client,
+    url: &str,
+    token: Option<&str>,
+    body: &Value,
+    retry: &mut Option<u64>,
+) -> Result<(u16, Value, Option<String>), String> {
     let response = client
         .post(url)
         .headers(auth_headers(token))
@@ -412,6 +550,11 @@ fn post_json(
         .send()
         .map_err(|err| format!("Sin conexión con el servidor: {err}"))?;
     let status = response.status().as_u16();
+    if status == 429 {
+        *retry = ["retry-after", "x-retry-after"].iter()
+            .find_map(|h| response.headers().get(*h)?.to_str().ok()?.trim().parse::<u64>().ok())
+            .filter(|seconds| *seconds > 0);
+    }
     let header_token = response
         .headers()
         .get("set-auth-token")
@@ -545,13 +688,14 @@ fn media_url(base: &str, raw: &str) -> Option<String> {
 fn download_images(
     client: &Client,
     base: &str,
-    token: &str,
+    token: Option<&str>,
     tx: &Sender<CloudEvent>,
     urls: &[String],
+    limit: usize,
 ) {
     let mut seen: Vec<String> = Vec::new();
     for raw in urls {
-        if seen.len() >= 28 {
+        if seen.len() >= limit {
             break;
         }
         let Some(url) = media_url(base, raw) else {
@@ -561,9 +705,20 @@ fn download_images(
             continue;
         }
         seen.push(url.clone());
+        if let Some(bytes) = crate::catalog_cache::read_image(&url) {
+            send_event(
+                tx,
+                CloudEvent::RemoteImage {
+                    key: url,
+                    bytes,
+                    scaled: true,
+                },
+            );
+            continue;
+        }
         let result = client
             .get(&url)
-            .headers(auth_headers(Some(token)))
+            .headers(auth_headers(token))
             .timeout(Duration::from_secs(15))
             .send();
         let Ok(response) = result else {
@@ -578,6 +733,7 @@ fn download_images(
         if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
             continue;
         }
+        crate::catalog_cache::write_image(&url, &bytes);
         send_event(
             tx,
             CloudEvent::RemoteImage {
@@ -587,6 +743,47 @@ fn download_images(
             },
         );
     }
+}
+
+fn send_cached_catalog_images(urls: Vec<String>, tx: Sender<CloudEvent>) {
+    let mut seen: Vec<String> = Vec::new();
+    for url in urls {
+        if seen.len() >= 160 {
+            break;
+        }
+        if url.trim().is_empty() || seen.contains(&url) {
+            continue;
+        }
+        seen.push(url.clone());
+        if let Some(bytes) = crate::catalog_cache::read_image(&url) {
+            send_event(
+                &tx,
+                CloudEvent::RemoteImage {
+                    key: url,
+                    bytes,
+                    scaled: true,
+                },
+            );
+        }
+    }
+}
+
+fn catalog_image_urls(
+    businesses: &[crate::catalog::RemoteBusinessInput],
+    products: &[crate::catalog::RemoteProductInput],
+) -> Vec<String> {
+    let mut urls = Vec::new();
+    for business in businesses {
+        if let Some(url) = business.image_url.as_ref() {
+            urls.push(url.clone());
+        }
+    }
+    for product in products {
+        if let Some(url) = product.image_url.as_ref() {
+            urls.push(url.clone());
+        }
+    }
+    urls
 }
 
 fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEvent>) {
@@ -599,8 +796,7 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
     };
     let Some(member) = members
         .iter()
-        .find(|m| m.get("role").and_then(Value::as_str) != Some("COURIER"))
-        .or_else(|| members.first())
+        .find(|m| m.get("role").and_then(Value::as_str) == Some("OWNER"))
     else {
         return;
     };
@@ -672,6 +868,9 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
     ) {
         if let Some(items) = page.get("items").and_then(Value::as_array) {
             for item in items {
+                if item.get("businessId").and_then(Value::as_str).is_some_and(|id| id != business_id) {
+                    continue;
+                }
                 let Some(title) = item.get("title").and_then(Value::as_str) else {
                     continue;
                 };
@@ -973,10 +1172,10 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
             products,
         },
     );
-    download_images(client, base, token, tx, &all_urls);
+    download_images(client, base, Some(token), tx, &all_urls, 28);
 }
 
-/// Read the signed-in account's default saved address from Cloudflare D1 and
+/// Read the signed-in account's default saved address from the LUMON API and
 /// use it as the Cliente location when no local location has been chosen.
 fn fetch_saved_address(client: &Client, base: &str, token: &str, tx: &Sender<CloudEvent>) {
     let Ok(value) = trpc_query(client, base, Some(token), "users.addresses", None) else {
@@ -1045,90 +1244,217 @@ fn request_merchant(state: &mut State) {
     });
 }
 
-fn world_px(lat: f64, lng: f64, z: u8) -> (f64, f64) {
-    let scale = (1u64 << z) as f64 * 256.0;
-    let x = (lng + 180.0) / 360.0 * scale;
-    let lat_rad = lat.clamp(-85.0511, 85.0511).to_radians();
-    let y = (1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / std::f64::consts::PI) / 2.0
-        * scale;
-    (x, y)
+fn request_live_catalog(state: &mut State) {
+    if state.cloud.catalog_loaded || state.cloud.catalog_loading {
+        return;
+    }
+    let token = state.cloud.token.clone();
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    state.cloud.catalog_loading = true;
+    thread::spawn(move || {
+        let loaded = http_client()
+            .map(|client| fetch_live_catalog(&client, &base, token.as_deref(), &tx))
+            .unwrap_or(false);
+        if !loaded {
+            send_event(&tx, CloudEvent::CatalogUnavailable);
+        }
+    });
 }
 
-/// Fetch the OSM raster tiles around the current real focus point.
+pub(crate) fn retry_live_catalog(state: &mut State) {
+    if state.cloud.catalog_loaded {
+        return;
+    }
+    state.cloud.catalog_loading = false;
+    request_live_catalog(state);
+}
+
+/// Fetch the OSM raster tiles around the current map viewport. The Courier
+/// admin map auto-fits the linked couriers; other roles use their location map.
 pub fn ensure_map(s: &mut State) {
     if !s.cloud.enabled {
         return;
     }
-    let (lat, lng) = crate::location::map_view_center(s);
-    let z = if s.role == Role::Negocio {
-        s.merchant.map_zoom.clamp(11, 18)
+    let now = Instant::now();
+    s.cloud
+        .tile_failures
+        .retain(|_, deadline| *deadline > now);
+    let (lat, lng, display_zoom) = if s.role == Role::CourierAdmin {
+        crate::agency::map_view(s)
     } else {
-        15u8
+        let max_z = s.map_layer.max_display_zoom();
+        let zoom = if s.role == Role::Negocio {
+            s.merchant.map_zoom.clamp(11, max_z)
+        } else {
+            15u8.min(max_z)
+        };
+        let (lat, lng) = crate::location::map_view_center(s);
+        (lat, lng, zoom)
     };
-    let (cx, cy) = world_px(lat as f64, lng as f64, z);
-    let start_x = cx - 768.0 / 2.0;
-    let start_y = cy - 310.0 / 2.0;
+    let view = crate::map_tiles::TileView::centered(lat, lng, display_zoom);
+    let z = view.tile_z;
+    let (min_x, max_x, min_y, max_y) = view.tile_bounds();
     // One tile of margin around the viewport for smooth panning.
-    let min_x = (start_x.div_euclid(256.0) as i32) - 1;
-    let max_x = (start_x + 768.0).div_euclid(256.0) as i32 + 1;
-    let min_y = (start_y.div_euclid(256.0) as i32) - 1;
-    let max_y = (start_y + 310.0).div_euclid(256.0) as i32 + 1;
-    let key = (min_x, max_x, min_y, max_y, z);
-    if s.cloud.map_tile_key == Some(key) {
-        return;
-    }
-    s.cloud.map_tile_key = Some(key);
     let max_tile = 1i32 << z;
+    let min_x = (min_x - 1).max(0);
+    let max_x = (max_x + 1).min(max_tile - 1);
+    let min_y = (min_y - 1).max(0);
+    let max_y = (max_y + 1).min(max_tile - 1);
+    let layer = s.map_layer;
+    let key = (layer.key().to_string(), min_x, max_x, min_y, max_y, z);
+    // Recompute every poll: cheap, and lets evicted tiles or expired per-tile
+    // retries become visible without waiting for the viewport to change.
+    s.cloud.map_tile_key = Some(key);
+    s.cloud.active_tiles.clear();
+    for ty in min_y..=max_y {
+        for tx_idx in min_x..=max_x {
+            s.cloud.active_tiles.insert(crate::map_tiles::tile_key(
+                layer, z, tx_idx, ty,
+            ));
+        }
+    }
+    let cx = (min_x + max_x) as f32 / 2.0;
+    let cy = (min_y + max_y) as f32 / 2.0;
     let mut missing: Vec<(i32, i32)> = Vec::new();
     for ty in min_y..=max_y {
         for tx_idx in min_x..=max_x {
-            if tx_idx < 0 || ty < 0 || tx_idx >= max_tile || ty >= max_tile {
+            let tile_key = crate::map_tiles::tile_key(layer, z, tx_idx, ty);
+            // Availability, not a sticky request set, decides what is missing.
+            // A tile evicted from the memory cache can be restored from disk.
+            if s.photos
+                .as_ref()
+                .and_then(|photos| photos.tile(&tile_key))
+                .is_some()
+            {
                 continue;
             }
-            let tile_key = format!("tile/{z}/{tx_idx}/{ty}");
-            if s.cloud.requested_tiles.insert(tile_key) {
-                missing.push((tx_idx, ty));
+            if s.cloud.requested_tiles.contains(&tile_key) {
+                continue;
             }
+            if s.cloud
+                .tile_failures
+                .get(&tile_key)
+                .is_some_and(|deadline| *deadline > now)
+            {
+                continue;
+            }
+            s.cloud.requested_tiles.insert(tile_key);
+            missing.push((tx_idx, ty));
         }
     }
     if missing.is_empty() {
         return;
     }
-    let tx = s.cloud.tx.clone();
-    thread::spawn(move || {
-        let Ok(client) = http_client() else {
-            return;
-        };
-        for (tx_idx, ty) in missing {
-            let url = format!("https://tile.openstreetmap.org/{z}/{tx_idx}/{ty}.png");
-            let Ok(response) = client
-                .get(&url)
-                .header(
-                    "User-Agent",
-                    "lumon-desktop/0.1 (https://github.com/otnel/lumon-desktop)",
-                )
-                .timeout(Duration::from_secs(15))
-                .send()
-            else {
-                continue;
-            };
-            if !response.status().is_success() {
-                continue;
-            }
-            let Ok(bytes) = response.bytes() else {
-                continue;
-            };
-            if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
-                continue;
-            }
-            send_event(
-                &tx,
-                CloudEvent::RemoteImage {
-                    key: format!("tile/{z}/{tx_idx}/{ty}"),
-                    bytes: bytes.to_vec(),
-                    scaled: false,
-                },
-            );
+    // Center-out order: visible middle tiles load before the margin.
+    missing.sort_by(|a, b| {
+        let da = (a.0 as f32 - cx).powi(2) + (a.1 as f32 - cy).powi(2);
+        let db = (b.0 as f32 - cx).powi(2) + (b.1 as f32 - cy).powi(2);
+        da.total_cmp(&db)
+    });
+    s.cloud.tile_inflight = s.cloud.tile_inflight.saturating_add(missing.len());
+    let worker_tx = s.cloud.tx.clone();
+    thread::spawn(move || fetch_tile_batch(layer, z, missing, worker_tx));
+}
+
+fn tile_client() -> Option<Client> {
+    static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+    install_tls();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(6))
+                .connect_timeout(Duration::from_secs(2))
+                .build()
+                .ok()
+        })
+        .clone()
+}
+
+fn fetch_one_tile(
+    client: &Client,
+    layer: crate::map_tiles::MapLayer,
+    z: u8,
+    tx_idx: i32,
+    ty: i32,
+) -> Option<Vec<u8>> {
+    let url = layer.tile_url(z, tx_idx, ty);
+    let response = client
+        .get(&url)
+        .header(
+            "User-Agent",
+            "lumon-desktop/0.2 (https://github.com/otnel/lumon-desktop)",
+        )
+        .timeout(Duration::from_secs(6))
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().ok()?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
+/// Fetch one viewport batch with a bounded pool (shared HTTP client, disk
+/// cache first). Each job sends exactly one event so the UI's in-flight count
+/// is exact.
+fn fetch_tile_batch(
+    layer: crate::map_tiles::MapLayer,
+    z: u8,
+    missing: Vec<(i32, i32)>,
+    tx: Sender<CloudEvent>,
+) {
+    let workers = match layer {
+        crate::map_tiles::MapLayer::Standard => 2,
+        _ => 6,
+    }
+    .min(missing.len())
+    .max(1);
+    let chunk_size = missing.len().div_ceil(workers);
+    let client = tile_client();
+    std::thread::scope(|scope| {
+        for chunk in missing.chunks(chunk_size) {
+            let tx = tx.clone();
+            let client = client.clone();
+            scope.spawn(move || {
+                for &(tx_idx, ty) in chunk {
+                    let key = crate::map_tiles::tile_key(layer, z, tx_idx, ty);
+                    if let Some(bytes) = crate::map_cache::read(layer.key(), z, tx_idx, ty) {
+                        send_event(
+                            &tx,
+                            CloudEvent::RemoteImage {
+                                key,
+                                bytes,
+                                scaled: false,
+                            },
+                        );
+                        continue;
+                    }
+                    let fetched = client
+                        .as_ref()
+                        .and_then(|client| fetch_one_tile(client, layer, z, tx_idx, ty));
+                    match fetched {
+                        Some(bytes) => {
+                            // Tell the UI first; disk persistence is off the critical path.
+                            send_event(
+                                &tx,
+                                CloudEvent::RemoteImage {
+                                    key,
+                                    bytes: bytes.clone(),
+                                    scaled: false,
+                                },
+                            );
+                            let _ = crate::map_cache::write(layer.key(), z, tx_idx, ty, &bytes);
+                        }
+                        None => {
+                            send_event(&tx, CloudEvent::TileFailed { key });
+                        }
+                    }
+                }
+            });
         }
     });
 }
@@ -1147,6 +1473,1334 @@ where
     thread::spawn(move || work(&tx));
 }
 
+static CHECKOUT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn new_client_request_id() -> String {
+    format!(
+        "desktop-{:x}-{:x}",
+        now_ms(),
+        CHECKOUT_SEQ.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn normalize_label(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn raw_trpc_message(body: &Value) -> String {
+    body.pointer("/error/json/message")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("message").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string()
+}
+
+fn friendly_trpc_error(status: u16, body: &Value) -> String {
+    let raw = raw_trpc_message(body);
+    match raw.as_str() {
+        "checkout.refusal.verificationWait" => {
+            let ready = body
+                .pointer("/error/json/data/details/readyAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let seconds = ((ready - now_ms()).max(0) + 999) / 1000;
+            if seconds > 0 {
+                format!("Tu cuenta está en verificación. Espera {seconds} s y vuelve a intentar.")
+            } else {
+                "Vuelve a intentar confirmar el pedido.".to_string()
+            }
+        }
+        "checkout.refusal.cashLocked" => {
+            let confirmed = body
+                .pointer("/error/json/data/details/confirmedSINPE")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            format!(
+                "El pago en efectivo se desbloquea con 10 compras pagadas por SINPE en este negocio (llevas {confirmed})."
+            )
+        }
+        "payments.refusal.proofRequired" => {
+            "Adjunta una imagen del comprobante SINPE para confirmar el pedido.".to_string()
+        }
+        "payments.refusal.noSinpe" => {
+            "El negocio no tiene SINPE Móvil configurado.".to_string()
+        }
+        "payments.refusal.changed" => {
+            "El comprobante no coincide con el pedido actual. Adjúntalo de nuevo.".to_string()
+        }
+        "payments.refusal.reusedProof" => {
+            "Ese comprobante ya fue utilizado en otro pedido.".to_string()
+        }
+        "payments.refusal.businessUnpaid" => {
+            "El negocio no está recibiendo pagos SINPE en este momento.".to_string()
+        }
+        "payments.refusal.collectionUnpaid"
+        | "payments.refusal.methodLocked"
+        | "payments.refusal.waitForMerchant"
+        | "payments.refusal.waitForArrival"
+        | "payments.refusal.notEnRoute" => {
+            "Ese pago no está disponible para este pedido.".to_string()
+        }
+        "checkout.refusal.totalChanged" => {
+            "El total del pedido cambió. Vuelve a revisar tu carrito.".to_string()
+        }
+        "checkout.businessClosed" => "El negocio está cerrado ahora mismo.".to_string(),
+        "checkout.refusal.shopInactive" | "checkout.refusal.shopNotVerified" => {
+            "Esta tienda no está aceptando pedidos en este momento.".to_string()
+        }
+        "checkout.refusal.locationNotFound" => {
+            "No pudimos encontrar a dónde enviar este pedido.".to_string()
+        }
+        "checkout.refusal.addressNotFound" => {
+            "Elige una de tus direcciones de entrega guardadas.".to_string()
+        }
+        "checkout.refusal.addressPinRequired" => {
+            "Marca el destino en el mapa para que los repartidores puedan recibir este pedido."
+                .to_string()
+        }
+        "checkout.refusal.deliveryQuoteUnavailable" => {
+            "No pudimos cotizar una ruta por carretera. Inténtalo de nuevo o elige retiro."
+                .to_string()
+        }
+        "checkout.refusal.outsideDeliveryRadius" => {
+            "Esta dirección está fuera del área de entrega de la tienda. Elige otra dirección o retiro."
+                .to_string()
+        }
+        "checkout.refusal.merchantLocationUnset" => {
+            "Esta tienda aún no tiene su ubicación configurada, así que no puede aceptar pedidos por delivery. Inténtalo en un momento o elige retiro."
+                .to_string()
+        }
+        "checkout.refusal.courierFeeUnavailable" => {
+            "Este comercio aún no define el pago al repartidor. Elige retiro.".to_string()
+        }
+        "checkout.refusal.minOrder" => {
+            "Este pedido no alcanza el mínimo de la tienda.".to_string()
+        }
+        "checkout.refusal.noCouriersAvailable" => {
+            "No hay repartidores activos en este momento. Puedes elegir retiro o intentarlo más tarde."
+                .to_string()
+        }
+        "checkout.refusal.paymentUnavailable" => {
+            "Ese método de pago todavía no está disponible.".to_string()
+        }
+        "checkout.refusal.emptyCart" => "Tu carrito está vacío.".to_string(),
+        "checkout.refusal.cartAlreadyOrdered" => {
+            "Este carrito ya no está disponible. Revisa tus pedidos antes de intentarlo de nuevo."
+                .to_string()
+        }
+        "checkout.refusal.attemptCancelled" => {
+            "Este intento de pedido fue cancelado. Revisa tu carrito antes de intentarlo de nuevo."
+                .to_string()
+        }
+        "checkout.refusal.walletBalance" => {
+            "No tienes saldo suficiente para cubrir la comisión de plataforma.".to_string()
+        }
+        "INVALID_EMAIL_OR_PASSWORD" => "Correo o contraseña incorrectos.".to_string(),
+        _ if status == 401 => "Tu sesión expiró. Inicia sesión de nuevo.".to_string(),
+        _ if status == 429 => {
+            "Demasiados intentos. Espera antes de volver a intentarlo.".to_string()
+        }
+        _ if status >= 500 => {
+            "El servidor no respondió correctamente. Intenta de nuevo.".to_string()
+        }
+        _ if raw.starts_with("Sin conexión con el servidor") => {
+            "Sin conexión con el servidor. Revisa tu internet e intenta de nuevo.".to_string()
+        }
+        _ if raw.starts_with("Respuesta inválida del servidor") => {
+            "El servidor no respondió correctamente. Intenta de nuevo.".to_string()
+        }
+        _ if !raw.is_empty() && raw.contains(' ') => raw,
+        _ => "No se pudo completar la solicitud del pedido. Intenta de nuevo.".to_string(),
+    }
+}
+
+fn trpc_query_value(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    procedure: &str,
+    input: Option<&Value>,
+) -> Result<Value, (u16, Value)> {
+    let mut url = format!("{base}/trpc/{procedure}");
+    if let Some(input) = input {
+        let envelope = json!({ "json": input });
+        url.push_str("?input=");
+        url.push_str(&percent_encode(&envelope.to_string()));
+    }
+    let (status, body) = get_json(client, &url, token)
+        .map_err(|error| (0u16, json!({ "message": error })))?;
+    if status >= 400 {
+        return Err((status, body));
+    }
+    Ok(body
+        .get("result")
+        .and_then(|result| result.get("data"))
+        .and_then(|data| data.get("json"))
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+fn trpc_mutate_value(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    procedure: &str,
+    input: Option<&Value>,
+) -> Result<Value, (u16, Value)> {
+    let url = format!("{base}/trpc/{procedure}");
+    let body = match input {
+        Some(input) => json!({ "json": input }),
+        None => json!({}),
+    };
+    let (status, response, _) = post_json(client, &url, token, &body)
+        .map_err(|error| (0u16, json!({ "message": error })))?;
+    if status >= 400 {
+        return Err((status, response));
+    }
+    Ok(response
+        .get("result")
+        .and_then(|result| result.get("data"))
+        .and_then(|data| data.get("json"))
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+fn resolve_shop_and_items(
+    client: &Client,
+    base: &str,
+    token: &str,
+    items: &[RemoteOrderItem],
+) -> Result<(String, String, Vec<Value>), String> {
+    let first = items
+        .first()
+        .ok_or_else(|| "Tu carrito está vacío.".to_string())?;
+    let wanted_business = normalize_label(&first.business_name);
+    if items
+        .iter()
+        .any(|item| normalize_label(&item.business_name) != wanted_business)
+    {
+        return Err(
+            "Tu carrito tiene productos de varios negocios. Confirma un pedido por negocio."
+                .to_string(),
+        );
+    }
+
+    let mut business_id: Option<String> = None;
+    let mut business_name: Option<String> = None;
+    let mut cursor: Option<String> = None;
+    for _ in 0..20 {
+        let mut input = json!({ "limit": 50 });
+        if let Some(next) = cursor.as_deref() {
+            input["cursor"] = json!(next);
+        }
+        let page = trpc_query_value(client, base, Some(token), "businesses.list", Some(&input))
+            .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+        if let Some(rows) = page.get("items").and_then(Value::as_array) {
+            for row in rows {
+                let Some(name) = row.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                if normalize_label(name) == wanted_business {
+                    if let Some(id) = row.get("id").and_then(Value::as_str) {
+                        business_id = Some(id.to_string());
+                        business_name = Some(name.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+        if business_id.is_some() {
+            break;
+        }
+        cursor = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let business_id = business_id.ok_or_else(|| {
+        format!(
+            "No encontramos «{}» en LUMON. Actualiza la app o elige otro negocio.",
+            first.business_name
+        )
+    })?;
+    let business_name = business_name.unwrap_or_else(|| first.business_name.clone());
+
+    let mut catalog: Vec<Value> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..20 {
+        let mut input = json!({
+            "businessId": business_id,
+            "limit": 50,
+            "sort": "newest",
+            "sortDirection": "desc",
+        });
+        if let Some(next) = cursor.as_deref() {
+            input["cursor"] = json!(next);
+        }
+        let page = trpc_query_value(client, base, Some(token), "products.list", Some(&input))
+            .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+        if let Some(rows) = page.get("items").and_then(Value::as_array) {
+            catalog.extend(rows.iter().cloned());
+        }
+        cursor = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if cursor.is_none() {
+            break;
+        }
+    }
+
+    let mut payload = Vec::new();
+    for item in items {
+        let product = catalog
+            .iter()
+            .find(|row| {
+                row.get("title")
+                    .and_then(Value::as_str)
+                    .is_some_and(|title| normalize_label(title) == normalize_label(&item.product_name))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "«{}» ya no está disponible en {}.",
+                    item.product_name, business_name
+                )
+            })?;
+        let product_id = product
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "El servidor no devolvió el producto.".to_string())?;
+
+        let mut option_ids: Vec<String> = Vec::new();
+        if !item.choices.is_empty() {
+            let detail = trpc_query_value(
+                client,
+                base,
+                Some(token),
+                "products.byId",
+                Some(&json!({ "id": product_id })),
+            )
+            .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+            let mut used: HashSet<String> = HashSet::new();
+            for choice in &item.choices {
+                let mut found: Option<String> = None;
+                if let Some(groups) = detail.get("optionGroups").and_then(Value::as_array) {
+                    'groups: for group in groups {
+                        if let Some(options) = group.get("options").and_then(Value::as_array) {
+                            for option in options {
+                                let (Some(id), Some(name)) = (
+                                    option.get("id").and_then(Value::as_str),
+                                    option.get("name").and_then(Value::as_str),
+                                ) else {
+                                    continue;
+                                };
+                                if used.contains(id)
+                                    || normalize_label(name) != normalize_label(choice)
+                                    || !option
+                                        .get("isAvailable")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(true)
+                                {
+                                    continue;
+                                }
+                                found = Some(id.to_string());
+                                break 'groups;
+                            }
+                        }
+                    }
+                }
+                let Some(id) = found else {
+                    return Err(format!(
+                        "La opción «{}» de {} ya no está disponible.",
+                        choice, item.product_name
+                    ));
+                };
+                used.insert(id.clone());
+                option_ids.push(id);
+            }
+        }
+        payload.push(json!({
+            "productId": product_id,
+            "quantity": item.quantity,
+            "optionIds": option_ids,
+            "onBusinessConflict": "replace",
+        }));
+    }
+    Ok((business_id, business_name, payload))
+}
+
+fn resolve_pickup_location(
+    client: &Client,
+    base: &str,
+    token: &str,
+) -> Result<String, String> {
+    let list = trpc_query_value(client, base, Some(token), "cart.pickupLocations", None)
+        .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let rows = list
+        .as_array()
+        .ok_or_else(|| "El negocio no tiene una sucursal para retiro.".to_string())?;
+    let chosen = rows
+        .iter()
+        .find(|row| row.get("isDefault").and_then(Value::as_bool) == Some(true))
+        .or_else(|| rows.first())
+        .ok_or_else(|| "El negocio no tiene una sucursal para retiro.".to_string())?;
+    chosen
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "El negocio no tiene una sucursal para retiro.".to_string())
+}
+
+fn address_summary(row: &Value) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for key in ["line1", "line2", "city"] {
+        if let Some(value) = row
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            parts.push(value);
+        }
+    }
+    if parts.is_empty() {
+        row.get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("Dirección guardada")
+            .to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn resolve_delivery_address(
+    client: &Client,
+    base: &str,
+    token: &str,
+    address_text: &str,
+    user_location: Option<&(String, f32, f32)>,
+) -> Result<(String, String), String> {
+    let rows = trpc_query_value(client, base, Some(token), "users.addresses", None)
+        .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let list = rows.as_array().cloned().unwrap_or_default();
+    let chosen = list
+        .iter()
+        .find(|row| row.get("isDefault").and_then(Value::as_bool) == Some(true))
+        .or_else(|| list.first());
+    if let Some(row) = chosen {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            return Ok((id.to_string(), address_summary(row)));
+        }
+    }
+    let Some((label, lat, lng)) = user_location else {
+        return Err(
+            "Ingresa tu dirección y elige una ubicación en el mapa para entrega.".to_string(),
+        );
+    };
+    let address_line = address_text.trim();
+    let label_text: String = if address_line.is_empty() {
+        label.chars().take(40).collect()
+    } else {
+        address_line.chars().take(40).collect()
+    };
+    let saved = trpc_mutate_value(
+        client,
+        base,
+        Some(token),
+        "users.saveAddress",
+        Some(&json!({
+            "label": label_text,
+            "line1": address_line.chars().take(200).collect::<String>(),
+            "city": "",
+            "region": "",
+            "country": "CR",
+            "lat": *lat,
+            "lng": *lng,
+            "isDefault": false,
+        })),
+    )
+    .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let id = saved
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "No se pudo guardar la dirección de entrega.".to_string())?;
+    let summary = if address_line.is_empty() {
+        label.clone()
+    } else {
+        address_line.to_string()
+    };
+    Ok((id.to_string(), summary))
+}
+
+fn run_prepare(
+    base: &str,
+    token: &str,
+    request: &PrepareCheckoutRequest,
+) -> Result<PreparedCheckout, String> {
+    let client = http_client()?;
+    let (business_id, business_name, payload) =
+        resolve_shop_and_items(&client, base, token, &request.items)?;
+
+    trpc_mutate_value(&client, base, Some(token), "cart.clear", None)
+        .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    for line in &payload {
+        trpc_mutate_value(&client, base, Some(token), "cart.addItem", Some(line))
+            .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    }
+
+    let (location_id, address_id, address_summary) = match request.fulfilment {
+        Fulfillment::Pickup => (
+            Some(resolve_pickup_location(&client, base, token)?),
+            None,
+            None,
+        ),
+        Fulfillment::Delivery => {
+            let (address_id, summary) = resolve_delivery_address(
+                &client,
+                base,
+                token,
+                &request.address,
+                request.user_location.as_ref(),
+            )?;
+            (None, Some(address_id), Some(summary))
+        }
+    };
+
+    let fulfilment = match request.fulfilment {
+        Fulfillment::Pickup => "PICKUP",
+        Fulfillment::Delivery => "DELIVERY",
+    };
+    let mut quote_input = json!({ "fulfilment": fulfilment, "includeGeometry": false });
+    if let Some(id) = &location_id {
+        quote_input["locationId"] = json!(id);
+    }
+    if let Some(id) = &address_id {
+        quote_input["addressId"] = json!(id);
+    }
+    let quote = trpc_query_value(&client, base, Some(token), "cart.quote", Some(&quote_input))
+        .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let subtotal_minor = quote
+        .get("subtotalMinor")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let delivery_fee_minor = quote
+        .get("deliveryFeeMinor")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_minor = quote
+        .get("totalMinor")
+        .and_then(Value::as_i64)
+        .unwrap_or(subtotal_minor + delivery_fee_minor);
+    let quote_id = quote
+        .pointer("/roadQuote/quoteId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    let methods = trpc_query_value(&client, base, Some(token), "cart.paymentMethods", None)
+        .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let sinpe_available = methods
+        .get("methods")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|method| method.as_str() == Some("SINPE_MOVIL")));
+    let cash = methods.get("cashUnlock");
+    let cash_locked =
+        cash.and_then(|value| value.get("unlocked")).and_then(Value::as_bool) == Some(false);
+    let cash_required = cash
+        .and_then(|value| value.get("required"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    let confirmed_sinpe = cash
+        .and_then(|value| value.get("confirmedSINPE"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+
+    let account = trpc_query_value(
+        &client,
+        base,
+        Some(token),
+        "orders.checkoutPaymentAccount",
+        None,
+    )
+    .ok()
+    .and_then(|value| value.get("account").cloned())
+    .filter(|value| !value.is_null());
+    let sinpe_recipient = account
+        .as_ref()
+        .and_then(|value| value.get("recipientName"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let sinpe_phone = account
+        .as_ref()
+        .and_then(|value| value.get("phone"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    let wait = trpc_mutate_value(
+        &client,
+        base,
+        Some(token),
+        "orders.prepareVerificationWait",
+        None,
+    )
+    .map_err(|(status, body)| friendly_trpc_error(status, &body))?;
+    let ready_at = wait.get("readyAt").and_then(Value::as_i64).unwrap_or(0);
+    let server_time = wait
+        .get("serverTime")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(now_ms);
+    let wait_ms = (ready_at - server_time).clamp(0, 90_000) as u64;
+
+    Ok(PreparedCheckout {
+        business_id,
+        business_name,
+        location_id,
+        address_id,
+        quote_id,
+        total_minor,
+        subtotal_minor,
+        delivery_fee_minor,
+        sinpe_recipient,
+        sinpe_phone,
+        sinpe_available,
+        cash_locked,
+        cash_required,
+        confirmed_sinpe,
+        wait_ms,
+        prepared_at_ms: now_ms().max(0) as u128,
+        address_summary,
+    })
+}
+
+fn set_prepare_error(state: &mut State, message: &str) {
+    if let Some(flow) = state.flow.as_mut() {
+        flow.preparing = false;
+        flow.prepare_error = Some(message.to_string());
+    }
+}
+
+pub fn prepare_checkout(
+    state: &mut State,
+    fulfilment: Fulfillment,
+    address: String,
+    user_location: Option<(String, f32, f32)>,
+    items: Vec<RemoteOrderItem>,
+) {
+    if state.flow.is_none() {
+        return;
+    }
+    if !state.cloud.enabled {
+        set_prepare_error(state, "Inicia sesión para confirmar tu pedido.");
+        return;
+    }
+    let Some(token) = state.cloud.token.clone() else {
+        set_prepare_error(state, "Inicia sesión para confirmar tu pedido.");
+        return;
+    };
+    if items.is_empty() {
+        set_prepare_error(state, "Tu carrito está vacío.");
+        return;
+    }
+    if let Some(flow) = state.flow.as_mut() {
+        flow.preparing = true;
+        flow.prepare_error = None;
+        flow.submit_error = None;
+        flow.prepared = None;
+        flow.receipt_error = None;
+    }
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    let request = PrepareCheckoutRequest {
+        fulfilment,
+        address,
+        user_location,
+        items,
+    };
+    thread::spawn(move || match run_prepare(&base, &token, &request) {
+        Ok(prepared) => send_event(&tx, CloudEvent::CheckoutPrepared(prepared)),
+        Err(message) => send_event(&tx, CloudEvent::CheckoutFailed(message)),
+    });
+}
+
+fn place_input(
+    request: &RemoteOrderRequest,
+    proof_id: Option<&str>,
+) -> Value {
+    let prepared = &request.prepared;
+    let fulfilment = match request.fulfilment {
+        Fulfillment::Pickup => "PICKUP",
+        Fulfillment::Delivery => "DELIVERY",
+    };
+    let payment_method = match request.payment {
+        Payment::Sinpe => "SINPE_MOVIL",
+        Payment::Cash => "CASH",
+    };
+    let mut input = json!({
+        "fulfilment": fulfilment,
+        "paymentMethod": payment_method,
+        "clientRequestId": request.client_request_id,
+        "tipMinor": 0,
+    });
+    if let Some(id) = &prepared.location_id {
+        input["locationId"] = json!(id);
+    }
+    if let Some(id) = &prepared.address_id {
+        input["addressId"] = json!(id);
+    }
+    if let Some(id) = &prepared.quote_id {
+        input["quoteId"] = json!(id);
+    }
+    if let Some(id) = proof_id {
+        input["paymentProofId"] = json!(id);
+    }
+    input
+}
+
+fn placed_totals(
+    detail: &Value,
+    prepared: &PreparedCheckout,
+) -> Result<(String, i64, i64, i64, i64), String> {
+    let reference = detail
+        .get("reference")
+        .and_then(Value::as_str)
+        .filter(|value| value.starts_with("PYM-"))
+        .ok_or_else(|| "El servidor no devolvió el código PYM del pedido.".to_string())?
+        .to_string();
+    let totals = detail.get("totals");
+    let subtotal = totals
+        .and_then(|value| value.get("subtotalMinor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(prepared.subtotal_minor);
+    let fee = totals
+        .and_then(|value| value.get("deliveryFeeMinor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(prepared.delivery_fee_minor);
+    let service_fee = totals
+        .and_then(|value| value.get("serviceFeeMinor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total = totals
+        .and_then(|value| value.get("totalMinor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(prepared.total_minor);
+    Ok((reference, total, subtotal, fee, service_fee))
+}
+
+fn run_place(
+    base: &str,
+    token: &str,
+    request: &RemoteOrderRequest,
+) -> Result<(String, i64, i64, i64, i64), (String, Option<String>)> {
+    let client = http_client().map_err(|error| (error, None))?;
+    let prepared = &request.prepared;
+    let payment_method = match request.payment {
+        Payment::Sinpe => "SINPE_MOVIL",
+        Payment::Cash => "CASH",
+    };
+
+    let mut proof_id: Option<String> = request.proof_id.clone();
+    let mut upload_refusal: Option<String> = None;
+    let merchant_amount = prepared.total_minor - prepared.delivery_fee_minor;
+    if payment_method == "SINPE_MOVIL" && merchant_amount > 0 && proof_id.is_none() {
+        let receipt = request.receipt.as_ref().ok_or_else(|| {
+            (
+                "Adjunta una imagen del comprobante SINPE para confirmar el pedido.".to_string(),
+                None,
+            )
+        })?;
+        let recipient = prepared.sinpe_recipient.clone().ok_or_else(|| {
+            (
+                "El negocio no tiene SINPE Móvil configurado.".to_string(),
+                None,
+            )
+        })?;
+        let phone = prepared.sinpe_phone.clone().ok_or_else(|| {
+            (
+                "El negocio no tiene SINPE Móvil configurado.".to_string(),
+                None,
+            )
+        })?;
+        let mut upload = json!({
+            "businessId": prepared.business_id,
+            "amountMinor": merchant_amount,
+            "account": { "phone": phone, "recipientName": recipient },
+            "mimeType": receipt.mime_type,
+            "base64": receipt.base64,
+            "clientRequestId": request.client_request_id,
+        });
+        let reference = request.sinpe_ref.trim();
+        if !reference.is_empty() {
+            upload["reference"] = json!(reference);
+        }
+        match trpc_mutate_value(
+            &client,
+            base,
+            Some(token),
+            "orders.uploadCheckoutProof",
+            Some(&upload),
+        ) {
+            Ok(uploaded) => {
+                proof_id = uploaded
+                    .get("proofId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if proof_id.is_none() {
+                    return Err((
+                        "El servidor no confirmó el comprobante SINPE.".to_string(),
+                        None,
+                    ));
+                }
+            }
+            Err((status, body)) => {
+                let raw = raw_trpc_message(&body);
+                if status == 404 || raw == "payments.refusal.reusedProof" {
+                    upload_refusal = Some(if status == 404 {
+                        "Tu carrito ya no está disponible. Revisa tus pedidos antes de intentarlo de nuevo."
+                            .to_string()
+                    } else {
+                        friendly_trpc_error(status, &body)
+                    });
+                } else {
+                    return Err((friendly_trpc_error(status, &body), None));
+                }
+            }
+        }
+    }
+
+    if let Some(refusal) = upload_refusal {
+        // The receipt may belong to an order this same request already placed; ask the
+        // idempotent endpoint before reporting the upload refusal.
+        match trpc_mutate_value(
+            &client,
+            base,
+            Some(token),
+            "orders.place",
+            Some(&place_input(request, None)),
+        ) {
+            Ok(detail) => {
+                return placed_totals(&detail, prepared).map_err(|message| (message, None));
+            }
+            Err(_) => return Err((refusal, None)),
+        }
+    }
+
+    let elapsed = now_ms().saturating_sub(prepared.prepared_at_ms.min(i64::MAX as u128) as i64);
+    let remaining = (prepared.wait_ms as i64).saturating_sub(elapsed);
+    if remaining > 0 {
+        thread::sleep(Duration::from_millis((remaining + 200).clamp(0, 90_000) as u64));
+    }
+
+    let mut attempts = 0;
+    loop {
+        let input = place_input(request, proof_id.as_deref());
+        match trpc_mutate_value(&client, base, Some(token), "orders.place", Some(&input)) {
+            Ok(detail) => {
+                return placed_totals(&detail, prepared)
+                    .map_err(|message| (message, proof_id.clone()));
+            }
+            Err((status, body)) => {
+                let raw = raw_trpc_message(&body);
+                if raw == "checkout.refusal.verificationWait" && attempts < 2 {
+                    let ready = body
+                        .pointer("/error/json/data/details/readyAt")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let wait = (ready - now_ms()).clamp(0, 90_000);
+                    attempts += 1;
+                    if wait > 0 {
+                        thread::sleep(Duration::from_millis((wait + 250) as u64));
+                        continue;
+                    }
+                }
+                return Err((friendly_trpc_error(status, &body), proof_id.clone()));
+            }
+        }
+    }
+}
+
+pub fn place_remote_order(state: &mut State) {
+    if !state.cloud.enabled {
+        crate::shop::fail_remote_order(
+            state,
+            "Inicia sesión para confirmar tu pedido.".to_string(),
+            None,
+        );
+        return;
+    }
+    let Some(token) = state.cloud.token.clone() else {
+        crate::shop::fail_remote_order(
+            state,
+            "Inicia sesión para confirmar tu pedido.".to_string(),
+            None,
+        );
+        return;
+    };
+    let items = crate::shop::remote_order_items(state);
+    let Some(flow) = state.flow.as_mut() else {
+        return;
+    };
+    let Some(prepared) = flow.prepared.clone() else {
+        flow.submitting = false;
+        flow.submit_error = Some("El pedido aún no está listo. Vuelve al paso de pago.".to_string());
+        return;
+    };
+    let payment = flow.payment;
+    let fulfilment = flow.fulfillment;
+    let address = flow.address.text.trim().to_string();
+    let sinpe_ref = flow.sinpe_ref.text.trim().to_string();
+    let receipt = flow.receipt.clone();
+    let proof_id = flow.proof_id.clone();
+    let client_request_id = match flow.client_request_id.clone() {
+        Some(id) => id,
+        None => {
+            let id = new_client_request_id();
+            flow.client_request_id = Some(id.clone());
+            id
+        }
+    };
+    flow.submitting = true;
+    flow.submit_error = None;
+    let request = RemoteOrderRequest {
+        fulfilment,
+        payment,
+        address,
+        sinpe_ref,
+        receipt,
+        items,
+        client_request_id,
+        proof_id,
+        prepared,
+    };
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || match run_place(&base, &token, &request) {
+        Ok((reference, total, subtotal, fee, service_fee)) => send_event(
+            &tx,
+            CloudEvent::OrderPlaced {
+                reference,
+                total,
+                subtotal,
+                fee,
+                service_fee,
+            },
+        ),
+        Err((message, proof_id)) => {
+            send_event(&tx, CloudEvent::OrderFailed { message, proof_id })
+        }
+    });
+}
+
+struct LiveProductSeed {
+    id: String,
+    business: String,
+    business_category: String,
+    fallback_image: String,
+}
+
+fn live_product_from_detail(
+    business: &str,
+    fallback_category: &str,
+    fallback_image: &str,
+    detail: &Value,
+) -> Option<crate::catalog::RemoteProductInput> {
+    let name = detail
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())?
+        .to_string();
+    let price = detail.get("priceMinor").and_then(Value::as_i64).unwrap_or(0);
+    if price < 0 {
+        return None;
+    }
+    let description = detail
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let category = detail
+        .get("categoryName")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(fallback_category)
+        .to_string();
+    let sector = category.clone();
+    let image = detail
+        .get("imageUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| fallback_image.to_string());
+    let mut options: Vec<crate::catalog::RemoteOptionGroup> = Vec::new();
+    if let Some(groups) = detail.get("optionGroups").and_then(Value::as_array) {
+        for group in groups {
+            let Some(group_name) = group.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let mut choices: Vec<crate::catalog::RemoteOptionChoice> = Vec::new();
+            if let Some(rows) = group.get("options").and_then(Value::as_array) {
+                for option in rows {
+                    if option.get("isAvailable").and_then(Value::as_bool) == Some(false) {
+                        continue;
+                    }
+                    let Some(option_name) = option.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    choices.push(crate::catalog::RemoteOptionChoice {
+                        name: option_name.to_string(),
+                        delta: option.get("priceDeltaMinor").and_then(Value::as_i64).unwrap_or(0),
+                    });
+                }
+            }
+            if choices.is_empty() {
+                continue;
+            }
+            let kind = group.get("kind").and_then(Value::as_str).unwrap_or("SINGLE");
+            options.push(crate::catalog::RemoteOptionGroup {
+                name: group_name.to_string(),
+                required: group.get("isRequired").and_then(Value::as_bool).unwrap_or(false),
+                multi: kind == "MULTI",
+                max: group.get("maxSelect").and_then(Value::as_u64).unwrap_or(1).max(1) as usize,
+                choices,
+            });
+        }
+    }
+    Some(crate::catalog::RemoteProductInput {
+        name,
+        description,
+        price,
+        business: business.to_string(),
+        category,
+        sector,
+        options,
+        image_url: if image.trim().is_empty() {
+            None
+        } else {
+            Some(image)
+        },
+    })
+}
+
+/// Fetch the public marketplace (businesses, their products and option groups)
+/// from LUMON Core. The UI keeps the bundled fallback only until this lands.
+fn fetch_live_catalog(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    tx: &Sender<CloudEvent>,
+) -> bool {
+    let mut cards: Vec<Value> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..20 {
+        let mut input = json!({ "limit": 50 });
+        if let Some(next) = cursor.as_deref() {
+            input["cursor"] = json!(next);
+        }
+        let Ok(page) = trpc_query_value(client, base, token, "businesses.list", Some(&input)) else {
+            return false;
+        };
+        if let Some(items) = page.get("items").and_then(Value::as_array) {
+            cards.extend(items.iter().cloned());
+        }
+        cursor = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    if cards.is_empty() {
+        return false;
+    }
+
+    let mut businesses: Vec<crate::catalog::RemoteBusinessInput> = Vec::new();
+    let mut seeds: Vec<LiveProductSeed> = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
+    for card in &cards {
+        let Some(id) = card.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(name) = card.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let cover = card
+            .get("coverUrl")
+            .and_then(Value::as_str)
+            .and_then(|raw| media_url(base, raw));
+        let logo = card
+            .get("logoUrl")
+            .and_then(Value::as_str)
+            .and_then(|raw| media_url(base, raw));
+        let image_url = cover.or(logo);
+        if let Some(url) = &image_url {
+            urls.push(url.clone());
+        }
+        let city = card
+            .get("city")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("Costa Rica")
+            .to_string();
+        let category = card
+            .get("categoryName")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("Comercios")
+            .to_string();
+        let prep_minutes = card
+            .get("prepTimeMinutes")
+            .and_then(Value::as_u64)
+            .unwrap_or(25)
+            .clamp(5, 180) as u32;
+        let rating = card.get("ratingAvg").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let rating_count = card
+            .get("ratingCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32;
+        let lat = card
+            .get("lat")
+            .and_then(Value::as_f64)
+            .unwrap_or(9.9907) as f32;
+        let lng = card
+            .get("lng")
+            .and_then(Value::as_f64)
+            .unwrap_or(-83.0359) as f32;
+        businesses.push(crate::catalog::RemoteBusinessInput {
+            name: name.to_string(),
+            city: city.clone(),
+            category: category.clone(),
+            prep_minutes,
+            rating,
+            rating_count,
+            address: city,
+            lat,
+            lng,
+            image_url,
+        });
+
+        let mut product_cursor: Option<String> = None;
+        for _ in 0..20 {
+            let mut product_input = json!({
+                "businessId": id,
+                "limit": 50,
+                "sort": "newest",
+                "sortDirection": "desc",
+            });
+            if let Some(next) = product_cursor.as_deref() {
+                product_input["cursor"] = json!(next);
+            }
+            let Ok(page) =
+                trpc_query_value(client, base, token, "products.list", Some(&product_input))
+            else {
+                break;
+            };
+            if let Some(items) = page.get("items").and_then(Value::as_array) {
+                for item in items {
+                    let Some(product_id) = item.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let fallback_image = item
+                        .get("imageUrl")
+                        .and_then(Value::as_str)
+                        .and_then(|raw| media_url(base, raw))
+                        .unwrap_or_default();
+                    if !fallback_image.is_empty() {
+                        urls.push(fallback_image.clone());
+                    }
+                    seeds.push(LiveProductSeed {
+                        id: product_id.to_string(),
+                        business: name.to_string(),
+                        business_category: category.clone(),
+                        fallback_image,
+                    });
+                }
+            }
+            product_cursor = page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if product_cursor.is_none() {
+                break;
+            }
+        }
+    }
+
+    let products: Vec<crate::catalog::RemoteProductInput> = if seeds.is_empty() {
+        Vec::new()
+    } else {
+        let workers = 8.min(seeds.len()).max(1);
+        let chunk = seeds.len().div_ceil(workers);
+        let collected: Vec<Vec<(usize, crate::catalog::RemoteProductInput)>> =
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for (chunk_idx, slice) in seeds.chunks(chunk).enumerate() {
+                    let client = client.clone();
+                    let base = base.to_string();
+                    let token = token.map(str::to_string);
+                    handles.push(scope.spawn(move || {
+                        let mut out = Vec::new();
+                        for (offset, seed) in slice.iter().enumerate() {
+                            let idx = chunk_idx * chunk + offset;
+                            let input = json!({ "id": seed.id });
+                            if let Ok(detail) = trpc_query_value(
+                                &client,
+                                &base,
+                                token.as_deref(),
+                                "products.byId",
+                                Some(&input),
+                            ) && let Some(product) = live_product_from_detail(
+                                &seed.business,
+                                &seed.business_category,
+                                &seed.fallback_image,
+                                &detail,
+                            ) {
+                                out.push((idx, product));
+                            }
+                        }
+                        out
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .filter_map(|handle| handle.join().ok())
+                    .collect()
+            });
+        let mut by_idx: Vec<Option<crate::catalog::RemoteProductInput>> =
+            (0..seeds.len()).map(|_| None).collect();
+        for chunk in collected {
+            for (idx, product) in chunk {
+                if let Some(slot) = by_idx.get_mut(idx) {
+                    *slot = Some(product);
+                }
+            }
+        }
+        by_idx.into_iter().flatten().collect()
+    };
+
+    let mut all_urls = urls;
+    for product in &products {
+        if let Some(url) = product.image_url.as_ref() {
+            all_urls.push(url.clone());
+        }
+    }
+    crate::catalog_cache::write(base, &businesses, &products);
+    send_event(tx, CloudEvent::LiveCatalog { businesses, products });
+    download_images(client, base, token, tx, &all_urls, 160);
+    true
+}
+
+fn apply_live_catalog_remap(
+    s: &mut State,
+    old_biz_base: usize,
+    old_prod_base: usize,
+    old_products: &[(String, String)],
+    new_biz_base: usize,
+    new_prod_base: usize,
+) {
+    let new_products = crate::catalog::products();
+    let mut base_map: HashMap<(String, String), usize> = HashMap::new();
+    for (idx, product) in new_products.iter().enumerate().take(new_prod_base) {
+        base_map
+            .entry((product.business.to_string(), product.name.to_string()))
+            .or_insert(idx);
+    }
+    let mut remap = |idx: &mut usize| -> bool {
+        if *idx >= old_prod_base {
+            let local_pos = *idx - old_prod_base;
+            let next = new_prod_base + local_pos;
+            if next < new_products.len() {
+                *idx = next;
+                true
+            } else {
+                false
+            }
+        } else {
+            let Some(key) = old_products.get(*idx) else {
+                return false;
+            };
+            match base_map.get(key) {
+                Some(&next) => {
+                    *idx = next;
+                    true
+                }
+                None => false,
+            }
+        }
+    };
+    s.favorites.retain_mut(&mut remap);
+    s.recent.retain_mut(&mut remap);
+    s.cart.retain_mut(|item| remap(&mut item.product_idx));
+    if let Some(view) = s.product_view.as_mut()
+        && !remap(&mut view.idx)
+    {
+        s.product_view = None;
+    }
+    for order in s
+        .orders
+        .iter_mut()
+        .chain(s.flow.iter_mut().filter_map(|f| f.order.as_mut()))
+    {
+        for item in &mut order.items {
+            if !remap(&mut item.product_idx) {
+                item.product_idx = usize::MAX;
+            }
+        }
+    }
+
+    let delta = new_biz_base as isize - old_biz_base as isize;
+    if delta != 0 {
+        let shift = |idx: &mut usize| {
+            if *idx != usize::MAX && *idx >= old_biz_base {
+                *idx = (*idx as isize + delta) as usize;
+            }
+        };
+        for product in &mut s.merchant.products {
+            shift(&mut product.business_idx);
+        }
+        for row in &mut s.merchant.hours {
+            shift(&mut row.business_idx);
+        }
+        for category in &mut s.merchant.categories {
+            shift(&mut category.business_idx);
+        }
+        for promo in &mut s.merchant.promotions {
+            shift(&mut promo.business_idx);
+        }
+        for member in &mut s.merchant.team {
+            shift(&mut member.business_idx);
+        }
+        if let Some(draft) = s.merchant.draft.as_mut() {
+            shift(&mut draft.business_idx);
+        }
+        if let Some(draft) = s.merchant.hours_draft.as_mut() {
+            shift(&mut draft.business_idx);
+        }
+        if let Some(draft) = s.merchant.promo_draft.as_mut() {
+            shift(&mut draft.business_idx);
+        }
+        if let Some(draft) = s.merchant.category_draft.as_mut() {
+            shift(&mut draft.business_idx);
+        }
+        if let Some(draft) = s.merchant.team_draft.as_mut() {
+            shift(&mut draft.business_idx);
+        }
+    }
+}
+
 pub fn startup(s: &mut State) {
     if !s.cloud.enabled {
         return;
@@ -1155,10 +2809,33 @@ pub fn startup(s: &mut State) {
     let token = s.cloud.token.clone();
     let tx = s.cloud.tx.clone();
     s.cloud.busy = true;
+    s.cloud.catalog_loading = true;
     thread::spawn(move || {
+        let cached = crate::catalog_cache::read(&base);
+        let fresh_cached = cached
+            .as_ref()
+            .is_some_and(|cached| crate::catalog_cache::is_fresh(cached.saved_at));
+        if let Some(cached) = cached {
+            send_event(
+                &tx,
+                CloudEvent::CachedCatalog {
+                    businesses: cached.businesses,
+                    products: cached.products,
+                },
+            );
+        }
         let Ok(client) = http_client() else {
             send_event(&tx, CloudEvent::AuthError("No se pudo iniciar el cliente HTTP.".to_string()));
+            send_event(&tx, CloudEvent::CatalogUnavailable);
             return;
+        };
+        let load_catalog = |token: Option<&str>| {
+            if fresh_cached {
+                return;
+            }
+            if !fetch_live_catalog(&client, &base, token, &tx) {
+                send_event(&tx, CloudEvent::CatalogUnavailable);
+            }
         };
         let providers = trpc_query(&client, &base, None, "auth.providers", None).unwrap_or(Value::Null);
         let passkey = match get_json(&client, &format!("{base}/auth/passkey/capabilities"), None) {
@@ -1194,42 +2871,35 @@ pub fn startup(s: &mut State) {
                     let name = me.get("name").and_then(Value::as_str).map(str::to_string);
                     send_event(&tx, CloudEvent::Connected { email: Some(email), role: Some(role), name });
                     fetch_saved_address(&client, &base, &token, &tx);
-                    if role == Role::Negocio {
-                        fetch_merchant(&client, &base, &token, &tx);
-                    }
+                    // Live catalog events are sent before any merchant payload so the
+                    // UI's base index is settled when merchant records are applied.
+                    load_catalog(Some(&token));
                 }
                 Err(err) if err == "unauthorized" => {
                     clear_token();
                     send_event(&tx, CloudEvent::SessionExpired);
+                    load_catalog(None);
                 }
                 Err(_) => {
                     // Keep the stored session while offline; the UI can still use
                     // the last local profile and retry later.
                     send_event(&tx, CloudEvent::Connected { email: None, role: None, name: None });
+                    load_catalog(Some(&token));
                 }
             }
         } else {
             send_event(&tx, CloudEvent::Connected { email: None, role: None, name: None });
-        }
-
-        // Warm the public catalog: proves the API is reachable and records real
-        // counts for the connected state without replacing the rendered snapshot.
-        if let Ok(feed) = trpc_query(
-            &client,
-            &base,
-            None,
-            "catalog.feed",
-            Some(&json!({ "lat": 9.9907, "lng": -83.0359, "limit": 50, "includeCategories": false })),
-        ) {
-            let count = |key: &str| feed.get(key).and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-            let products = count("featured") + count("discover") + count("offers");
-            let businesses = count("nearby");
-            send_event(&tx, CloudEvent::CatalogSummary { products, businesses });
+            load_catalog(None);
         }
     });
 }
 
 pub fn submit_auth(s: &mut State) {
+    if s.cloud.busy { return; }
+    if s.auth.screen == crate::auth::Screen::SignIn
+        && s.cloud.sign_in_retry_at.is_some_and(|until| until > Instant::now()) {
+        return;
+    }
     match s.auth.screen {
         crate::auth::Screen::SignIn => sign_in(s),
         crate::auth::Screen::Register => sign_up(s),
@@ -1257,7 +2927,9 @@ fn sign_in(s: &mut State) {
             return;
         };
         let url = format!("{base}/auth/sign-in/email");
-        match post_json(&client, &url, None, &json!({ "email": email, "password": password })) {
+        let mut retry = None;
+        match post_json_with_retry(&client, &url, None, &json!({ "email": email, "password": password }), &mut retry) {
+            Ok((429, _, _)) => send_event(tx, CloudEvent::SignInLimited(retry)),
             Ok((status, body, token)) if status < 400 => {
                 if body.get("twoFactorRedirect").and_then(Value::as_bool) == Some(true) {
                     send_event(tx, CloudEvent::AuthError(
@@ -1601,8 +3273,7 @@ pub fn on_google_return(s: &mut State, url: &str) {
 }
 
 fn web_origin() -> String {
-    std::env::var("LUMON_WEB_URL")
-        .ok()
+    crate::dev_env::var("LUMON_WEB_URL")
         .map(|value| value.trim().trim_end_matches('/').to_string())
         .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
         .unwrap_or_else(|| "https://lumon.sh".to_string())
@@ -1617,7 +3288,7 @@ pub fn passkey_setup_url() -> String {
     )
 }
 
-/// Start Apple sign-in through the public site's Better Auth Apple provider. The
+/// Start Apple sign-in through the public site's Apple auth provider. The
 /// browser returns to the Worker handoff route, which redirects to
 /// `pymeshub://auth/desktop?ticket=…` for this app to exchange.
 pub fn start_apple(s: &mut State) {
@@ -1824,7 +3495,7 @@ pub fn geocode_business(state: &mut State) {
             .get(&url)
             .header(
                 "User-Agent",
-                "lumon-desktop/0.1 (https://github.com/otnel/lumon-desktop)",
+                "lumon-desktop/0.2 (https://github.com/otnel/lumon-desktop)",
             )
             .timeout(Duration::from_secs(15))
             .send();
@@ -1888,7 +3559,7 @@ pub fn geocode_user_location(state: &mut State) {
             .get(&url)
             .header(
                 "User-Agent",
-                "lumon-desktop/0.1 (https://github.com/otnel/lumon-desktop)",
+                "lumon-desktop/0.2 (https://github.com/otnel/lumon-desktop)",
             )
             .timeout(Duration::from_secs(15))
             .send();
@@ -1978,7 +3649,7 @@ pub fn request_device_location(state: &mut State) {
     }
 }
 
-/// Persist the edited business location to the Cloudflare Worker when it is a
+/// Persist the edited business location to the LUMON API when it is a
 /// cloud-loaded business. Local-only businesses stay local until API create exists.
 pub fn push_business_update(state: &mut State) {
     if !state.cloud.enabled {
@@ -1991,7 +3662,7 @@ pub fn push_business_update(state: &mut State) {
         return;
     };
     let Some(local) = idx
-        .checked_sub(crate::catalog::SNAPSHOT_BUSINESSES.len())
+        .checked_sub(crate::catalog::business_base())
         .and_then(|pos| state.merchant.local_businesses.get(pos))
     else {
         return;
@@ -2119,6 +3790,39 @@ fn random_attempt() -> String {
     out
 }
 
+fn apply_remote_catalog(
+    s: &mut State,
+    businesses: Vec<crate::catalog::RemoteBusinessInput>,
+    products: Vec<crate::catalog::RemoteProductInput>,
+) -> bool {
+    if businesses.is_empty() && products.is_empty() {
+        return false;
+    }
+    let old_biz_base = crate::catalog::business_base();
+    let old_prod_base = crate::catalog::product_base();
+    let old_products: Vec<(String, String)> = crate::catalog::products()
+        .iter()
+        .map(|product| (product.business.to_string(), product.name.to_string()))
+        .collect();
+    crate::catalog::set_live(businesses, products);
+    let new_biz_base = crate::catalog::business_base();
+    let new_prod_base = crate::catalog::product_base();
+    apply_live_catalog_remap(
+        s,
+        old_biz_base,
+        old_prod_base,
+        &old_products,
+        new_biz_base,
+        new_prod_base,
+    );
+    s.cloud.catalog_loaded = true;
+    s.cloud.last_catalog = Some((
+        crate::catalog::products().len(),
+        crate::catalog::businesses().len(),
+    ));
+    true
+}
+
 /// Drain completed backend work into `State`. Called from the app poll hook.
 pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if !s.cloud.enabled {
@@ -2137,6 +3841,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 role,
                 name,
             } => {
+                s.cloud.sign_in_retry_at = None;
                 s.cloud.token = Some(token.clone());
                 s.cloud.busy = false;
                 s.cloud.status = CloudStatus::Online;
@@ -2146,8 +3851,12 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     s.cloud_user_name = Some(name);
                 }
                 request_saved_address(s);
-                if role == Role::Negocio {
-                    request_merchant(s);
+                if s.cloud.catalog_loaded {
+                    if role == Role::Negocio {
+                        request_merchant(s);
+                    }
+                } else {
+                    request_live_catalog(s);
                 }
                 crate::toasts::push(
                     s,
@@ -2169,6 +3878,14 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 s.cloud.busy = false;
                 s.auth.notice = Some(notice);
                 s.auth.error = None;
+            }
+            CloudEvent::SignInLimited(seconds) => {
+                s.cloud.busy = false;
+                s.cloud.sign_in_retry_at = seconds.and_then(|n| Instant::now().checked_add(Duration::from_secs(n)));
+                let message = "Demasiados intentos. Espera antes de volver a iniciar sesión.".to_string();
+                s.cloud.status = CloudStatus::Error(message.clone());
+                s.auth.error = Some(message);
+                s.auth.notice = None;
             }
             CloudEvent::AuthError(message) => {
                 s.cloud.busy = false;
@@ -2216,13 +3933,50 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                         crate::toasts::ToastKind::Success,
                     );
                 }
+                if s.role == Role::Negocio
+                    && s.cloud.catalog_loaded
+                    && !s.cloud.merchant_loaded
+                    && s.cloud.token.is_some()
+                {
+                    request_merchant(s);
+                }
             }
-            CloudEvent::CatalogSummary { products, businesses } => {
-                s.cloud.last_catalog = Some((products, businesses));
+            CloudEvent::LiveCatalog {
+                businesses,
+                products,
+            } => {
+                s.cloud.catalog_loading = false;
+                if !apply_remote_catalog(s, businesses, products) {
+                    continue;
+                }
+                if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
+                    request_merchant(s);
+                }
+            }
+            CloudEvent::CachedCatalog {
+                businesses,
+                products,
+            } => {
+                s.cloud.catalog_loading = false;
+                let urls = catalog_image_urls(&businesses, &products);
+                if !apply_remote_catalog(s, businesses, products) {
+                    continue;
+                }
+                let image_tx = s.cloud.tx.clone();
+                thread::spawn(move || send_cached_catalog_images(urls, image_tx));
+                if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
+                    request_merchant(s);
+                }
+            }
+            CloudEvent::CatalogUnavailable => {
+                s.cloud.catalog_loading = false;
+                if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
+                    request_merchant(s);
+                }
             }
             CloudEvent::MerchantData { business, products } => {
                 s.cloud.merchant_loaded = true;
-                let Some(email) = s.account.as_ref().map(|a| a.email.clone()) else {
+                let Some(email) = s.account.as_ref().filter(|a| a.role == Role::Negocio && s.role == Role::Negocio).map(|a| a.email.clone()) else {
                     continue;
                 };
                 let Some(biz) = business else {
@@ -2235,7 +3989,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     .position(|b| {
                         b.owner_email == email
                             && (b.cloud_id.as_deref() == Some(biz.cloud_id.as_str())
-                                || b.name == biz.name)
+                                || (b.cloud_id.is_none() && b.name == biz.name))
                     });
                 let pos = if let Some(pos) = existing {
                     if let Some(local) = s.merchant.local_businesses.get_mut(pos) {
@@ -2276,8 +4030,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     });
                     s.merchant.local_businesses.len() - 1
                 };
-                let biz_idx = crate::catalog::SNAPSHOT_BUSINESSES.len() + pos;
-                s.negocio_business = biz_idx;
+                let biz_idx = crate::catalog::business_base() + pos;
                 crate::merchant::ensure_hours(s, biz_idx);
                 if !biz.hours.is_empty() {
                     for (day, open, from, to) in biz.hours {
@@ -2383,18 +4136,39 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
             }
             CloudEvent::MerchantOrders(orders) => {
-                s.cloud.merchant_orders = orders;
+                if s.account.as_ref().is_some_and(|a| a.role == Role::Negocio) { s.cloud.merchant_orders = orders; }
             }
             CloudEvent::MerchantReviews(reviews) => {
-                s.cloud.merchant_reviews = reviews;
+                if s.account.as_ref().is_some_and(|a| a.role == Role::Negocio) { s.cloud.merchant_reviews = reviews; }
             }
             CloudEvent::RemoteImage {
                 key,
                 bytes,
                 scaled,
             } => {
-                if let Some(photos) = s.photos.as_mut() {
-                    photos.load_remote(&key, bytes, scaled);
+                let is_tile = key.starts_with("tile/");
+                if is_tile {
+                    s.cloud.requested_tiles.remove(&key);
+                    s.cloud.tile_inflight = s.cloud.tile_inflight.saturating_sub(1);
+                }
+                // Drop stale pan/zoom arrivals before decoding; disk cache still
+                // keeps them for when the viewport returns.
+                if !is_tile || s.cloud.active_tiles.contains(&key) {
+                    if let Some(photos) = s.photos.as_mut() {
+                        photos.load_remote(&key, bytes, scaled);
+                    }
+                }
+            }
+            CloudEvent::TileFailed { key } => {
+                s.cloud.requested_tiles.remove(&key);
+                s.cloud.tile_inflight = s.cloud.tile_inflight.saturating_sub(1);
+                if s.cloud.active_tiles.contains(&key) {
+                    s.cloud
+                        .tile_failures
+                        .insert(key, Instant::now() + Duration::from_secs(3));
+                    // Recompute the viewport next poll; per-tile backoff prevents
+                    // a single failed tile from stalling the rest of the map.
+                    s.cloud.map_tile_key = None;
                 }
             }
             CloudEvent::UserGeocodeResult { lat, lng, label } => {
@@ -2435,6 +4209,48 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     s.user_location = Some(crate::location::UserLocation { label, lat, lng });
                 }
             }
+            CloudEvent::CheckoutPrepared(prepared) => {
+                let summary = prepared.address_summary.clone();
+                if let Some(flow) = s.flow.as_mut() {
+                    flow.preparing = false;
+                    flow.prepare_error = None;
+                    flow.submit_error = None;
+                    if flow.fulfillment == crate::shop::Fulfillment::Delivery {
+                        if let Some(summary) = summary {
+                            flow.address.replace_text(summary);
+                        }
+                    }
+                    flow.prepared = Some(prepared);
+                }
+            }
+            CloudEvent::CheckoutFailed(message) => {
+                if let Some(flow) = s.flow.as_mut() {
+                    flow.preparing = false;
+                    flow.prepare_error = Some(message);
+                }
+            }
+            CloudEvent::OrderPlaced {
+                reference,
+                total,
+                subtotal,
+                fee,
+                service_fee,
+            } => {
+                crate::shop::finish_remote_order(
+                    s,
+                    tx,
+                    reference,
+                    total,
+                    subtotal,
+                    fee,
+                    service_fee,
+                );
+                let ring = tx.focus_visible();
+                tx.focus_when_shown("done-close", ring);
+            }
+            CloudEvent::OrderFailed { message, proof_id } => {
+                crate::shop::fail_remote_order(s, message, proof_id);
+            }
             CloudEvent::DeviceLocationError(message) => {
                 s.location_draft.error = Some(message);
             }
@@ -2467,6 +4283,19 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
     }
+    if s.cloud.tile_inflight > 0 {
+        tx.wake_after(Duration::from_millis(16));
+    } else if !s.cloud.tile_failures.is_empty() {
+        tx.wake_after(Duration::from_millis(400));
+    }
+    if let Some(until) = s.cloud.sign_in_retry_at {
+        if until <= Instant::now() {
+            s.cloud.sign_in_retry_at = None;
+        } else {
+            tx.wake_after(Duration::from_secs(1));
+        }
+        changed = true;
+    }
     if s.cloud.busy {
         tx.wake_after(Duration::from_millis(120));
     }
@@ -2476,6 +4305,303 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn friendly_checkout_errors_are_actionable() {
+        let wait = json!({
+            "error": {
+                "json": {
+                    "message": "checkout.refusal.verificationWait",
+                    "data": { "details": { "readyAt": now_ms() + 15_000 } }
+                }
+            }
+        });
+        let text = friendly_trpc_error(409, &wait);
+        assert!(text.contains("verificación"), "{text}");
+        assert!(text.contains(" s "), "{text}");
+
+        let cash = json!({
+            "error": {
+                "json": {
+                    "message": "checkout.refusal.cashLocked",
+                    "data": { "details": { "confirmedSINPE": 3 } }
+                }
+            }
+        });
+        let text = friendly_trpc_error(409, &cash);
+        assert!(text.contains("llevas 3"), "{text}");
+
+        let closed = json!({ "error": { "json": { "message": "checkout.businessClosed" } } });
+        assert!(friendly_trpc_error(400, &closed).contains("cerrado"));
+
+        let refused = json!({
+            "error": {
+                "json": {
+                    "message": "checkout.refusal.addressNotFound",
+                    "data": { "details": null }
+                }
+            }
+        });
+        assert!(friendly_trpc_error(400, &refused).contains("direcciones"));
+
+        let domain_sentence = json!({
+            "error": { "json": { "message": "El comprobante no coincide con el monto." } }
+        });
+        assert_eq!(
+            friendly_trpc_error(400, &domain_sentence),
+            "El comprobante no coincide con el monto."
+        );
+
+        let opaque_key = json!({ "error": { "json": { "message": "some.internal_key" } } });
+        assert!(friendly_trpc_error(400, &opaque_key).starts_with("No se pudo completar"));
+
+        let expired = json!({ "error": { "json": { "message": "checkout.refusal.emptyCart" } } });
+        assert_eq!(friendly_trpc_error(400, &expired), "Tu carrito está vacío.");
+
+        let offline = json!({ "message": "Sin conexión con el servidor: error sending request" });
+        assert_eq!(
+            friendly_trpc_error(0, &offline),
+            "Sin conexión con el servidor. Revisa tu internet e intenta de nuevo."
+        );
+    }
+
+    #[test]
+    fn place_input_carries_only_server_owned_checkout_references() {
+        let prepared = PreparedCheckout {
+            business_id: "biz_demo".to_string(),
+            business_name: "Demo".to_string(),
+            location_id: Some("loc_demo".to_string()),
+            address_id: None,
+            quote_id: Some("quote_demo".to_string()),
+            total_minor: 4_000,
+            subtotal_minor: 4_000,
+            delivery_fee_minor: 0,
+            sinpe_recipient: Some("Demo".to_string()),
+            sinpe_phone: Some("+50688888888".to_string()),
+            sinpe_available: true,
+            cash_locked: true,
+            cash_required: 10,
+            confirmed_sinpe: 0,
+            wait_ms: 70_000,
+            prepared_at_ms: 1,
+            address_summary: None,
+        };
+        let request = RemoteOrderRequest {
+            fulfilment: Fulfillment::Pickup,
+            payment: Payment::Sinpe,
+            address: String::new(),
+            sinpe_ref: String::new(),
+            receipt: None,
+            items: Vec::new(),
+            client_request_id: "desktop-test-1".to_string(),
+            proof_id: None,
+            prepared,
+        };
+        let with_proof = place_input(&request, Some("payproof_demo"));
+        assert_eq!(with_proof["fulfilment"], "PICKUP");
+        assert_eq!(with_proof["paymentMethod"], "SINPE_MOVIL");
+        assert_eq!(with_proof["clientRequestId"], "desktop-test-1");
+        assert_eq!(with_proof["tipMinor"], 0);
+        assert_eq!(with_proof["locationId"], "loc_demo");
+        assert_eq!(with_proof["quoteId"], "quote_demo");
+        assert_eq!(with_proof["paymentProofId"], "payproof_demo");
+        assert!(with_proof.get("addressId").is_none());
+        assert!(with_proof.get("totalMinor").is_none());
+
+        let without_proof = place_input(&request, None);
+        assert!(without_proof.get("paymentProofId").is_none());
+    }
+
+    #[test]
+    fn live_catalog_replaces_bundled_base_and_remaps_indices() {
+        use crate::catalog::{
+            RemoteBusinessInput, RemoteProductInput, clear_live, live_loaded, set_live,
+        };
+        let mut state = State::default();
+        state.favorites = vec![0];
+        state.recent = vec![1];
+        let old_biz_base = crate::catalog::business_base();
+        let old_prod_base = crate::catalog::product_base();
+        let old_products: Vec<(String, String)> = crate::catalog::products()
+            .iter()
+            .map(|product| (product.business.to_string(), product.name.to_string()))
+            .collect();
+        let business = |name: &str| RemoteBusinessInput {
+            name: name.to_string(),
+            city: "Limón".to_string(),
+            category: "Restaurantes".to_string(),
+            prep_minutes: 25,
+            rating: 0.0,
+            rating_count: 0,
+            address: "Limón".to_string(),
+            lat: 9.99,
+            lng: -83.03,
+            image_url: None,
+        };
+        let product = |business: &str, name: &str| RemoteProductInput {
+            name: name.to_string(),
+            description: String::new(),
+            price: 750,
+            business: business.to_string(),
+            category: "Platos fuertes".to_string(),
+            sector: "Comida y Bebidas".to_string(),
+            options: Vec::new(),
+            image_url: None,
+        };
+        set_live(
+            vec![business("Demo"), business("Adictooss Food")],
+            vec![
+                product("Demo", "Pan largo"),
+                product("Adictooss Food", "Chicharrones"),
+            ],
+        );
+        assert!(live_loaded());
+        assert_eq!(crate::catalog::businesses()[0].name, "Demo");
+        assert_eq!(crate::catalog::products()[0].name, "Pan largo");
+        let new_biz_base = crate::catalog::business_base();
+        let new_prod_base = crate::catalog::product_base();
+        assert_eq!(new_biz_base, 2);
+        assert_eq!(new_prod_base, 2);
+        apply_live_catalog_remap(
+            &mut state,
+            old_biz_base,
+            old_prod_base,
+            &old_products,
+            new_biz_base,
+            new_prod_base,
+        );
+        assert_eq!(state.favorites, vec![1]);
+        assert!(state.recent.is_empty());
+        clear_live();
+        assert!(!live_loaded());
+        assert_eq!(
+            crate::catalog::business_base(),
+            crate::catalog::SNAPSHOT_BUSINESSES.len()
+        );
+        assert_eq!(
+            crate::catalog::product_base(),
+            crate::catalog::SNAPSHOT_PRODUCTS.len()
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn live_catalog_fetch_returns_demo_and_options() {
+        let base = std::env::var("LUMON_API_URL")
+            .unwrap_or_else(|_| "https://api.pymeshub.lat".to_string());
+        let (tx, rx) = mpsc::channel();
+        let worker_tx = tx.clone();
+        let worker_base = base.clone();
+        std::thread::spawn(move || {
+            if let Ok(client) = http_client() {
+                let _ = fetch_live_catalog(&client, &worker_base, None, &worker_tx);
+            }
+        });
+        let mut found = None;
+        while let Ok(event) = rx.recv_timeout(Duration::from_secs(45)) {
+            if let CloudEvent::LiveCatalog {
+                businesses,
+                products,
+            } = event
+            {
+                found = Some((businesses, products));
+                break;
+            }
+        }
+        let (businesses, products) = found.expect("live catalog event");
+        assert!(
+            businesses.len() >= 7,
+            "expected every live business, got {}",
+            businesses.len()
+        );
+        assert!(
+            businesses.iter().any(|business| business.name == "Demo"),
+            "live catalog must include Demo"
+        );
+        let pan = products
+            .iter()
+            .find(|product| product.business == "Demo" && product.name == "Pan largo")
+            .expect("Demo Pan largo");
+        assert_eq!(pan.price, 750);
+        let with_options = products
+            .iter()
+            .find(|product| product.business == "Demo" && product.name == "demo")
+            .expect("Demo product with options");
+        assert_eq!(with_options.options.len(), 2);
+        assert!(with_options.options.iter().all(|group| group.required));
+    }
+
+    #[test]
+    fn desktop_sign_in_preserves_input_and_honors_server_delay() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut state = State::default();
+        state.auth.open = true;
+        state.cloud.enabled = true;
+        state.cloud.base_url = format!("http://{}", socket.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = socket.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut size = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = length.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut bytes = vec![0; size];
+            reader.read_exact(&mut bytes).unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(body["email"] == "input@example.test");
+            assert!(body["password"] == "Example-123!");
+            stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 31\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        let mut rt = rune::Runtime::new(
+            state,
+            crate::view::view,
+            (1280., 800.),
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        for (key, value) in [
+            ("auth-email", "input@example.test"),
+            ("auth-password", "Example-123!"),
+        ] {
+            rt.click(key);
+            rt.paste(value);
+            rt.frame(1. / 60.);
+        }
+        rt.click("auth-submit");
+        assert!(rt.state.cloud.busy);
+        let event = rt
+            .state
+            .cloud
+            .rx
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap();
+        assert!(matches!(event, CloudEvent::SignInLimited(Some(31))));
+        server.join().unwrap();
+        let old = rt.state.cloud.status.clone();
+        rt.state.cloud.base_url.clear();
+        submit_auth(&mut rt.state);
+        assert_eq!(rt.state.cloud.status, old);
+        rt.state.cloud.busy = false;
+        rt.state.cloud.sign_in_retry_at = Some(Instant::now() + Duration::from_secs(31));
+        submit_auth(&mut rt.state);
+        assert!(!rt.state.cloud.busy);
+        assert!(
+            error_message(429, &json!({"message":"Too many requests"})).starts_with("Demasiados")
+        );
+    }
 
     #[test]
     fn parses_google_deep_link_ticket_and_errors() {
@@ -2545,7 +4671,7 @@ mod live_tests {
     use super::*;
 
     #[test]
-    #[ignore = "network: probes production Cloudflare API"]
+    #[ignore = "network: probes the configured LUMON API"]
     fn live_production_health_and_auth_capabilities() {
         let client = http_client().expect("TLS client");
         let (status, body) = get_json(&client, "https://api.pymeshub.lat/health", None)

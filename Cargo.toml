@@ -1,8 +1,11 @@
 [package]
 name = "lumon-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "LUMON desktop app — native Rust UI built with Rune"
+repository = "https://github.com/otnel/lumon-desktop"
+readme = "README.md"
+license-file = "LICENSE"
 publish = false
 
 [features]
@@ -22,6 +25,7 @@ tungstenite = { version = "0.29", features = ["url", "rustls-tls-native-roots"] 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Devices_Geolocation", "Foundation"] }
 windows-future = "=0.3.2"
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 
 [build-dependencies]
 embed-resource = "3.0.8"

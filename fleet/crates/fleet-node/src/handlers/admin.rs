@@ -21,6 +21,34 @@ fn require_admin_headers(state: &AppState, headers: &HeaderMap) -> Result<(), Ap
     require_admin(&state.config, headers)
 }
 
+/// `PUT /fleet/v1/admin/profile` — publish the fleet's identity & place
+/// (agency name, node name, operator, location) shown to couriers and desks.
+pub async fn set_profile(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result: Result<FleetProfileResponse, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        let req: FleetProfile =
+            parse_optional_json(&body, 4 * 1024, "fleet profile request")?;
+        let (_, now_ms) = now_pair();
+        let store = state.store.clone();
+        let fleet = blocking_store(move || {
+            store.set_node_fleet_profile(&req, ADMIN_ACTOR, now_ms)
+        })
+        .await?;
+        Ok(FleetProfileResponse {
+            fleet,
+            server_time: now_ms,
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}
+
 /// `POST /fleet/v1/admin/invites` — create a one-time invite and return its
 /// token, deep link, QR matrix and QR SVG exactly once.
 pub async fn create_invite(

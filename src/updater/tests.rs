@@ -77,10 +77,9 @@ fn handle_request(stream: &mut TcpStream, routes: &HashMap<String, Vec<u8>>) {
 }
 
 fn serve_on(
-    port: u16,
+    listener: TcpListener,
     routes: HashMap<String, Vec<u8>>,
 ) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind local server");
     listener.set_nonblocking(true).expect("nonblocking");
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
@@ -98,27 +97,28 @@ fn serve_on(
     (stop, handle)
 }
 
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("probe port");
-    listener.local_addr().expect("local addr").port()
+fn local_listener() -> (TcpListener, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local port");
+    let port = listener.local_addr().expect("local addr").port();
+    (listener, port)
 }
 
 #[test]
 fn signed_manifest_downloads_verifies_and_commits() {
     let root = temp_root("e2e");
     fs::write(root.join(DESKTOP_FILE), b"launcher").expect("launcher");
-    let desktop_bytes = b"desktop-artifact-0.2.0";
-    let fleet_bytes = b"fleet-artifact-0.2.0";
+    let desktop_bytes = b"desktop-artifact-9.9.9";
+    let fleet_bytes = b"fleet-artifact-9.9.9";
     let rng = SystemRandom::new();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("key");
     let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("keypair");
     let public_key = key_pair.public_key().as_ref().to_vec();
 
-    let port = free_port();
+    let (listener, port) = local_listener();
     let manifest = format!(
         r#"{{
           "schema": 1,
-          "version": "0.2.0",
+          "version": "9.9.9",
           "channel": "stable",
           "files": {{
             "windows-x64": {{
@@ -146,7 +146,7 @@ fn signed_manifest_downloads_verifies_and_commits() {
     routes.insert("/manifest.sig".to_string(), signature.into_bytes());
     routes.insert("/desktop.exe".to_string(), desktop_bytes.to_vec());
     routes.insert("/fleet.exe".to_string(), fleet_bytes.to_vec());
-    let (stop, handle) = serve_on(port, routes);
+    let (stop, handle) = serve_on(listener, routes);
 
     let (tx, rx) = std::sync::mpsc::channel();
     run_check_verified(
@@ -165,7 +165,7 @@ fn signed_manifest_downloads_verifies_and_commits() {
         match event {
             UpdaterEvent::UpdateFound(info) => {
                 found = true;
-                assert_eq!(info.version, "0.2.0");
+                assert_eq!(info.version, "9.9.9");
             }
             UpdaterEvent::Progress { downloaded, total } => {
                 assert!(downloaded <= total);
@@ -179,16 +179,16 @@ fn signed_manifest_downloads_verifies_and_commits() {
     let prepared = prepared.expect("Ready event emitted");
     assert!(Path::new(&prepared.staging).join(DESKTOP_FILE).is_file());
     let commit = commit_prepared(&prepared).expect("commit");
-    assert_eq!(commit.version, "0.2.0");
+    assert_eq!(commit.version, "9.9.9");
     assert!(
         root.join("versions")
-            .join("0.2.0")
+            .join("9.9.9")
             .join(DESKTOP_FILE)
             .is_file()
     );
     assert!(
         root.join("versions")
-            .join("0.2.0")
+            .join("9.9.9")
             .join(FLEET_FILE)
             .is_file()
     );
@@ -202,8 +202,8 @@ fn invalid_signature_fails_before_download() {
     let mut routes = HashMap::new();
     routes.insert("/manifest.json".to_string(), manifest.to_vec());
     routes.insert("/manifest.sig".to_string(), vec![b'0'; 128]);
-    let port = free_port();
-    let (stop, handle) = serve_on(port, routes);
+    let (listener, port) = local_listener();
+    let (stop, handle) = serve_on(listener, routes);
     let (tx, rx) = std::sync::mpsc::channel();
     run_check_verified(
         tx,

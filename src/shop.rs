@@ -9,8 +9,8 @@
 //! rows. Modals dismiss only on outside click, close button, or Escape.
 
 use rune::{
-    Align, Autofill, Beat, Color, Easing, El, Icon, InputMode, ScrollSpec, Sequence, SurfaceFit,
-    TextEdit, TextStyle, col, el, icon, row, text, text_input,
+    Align, Autofill, Beat, Color, Easing, El, FileDialogOptions, Icon, InputMode, ScrollSpec,
+    Sequence, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text, text_input,
 };
 
 use crate::State;
@@ -26,10 +26,10 @@ use crate::theme::{self, Tokens};
 use crate::toasts;
 use crate::view::{interactive, panel_shell};
 
-/// Offline local quote. The mobile/API checkout uses the business's real
-/// delivery fee or road quote; desktop local orders charge a flat delivery.
+/// Pre-checkout display fallbacks only. Once the payment step asks LUMON for a
+/// quote, every subtotal, delivery fee and total comes from the API.
 const DELIVERY_FEE: i64 = 1_500;
-/// Fixed platform service fee per order (IVA included), matching LUMON terms.
+/// Display fallback before the server quote includes the platform service fee.
 pub const SERVICE_FEE: i64 = 150;
 
 /// One-shot confirmation beats: the outer success ring expands and fades once,
@@ -159,6 +159,7 @@ impl ProductView {
 
 #[derive(Clone, Debug)]
 pub struct CartItem {
+    /// Active catalog position. Historical lines use usize::MAX after removal.
     pub product_idx: usize,
     pub qty: u32,
     pub choices: Vec<(String, i64)>,
@@ -181,15 +182,81 @@ pub struct PlacedOrder {
     pub total: i64,
 }
 
+#[derive(Clone, Debug)]
+pub struct ReceiptProof {
+    pub file_name: String,
+    pub mime_type: String,
+    pub base64: String,
+}
+
+/// One cart line as the API needs it, captured on the UI thread.
+#[derive(Clone, Debug)]
+pub struct RemoteOrderItem {
+    pub product_name: String,
+    pub business_name: String,
+    pub choices: Vec<String>,
+    pub quantity: u32,
+}
+
+/// Result of syncing the desktop cart to LUMON and quoting the checkout.
+#[derive(Clone, Debug)]
+pub struct PreparedCheckout {
+    pub business_id: String,
+    pub business_name: String,
+    pub location_id: Option<String>,
+    pub address_id: Option<String>,
+    pub quote_id: Option<String>,
+    pub total_minor: i64,
+    pub subtotal_minor: i64,
+    pub delivery_fee_minor: i64,
+    pub sinpe_recipient: Option<String>,
+    pub sinpe_phone: Option<String>,
+    pub sinpe_available: bool,
+    pub cash_locked: bool,
+    pub cash_required: u32,
+    pub confirmed_sinpe: u32,
+    pub wait_ms: u64,
+    pub prepared_at_ms: u128,
+    pub address_summary: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PrepareCheckoutRequest {
+    pub fulfilment: Fulfillment,
+    pub address: String,
+    pub user_location: Option<(String, f32, f32)>,
+    pub items: Vec<RemoteOrderItem>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteOrderRequest {
+    pub fulfilment: Fulfillment,
+    pub payment: Payment,
+    pub address: String,
+    pub sinpe_ref: String,
+    pub receipt: Option<ReceiptProof>,
+    pub items: Vec<RemoteOrderItem>,
+    pub client_request_id: String,
+    pub proof_id: Option<String>,
+    pub prepared: PreparedCheckout,
+}
+
 pub struct Flow {
     pub step: Step,
     pub fulfillment: Fulfillment,
     pub payment: Payment,
     pub address: TextEdit,
-    pub sinpe_name: TextEdit,
-    pub sinpe_phone: TextEdit,
     pub sinpe_ref: TextEdit,
     pub order: Option<PlacedOrder>,
+    pub prepared: Option<PreparedCheckout>,
+    pub preparing: bool,
+    pub prepare_error: Option<String>,
+    pub receipt: Option<ReceiptProof>,
+    pub receipt_error: Option<String>,
+    pub submitting: bool,
+    pub submit_error: Option<String>,
+    pub client_request_id: Option<String>,
+    pub proof_id: Option<String>,
 }
 
 impl Default for Flow {
@@ -199,16 +266,163 @@ impl Default for Flow {
             fulfillment: Fulfillment::Pickup,
             payment: Payment::Sinpe,
             address: TextEdit::default(),
-            sinpe_name: TextEdit::default(),
-            sinpe_phone: TextEdit::default(),
             sinpe_ref: TextEdit::default(),
             order: None,
+            prepared: None,
+            preparing: false,
+            prepare_error: None,
+            receipt: None,
+            receipt_error: None,
+            submitting: false,
+            submit_error: None,
+            client_request_id: None,
+            proof_id: None,
         }
     }
 }
 
 pub fn cart_count(s: &State) -> u32 {
     s.cart.iter().map(|i| i.qty).sum()
+}
+
+/// Snapshot of the local cart in the names the API resolves to product/option ids.
+pub fn remote_order_items(s: &State) -> Vec<RemoteOrderItem> {
+    s.cart
+        .iter()
+        .filter_map(|item| {
+            let product = catalog::products().get(item.product_idx)?;
+            Some(RemoteOrderItem {
+                product_name: product.name.to_string(),
+                business_name: product.business.to_string(),
+                choices: item.choices.iter().map(|(name, _)| name.clone()).collect(),
+                quantity: item.qty,
+            })
+        })
+        .collect()
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn receipt_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn receipt_from_handle(file_name: String, bytes: &[u8]) -> Result<ReceiptProof, String> {
+    if bytes.is_empty() || bytes.len() > 5 * 1024 * 1024 {
+        return Err("El comprobante debe pesar menos de 5 MB.".to_string());
+    }
+    let mime_type = receipt_mime(bytes)
+        .ok_or_else(|| "Formato no compatible. Usa una imagen PNG, JPG o WebP.".to_string())?;
+    Ok(ReceiptProof {
+        file_name,
+        mime_type: mime_type.to_string(),
+        base64: base64_encode(bytes),
+    })
+}
+
+pub fn prepare_payment(state: &mut State) {
+    let items = remote_order_items(state);
+    let user_location = state
+        .user_location
+        .as_ref()
+        .map(|location| (location.label.clone(), location.lat, location.lng));
+    let Some(flow) = state.flow.as_mut() else {
+        return;
+    };
+    flow.prepared = None;
+    flow.preparing = false;
+    flow.prepare_error = None;
+    flow.receipt_error = None;
+    flow.submit_error = None;
+    flow.client_request_id = None;
+    flow.proof_id = None;
+    let fulfilment = flow.fulfillment;
+    let address = flow.address.text.trim().to_string();
+    crate::cloud::prepare_checkout(state, fulfilment, address, user_location, items);
+}
+
+pub fn finish_remote_order(
+    s: &mut State,
+    tx: &mut rune::Tx,
+    reference: String,
+    total: i64,
+    subtotal: i64,
+    fee: i64,
+    service_fee: i64,
+) {
+    let Some(flow) = s.flow.as_mut() else {
+        return;
+    };
+    flow.submitting = false;
+    flow.submit_error = None;
+    let items = s.cart.clone();
+    let fulfillment = flow.fulfillment;
+    let payment = flow.payment;
+    let address = flow.address.text.trim().to_string();
+    let payment_note = payment_summary(flow);
+    let order = PlacedOrder {
+        number: reference.clone(),
+        items,
+        fulfillment,
+        payment,
+        address,
+        payment_note,
+        subtotal,
+        fee,
+        service_fee,
+        total,
+    };
+    s.orders.insert(0, order.clone());
+    s.cart.clear();
+    crate::notifications::push(
+        s,
+        tx,
+        "Pedido confirmado",
+        format!("{} · {}", order.number, format_price(order.total)),
+        crate::notifications::NoticeKind::Order,
+    );
+    if fulfillment == Fulfillment::Delivery {
+        s.active_order = Some(crate::ActiveOrder);
+        s.chat_collapsed = false;
+    }
+    if let Some(flow) = s.flow.as_mut() {
+        flow.order = Some(order);
+        flow.step = Step::Done;
+        flow.client_request_id = None;
+        flow.proof_id = None;
+    }
+}
+
+pub fn fail_remote_order(s: &mut State, message: String, proof_id: Option<String>) {
+    if let Some(flow) = s.flow.as_mut() {
+        flow.submitting = false;
+        flow.submit_error = Some(message);
+        if proof_id.is_some() {
+            flow.proof_id = proof_id;
+        }
+    }
 }
 
 pub fn cart_subtotal(s: &State) -> i64 {
@@ -270,7 +484,7 @@ fn fulfillment_text(fulfillment: Fulfillment, address: &str, items: &[CartItem])
 fn control(e: El, t: &Tokens) -> El {
     interactive(e)
         .press_on_return()
-        .focus_ring(2.0, 2.0, t.accent)
+        .focus_ring(2.0, 2.0, t.focus)
 }
 
 /// Titlebar capsule: opens the cart/checkout flow.
@@ -288,7 +502,7 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
             .help("Ver carrito")
             .focusable(true)
             .no_window_drag()
-            .h(30.0)
+            .h(32.0)
             .px(10.0)
             .gap(6.0)
             .radius(10.0)
@@ -344,7 +558,7 @@ fn close_button(key: &'static str, t: &Tokens) -> El {
             .label("Cerrar")
             .help("Cerrar")
             .focusable(true)
-            .size(30.0, 30.0)
+            .size(32.0, 32.0)
             .radius(15.0)
             .center()
             .fill(t.control)
@@ -365,7 +579,7 @@ fn primary_button(label: &str, t: &Tokens) -> El {
             .focusable(true)
             .h(44.0)
             .px(20.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.accent)
             .hover_fill(t.accent_hover)
@@ -387,7 +601,7 @@ fn primary_button_with(label: &str, ic: &'static Icon, after: bool, t: &Tokens) 
         .h(44.0)
         .px(20.0)
         .gap(8.0)
-        .radius(22.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .center_y()
         .fill(t.accent)
         .hover_fill(t.accent_hover)
@@ -418,7 +632,7 @@ fn secondary_button(label: &str, t: &Tokens) -> El {
             .focusable(true)
             .h(44.0)
             .px(18.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -441,7 +655,7 @@ fn secondary_button_with(label: &str, ic: &'static Icon, t: &Tokens) -> El {
             .h(44.0)
             .px(16.0)
             .gap(6.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -558,7 +772,7 @@ fn option_pill(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let fg = if selected {
-        t.on_accent
+        t.accent_text
     } else if disabled {
         t.text_secondary
     } else {
@@ -572,10 +786,10 @@ fn option_pill(
         .focusable(!disabled)
         .h(32.0)
         .px(12.0)
-        .radius(16.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .center_y()
-        .fill(if selected { t.accent } else { t.panel })
-        .border(1.0, if selected { t.accent } else { t.panel_border })
+        .fill(if selected { t.accent_soft } else { t.panel })
+        .border(1.0, t.panel_border)
         .border_layout();
     if disabled {
         pill = pill.disabled(true);
@@ -584,12 +798,12 @@ fn option_pill(
             .hover(t.hover)
             .press(t.press)
             .hover_fill(if selected {
-                t.accent_hover
+                t.accent_soft
             } else {
                 t.control_strong
             })
             .press_fill(if selected {
-                t.accent_press
+                t.accent_soft
             } else {
                 t.control_strong
             })
@@ -607,7 +821,7 @@ fn big_pill(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let fg = if selected { t.on_accent } else { t.text };
+    let fg = if selected { t.accent_text } else { t.text };
     control(
         row()
             .key(key)
@@ -620,26 +834,26 @@ fn big_pill(
             .h(44.0)
             .px(14.0)
             .gap(8.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .justify_center()
-            .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .fill(if selected { t.accent_soft } else { t.control })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .hover_fill(if selected {
-                t.accent_hover
+                t.accent_soft
             } else {
                 t.control_strong
             })
             .press_fill(if selected {
-                t.accent_press
+                t.accent_soft
             } else {
                 t.control_strong
             })
             .on_press(on_press)
-            .child(icon(ic, 16.0).color(fg))
+            .child(icon(if selected { &crate::icons::CHECK_ICON } else { ic }, 16.0).color(fg))
             .child(text(label).font(theme::TAB_LABEL).color(fg).truncate()),
         t,
     )
@@ -984,7 +1198,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                 .disabled(true)
                 .h(44.0)
                 .px(20.0)
-                .radius(22.0)
+                .radius(crate::ui::CONTROL_RADIUS)
                 .center_y()
                 .fill(t.control)
                 .border(1.0, t.panel_border)
@@ -1010,7 +1224,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             .help(fav_label)
             .checked(is_fav)
             .focusable(true)
-            .size(30.0, 30.0)
+            .size(32.0, 32.0)
             .radius(15.0)
             .center()
             .fill(if is_fav { t.accent_soft } else { t.control })
@@ -1113,7 +1327,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .key("product-photo")
         .w_frac(0.42)
         .h_full()
-        .child(photo_el(photo, t))
+        .child(photo_el(photo.as_ref(), t))
         .child(photo_caption);
 
     let dialog = row()
@@ -1128,6 +1342,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .border_layout()
         .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.product_view = None)
+        .on_escape(|state: &mut State, _tx| state.product_view = None)
         .child(photo_pane)
         .child(
             col()
@@ -1175,7 +1390,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
     let Some(flow) = s.flow.as_ref() else {
         return el().key("checkout-modal-none");
     };
-    let (eyebrow, title) = step_title(flow);
+    let (_, title) = step_title(flow);
     let current = match flow.step {
         Step::Cart => 0usize,
         Step::Fulfillment => 1,
@@ -1194,8 +1409,8 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .justify_between()
         .child({
             let mut head = col().gap(1.0);
-            if !eyebrow.is_empty() {
-                head = head.child(text(eyebrow).font(theme::EYEBROW).color(t.text_secondary));
+            if current < 4 {
+                head = head.child(text(format!("Paso {} de 4", current + 1)).font(theme::CAPTION).color(t.text_secondary));
             }
             head.child(text(title).font(theme::SECTION_TITLE).color(t.text))
         })
@@ -1243,6 +1458,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .border_layout()
         .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.flow = None)
+        .on_escape(|state: &mut State, _tx| state.flow = None)
         .child(header)
         .child(progress)
         .child(
@@ -1405,7 +1621,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                             .radius(12.0)
                             .clip_rounded(12.0)
                             .fill(t.control_strong)
-                            .child(photo_el(photo, t)),
+                            .child(photo_el(photo.as_ref(), t)),
                     )
                     .child(info)
                     .child(
@@ -1477,7 +1693,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                             .label("Vaciar carrito")
                             .focusable(true)
                             .press_on_return()
-                            .focus_ring(2.0, 2.0, t.accent)
+                            .focus_ring(2.0, 2.0, t.focus)
                             .h(36.0)
                             .px(12.0)
                             .radius(18.0)
@@ -1555,12 +1771,12 @@ fn field_capsule(
     let mut field = row()
         .key(key)
         .w_full()
-        .h(46.0)
-        .radius(23.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(bg)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .px(15.0)
         .gap(8.0)
         .center_y();
@@ -1703,7 +1919,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                                 .radius(10.0)
                                 .clip_rounded(10.0)
                                 .fill(t.control_strong)
-                                .child(photo_el(photo, t)),
+                                .child(photo_el(photo.as_ref(), t)),
                         )
                         .child(
                             col()
@@ -1820,6 +2036,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                     if let Some(flow) = state.flow.as_mut() {
                         flow.step = Step::Payment;
                     }
+                    prepare_payment(state);
                     let ring = tx.focus_visible();
                     tx.focus_when_shown("pay-next", ring);
                 }),
@@ -1827,7 +2044,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
     (body, footer)
 }
 
-fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
+fn payment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
     let sinpe_active = flow.payment == Payment::Sinpe;
     let cash_active = flow.payment == Payment::Cash;
 
@@ -1840,7 +2057,7 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .h(44.0)
         .px(10.0)
         .gap(6.0)
-        .radius(22.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .center_y()
         .justify_center()
         .fill(t.control)
@@ -1890,6 +2107,7 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                     |state: &mut State| {
                         if let Some(flow) = state.flow.as_mut() {
                             flow.payment = Payment::Sinpe;
+                            flow.submit_error = None;
                         }
                     },
                 ))
@@ -1902,90 +2120,198 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                     |state: &mut State| {
                         if let Some(flow) = state.flow.as_mut() {
                             flow.payment = Payment::Cash;
+                            flow.submit_error = None;
                         }
                     },
                 ))
                 .child(card_disabled),
         );
 
-    if sinpe_active {
+    if flow.preparing {
         body = body.child(
-            col().key("sinpe-card")
+            text("Preparando tu pedido con el negocio…")
+                .key("payment-preparing")
+                .font(theme::BODY)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+    }
+    if let Some(error) = flow.prepare_error.as_ref() {
+        body = body.child(
+            row()
+                .key("payment-error")
+                .role("alert")
                 .w_full()
-                .padding(14.0)
-                .gap(10.0)
-                .radius(14.0)
-                .fill(t.control)
-                .border(1.0, t.panel_border)
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
+                .fill(t.danger_soft)
+                .border(1.0, t.danger)
                 .border_layout()
                 .child(
-                    row().gap(6.0).center_y()
-                        .child(icon(&WALLET_ICON, 15.0).color(t.text_secondary))
-                        .child(
-                            text("Datos para SINPE Móvil")
-                                .font(theme::CARD_TITLE)
-                                .color(t.text),
-                        ),
-                )
-                .child(
-                    col().w_full().gap(4.0)
-                        .child(field_label("Nombre en SINPE", t))
-                        .child(field_capsule(
-                            "sinpe-name",
-                            "Nombre en SINPE",
-                            "Nombre de quien envía",
-                            t,
-                            &flow.sinpe_name,
-                            t.panel,
-                            None,
-                            |state| state.flow.as_mut().map(|f| &mut f.sinpe_name),
-                            FieldTweak {
-                                autofill: Some(Autofill::Name),
-                                ..FieldTweak::default()
-                            },
-                        )),
-                )
-                .child(
-                    col().w_full().gap(4.0)
-                        .child(field_label("Teléfono SINPE", t))
-                        .child(field_capsule(
-                            "sinpe-phone",
-                            "Teléfono SINPE",
-                            "8888 8888",
-                            t,
-                            &flow.sinpe_phone,
-                            t.panel,
-                            None,
-                            |state| state.flow.as_mut().map(|f| &mut f.sinpe_phone),
-                            FieldTweak {
-                                input_mode: Some(InputMode::Tel),
-                                ..FieldTweak::default()
-                            },
-                        )),
-                )
-                .child(
-                    col().w_full().gap(4.0)
-                        .child(field_label("Referencia o comprobante", t))
-                        .child(field_capsule(
-                            "sinpe-ref",
-                            "Referencia o comprobante",
-                            "Número de comprobante",
-                            t,
-                            &flow.sinpe_ref,
-                            t.panel,
-                            None,
-                            |state| state.flow.as_mut().map(|f| &mut f.sinpe_ref),
-                            FieldTweak::default(),
-                        )),
-                )
-                .child(el().w_full().h(1.0).fill(t.panel_border))
-                .child(
-                    text("Al confirmar verás los datos SINPE del negocio.")
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
+                    text(error.clone())
+                        .font(theme::CHIP_TITLE)
+                        .color(t.danger)
                         .wrap(),
                 ),
         );
+    }
+
+    if sinpe_active {
+        let mut sinpe = col()
+            .key("sinpe-card")
+            .w_full()
+            .padding(14.0)
+            .gap(10.0)
+            .radius(14.0)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(icon(&WALLET_ICON, 15.0).color(t.text_secondary))
+                    .child(
+                        text("Pago con SINPE Móvil")
+                            .font(theme::CARD_TITLE)
+                            .color(t.text),
+                    ),
+            );
+        if let Some(prepared) = &flow.prepared {
+            if let (Some(name), Some(phone)) =
+                (&prepared.sinpe_recipient, &prepared.sinpe_phone)
+            {
+                sinpe = sinpe
+                    .child(
+                        text(format!("Transfiere a {name}"))
+                            .key("sinpe-recipient")
+                            .font(theme::BODY)
+                            .color(t.text)
+                            .wrap(),
+                    )
+                    .child(
+                        text(format!(
+                            "SINPE Móvil · {phone} · ₡{}",
+                            crate::home::format_price(
+                                prepared.total_minor - prepared.delivery_fee_minor
+                            )
+                        ))
+                        .key("sinpe-destination")
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .wrap(),
+                    );
+            } else if !prepared.sinpe_available {
+                sinpe = sinpe.child(
+                    text("El negocio no tiene SINPE Móvil configurado.")
+                        .font(theme::BODY)
+                        .color(t.text_secondary)
+                        .wrap(),
+                );
+            }
+        }
+        sinpe = sinpe
+            .child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .child(field_label("Referencia o comprobante", t))
+                    .child(field_capsule(
+                        "sinpe-ref",
+                        "Referencia o comprobante",
+                        "Número de comprobante (opcional)",
+                        t,
+                        &flow.sinpe_ref,
+                        t.panel,
+                        None,
+                        |state| state.flow.as_mut().map(|f| &mut f.sinpe_ref),
+                        FieldTweak::default(),
+                    )),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(
+                        secondary_button("Adjuntar comprobante", t)
+                            .key("sinpe-receipt")
+                            .on_press(|_state: &mut State, tx: &mut rune::Tx| {
+                                let options = FileDialogOptions {
+                                    title: "Comprobante SINPE".into(),
+                                    ..Default::default()
+                                }
+                                .filter("Imágenes", &["png", "jpg", "jpeg", "webp"]);
+                                tx.pick_file(options, |state: &mut State, result, _tx| {
+                                    let Some(flow) = state.flow.as_mut() else {
+                                        return;
+                                    };
+                                    match result {
+                                        Ok(Some(handle)) => {
+                                            let name = handle.name().to_string();
+                                            match handle.read_bytes() {
+                                                Ok(bytes) => {
+                                                    match receipt_from_handle(name, &bytes) {
+                                                        Ok(proof) => {
+                                                            flow.receipt = Some(proof);
+                                                            flow.receipt_error = None;
+                                                            flow.submit_error = None;
+                                                            flow.client_request_id = None;
+                                                            flow.proof_id = None;
+                                                        }
+                                                        Err(error) => {
+                                                            flow.receipt_error = Some(error);
+                                                        }
+                                                    }
+                                                }
+                                                Err(_) => {
+                                                    flow.receipt_error = Some(
+                                                        "No se pudo leer el archivo seleccionado."
+                                                            .to_string(),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        Ok(None) => {}
+                                        Err(error) => {
+                                            flow.receipt_error = Some(format!(
+                                                "No se pudo abrir el selector: {}",
+                                                error.0
+                                            ));
+                                        }
+                                    }
+                                });
+                            }),
+                    )
+                    .child(match &flow.receipt {
+                        Some(receipt) => text(receipt.file_name.clone())
+                            .key("sinpe-receipt-name")
+                            .font(theme::CAPTION)
+                            .color(t.text_secondary)
+                            .truncate(),
+                        None => text("PNG, JPG o WebP · máx. 5 MB")
+                            .font(theme::CAPTION)
+                            .color(t.text_secondary),
+                    }),
+            );
+        if let Some(error) = &flow.receipt_error {
+            sinpe = sinpe.child(
+                text(error.clone())
+                    .key("sinpe-receipt-error")
+                    .font(theme::CAPTION)
+                    .color(t.danger)
+                    .wrap(),
+            );
+        }
+        sinpe = sinpe.child(
+            text("El comprobante se envía al negocio para verificar tu pago.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+        body = body.child(sinpe);
     } else {
         body = body.child(
             row()
@@ -2017,8 +2343,85 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                         ),
                 ),
         );
+        if let Some(prepared) = flow.prepared.as_ref().filter(|p| p.cash_locked) {
+            body = body.child(
+                row()
+                    .key("cash-locked-note")
+                    .role("alert")
+                    .w_full()
+                    .px(12.0)
+                    .py(9.0)
+                    .radius(12.0)
+                    .fill(t.danger_soft)
+                    .border(1.0, t.danger)
+                    .border_layout()
+                    .child(
+                        text(format!(
+                            "El efectivo se desbloquea después de {} pagos SINPE confirmados en este negocio (llevas {}).",
+                            prepared.cash_required, prepared.confirmed_sinpe
+                        ))
+                        .font(theme::CHIP_TITLE)
+                        .color(t.danger)
+                        .wrap(),
+                    ),
+            );
+        }
+    }
+    if let Some(error) = flow.submit_error.as_ref() {
+        body = body.child(
+            row()
+                .key("payment-submit-error")
+                .role("alert")
+                .w_full()
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
+                .fill(t.danger_soft)
+                .border(1.0, t.danger)
+                .border_layout()
+                .child(
+                    text(error.clone())
+                        .font(theme::CHIP_TITLE)
+                        .color(t.danger)
+                        .wrap(),
+                ),
+        );
     }
 
+    let payment_blocked = flow.preparing
+        || flow.prepare_error.is_some()
+        || flow.prepared.is_none()
+        || (flow.payment == Payment::Cash
+            && flow.prepared.as_ref().is_some_and(|p| p.cash_locked))
+        || (flow.payment == Payment::Sinpe
+            && (flow.receipt.is_none()
+                || !flow
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|p| p.sinpe_available)));
+    let next = primary_button_with("Revisar pedido", &ARROW_RIGHT_ICON, true, t)
+        .key("pay-next")
+        .default_button();
+    let next = if payment_blocked {
+        next.disabled(true)
+    } else {
+        next.on_press(|state: &mut State, tx: &mut rune::Tx| {
+            if state
+                .flow
+                .as_ref()
+                .is_some_and(|f| f.preparing || f.prepared.is_none())
+            {
+                return;
+            }
+            if let Some(flow) = state.flow.as_mut() {
+                flow.step = Step::Review;
+                flow.submit_error = None;
+            }
+            let ring = tx.focus_visible();
+            tx.focus_when_shown("order-confirm", ring);
+        })
+    };
+    let _ = s;
     let footer = row()
         .key("payment-footer")
         .w_full()
@@ -2034,46 +2437,60 @@ fn payment_step(_s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .on_press(|state: &mut State, tx: &mut rune::Tx| {
                     if let Some(flow) = state.flow.as_mut() {
                         flow.step = Step::Fulfillment;
+                        flow.prepared = None;
+                        flow.preparing = false;
+                        flow.prepare_error = None;
+                        flow.receipt_error = None;
+                        flow.submit_error = None;
                     }
                     let ring = tx.focus_visible();
                     tx.focus_when_shown("ful-next", ring);
                 }),
         )
-        .child(
-            primary_button_with("Revisar pedido", &ARROW_RIGHT_ICON, true, t)
-                .key("pay-next")
-                .default_button()
-                .on_press(|state: &mut State, tx: &mut rune::Tx| {
-                    if let Some(flow) = state.flow.as_mut() {
-                        flow.step = Step::Review;
-                    }
-                    let ring = tx.focus_visible();
-                    tx.focus_when_shown("order-confirm", ring);
-                }),
-        );
+        .child(next);
     (body, footer)
 }
-
 fn payment_summary(flow: &Flow) -> String {
     match flow.payment {
         Payment::Sinpe => {
-            let name = flow.sinpe_name.text.trim();
-            let phone = flow.sinpe_phone.text.trim();
-            if name.is_empty() && phone.is_empty() {
-                "SINPE Móvil".to_string()
-            } else {
-                format!("SINPE Móvil · {name} · {phone}")
-                    .trim_matches('·')
-                    .trim()
-                    .to_string()
+            let mut parts: Vec<String> = vec!["SINPE Móvil".to_string()];
+            if let Some(prepared) = flow.prepared.as_ref() {
+                if let Some(name) = prepared.sinpe_recipient.as_deref() {
+                    parts.push(name.to_string());
+                }
+                if let Some(phone) = prepared.sinpe_phone.as_deref() {
+                    parts.push(phone.to_string());
+                }
             }
+            let reference = flow.sinpe_ref.text.trim();
+            if !reference.is_empty() {
+                parts.push(format!("Ref. {reference}"));
+            }
+            parts.join(" · ")
         }
         Payment::Cash => "Efectivo".to_string(),
     }
 }
 
 fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
-    let subtotal = cart_subtotal(s);
+    let prepared = flow.prepared.as_ref();
+    let subtotal = prepared.map(|p| p.subtotal_minor).unwrap_or_else(|| cart_subtotal(s));
+    let fee = prepared
+        .map(|p| p.delivery_fee_minor)
+        .unwrap_or(if flow.fulfillment == Fulfillment::Delivery {
+            DELIVERY_FEE
+        } else {
+            0
+        });
+    let total = prepared
+        .map(|p| p.total_minor)
+        .unwrap_or(subtotal + fee + SERVICE_FEE);
+    let service_fee = (total - subtotal - fee).max(0);
+    let shipping = if flow.fulfillment == Fulfillment::Pickup {
+        "-".to_string()
+    } else {
+        format_price(fee)
+    };
     let mut body = col()
         .key("review-body")
         .grow(1.0)
@@ -2084,6 +2501,12 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .scroll_margin(16.0)
         .gap(10.0)
         .pb(6.0)
+        .child(
+            text("Tu pedido se enviará al negocio al confirmar. El total lo calcula LUMON.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+        )
         .child(section_label("Artículos", t));
 
     let mut items = col().key("review-items").w_full().gap(10.0);
@@ -2103,7 +2526,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
             .min_w(0.0)
             .gap(2.0)
             .child(
-                text(format!("{} × {}", item.qty, product.name))
+                text(format!("{} x {}", item.qty, product.name))
                     .font(theme::BODY)
                     .color(t.text)
                     .truncate(),
@@ -2150,18 +2573,6 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
     );
 
     let fulfillment = fulfillment_text(flow.fulfillment, &flow.address.text, &s.cart);
-    let shipping = if flow.fulfillment == Fulfillment::Pickup {
-        "—".to_string()
-    } else {
-        format_price(DELIVERY_FEE)
-    };
-    let fee = if flow.fulfillment == Fulfillment::Delivery {
-        DELIVERY_FEE
-    } else {
-        0
-    };
-    let total = subtotal + fee + SERVICE_FEE;
-
     body = body
         .child(section_label("Entrega", t))
         .child(summary_card(
@@ -2194,14 +2605,60 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .child(summary_line("Envío", &shipping, false, t))
                 .child(summary_line(
                     "Servicio de plataforma",
-                    &format_price(SERVICE_FEE),
+                    &format_price(service_fee),
                     false,
                     t,
                 ))
                 .child(el().w_full().h(1.0).fill(t.panel_border))
                 .child(summary_line("Total", &format_price(total), true, t)),
         );
+    if let Some(error) = flow.submit_error.as_ref() {
+        body = body.child(
+            row()
+                .key("review-error")
+                .role("alert")
+                .w_full()
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
+                .fill(t.danger_soft)
+                .border(1.0, t.danger)
+                .border_layout()
+                .child(
+                    text(error.clone())
+                        .font(theme::CHIP_TITLE)
+                        .color(t.danger)
+                        .wrap(),
+                ),
+        );
+    }
 
+    let confirm = if flow.submitting {
+        primary_button_with("Enviando pedido…", &CHECK_ICON, false, t)
+            .key("order-confirm")
+            .default_button()
+            .disabled(true)
+    } else {
+        primary_button_with("Confirmar pedido", &CHECK_ICON, false, t)
+            .key("order-confirm")
+            .default_button()
+            .on_press(|state: &mut State, _tx: &mut rune::Tx| {
+                let Some(flow) = state.flow.as_mut() else {
+                    return;
+                };
+                if flow.submitting {
+                    return;
+                }
+                if flow.prepared.is_none() || flow.preparing {
+                    flow.submit_error =
+                        Some("El pedido aún no está listo. Vuelve al paso de pago.".to_string());
+                    return;
+                }
+                flow.submitting = true;
+                flow.submit_error = None;
+                crate::cloud::place_remote_order(state);
+            })
+    };
     let footer = row()
         .key("review-footer")
         .w_full()
@@ -2216,67 +2673,21 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .key("review-back")
                 .on_press(|state: &mut State, tx: &mut rune::Tx| {
                     if let Some(flow) = state.flow.as_mut() {
+                        if flow.submitting {
+                            return;
+                        }
                         flow.step = Step::Payment;
+                        flow.submit_error = None;
+                        flow.client_request_id = None;
+                        flow.proof_id = None;
                     }
                     let ring = tx.focus_visible();
                     tx.focus_when_shown("pay-next", ring);
                 }),
         )
-        .child(
-            primary_button_with("Confirmar pedido", &CHECK_ICON, false, t)
-                .key("order-confirm")
-                .default_button()
-                .on_press(|state: &mut State, tx: &mut rune::Tx| {
-                    let Some(flow) = state.flow.as_ref() else {
-                        return;
-                    };
-                    let fulfillment = flow.fulfillment;
-                    let payment = flow.payment;
-                    let address = flow.address.text.trim().to_string();
-                    let payment_note = payment_summary(flow);
-                    state.order_seq += 1;
-                    let number = format!("LM-{:04}", state.order_seq);
-                    let subtotal = cart_subtotal(state);
-                    let fee = if fulfillment == Fulfillment::Delivery {
-                        DELIVERY_FEE
-                    } else {
-                        0
-                    };
-                    let service_fee = SERVICE_FEE;
-                    let order = PlacedOrder {
-                        number,
-                        items: state.cart.clone(),
-                        fulfillment,
-                        payment,
-                        address,
-                        payment_note,
-                        subtotal,
-                        fee,
-                        service_fee,
-                        total: subtotal + fee + service_fee,
-                    };
-                    state.orders.insert(0, order.clone());
-                    state.cart.clear();
-                    crate::notifications::push(
-                        state,
-                        tx,
-                        "Pedido confirmado",
-                        format!("{} · {}", order.number, format_price(order.total)),
-                        crate::notifications::NoticeKind::Order,
-                    );
-                    state.active_order = Some(crate::ActiveOrder);
-                    state.chat_collapsed = false;
-                    if let Some(flow) = state.flow.as_mut() {
-                        flow.order = Some(order);
-                        flow.step = Step::Done;
-                    }
-                    let ring = tx.focus_visible();
-                    tx.focus_when_shown("done-close", ring);
-                }),
-        );
+        .child(confirm);
     (body, footer)
 }
-
 fn summary_card(
     label: &str,
     value: &str,
@@ -2362,7 +2773,7 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .w_full()
         .max_w(460.0)
         .gap(4.0)
-        .child(order_timeline(&order.number, "done", t))
+        .child(order_timeline(&order.number, order.fulfillment, "done", t))
         .child(summary_card(
             "Entrega",
             &fulfillment,
@@ -2473,7 +2884,7 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                             .label("Copiar número de pedido")
                             .focusable(true)
                             .press_on_return()
-                            .focus_ring(2.0, 2.0, t.accent)
+                            .focus_ring(2.0, 2.0, t.focus)
                             .h(30.0)
                             .px(12.0)
                             .gap(6.0)
@@ -2520,7 +2931,7 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                 .child(done_summary),
         );
     body = body.child(
-        text("Te avisaremos cuando el negocio acepte el pedido.")
+        text("Pedido enviado al negocio. Código de seguimiento LUMON.")
             .key("done-caption")
             .font(theme::CAPTION)
             .color(t.text_secondary)
@@ -2549,13 +2960,16 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
 
 /// Order status timeline preview. `prefix` keeps keys unique between the
 /// confirmation summary (`done`) and the Pedidos cards (`order`).
-fn order_timeline(number: &str, prefix: &str, t: &Tokens) -> El {
-    const STAGES: [&str; 4] = ["Confirmado", "Preparando", "En camino", "Entregado"];
+fn order_timeline(number: &str, fulfillment: Fulfillment, prefix: &str, t: &Tokens) -> El {
+    let stages = match fulfillment {
+        Fulfillment::Pickup => ["Confirmado", "Preparando", "Listo para retirar", "Retirado"],
+        Fulfillment::Delivery => ["Confirmado", "Preparando", "En camino", "Entregado"],
+    };
     let mut steps = row()
         .key(format!("{prefix}-timeline-{number}"))
         .w_full()
         .gap(6.0);
-    for (idx, label) in STAGES.iter().enumerate() {
+    for (idx, label) in stages.iter().enumerate() {
         let current = idx == 0;
         steps = steps.child(
             col()
@@ -2654,7 +3068,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .label("Explorar productos")
                         .focusable(true)
                         .press_on_return()
-                        .focus_ring(2.0, 2.0, t.accent)
+                        .focus_ring(2.0, 2.0, t.focus)
                         .h(36.0)
                         .px(14.0)
                         .radius(18.0)
@@ -2681,9 +3095,9 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
             let count: u32 = order.items.iter().map(|i| i.qty).sum();
             let mut names = col().key("order-names").gap(3.0);
             for item in order.items.iter().take(3) {
-                let product = &catalog::products()[item.product_idx];
+                let name = catalog::products().get(item.product_idx).map_or("Producto no disponible", |p| p.name);
                 names = names.child(
-                    text(format!("{} × {}", item.qty, product.name))
+                    text(format!("{} × {}", item.qty, name))
                         .font(theme::BODY)
                         .color(t.text)
                         .truncate(),
@@ -2696,17 +3110,20 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .color(t.text_secondary),
                 );
             }
+            let can_reorder = order.items.iter().all(|i| i.product_idx < catalog::products().len());
             let reorder_items = order.items.clone();
             let reorder_number = order.number.clone();
             let reorder_total = order.total;
             let reorder = control(
                 row()
                     .key(format!("reorder-{}", order.number))
+                    .disabled(!can_reorder)
+                    .help(if can_reorder { "Volver a pedir" } else { "Hay productos que ya no están disponibles" })
                     .role("button")
                     .label(format!("Volver a pedir el pedido {}", order.number))
                     .focusable(true)
                     .press_on_return()
-                    .focus_ring(2.0, 2.0, t.accent)
+                    .focus_ring(2.0, 2.0, t.focus)
                     .h(30.0)
                     .px(12.0)
                     .gap(6.0)
@@ -2720,6 +3137,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                     .hover_fill(t.control_strong)
                     .press_fill(t.control_strong)
                     .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                        if !can_reorder { return; }
                         state.cart.extend(reorder_items.iter().cloned());
                         state.flow = Some(Flow::default());
                         toasts::push(
@@ -2756,7 +3174,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                     .checked(tracked)
                     .focusable(true)
                     .press_on_return()
-                    .focus_ring(2.0, 2.0, t.accent)
+                    .focus_ring(2.0, 2.0, t.focus)
                     .h(30.0)
                     .px(12.0)
                     .gap(6.0)
@@ -2850,7 +3268,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                     .child(meta)
                     .child(el().w_full().h(1.0).fill(t.panel_border))
                     .child(names)
-                    .child(order_timeline(&order.number, "order", t))
+                    .child(order_timeline(&order.number, order.fulfillment, "order", t))
                     .child(el().w_full().h(1.0).fill(t.panel_border))
                     .child(
                         row()

@@ -43,6 +43,7 @@ pub struct AuthState {
     pub open: bool,
     pub screen: Screen,
     pub email: TextEdit,
+    pub reveal: [bool; 2],
     pub password: TextEdit,
     pub confirm: TextEdit,
     pub first_name: TextEdit,
@@ -67,6 +68,7 @@ impl Default for AuthState {
             open: false,
             screen: Screen::SignIn,
             email: TextEdit::default(),
+            reveal: [false; 2],
             password: TextEdit::default(),
             confirm: TextEdit::default(),
             first_name: TextEdit::default(),
@@ -285,7 +287,7 @@ pub fn load_into_store(state: &mut State, store: &Store) {
     }
 }
 
-/// Complete a Cloudflare-backed sign-in: persist the role-bound session alongside
+/// Complete a LUMON API-backed sign-in: persist the role-bound session alongside
 /// the bearer and enter the app. Called from `cloud::poll` on the UI thread.
 pub(crate) fn apply_cloud_session(state: &mut State, email: &str, role: Role) {
     let store = Store::config();
@@ -302,6 +304,8 @@ pub(crate) fn apply_cloud_session(state: &mut State, email: &str, role: Role) {
 }
 
 fn apply_session(state: &mut State, session: Session) {
+    crate::merchant::clear_workspace(state);
+    state.disclosure = Default::default();
     state.role = session.role;
     let email = session.email.clone();
     state.account = Some(session);
@@ -316,6 +320,7 @@ fn apply_session(state: &mut State, session: Session) {
     state.auth.notice = None;
     state.auth.local_code = None;
     state.auth.pending_email = None;
+    state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
@@ -505,6 +510,7 @@ pub fn register_in(state: &mut State, store: &Store) {
     state.auth.local_code = Some(code);
     state.auth.screen = Screen::Verify;
     state.auth.notice = Some(format!("Enviamos un código de verificación a {email}."));
+    state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
@@ -607,7 +613,7 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.product_view = None;
     state.flow = None;
     state.order_tracking = None;
-    state.merchant.draft = None;
+    crate::merchant::clear_workspace(state);
     state.agency.role_view = crate::agency_ops::FleetRole::Owner;
     state.fleet.clear_secret();
     crate::agency_ops::close_all_modals(state);
@@ -622,6 +628,8 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.recent_searches.clear();
     state.chat_messages.clear();
     state.active_order = None;
+    state.results = Default::default();
+    state.disclosure = Default::default();
     state.search.replace_text("");
     state.draft.replace_text("");
     state.auth.open = true;
@@ -630,6 +638,7 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.auth.notice = Some("Sesión cerrada.".to_string());
     state.auth.local_code = None;
     state.auth.pending_email = None;
+    state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
@@ -648,6 +657,7 @@ fn field(
     edit: &TextEdit,
     icon_ref: Option<&'static Icon>,
     secure: bool,
+    revealed: bool,
     autofill: Option<Autofill>,
     input_mode: Option<InputMode>,
     bind: fn(&mut State) -> Option<&mut TextEdit>,
@@ -655,12 +665,12 @@ fn field(
     let mut capsule = row()
         .key(format!("{key}-field"))
         .w_full()
-        .h(46.0)
-        .radius(14.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .px(13.0)
         .gap(8.0)
         .center_y();
@@ -679,7 +689,7 @@ fn field(
         .single_line()
         .on_edit_opt(bind)
         .on_submit(|state: &mut State, _tx: &mut rune::Tx| submit_active(state));
-    if secure {
+    if secure && !revealed {
         input = input.secure();
     }
     if let Some(mode) = input_mode {
@@ -688,11 +698,34 @@ fn field(
     if let Some(hint) = autofill {
         input = input.autofill(hint);
     }
+    capsule = capsule.child(input);
+    if secure {
+        let slot = usize::from(key == "auth-confirm");
+        let action = if revealed { "Ocultar" } else { "Mostrar" };
+        capsule = capsule.child(interactive(
+            row()
+                .key(format!("{key}-visibility"))
+                .role("button")
+                .label(format!("{action} · {label}"))
+                .checked(revealed)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 0.0, t.accent_text)
+                .h(32.0)
+                .px(6.0)
+                .center_y()
+                .radius(crate::ui::CONTROL_RADIUS)
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(move |state: &mut State| state.auth.reveal[slot] = !revealed)
+                .child(text(action).font(theme::CAPTION).color(t.accent_text)),
+        ));
+    }
     col()
         .w_full()
         .gap(6.0)
         .child(text(label).font(theme::CARD_TITLE).color(t.text))
-        .child(capsule.child(input))
+        .child(capsule)
 }
 
 fn field_cell(child: El) -> El {
@@ -714,33 +747,44 @@ fn role_pill(state: &State, role: Role, key: &'static str, t: &Tokens) -> El {
             .checked(active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(36.0)
             .px(12.0)
             .gap(6.0)
-            .radius(18.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
-            .fill(if active { t.accent } else { t.control })
-            .border(1.0, if active { t.accent } else { t.panel_border })
+            .fill(if active { t.accent_soft } else { t.control })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State| state.auth.role = role)
-            .child(icon(glyph, 14.0).color(if active { t.on_accent } else { t.text_secondary }))
+            .child(icon(glyph, 14.0).color(if active { t.accent_text } else { t.text_secondary }))
             .child(
                 text(role.label())
                     .font(theme::TAB_LABEL)
-                    .color(if active { t.on_accent } else { t.text }),
+                    .color(if active { t.accent_text } else { t.text }),
             ),
     )
 }
 
 fn primary_button(
+    s: &State,
     key: &'static str,
     label: &'static str,
     t: &Tokens,
     on_press: fn(&mut State),
 ) -> El {
+    let retry = s.cloud.sign_in_retry_at
+        .filter(|_| s.auth.screen == Screen::SignIn)
+        .and_then(|until| until.checked_duration_since(std::time::Instant::now()));
+    if s.cloud.enabled && (s.cloud.busy || retry.is_some()) {
+        let message = retry.map_or_else(|| "Conectando…".to_owned(), |delay|
+            format!("Reintentar en {} s", delay.as_secs_f64().ceil() as u64));
+        return row().key(key).role("button").label(message.clone()).disabled(true)
+            .h(44.0).px(18.0).center_y().radius(crate::ui::CONTROL_RADIUS).fill(t.control)
+            .child(text(message).font(theme::BUTTON).color(t.text_secondary));
+    }
     interactive(
         row()
             .key(key)
@@ -749,10 +793,10 @@ fn primary_button(
             .focusable(true)
             .press_on_return()
             .default_button()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(44.0)
             .px(18.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .justify_center()
             .fill(t.accent)
@@ -779,10 +823,10 @@ fn secondary_button(
             .label(label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(44.0)
             .px(16.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .justify_center()
             .fill(t.control)
@@ -799,6 +843,7 @@ fn go_register(state: &mut State) {
     state.auth.screen = Screen::Register;
     state.auth.error = None;
     state.auth.notice = None;
+    state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
 }
@@ -807,6 +852,7 @@ fn go_sign_in(state: &mut State) {
     state.auth.screen = Screen::SignIn;
     state.auth.error = None;
     state.auth.notice = None;
+    state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
@@ -848,7 +894,7 @@ fn check_row(
             .checked(checked)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .w_full()
             .h(34.0)
             .px(10.0)
@@ -894,7 +940,7 @@ fn social_button(
             .label(label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .w_full()
             .h(40.0)
             .radius(20.0)
@@ -982,14 +1028,14 @@ fn social_section(s: &State, t: &Tokens) -> Option<El> {
     Some(col)
 }
 
-pub fn overlay(s: &State, t: &Tokens) -> El {
+pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
     let screen = s.auth.screen;
     let (_eyebrow, title, body) = match screen {
         Screen::SignIn => ("", "Inicia sesión", "Entra a tu cuenta.".to_string()),
         Screen::Register => (
             "",
-            "Elige tu perfil",
-            "Crea tu cuenta y verifica tu correo.".to_string(),
+            "Crea tu cuenta",
+            "Elige tu perfil y verifica tu correo.".to_string(),
         ),
         Screen::Verify => (
             "",
@@ -1044,6 +1090,10 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                 ),
         );
     }
+    if screen == Screen::SignIn && s.auth.password.text.trim() != s.auth.password.text.as_str() {
+        form = form.child(text("Tu contraseña empieza o termina con un espacio.")
+            .font(theme::CAPTION).color(t.text_secondary).wrap());
+    }
     if let Some(notice) = &s.auth.notice {
         form = form.child(
             row()
@@ -1076,6 +1126,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     &s.auth.email,
                     Some(&MAIL_ICON),
                     false,
+                    false,
                     Some(Autofill::Email),
                     Some(InputMode::Email),
                     |state| Some(&mut state.auth.email),
@@ -1088,6 +1139,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     &s.auth.password,
                     Some(&LOCK_ICON),
                     true,
+                    s.auth.reveal[0],
                     Some(Autofill::CurrentPassword),
                     None,
                     |state| Some(&mut state.auth.password),
@@ -1097,7 +1149,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                         .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(primary_button("auth-submit", "Iniciar sesión", t, submit_primary))
+                        .child(primary_button(s, "auth-submit", "Iniciar sesión", t, submit_primary))
                         .child(secondary_button(
                             "auth-go-register",
                             "Crear cuenta",
@@ -1124,6 +1176,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             &s.auth.first_name,
                             Some(&USER_ICON),
                             false,
+                            false,
                             Some(Autofill::GivenName),
                             None,
                             |state| Some(&mut state.auth.first_name),
@@ -1135,6 +1188,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             t,
                             &s.auth.middle_name,
                             None,
+                            false,
                             false,
                             Some(Autofill::Name),
                             None,
@@ -1154,6 +1208,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             &s.auth.last_name,
                             None,
                             false,
+                            false,
                             Some(Autofill::FamilyName),
                             None,
                             |state| Some(&mut state.auth.last_name),
@@ -1165,6 +1220,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                             t,
                             &s.auth.second_last_name,
                             None,
+                            false,
                             false,
                             Some(Autofill::FamilyName),
                             None,
@@ -1179,6 +1235,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     &s.auth.email,
                     Some(&MAIL_ICON),
                     false,
+                    false,
                     Some(Autofill::Email),
                     Some(InputMode::Email),
                     |state| Some(&mut state.auth.email),
@@ -1190,12 +1247,13 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                         .gap(8.0)
                         .child(field_cell(field(
                             "auth-password",
-                            "Contraseña",
-                            "Al menos 12 caracteres",
+                            "Contraseña (mín. 12)",
+                            "12 o más",
                             t,
                             &s.auth.password,
                             Some(&LOCK_ICON),
                             true,
+                            s.auth.reveal[0],
                             Some(Autofill::NewPassword),
                             None,
                             |state| Some(&mut state.auth.password),
@@ -1203,11 +1261,12 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                         .child(field_cell(field(
                             "auth-confirm",
                             "Confirmar contraseña",
-                            "Repite la contraseña",
+                            "Repetir",
                             t,
                             &s.auth.confirm,
                             Some(&LOCK_ICON),
                             true,
+                            s.auth.reveal[1],
                             Some(Autofill::NewPassword),
                             None,
                             |state| Some(&mut state.auth.confirm),
@@ -1220,6 +1279,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     t,
                     &s.auth.cedula,
                     None,
+                    false,
                     false,
                     Some(Autofill::Off),
                     None,
@@ -1275,7 +1335,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                         .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(primary_button("auth-submit", "Crear cuenta", t, submit_primary))
+                        .child(primary_button(s, "auth-submit", "Crear cuenta", t, submit_primary))
                         .child(secondary_button(
                             "auth-go-signin",
                             "Ya tengo cuenta",
@@ -1295,6 +1355,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                 t,
                 &s.auth.code,
                 Some(&MAIL_ICON),
+                false,
                 false,
                 Some(Autofill::OneTimeCode),
                 Some(InputMode::Numeric),
@@ -1331,7 +1392,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(primary_button("auth-submit", "Verificar", t, submit_primary))
+                    .child(primary_button(s, "auth-submit", "Verificar", t, submit_primary))
                     .child(secondary_button(
                         "auth-resend",
                         "Reenviar código",
@@ -1346,7 +1407,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
     let form = col()
         .key("auth-form-scroll")
         .w_full()
-        .max_h(600.0)
+        .max_h((window_h - 132.0).min(600.0))
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(12.0)
         .child(form);
@@ -1356,7 +1417,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .role("dialog")
         .label(title)
         .w(480.0)
-        .radius(22.0)
+        .radius(crate::ui::DIALOG_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()

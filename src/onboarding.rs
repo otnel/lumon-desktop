@@ -37,7 +37,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .child(feature_row(
             "onb-feature-local",
             &STORE_ICON,
-            "Marketplace local",
+            "Cerca de ti",
             marketplace,
             None,
             t,
@@ -45,7 +45,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .child(feature_row(
             "onb-feature-orders",
             &TRUCK_ICON,
-            "Pedidos completos",
+            "Pedidos de esta sesión",
             "Carrito, entrega, pago y seguimiento."
                 .to_string(),
             None,
@@ -55,7 +55,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             "onb-feature-keyboard",
             &COMMAND_ICON,
             "Hecho para teclado",
-            "Ctrl K abre cualquier sección, producto o negocio.".to_string(),
+            "Busca productos, negocios y acciones.".to_string(),
             Some(shortcut_keys),
             t,
         ));
@@ -119,7 +119,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             })
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(32.0)
             .px(12.0)
             .radius(16.0)
@@ -214,11 +214,11 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Ahora no")
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .h(44.0)
             .px(18.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -235,12 +235,12 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .role("button")
             .label("Explorar el catálogo")
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .default_button()
             .h(44.0)
             .px(20.0)
-            .radius(22.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.accent)
             .hover_fill(t.accent_hover)
@@ -274,11 +274,11 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .label("Bienvenida a Lumon Desktop")
         .w(660.0)
         .h(520.0)
-        .radius(22.0)
+        .radius(crate::ui::DIALOG_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .clip_rounded(22.0)
+        .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.onboarding = false)
         .child(hero_band(t))
         .child(body)
@@ -481,30 +481,30 @@ fn option_pill(
             .label(label)
             .checked(selected)
             .focusable(true)
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .press_on_return()
             .h(32.0)
             .px(14.0)
             .radius(16.0)
             .center_y()
-            .fill(if selected { t.accent } else { t.control })
-            .border(1.0, if selected { t.accent } else { t.panel_border })
+            .fill(if selected { t.accent_soft } else { t.control })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .hover_fill(if selected {
-                t.accent_hover
+                t.accent_soft
             } else {
                 t.control_strong
             })
             .press_fill(if selected {
-                t.accent_press
+                t.accent_soft
             } else {
                 t.control_strong
             })
             .on_press(on_press)
             .child(text(label).font(theme::TAB_LABEL).color(if selected {
-                t.on_accent
+                t.accent_text
             } else {
                 t.text
             })),

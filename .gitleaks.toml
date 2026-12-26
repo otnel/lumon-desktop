@@ -1,0 +1,13 @@
+# Gitleaks configuration for local and CI history scans.
+# Uses the default ruleset; only documented non-secret prose is allowlisted.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+description = "Generic API key heuristic"
+[[rules.allowlists]]
+description = "CHANGELOG design prose: 'real token swatches' describes theme tokens"
+paths = ['''CHANGELOG\.md$''']
+regexes = ['''token swatches''']

@@ -1,6 +1,10 @@
 //! Environment/URL configuration for the Fleet Node bridge.
 
 pub const STALE_AFTER_MS: i64 = 120_000;
+/// A last known position stays drawable as an explicitly stale marker for as
+/// long as the node keeps its rolling trail (ten minutes). Older than this is
+/// treated as no recent signal and removed from the map.
+pub const LAST_KNOWN_AFTER_MS: i64 = 10 * 60 * 1000;
 /// Future sensor timestamps beyond this skew are treated as stale/invalid.
 pub const FUTURE_SKEW_MS: i64 = 60_000;
 pub(super) const WS_PATH: &str = "/fleet/v1/admin/live";
@@ -77,9 +81,10 @@ impl FleetConfig {
     }
 
     /// Read both environment variables. Only both together enable the node.
+    /// Ignored in release builds: the env override is a development feature.
     pub fn from_env() -> Result<Option<Self>, String> {
-        let url = std::env::var("LUMON_FLEET_NODE_URL").ok();
-        let token = std::env::var("LUMON_FLEET_ADMIN_TOKEN").ok();
+        let url = crate::dev_env::var("LUMON_FLEET_NODE_URL");
+        let token = crate::dev_env::var("LUMON_FLEET_ADMIN_TOKEN");
         Self::from_parts(url.as_deref(), token.as_deref())
     }
 

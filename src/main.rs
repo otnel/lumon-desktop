@@ -5,15 +5,19 @@ mod agency_ops;
 mod auth;
 mod auth_validate;
 mod catalog;
+mod catalog_cache;
 mod cloud;
 mod chat;
 mod deals;
+mod dev_env;
 mod explore;
 mod fleet_node;
 mod home;
 mod icons;
 mod index;
 mod location;
+mod map_cache;
+mod map_tiles;
 mod marketplace_ui;
 mod merchant;
 mod merchant_ui;
@@ -90,6 +94,10 @@ pub struct State {
     /// Draft fields for the user location modal.
     pub location_draft: location::LocationDraft,
     pub location_modal: bool,
+    pub disclosure: ui::Disclosure,
+    pub results: explore::ResultsCache,
+    /// IDs in the currently published local slice, after the bundled products.
+    pub local_product_ids: Vec<u32>,
     pub favorites: Vec<usize>,
     pub active_order: Option<ActiveOrder>,
     pub photos: Option<Photos>,
@@ -102,14 +110,19 @@ pub struct State {
     pub sort: usize,
     pub command_open: bool,
     pub command_query: TextEdit,
-    /// Selected business on the Negocio panel (index into `catalog::businesses()`).
-    pub negocio_business: usize,
     /// Address / reference typed in the location modal.
     pub pickup_address: TextEdit,
     pub toasts: Vec<toasts::Toast>,
     /// Theme axes: monochrome is the main look, Color is the extra option.
     pub theme_style: theme::ThemeStyle,
     pub appearance: theme::Appearance,
+    /// Basemap layer, auto-fit detail, follow mode and trail refresh interval.
+    pub map_layer: map_tiles::MapLayer,
+    pub map_detail: map_tiles::MapDetail,
+    pub map_auto_fit: bool,
+    pub map_sync_secs: u8,
+    /// Session-only map settings disclosure.
+    pub map_advanced_open: bool,
     /// Session-only notifications (newest first) and the popover flag.
     pub notifications: Vec<notifications::Notice>,
     pub notifications_open: bool,
@@ -132,13 +145,6 @@ pub struct State {
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
     pub business_view: Option<usize>,
-    /// Slow odometer tickers for Cliente home horizontal strips.
-    pub home_biz_ticker: home::Ticker,
-    pub categories_ticker: home::Ticker,
-    pub picks_ticker: home::Ticker,
-    pub recent_ticker: home::Ticker,
-    pub reorder_ticker: home::Ticker,
-    pub storefront_cats_ticker: home::Ticker,
     /// Collapse the temporary chat panel to give the marketplace full width.
     pub chat_collapsed: bool,
     /// Explorar filter column visibility.
@@ -181,7 +187,7 @@ pub struct State {
     pub auth: auth::AuthState,
     pub account: Option<auth::Session>,
     pub account_menu_open: bool,
-    /// Cloudflare Worker connectivity and Better Auth backend state.
+    /// LUMON API connectivity and auth backend state.
     pub cloud: cloud::CloudState,
     pub cloud_user_name: Option<String>,
     /// Clock deadline for the post-update notice card; `None` when hidden.
@@ -204,6 +210,9 @@ impl Default for State {
             user_location: None,
             location_draft: location::LocationDraft::default(),
             location_modal: false,
+            disclosure: Default::default(),
+            results: Default::default(),
+            local_product_ids: Vec::new(),
             favorites: Vec::new(),
             active_order: None,
             photos: None,
@@ -215,11 +224,15 @@ impl Default for State {
             sort: 0,
             command_open: false,
             command_query: TextEdit::default(),
-            negocio_business: 0,
             pickup_address: TextEdit::default(),
             toasts: Vec::new(),
             theme_style: theme::ThemeStyle::default(),
             appearance: theme::Appearance::default(),
+            map_layer: map_tiles::MapLayer::default(),
+            map_detail: map_tiles::MapDetail::default(),
+            map_auto_fit: true,
+            map_sync_secs: 8,
+            map_advanced_open: false,
             notifications: Vec::new(),
             notifications_open: false,
             notice_seq: 0,
@@ -232,12 +245,6 @@ impl Default for State {
             reduce_motion: false,
             recent: Vec::new(),
             business_view: None,
-            home_biz_ticker: home::Ticker::default(),
-            categories_ticker: home::Ticker::default(),
-            picks_ticker: home::Ticker::default(),
-            recent_ticker: home::Ticker::default(),
-            reorder_ticker: home::Ticker::default(),
-            storefront_cats_ticker: home::Ticker::default(),
             chat_collapsed: false,
             explore_filters_open: true,
             explore_price: 0,
@@ -314,6 +321,9 @@ impl State {
         if self.role == role {
             return;
         }
+        merchant::clear_workspace(self);
+        self.disclosure = Default::default();
+        self.results = Default::default();
         self.role = role;
         self.selected = 0;
         self.left_tab = 0;
@@ -364,7 +374,24 @@ fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut rune::Tx) -> bool {
     palette_shortcut(s, ev)
 }
 
+/// Isolated merchant fixture shared by headless snapshots and UI tests.
+#[cfg(test)]
+fn merchant_scene(s: &mut State, section: usize) -> usize {
+    s.role = Role::Negocio;
+    s.account = Some(auth::Session { email: "owner@example.test".into(), role: Role::Negocio });
+    let draft = &mut s.merchant.business_draft;
+    draft.name.replace_text("Mi negocio");
+    draft.lat.replace_text("9.9907");
+    draft.lng.replace_text("-83.0359");
+    merchant::create_business(s);
+    s.selected = section;
+    merchant::owned_business_index(s).expect("scene owner")
+}
+
 /// Named snapshot states. Each entry mutates a fresh `State`.
+/// These fixtures exist only for the test suite; release builds have no
+/// built-in scenes, demo products, businesses or orders.
+#[cfg(test)]
 const SCENES: &[(&str, fn(&mut State))] = &[
     ("chat", |s| s.active_order = Some(ActiveOrder)),
     ("courier", |s| s.role = Role::CourierAdmin),
@@ -391,7 +418,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         agency_ops::seed_scene_data(s);
         s.selected = 6;
     }),
-    ("merchant", |s| s.role = Role::Negocio),
+    ("merchant", |s| { merchant_scene(s, 0); }),
     ("merchant-setup", |s| {
         s.role = Role::Negocio;
         s.account = Some(auth::Session {
@@ -400,13 +427,11 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         });
     }),
     ("merchant-catalog", |s| {
-        s.role = Role::Negocio;
-        s.selected = 2;
+        merchant_scene(s, 2);
     }),
     ("merchant-promos", |s| {
-        s.role = Role::Negocio;
-        s.selected = 3;
-        merchant::open_new_promo(s, 0);
+        let idx = merchant_scene(s, 3);
+        merchant::open_new_promo(s, idx);
         if let Some(draft) = s.merchant.promo_draft.as_mut() {
             draft.code.replace_text("BARRIO10");
             draft.value.replace_text("10");
@@ -415,28 +440,24 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         merchant::save_promo(s);
     }),
     ("merchant-hours", |s| {
-        s.role = Role::Negocio;
-        s.selected = 5;
-        merchant::ensure_hours(s, 0);
-        merchant::toggle_day(s, 0, 0);
+        let idx = merchant_scene(s, 5);
+        merchant::ensure_hours(s, idx);
+        merchant::toggle_day(s, idx, 0);
     }),
     ("merchant-locations", |s| {
-        s.role = Role::Negocio;
-        s.selected = 6;
+        merchant_scene(s, 6);
     }),
     ("merchant-team", |s| {
-        s.role = Role::Negocio;
-        s.selected = 7;
+        let idx = merchant_scene(s, 7);
         merchant::open_team_form(s);
         if let Some(draft) = s.merchant.team_draft.as_mut() {
             draft.name.replace_text("María Fernández");
             draft.role = merchant::TeamRole::Manager;
         }
-        merchant::save_team_member(s, 0);
+        merchant::save_team_member(s, idx);
     }),
     ("merchant-analytics", |s| {
-        s.role = Role::Negocio;
-        s.selected = 8;
+        merchant_scene(s, 8);
     }),
     ("location", |s| location::open_modal(s)),
     ("product", |s| s.product_view = Some(ProductView::new(42))),
@@ -583,7 +604,6 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         };
         s.orders = vec![order.clone()];
         s.order_seq = 1;
-        s.active_order = Some(ActiveOrder);
         let mut flow = shop::Flow::default();
         flow.step = shop::Step::Done;
         flow.order = Some(order);
@@ -643,10 +663,13 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     }),
 ];
 
+#[cfg(not(test))]
+const SCENES: &[(&str, fn(&mut State))] = &[];
+
 /// Update-service hook: a signed manifest check can set `State::update_available`
 /// before the first frame; the env flag keeps the prompt reproducible in dev.
 fn update_available_on_launch() -> bool {
-    std::env::var_os("LUMON_UPDATE_AVAILABLE").is_some_and(|value| !value.is_empty())
+    crate::dev_env::var_os("LUMON_UPDATE_AVAILABLE").is_some_and(|value| !value.is_empty())
 }
 
 #[cfg(test)]
@@ -687,8 +710,9 @@ fn main() {
             }
             // Interactive launches require an authenticated account; headless
             // snapshots/scripts keep deterministic scene state. Interactive runs
-            // also connect to the Cloudflare Worker backend.
+            // also connect to the LUMON API backend.
             if !rune::is_headless() {
+                cloud::install_tls();
                 s.cloud.enable();
                 auth::load_into(s);
                 cloud::startup(s);
@@ -707,12 +731,15 @@ fn main() {
             let b = s.advance_swap(t, tx);
             let c = agency::advance(s, t, tx);
             let d = cloud::poll(s, tx);
-            cloud::ensure_map(s);
-            let e = persistence::autosave(s);
+            let e = if rune::is_headless() {
+                false
+            } else {
+                persistence::autosave(s)
+            };
             let f = fleet_node::poll(s, tx);
+            cloud::ensure_map(s);
             let g = updater::poll(s, tx);
-            let h = home::advance_tickers(s, t, tx);
-            a || b || c || d || e || f || g || h
+            a || b || c || d || e || f || g
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -1032,13 +1059,52 @@ mod tests {
         assert_eq!(rt.state.flow.as_ref().unwrap().step, shop::Step::Fulfillment);
         press(&mut rt, "ful-next");
         assert_eq!(rt.state.flow.as_ref().unwrap().step, shop::Step::Payment);
-        press(&mut rt, "pay-next");
+        // Without a signed-in cloud session the payment step explains why it cannot proceed.
+        assert!(rt.state.flow.as_ref().unwrap().prepare_error.is_some());
+        assert!(rt.state.orders.is_empty());
+
+        // Simulate the API confirming the synced cart, a selected SINPE receipt, and the choice
+        // so the Review step can be exercised without network access in this unit test.
+        rt.update(|state, _tx| {
+            let flow = state.flow.as_mut().unwrap();
+            flow.prepared = Some(shop::PreparedCheckout {
+                business_id: "biz_test".to_string(),
+                business_name: catalog::products()[42].business.to_string(),
+                location_id: Some("loc_test".to_string()),
+                address_id: None,
+                quote_id: None,
+                total_minor: catalog::products()[42].price + 400,
+                subtotal_minor: catalog::products()[42].price + 400,
+                delivery_fee_minor: 0,
+                sinpe_recipient: Some("Negocio".to_string()),
+                sinpe_phone: Some("+50688888888".to_string()),
+                sinpe_available: true,
+                cash_locked: false,
+                cash_required: 10,
+                confirmed_sinpe: 0,
+                wait_ms: 0,
+                prepared_at_ms: 0,
+                address_summary: None,
+            });
+            flow.preparing = false;
+            flow.prepare_error = None;
+            flow.receipt = Some(shop::ReceiptProof {
+                file_name: "comprobante.png".to_string(),
+                mime_type: "image/png".to_string(),
+                base64: "AAAA".to_string(),
+            });
+        });
+        rt.frame(1.0 / 60.0);
+        rt.click("pay-next");
+        rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.flow.as_ref().unwrap().step, shop::Step::Review);
         press(&mut rt, "order-confirm");
-        assert_eq!(rt.state.flow.as_ref().unwrap().step, shop::Step::Done);
-        assert_eq!(rt.state.orders.len(), 1);
-        assert!(rt.state.cart.is_empty());
-        assert!(rt.state.active_order.is_some(), "active order opens the temporary chat");
+        // Without the cloud session no local LM- order is invented: the user stays on Review
+        // with an explanation and the cart intact.
+        assert_eq!(rt.state.flow.as_ref().unwrap().step, shop::Step::Review);
+        assert!(rt.state.flow.as_ref().unwrap().submit_error.is_some());
+        assert!(rt.state.orders.is_empty());
+        assert!(!rt.state.cart.is_empty());
     }
 
     #[test]
@@ -1114,8 +1180,8 @@ mod tests {
         assert_eq!(rt.state.role, Role::Negocio);
         assert!(rt.find("business-0").is_none(), "no marketplace in Negocio");
         assert!(
-            rt.find("negocio-scroll").is_some(),
-            "Negocio merchant panel"
+            rt.find("merchant-sign-in").is_some(),
+            "Negocio requires an owner"
         );
         // Negocio has 5 sections.
         assert!(rt.find("nav-4").is_some());
@@ -1292,6 +1358,12 @@ mod tests {
         );
         rt.frame(0.0);
         press(&mut rt, "settings-clear-session");
+        assert!(rt.find("settings-reset-dialog").is_some());
+        press(&mut rt, "settings-reset-cancel");
+        assert!(!rt.state.favorites.is_empty());
+        assert!(rt.state.disclosure.confirmation.is_none());
+        press(&mut rt, "settings-clear-session");
+        press(&mut rt, "settings-confirm-reset");
         assert!(rt.state.cart.is_empty());
         assert!(rt.state.favorites.is_empty());
         assert!(rt.state.orders.is_empty());
@@ -1344,6 +1416,7 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("settings-reset-prefs").is_some());
         press(&mut rt, "settings-reset-prefs");
+        press(&mut rt, "settings-confirm-reset");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         assert_eq!(rt.state.appearance, theme::Appearance::System);
         assert!(!rt.state.reduce_motion);
@@ -1489,23 +1562,60 @@ mod tests {
     }
 
     #[test]
-    fn negocio_role_renders_merchant_panel() {
-        let mut rt = Runtime::new(
-            State {
-                role: Role::Negocio,
-                ..State::default()
-            },
-            view::view,
-            (1280.0, 800.0),
-            env_dark(),
-        );
+    fn negocio_requires_an_owner_even_with_old_business_preferences() {
+        let mut state = State::default();
+        persistence::apply_text(&mut state, "negocio_business=1\n");
+        state.role = Role::Negocio;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
-        assert!(rt.find("negocio-scroll").is_some());
-        assert!(rt.find("biz-pick-0").is_some(), "business picker rendered");
-        assert_eq!(rt.state.negocio_business, 0);
+        for i in 0..9 {
+            press(&mut rt, &format!("nav-{i}"));
+            assert!(rt.find("merchant-sign-in").is_some());
+            assert!(rt.find("biz-pick-0").is_none());
+            assert!(rt.find("mcatalog-grid").is_none());
+        }
+        press(&mut rt, "merchant-sign-in-button");
+        assert!(rt.find("auth-dialog").is_some());
+    }
 
-        press(&mut rt, "biz-pick-1");
-        assert_eq!(rt.state.negocio_business, 1);
+    #[test]
+    fn merchant_isolation_uses_identity_even_when_business_names_match() {
+        let mut state = State::default();
+        let first = merchant_scene(&mut state, 2);
+        merchant::open_new(&mut state, first);
+        let draft = state.merchant.draft.as_mut().unwrap();
+        draft.name.replace_text("Producto privado");
+        draft.price.replace_text("100");
+        merchant::save(&mut state);
+        let id = state.merchant.products[0].id;
+        merchant::open_edit(&mut state, id);
+        state.account.as_mut().unwrap().email = "other@example.test".into();
+        assert_eq!(merchant::owned_business_index(&state), None);
+        let draft = &mut state.merchant.business_draft;
+        draft.name.replace_text("Mi negocio");
+        draft.lat.replace_text("9.9907");
+        draft.lng.replace_text("-83.0359");
+        merchant::create_business(&mut state);
+        let second = merchant::owned_business_index(&state).unwrap();
+        assert_ne!(first, second);
+        assert!(!merchant::owns_product(&state, catalog::SNAPSHOT_PRODUCTS.len()));
+        merchant::save(&mut state);
+        merchant::close_form(&mut state);
+        merchant::open_edit(&mut state, id);
+        merchant::open_new(&mut state, first);
+        merchant::open_new(&mut state, 0);
+        assert!(state.merchant.draft.is_none());
+        merchant::toggle_available(&mut state, id);
+        merchant::delete(&mut state, id);
+        assert!(state.merchant.products[0].available);
+        state.selected = 2;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("merchant-local-product-1").is_none());
+        assert!(rt.find("merchant-business-search").is_none());
+        assert!(rt.find("mcatalog-empty").is_some());
+        press(&mut rt, "merchant-add-product-page");
+        assert_eq!(rt.state.merchant.draft.as_ref().unwrap().business_idx, second);
     }
 
     #[test]
@@ -1533,19 +1643,18 @@ mod tests {
 
     #[test]
     fn merchant_creates_edits_hides_and_deletes_local_products() {
+        let mut state = State::default();
+        merchant_scene(&mut state, 2);
         let mut rt = Runtime::new(
-            State {
-                role: Role::Negocio,
-                selected: 2,
-                ..State::default()
-            },
+            state,
             view::view,
             (1280.0, 800.0),
             env_dark(),
         );
         rt.frame(0.0);
         assert!(rt.find("merchant-catalog-scroll").is_some());
-        assert!(rt.find("mcatalog-grid").is_some(), "bundled catalog kept");
+        assert!(rt.find("mcatalog-empty").is_some());
+        assert!(rt.find("mcatalog-grid").is_none());
 
         press(&mut rt, "merchant-add-product-page");
         rt.frame(1.0 / 60.0);
@@ -1671,6 +1780,22 @@ mod tests {
             "Panadería La Marina"
         );
         assert!(index::search_products("pan artesanal").contains(&local_idx));
+        // A change to another published product must not retarget a favorite.
+        let mut second = rt.state.merchant.products[0].clone();
+        second.id += 1;
+        second.name = "Otro producto".into();
+        rt.state.merchant.products.push(second);
+        merchant::sync_catalog(&mut rt.state);
+        rt.state.favorites.push(local_idx + 1);
+        let first_id = rt.state.local_product_ids[0];
+        merchant::toggle_available(&mut rt.state, first_id);
+        assert_eq!(rt.state.favorites, vec![local_idx]);
+        merchant::toggle_available(&mut rt.state, first_id);
+        assert_eq!(rt.state.favorites, vec![local_idx + 1]);
+        let mut restored = State::default();
+        persistence::apply_text(&mut restored, &persistence::encode(&rt.state));
+        assert_eq!(restored.favorites, rt.state.favorites);
+        merchant::sync_catalog(&mut rt.state);
         assert!(index::business_products(local_biz).contains(&local_idx));
         assert_eq!(catalog::products()[local_idx].price, 2500);
 
@@ -1746,7 +1871,10 @@ mod tests {
             rt.state.auth.notice.as_deref().is_some_and(|n| n.contains("Apple")),
             "apple opens the public site sign-in"
         );
+        press(&mut rt, "auth-password-visibility");
+        assert!(rt.state.auth.reveal[0]);
         press(&mut rt, "auth-go-register");
+        assert_eq!(rt.state.auth.reveal, [false; 2]);
         rt.frame(1.0 / 60.0);
         assert!(rt.find("auth-name").is_some());
         assert!(rt.find("auth-terms").is_some());
@@ -1772,11 +1900,10 @@ mod tests {
 
     #[test]
     fn negocio_nav_sections_are_wired() {
+        let mut state = State::default();
+        merchant_scene(&mut state, 0);
         let mut rt = Runtime::new(
-            State {
-                role: Role::Negocio,
-                ..State::default()
-            },
+            state,
             view::view,
             (1280.0, 800.0),
             env_dark(),
@@ -1820,17 +1947,18 @@ mod tests {
     #[test]
     fn merchant_operations_promos_hours_team_orders_and_persistence() {
         let mut state = State::default();
-        merchant::ensure_hours(&mut state, 0);
-        merchant::toggle_day(&mut state, 0, 0);
-        merchant::open_hours_edit(&mut state, 0, 0);
+        let idx = merchant_scene(&mut state, 0);
+        merchant::ensure_hours(&mut state, idx);
+        merchant::toggle_day(&mut state, idx, 0);
+        merchant::open_hours_edit(&mut state, idx, 0);
         if let Some(draft) = state.merchant.hours_draft.as_mut() {
             draft.from.replace_text("08:30");
             draft.to.replace_text("20:00");
         }
         merchant::save_hours_edit(&mut state);
-        assert_eq!(merchant::hours_for(&state, 0)[0].from, "08:30");
+        assert_eq!(merchant::hours_for(&state, idx)[0].from, "08:30");
 
-        merchant::open_new_promo(&mut state, 0);
+        merchant::open_new_promo(&mut state, idx);
         if let Some(draft) = state.merchant.promo_draft.as_mut() {
             draft.code.replace_text("barrio10");
             draft.value.replace_text("10");
@@ -1847,7 +1975,7 @@ mod tests {
             draft.name.replace_text("María Fernández");
             draft.role = merchant::TeamRole::Manager;
         }
-        merchant::save_team_member(&mut state, 0);
+        merchant::save_team_member(&mut state, idx);
         assert_eq!(state.merchant.team.len(), 1);
         assert_eq!(state.merchant.team[0].role, merchant::TeamRole::Manager);
 
@@ -1868,14 +1996,15 @@ mod tests {
     #[test]
     fn merchant_categories_stock_and_featured_round_trip() {
         let mut state = State::default();
-        merchant::open_new_category(&mut state, 0);
+        let idx = merchant_scene(&mut state, 0);
+        merchant::open_new_category(&mut state, idx);
         if let Some(draft) = state.merchant.category_draft.as_mut() {
             draft.name.replace_text("Casados");
         }
         merchant::save_category(&mut state);
         assert_eq!(state.merchant.categories.len(), 1);
 
-        merchant::open_new(&mut state, 0);
+        merchant::open_new(&mut state, idx);
         if let Some(draft) = state.merchant.draft.as_mut() {
             draft.name.replace_text("Casado de la casa");
             draft.price.replace_text("4500");
@@ -1955,7 +2084,7 @@ mod tests {
             featured: false,
             image_url: "https://api.pymeshub.lat/files/product".to_string(),
         });
-        merchant::sync_catalog(&state);
+        merchant::sync_catalog(&mut state);
         let biz_idx = catalog::SNAPSHOT_BUSINESSES.len();
         let product_idx = catalog::SNAPSHOT_PRODUCTS.len();
         let business = &catalog::businesses()[biz_idx];
@@ -1985,6 +2114,7 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 role: Role::Negocio,
+                map_layer: map_tiles::MapLayer::Standard,
                 account: Some(auth::Session {
                     email: "duena@lumon.cr".to_string(),
                     role: Role::Negocio,
@@ -2039,7 +2169,10 @@ mod tests {
                 .mods(rune::Mods::CTRL),
         );
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.merchant.map_zoom, (zoom_before + 1).min(18));
+        assert_eq!(
+            rt.state.merchant.map_zoom,
+            (zoom_before + 1).min(rt.state.map_layer.max_display_zoom())
+        );
         rt.wheel_event(
             rune::WheelEvent::new(0.0, 40.0)
                 .at(mx, my)
@@ -2574,6 +2707,94 @@ mod tests {
     }
 
     #[test]
+    fn narrow_explore_switches_between_results_and_filters_with_chat() {
+        let mut state = State::default();
+        apply_scene("chat", &mut state);
+        state.go_to(1);
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("explore-grid").is_some());
+        assert!(rt.find("explore-filters").is_none());
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-filters").is_some());
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-grid").is_some());
+    }
+
+    #[test]
+    fn merchant_catalog_pages_and_finds_products_by_sku() {
+        let mut state = State::default();
+        apply_scene("merchant-catalog", &mut state);
+        for id in 1..=25 {
+            state.merchant.products.push(merchant::MerchantProduct {
+                id,
+                business_idx: catalog::SNAPSHOT_BUSINESSES.len(),
+                name: format!("Producto {id}"),
+                description: String::new(),
+                category: "Café".into(),
+                price: 100,
+                available: true,
+                sku: format!("SKU-{id}"),
+                track_stock: false,
+                stock: 0,
+                featured: false,
+                image_url: String::new(),
+            });
+        }
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("merchant-local-product-25").is_none());
+        press(&mut rt, "merchant-next");
+        assert_eq!(rt.state.disclosure.product_page, Some((String::new(), 1)));
+        assert!(rt.find("merchant-local-product-25").is_some());
+        press(&mut rt, "merchant-prev");
+        press(&mut rt, "merchant-product-search");
+        rt.paste("sku-25");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.disclosure.product_query.text.as_str(), "sku-25");
+        assert!(rt.find("merchant-local-product-25").is_some());
+        assert!(rt.find("merchant-next").is_none());
+        press(&mut rt, "merchant-clear-query");
+        assert!(rt.find("merchant-next").is_some());
+    }
+
+    #[test]
+    fn merchant_disclosure_toggles_and_resets_between_profiles() {
+        let mut state = State::default();
+        apply_scene("merchant-catalog", &mut state);
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("merchant-categories").is_none());
+        press(&mut rt, "merchant-toggle-categories");
+        assert!(rt.find("merchant-categories").is_none());
+        assert!(rt.state.disclosure.categories);
+        rt.state.set_role(Role::Cliente);
+        assert!(!rt.state.disclosure.categories);
+    }
+
+    #[test]
+    fn explore_disclosures_keep_selection_and_cache_tracks_filters() {
+        let mut state = State::default();
+        apply_scene("explore", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-cat-1");
+        press(&mut rt, "explore-toggle-category");
+        assert!(rt.find("explore-cat-1").is_none());
+        assert!(rt.find("explore-active-filters").is_some());
+        assert_eq!(rt.state.category, 1);
+        press(&mut rt, "explore-toggle-category");
+        assert!(rt.find("explore-cat-1").is_some());
+
+        let mut s = State::default();
+        let old = s.results.home(&s, || vec![1]);
+        let same = s.results.home(&s, || panic!("unexpected cache miss"));
+        assert!(std::rc::Rc::ptr_eq(&old, &same));
+        s.search.replace_text("nachos");
+        assert_eq!(*s.results.home(&s, || vec![2]), vec![2]);
+    }
+
+    #[test]
     fn explore_price_filter_and_load_more() {
         let mut state = State::default();
         apply_scene("explore", &mut state);
@@ -2756,8 +2977,8 @@ mod tests {
         state.cloud.enabled = true;
         state.cloud.base_url = "http://127.0.0.1:1".to_string();
         state.auth.screen = auth::Screen::SignIn;
-        state.auth.email.replace_text("demo@demo.com");
-        state.auth.password.replace_text("Password123!");
+        state.auth.email.replace_text("input@example.test");
+        state.auth.password.replace_text("test-input-only");
         auth::submit_active(&mut state);
         assert!(state.cloud.busy, "Enter in the auth form must use cloud submit");
         assert!(state.auth.error.is_none(), "not the local-store error");
@@ -2926,6 +3147,7 @@ mod tests {
                 verification_epoch: 1,
                 joined_at: now - 1000,
                 revoked_at: None,
+                profile: None,
             },
             devices: vec![fleet_protocol::types::DeviceSummary {
                 id: "device-1".into(),
@@ -3212,10 +3434,19 @@ mod tests {
         let mut rt = courier_runtime(6, true);
         assert!(rt.find("agency-node-card").is_some());
         assert!(rt.find("agency-node-badge").is_some());
-        assert!(rt.find("agency-role-matrix").is_some());
+        assert!(rt.find("agency-role-matrix").is_none(), "advanced collapsed by default");
         assert!(rt.find("agency-retention-card").is_some());
-        assert!(rt.find("agency-diagnostics-card").is_some());
+        assert!(rt.find("agency-diagnostics-card").is_none());
         assert!(rt.find("agency-audit-card").is_some());
+        rt.update(|state, _tx| {
+            state.agency.admin_tech_open = true;
+            state.agency.admin_cleanup_open = true;
+            state.agency.admin_advanced_open = true;
+            state.agency.admin_audit_open = true;
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-role-matrix").is_some());
+        assert!(rt.find("agency-diagnostics-card").is_some());
         let before = rt.state.agency.diagnostics_last;
         assert!(before.is_some(), "scene seed ran diagnostics");
         rt.state.agency.diagnostics_last = None;
@@ -3242,8 +3473,7 @@ mod tests {
             .any(|event| event.action == agency_ops::AuditAction::RetentionPolicy));
 
         // Admin settings are real toggles and persist the selected purge scope.
-        rt.set_wheel_glide(false);
-        rt.wheel(640.0, 400.0, -900.0);
+        rt.update(|_, tx| tx.scroll_to_instant("agency-admin-scroll", 0.0, 1180.0));
         rt.frame(1.0 / 60.0);
         assert!(rt.state.agency.retention_scope.audit);
         press(&mut rt, "agency-retention-scope-audit");
@@ -3313,11 +3543,12 @@ mod tests {
         press(&mut preview, "nav-1");
         assert!(preview.find("agency-roster-empty").is_some());
         press(&mut preview, "nav-6");
-        preview.set_wheel_glide(false);
-        preview.wheel(640.0, 400.0, -500.0);
+        preview.update(|_, tx| tx.scroll_to_instant("agency-admin-scroll", 0.0, 0.0));
         preview.frame(1.0 / 60.0);
         press(&mut preview, "agency-role-exit");
         assert_eq!(preview.state.agency.role_view, agency_ops::FleetRole::Owner);
+        preview.update(|state, _tx| state.agency.admin_advanced_open = true);
+        preview.frame(1.0 / 60.0);
         assert!(preview.find("agency-role-owner").is_some());
         press(&mut preview, "nav-0");
         assert!(preview.find("agency-empty").is_some());
@@ -3596,6 +3827,7 @@ mod tests {
         );
         rt.frame(0.0);
         press(&mut rt, "settings-clear-session");
+        press(&mut rt, "settings-confirm-reset");
         assert!(rt.state.agency.invite_modal.is_none());
         assert!(rt.state.agency.incident_modal.is_none());
         assert!(rt.state.agency.confirm_modal.is_none());
@@ -3626,6 +3858,7 @@ mod tests {
         );
         prefs_rt.frame(0.0);
         press(&mut prefs_rt, "settings-reset-prefs");
+        press(&mut prefs_rt, "settings-confirm-reset");
         assert!(prefs_rt.state.agency.invites.is_empty());
         assert_eq!(prefs_rt.state.agency.next_invite_id, 1);
         assert!(prefs_rt.state.agency.retention.is_default());
@@ -3664,11 +3897,10 @@ mod tests {
                 "courier-administration" => {
                     assert!(rt.find("agency-node-card").is_some());
                     assert!(rt.find("agency-node-badge").is_some());
-                    assert!(rt.find("agency-role-matrix").is_some());
                     assert!(rt.find("agency-retention-card").is_some());
-                    assert!(rt.find("agency-diagnostics-card").is_some());
                     assert!(rt.find("agency-audit-card").is_some());
-                    assert!(rt.find("agency-audit-list").is_some());
+                    assert!(rt.find("admin-tech-open").is_some());
+                    assert!(rt.find("admin-advanced-open").is_some());
                 }
                 _ => {}
             }
@@ -3705,8 +3937,225 @@ mod tests {
         assert!(rt.find("agency-node-badge").is_some());
         assert!(rt.find("agency-node-status").is_some());
         assert!(rt.find("agency-audit-card").is_some());
+        assert!(rt.find("agency-audit-list").is_none());
+        rt.update(|state, _tx| {
+            state.agency.admin_tech_open = true;
+            state.agency.admin_audit_open = true;
+        });
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("agency-audit-list").is_some());
         assert!(rt.find("agency-node-row-service").is_some());
+    }
+
+    #[test]
+    fn agency_map_zoom_switches_to_manual_and_center_restores_auto_fit() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 0;
+        let auto = crate::agency::map_view(&state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-map-zoom-in").is_some());
+        assert!(rt.find("agency-map-zoom-out").is_some());
+        assert!(rt.find("agency-map-center").is_some());
+
+        press(&mut rt, "agency-map-zoom-in");
+        assert!(rt.state.agency.map_center.is_some(), "manual center");
+        assert_eq!(
+            rt.state.agency.map_zoom,
+            Some((auto.2 + 1).min(15)),
+            "manual zoom caps at street level"
+        );
+        assert_ne!(crate::agency::map_view(&rt.state), auto);
+
+        press(&mut rt, "agency-map-center");
+        assert!(rt.state.agency.map_center.is_none());
+        assert!(rt.state.agency.map_zoom.is_none());
+        assert_eq!(crate::agency::map_view(&rt.state), auto);
+
+        // Dragging pans live and keeps the manual center after release.
+        let (mx, my) = rt.find("agency-map").expect("map");
+        let drag_x = mx + 120.0;
+        let drag_y = my + 40.0;
+        let before_drag = crate::agency::map_view(&rt.state);
+        rt.pointer_down(drag_x, drag_y);
+        rt.pointer_move(drag_x + 60.0, drag_y + 20.0);
+        rt.frame(1.0 / 60.0);
+        let dragged = crate::agency::map_view(&rt.state);
+        assert_ne!(dragged, before_drag, "map pans while dragging");
+        assert!(rt.state.agency.map_center.is_some());
+        rt.pointer_up(drag_x + 60.0, drag_y + 20.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(crate::agency::map_view(&rt.state), dragged);
+
+        // Plain wheel zooms the focused map.
+        let zoom_before = dragged.2;
+        rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(drag_x, drag_y));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.agency.map_zoom,
+            Some((zoom_before + 1).min(15))
+        );
+        rt.wheel_event(rune::WheelEvent::new(0.0, 40.0).at(drag_x, drag_y));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.agency.map_zoom, Some(zoom_before));
+    }
+
+    #[test]
+    fn administration_audit_uses_virtual_rows() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 6;
+        let now = fleet_node::unix_ms();
+        state.fleet.audit = (1..=300i64)
+            .map(|id| fleet_protocol::types::AuditEvent {
+                id,
+                actor_id: "admin".into(),
+                action: "incident.updated".into(),
+                target_id: Some(format!("incident-{id}")),
+                reason: Some(format!("reason {id}")),
+                created_at: now.saturating_sub(id * 1_000),
+            })
+            .collect();
+        state.agency.admin_audit_open = true;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-audit-list").is_some());
+        assert!(rt.find("agency-audit-viewport").is_some());
+        assert!(rt.find("agency-audit-300").is_some());
+        assert!(
+            rt.find("agency-audit-1").is_none(),
+            "far-off audit rows stay unmounted"
+        );
+        rt.update(|_, tx| tx.scroll_to_instant("agency-audit-viewport", 0.0, 40_000.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.find("agency-audit-1").is_some(),
+            "scrolling mounts the oldest row"
+        );
+    }
+
+    #[test]
+    fn node_panel_picker_selects_courier_and_keeps_detail_in_sync() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 0;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-node-picker-0").is_some());
+        assert!(rt.find("agency-node-detail").is_some());
+        rt.update(|state, _tx| state.fleet.selected_member = None);
+        rt.frame(1.0 / 60.0);
+        // Effective selection still drives the detail card and picker.
+        assert!(rt.find("agency-node-detail").is_some());
+        press(&mut rt, "agency-node-picker-0");
+        assert_eq!(
+            rt.state.fleet.selected_member.as_deref(),
+            Some("member-12345678")
+        );
+    }
+
+    #[test]
+    fn node_incident_consult_opens_premium_detail_modal() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 4;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-incident-view-0").is_some());
+        press(&mut rt, "agency-incident-view-0");
+        assert!(rt.find("agency-incident-detail").is_some());
+        assert!(rt.find("agency-incident-detail-description").is_some());
+        assert!(rt.find("agency-incident-detail-timeline").is_some());
+        assert!(rt.find("agency-incident-detail-ack").is_some());
+        assert!(rt.find("agency-incident-detail-close").is_some());
+        press(&mut rt, "agency-incident-detail-close");
+        assert!(rt.find("agency-incident-detail").is_none());
+        assert!(rt.state.agency.incident_detail.is_none());
+    }
+
+    #[test]
+    fn node_roster_remove_opens_confirmation_and_revoked_rows_hide() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 1;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-node-remove-0").is_some());
+        press(&mut rt, "agency-node-remove-0");
+        assert!(rt.find("agency-confirm-form").is_some());
+        assert!(matches!(
+            rt.state.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(crate::agency_ops::ConfirmKind::RemoveNodeCourier(id))
+                if id == "member-12345678"
+        ));
+
+        // A revoked courier disappears from the active roster (the node keeps
+        // the audit record and count).
+        rt.update(|state, _tx| {
+            state.fleet.couriers[0].member.status = "revoked".into();
+            state.agency.confirm_modal = None;
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-node-courier-0").is_none());
+    }
+
+    #[test]
+    fn agency_map_never_falls_back_to_another_raster_while_panning() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 0;
+        state.cloud.enabled = true;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(
+            rt.find("agency-map-img").is_none(),
+            "interactive tile map must not flash the bundled raster"
+        );
+        assert!(rt.find("agency-node-pin-0").is_some());
+
+        let (mx, my) = rt.find("agency-map").expect("map");
+        rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(mx, my));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-map-img").is_none());
+        assert!(rt.find("agency-node-pin-0").is_some());
+    }
+
+    #[test]
+    fn settings_map_card_configures_layer_detail_follow_and_sync() {
+        let mut state = State {
+            role: Role::CourierAdmin,
+            selected: 7,
+            ..State::default()
+        };
+        state.left_tab = 7;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("settings-map-card").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 420.0));
+        rt.frame(1.0 / 60.0);
+
+        press(&mut rt, "settings-map-layer-streets");
+        assert_eq!(rt.state.map_layer, map_tiles::MapLayer::Streets);
+        press(&mut rt, "settings-map-layer-minimal");
+        assert_eq!(rt.state.map_layer, map_tiles::MapLayer::Minimal);
+        press(&mut rt, "settings-map-layer-dark");
+        assert_eq!(rt.state.map_layer, map_tiles::MapLayer::Dark);
+        assert!(rt.find("settings-map-detail-wide").is_none());
+        rt.update(|state, _tx| state.map_advanced_open = true);
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "settings-map-detail-wide");
+        assert_eq!(rt.state.map_detail, map_tiles::MapDetail::Wide);
+        press(&mut rt, "settings-map-detail-neighborhood");
+        assert_eq!(rt.state.map_detail, map_tiles::MapDetail::Neighborhood);
+
+        press(&mut rt, "settings-map-follow-manual");
+        assert!(!rt.state.map_auto_fit);
+        assert!(rt.state.agency.map_center.is_some());
+        press(&mut rt, "settings-map-follow-live");
+        assert!(rt.state.map_auto_fit);
+        assert!(rt.state.agency.map_center.is_none());
+
+        press(&mut rt, "settings-map-sync-20");
+        assert_eq!(rt.state.map_sync_secs, 20);
+        press(&mut rt, "settings-map-sync-manual");
+        assert_eq!(rt.state.map_sync_secs, 0);
     }
 
     #[test]
@@ -3913,6 +4362,7 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("settings-clear-session").is_some());
         press(&mut rt, "settings-clear-session");
+        press(&mut rt, "settings-confirm-reset");
         assert_eq!(rt.state.agency.role_view, agency_ops::FleetRole::Owner);
     }
 
@@ -3921,7 +4371,7 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 role: Role::CourierAdmin,
-                selected: 6,
+                selected: 7,
                 ..State::default()
             },
             view::view,
@@ -3929,7 +4379,9 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        assert!(rt.find("agency-location-card").is_some());
+        assert!(rt.find("settings-user-location").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 520.0));
+        rt.frame(1.0 / 60.0);
         press(&mut rt, "user-location-change");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("location-dialog").is_some(), "modal mounted for Courier admin");

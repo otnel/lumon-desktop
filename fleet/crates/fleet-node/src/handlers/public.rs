@@ -17,8 +17,12 @@ use crate::state::{blocking_store, AppState};
 pub async fn capabilities(State(state): State<AppState>, req_id: RequestId, uri: Uri) -> Response {
     let result: Result<Capabilities, ApiError> = async {
         let store = state.store.clone();
-        let (descriptor_epoch, _schema_version) =
-            blocking_store(move || store.node_descriptor()).await?;
+        let (descriptor_epoch, _schema_version, fleet) = blocking_store(move || {
+            let (epoch, schema) = store.node_descriptor()?;
+            let fleet = store.node_fleet_profile()?;
+            Ok((epoch, schema, fleet))
+        })
+        .await?;
         let admin_enabled = state.config.admin_token.is_some();
         Ok(Capabilities {
             service: SERVICE_NAME.into(),
@@ -27,6 +31,7 @@ pub async fn capabilities(State(state): State<AppState>, req_id: RequestId, uri:
             agency_id: state.config.agency_id.clone(),
             descriptor_epoch,
             issuer: state.config.issuer.clone(),
+            fleet,
             server_time: fleet_protocol::unix_millis(),
             limits: CapabilitiesLimits {
                 location_batch_events: MAX_LOCATION_BATCH_EVENTS,

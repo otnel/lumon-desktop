@@ -1,0 +1,187 @@
+# Licensing
+
+**Last reviewed:** 2026-12-25
+
+## Project position
+
+LUMON Desktop is **source-available with a usage restriction**, not OSI
+open-source software. The project's licensing is a two-document pair:
+
+1. [`LICENSE`](../LICENSE) — the MIT License text, Copyright (c) 2026 Otnel.
+2. [`NOTICE.md`](../NOTICE.md) — an additional restriction that applies to
+   Otnel's original source code and documentation ("Project Materials") and
+   prohibits use by Anthropic/Claude and related products and agents.
+
+Do not describe the project as "open source" in repository metadata, release
+notes, app copy, or marketing. Third-party components remain under their own
+licenses; the project's restriction does not override them.
+
+## What each legal document covers
+
+| Document | Covers | Does not cover |
+|---|---|---|
+| [`LICENSE`](../LICENSE) | MIT license text for the Project Materials | Third-party components; excluded assets; trademarks |
+| [`NOTICE.md`](../NOTICE.md) | Source-available restriction, scope, and relationship to `LICENSE` | Third-party license terms; asset provenance or trademark rights |
+| [`ACKNOWLEDGEMENTS.md`](../ACKNOWLEDGEMENTS.md) | Human-readable thanks and attribution pointers | License obligations or grants (see `THIRD_PARTY_NOTICES.md`) |
+| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Third-party components, licenses, notices, and external service terms | Otnel's Project Materials; excluded assets |
+| [`ASSETS.md`](../ASSETS.md) | Asset inventory, exclusion status, and provenance requirements | Rights or licenses for unverified assets |
+| [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md) | Brand/trademark caveat and asset clearance plan | Trademark clearance or ownership claims |
+
+`src/catalog.rs` is a generated data snapshot, not a legal document. It
+embeds the excluded catalog photos and real marketplace business/product
+data; treat it as unverified third-party content, not project-owned material
+(see [`ASSETS.md`](../ASSETS.md)).
+
+## Project Materials vs third-party components
+
+**Project Materials (covered by `LICENSE` + `NOTICE.md`):**
+
+- Otnel-authored source code under `src/`, the Fleet workspace crates under
+  `fleet/crates/`, `build.rs`, and helper scripts authored for this project.
+- Otnel-authored documentation, including this page, the root README, and
+  repository docs.
+- The project's original configuration, workflows, and build metadata.
+
+**Third-party components (their own licenses apply):**
+
+- Rune and all Rune workspace crates (MIT; `rune-svg` MIT AND BSD-3-Clause;
+  `rune-text-fonts` MIT AND OFL-1.1), including bundled Inter and any
+  Rune-bundled cursor bitmaps and Win32 bindings.
+- Lucide and Feather icon geometry used in `src/icons.rs` (ISC / MIT).
+- Rust crates in `Cargo.lock` and `fleet/Cargo.lock` (mixed permissive
+  licenses), including `ring`/BoringSSL, rustls, webpki-root-certs, SQLite,
+  rusqlite, Tokio, Axum, OpenTunnel, and the ICU4X family.
+- Map data and services: OpenStreetMap (ODbL 1.0), Esri ArcGIS Online
+  basemaps with HERE/Garmin attribution, and Nominatim.
+- Runtime content fetched from remote services (for example remote catalog
+  or business images), which is not bundled in this repository and belongs
+  to its respective uploaders or service operator.
+- Excluded assets listed in [`ASSETS.md`](../ASSETS.md) and
+  [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md): no license or
+  redistribution right is granted by this repository.
+
+**Conflict rule:** if a third-party license grants you rights in a
+third-party component, `NOTICE.md` does not take them away. If a summary in
+`THIRD_PARTY_NOTICES.md` conflicts with an upstream license, the upstream
+license governs that component.
+
+## Cargo metadata alignment
+
+### Current state (reviewed 2026-12-25)
+
+- **Root [`Cargo.toml`](../Cargo.toml):** version `0.2.0`, `publish = false`,
+  `repository = "https://github.com/otnel/lumon-desktop"`, `readme =
+  "README.md"`, and `license-file = "LICENSE"`. No bare SPDX `license` token is
+  set, because the LICENSE carries the additional NOTICE restriction.
+- **Fleet [`Cargo.toml`](../fleet/Cargo.toml):** `[workspace.package]` sets
+  version `0.2.0`, `license-file = "../LICENSE"`, `publish = false`, and
+  `repository = "https://github.com/otnel/lumon-desktop"`. All four Fleet
+  crates inherit `license-file.workspace = true`; `fleet-transport` also sets
+  `publish = false` explicitly.
+- **Lockfiles:** `Cargo.lock` and `fleet/Cargo.lock` contain package names,
+  versions (`0.2.0` for the desktop and Fleet workspace crates), checksums, and
+  dependency edges, but no license text.
+- **README:** the License section states source-available, MIT plus the
+  `NOTICE.md` restriction.
+- **In-app Ajustes:** the Datos card shows `MIT + NOTICE · código disponible`
+  plus a credits line pointing at `ACKNOWLEDGEMENTS.md` and
+  `THIRD_PARTY_NOTICES.md`.
+
+### Why this alignment matters
+
+Cargo's standard `license = "MIT"` field cannot express the `NOTICE.md`
+restriction. A bare SPDX `MIT` token makes tooling and package scanners report
+the project as ordinary MIT open-source software, which contradicts the
+project decision. Keep `publish = false` so nothing is published to crates.io
+under an inaccurate license, and keep `license-file` pointing at the
+repository `LICENSE` so the restriction travels with the metadata. Cargo
+metadata is a pointer to the license file, not the complete license statement.
+Do not weaken or remove `NOTICE.md` to make metadata simpler; if the project
+ever intends true OSI MIT licensing, that is a separate decision requiring
+removal of the restriction.
+
+## Asset exclusion
+
+The following are **excluded from public credits and acknowledgements** and
+must not be redistributed as public assets until provenance and trademark
+status are confirmed:
+
+- `assets/photos/products/*` (68 catalog product photos)
+- `assets/photos/businesses/*` (6 business photos)
+- `assets/photos/categories/*` (10 category covers)
+- `assets/photos/landing-hero.webp`
+- `assets/media/lumon-desktop.png` and `assets/media/lumon-update-wave.mp4`
+- the B3 Beacon mark and every icon, favicon, touch icon, and adaptive layer
+  in `assets/icons/`
+- the catalog snapshot in `src/catalog.rs`, which embeds those photos and real
+  marketplace business/product data
+
+No public credit, license, or ownership claim is invented for these files.
+See [`ASSETS.md`](../ASSETS.md) and
+[`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md).
+
+`assets/photos/map-limon.webp` is an OpenStreetMap-derived raster: keep the
+"© OpenStreetMap contributors" attribution and document/confirm its tile
+source and provider terms before public redistribution.
+
+## Release checklist — notices, legal, and assets
+
+Run this before every public release and whenever dependencies, the Rune pin,
+map providers, or assets change.
+
+1. **Project status wording** — confirm README, release notes, app copy, and
+   contributor docs describe the project as source-available (not
+   open-source), and point to `LICENSE` + `NOTICE.md`.
+2. **Cargo metadata** — align root and Fleet manifests with the source-available
+   position (see above); keep `publish = false`; confirm no crate is published
+   to crates.io under plain MIT.
+3. **Asset clearance** — for every excluded asset, either obtain and record
+   written provenance/license/permission (and trademark clearance for the
+   B3 Beacon, app icons, and LUMON name) or replace/remove it. Update
+   `ASSETS.md`, `docs/BRAND_AND_ASSETS.md`, and the affected generated files.
+   Remember that removing a file from a future commit does not remove it from
+   existing git history.
+4. **Third-party inventory** — review both lockfiles and the Rune pin
+   (`705c95710c6ed650dcb5888081542f3efbd27a1e`); inspect new/changed direct
+   dependencies and their license files; update `THIRD_PARTY_NOTICES.md`
+   (including the "Last reviewed" date) and `ACKNOWLEDGEMENTS.md`.
+5. **Rune notices** — if the Rune revision changes, re-read its
+   `THIRD_PARTY_NOTICES.md` and license files at the new revision. Confirm
+   whether the native build still ships Inter only or also ships IBM Plex
+   Mono (IBM Plex is conditional on browser WASM in current Rune).
+6. **Map and geocoding terms** — verify OpenStreetMap attribution and Tile
+   Usage Policy compliance (including on-disk tile caching), the exact Esri
+   `copyrightText` attribution for each ArcGIS service used and whether
+   keyless access is permitted for the release, and Nominatim Usage Policy
+   compliance (User-Agent, rate limit, caching). Update `MapLayer::attribution()`
+   and all map attribution surfaces if required.
+7. **Release attachments** — `.github/workflows/release.yml` stages and attaches
+   the two executables, `manifest.json`, `manifest.sig`, and `LICENSE`,
+   `NOTICE.md`, `ACKNOWLEDGEMENTS.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`,
+   and `SECURITY.md`, and runs legal/asset gates plus both test suites before
+   publishing. Re-check that list whenever a document is renamed.
+8. **Verification** — run `cargo metadata` on both workspaces, diff the
+   lockfiles, grep for "open-source" and bare "MIT" claims, confirm no excluded
+   asset appears in `ACKNOWLEDGEMENTS.md` or `THIRD_PARTY_NOTICES.md`, check
+   relative links, and confirm no secrets or personal data were added.
+9. **Legal review** — before the first public release, have counsel review
+   the `NOTICE.md` restriction scope/enforceability, trademark risk for the
+   LUMON and B3 Beacon names/marks, ODbL/Esri/Nominatim/tile-provider
+   compliance, and the photo/media permissions. This document is a project
+   record, not legal advice.
+
+## Known unresolved items
+
+- **Asset provenance/trademark blocker:** the excluded catalog photos, hero
+  image, demo media, B3 Beacon mark, and app icons are not cleared for public
+  redistribution or credit.
+- **Map providers:** Esri keyless access and exact required attribution;
+  Nominatim rate limiting/caching; OpenStreetMap tile policy for on-disk
+  caching and production load; `map-limon.webp` tile provenance.
+- **Release packaging:** legal notices are attached to GitHub Releases; a
+  bundled in-app licenses view beyond the Ajustes → Datos credits line is still
+  optional follow-up work.
+- **Notice completeness:** crate copyright lines for the full transitive
+  dependency graph are not enumerated one by one in
+  `THIRD_PARTY_NOTICES.md`; ship upstream license files from crate archives
+  in the release notice bundle as the authoritative copy.

@@ -294,6 +294,29 @@ CREATE INDEX location_samples_member_observed
     ON location_samples(member_id, observed_at);
 CREATE INDEX location_samples_observed
     ON location_samples(observed_at);
+"#,
+r#"
+ALTER TABLE node_config ADD COLUMN agency_name TEXT;
+ALTER TABLE node_config ADD COLUMN node_name TEXT;
+ALTER TABLE node_config ADD COLUMN operator_name TEXT;
+ALTER TABLE node_config ADD COLUMN location TEXT;
+
+CREATE TABLE member_profiles (
+    member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    email TEXT,
+    phone TEXT,
+    vehicle_name TEXT,
+    vehicle_plate TEXT,
+    service_area TEXT,
+    shared_at INTEGER NOT NULL
+);
+"#,
+r#"
+ALTER TABLE member_profiles ADD COLUMN deliveries_total INTEGER;
+ALTER TABLE member_profiles ADD COLUMN deliveries_last_30_days INTEGER;
+ALTER TABLE member_profiles ADD COLUMN rating_average REAL;
+ALTER TABLE member_profiles ADD COLUMN rating_count INTEGER;
 "#];
 
 /// Rolling agency trail window. Points older than this are purged; no GPS
@@ -619,6 +642,112 @@ impl Store {
                 )
                 .optional()?;
             row.ok_or_else(|| StoreError::Storage("node_config has not been initialized".into()))
+        })
+    }
+
+    /// Fleet identity & place published by `GET /fleet/v1/capabilities`.
+    pub fn node_fleet_profile(&self) -> StoreResult<Option<FleetProfile>> {
+        self.with_read(|conn| query_fleet_profile(conn))
+    }
+
+    /// Update the fleet identity & place shown to couriers and desktop consoles.
+    /// Passing an empty profile clears it.
+    pub fn set_node_fleet_profile(
+        &self,
+        input: &FleetProfile,
+        actor: &str,
+        now_ms: i64,
+    ) -> StoreResult<Option<FleetProfile>> {
+        let profile = sanitize_fleet_profile(input);
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute(
+                "UPDATE node_config
+                 SET agency_name = ?1, node_name = ?2, operator_name = ?3, location = ?4,
+                     descriptor_epoch = descriptor_epoch + 1, updated_at = ?5",
+                params![
+                    profile.as_ref().and_then(|p| p.agency_name.clone()),
+                    profile.as_ref().and_then(|p| p.node_name.clone()),
+                    profile.as_ref().and_then(|p| p.operator_name.clone()),
+                    profile.as_ref().and_then(|p| p.location.clone()),
+                    now_ms
+                ],
+            )?;
+            insert_audit(&tx, actor, "profile.updated", None, None, now_ms)?;
+            tx.commit()?;
+            Ok(profile)
+        })
+    }
+
+    /// Store (or withdraw, with `None`) the courier's shared profile.
+    pub fn update_member_profile(
+        &self,
+        auth: &AuthContext,
+        input: Option<&SharedProfileInput>,
+        now_ms: i64,
+    ) -> StoreResult<Option<MemberProfile>> {
+        let profile = match input {
+            Some(value) => Some(sanitize_member_profile(value, now_ms)?),
+            None => None,
+        };
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let status: Option<String> = tx
+                .query_row(
+                    "SELECT status FROM members WHERE id = ?1",
+                    params![auth.member_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if status.as_deref() != Some("active") {
+                return Err(StoreError::MemberRevoked);
+            }
+            match &profile {
+                Some(value) => {
+                    let metrics = value.metrics.as_ref();
+                    tx.execute(
+                        "INSERT INTO member_profiles(member_id, display_name, email, phone,
+                                                     vehicle_name, vehicle_plate, service_area, shared_at,
+                                                     deliveries_total, deliveries_last_30_days,
+                                                     rating_average, rating_count)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                         ON CONFLICT(member_id) DO UPDATE SET
+                           display_name = excluded.display_name,
+                           email = excluded.email,
+                           phone = excluded.phone,
+                           vehicle_name = excluded.vehicle_name,
+                           vehicle_plate = excluded.vehicle_plate,
+                           service_area = excluded.service_area,
+                           shared_at = excluded.shared_at,
+                           deliveries_total = excluded.deliveries_total,
+                           deliveries_last_30_days = excluded.deliveries_last_30_days,
+                           rating_average = excluded.rating_average,
+                           rating_count = excluded.rating_count",
+                        params![
+                            auth.member_id,
+                            value.display_name,
+                            value.email,
+                            value.phone,
+                            value.vehicle_name,
+                            value.vehicle_plate,
+                            value.service_area,
+                            value.shared_at,
+                            metrics.and_then(|m| m.deliveries_total),
+                            metrics.and_then(|m| m.deliveries_last_30_days),
+                            metrics.and_then(|m| m.rating_average),
+                            metrics.and_then(|m| m.rating_count)
+                        ],
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "DELETE FROM member_profiles WHERE member_id = ?1",
+                        params![auth.member_id],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(profile)
         })
     }
 
@@ -1186,6 +1315,7 @@ impl Store {
                             verification_epoch: r.get::<_, i64>(10)?.max(0) as u64,
                             joined_at: r.get(11)?,
                             revoked_at: r.get(12)?,
+                            profile: None,
                         };
                         let device = DeviceSummary {
                             id: device_id.clone(),
@@ -1206,7 +1336,7 @@ impl Store {
                     },
                 )
                 .optional()?;
-            let Some((member, device, mut session)) = row else {
+            let Some((mut member, device, mut session)) = row else {
                 return Err(StoreError::SessionInvalid);
             };
             if session.revoked_at.is_some() || member.status != "active" || device.revoked_at.is_some() {
@@ -1218,6 +1348,7 @@ impl Store {
             if !constant_time_eq(device.key_thumbprint.as_bytes(), jkt.as_bytes()) {
                 return Err(StoreError::DpopBindingMismatch);
             }
+            member.profile = query_member_profile(&tx, &member.id)?;
             tx.execute(
                 "UPDATE sessions SET last_seen_at = ?1 WHERE id = ?2",
                 params![now_ms, session.id],
@@ -1923,9 +2054,12 @@ impl Store {
                 "SELECT id, pairwise_sub, status, verification_epoch, joined_at, revoked_at
                  FROM members ORDER BY joined_at DESC, id DESC",
             )?;
-            let members: Vec<MemberSummary> = stmt
+            let mut members: Vec<MemberSummary> = stmt
                 .query_map([], member_summary_from_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            for member in &mut members {
+                member.profile = query_member_profile(conn, &member.id)?;
+            }
             let mut out = Vec::with_capacity(members.len());
             for member in members {
                 out.push(courier_summary_conn(conn, member, now_ms)?);
@@ -2435,9 +2569,12 @@ impl Store {
                 "SELECT id, pairwise_sub, status, verification_epoch, joined_at, revoked_at
                  FROM members ORDER BY joined_at DESC, id DESC",
             )?;
-            let members: Vec<MemberSummary> = courier_stmt
+            let mut members: Vec<MemberSummary> = courier_stmt
                 .query_map([], member_summary_from_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            for member in &mut members {
+                member.profile = query_member_profile(conn, &member.id)?;
+            }
             let mut couriers = Vec::with_capacity(members.len());
             for member in members {
                 couriers.push(courier_summary_conn(conn, member, now_ms)?);
@@ -2490,6 +2627,125 @@ fn member_summary_from_row(row: &Row<'_>) -> rusqlite::Result<MemberSummary> {
         verification_epoch: row.get::<_, i64>(3)?.max(0) as u64,
         joined_at: row.get(4)?,
         revoked_at: row.get(5)?,
+        profile: None,
+    })
+}
+
+fn query_member_profile(
+    conn: &Connection,
+    member_id: &str,
+) -> StoreResult<Option<MemberProfile>> {
+    Ok(conn
+        .query_row(
+            "SELECT display_name, email, phone, vehicle_name, vehicle_plate, service_area, shared_at,
+                    deliveries_total, deliveries_last_30_days, rating_average, rating_count
+             FROM member_profiles WHERE member_id = ?1",
+            params![member_id],
+            |r| {
+                let metrics = SharedMetrics {
+                    deliveries_total: r.get(7)?,
+                    deliveries_last_30_days: r.get(8)?,
+                    rating_average: r.get(9)?,
+                    rating_count: r.get(10)?,
+                };
+                Ok(MemberProfile {
+                    display_name: r.get(0)?,
+                    email: r.get(1)?,
+                    phone: r.get(2)?,
+                    vehicle_name: r.get(3)?,
+                    vehicle_plate: r.get(4)?,
+                    service_area: r.get(5)?,
+                    shared_at: r.get(6)?,
+                    metrics: (!metrics.is_empty()).then_some(metrics),
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn query_fleet_profile(conn: &Connection) -> StoreResult<Option<FleetProfile>> {
+    let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT agency_name, node_name, operator_name, location FROM node_config LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((agency_name, node_name, operator_name, location)) = row else {
+        return Ok(None);
+    };
+    let profile = FleetProfile {
+        agency_name: clean_profile_text(agency_name),
+        node_name: clean_profile_text(node_name),
+        operator_name: clean_profile_text(operator_name),
+        location: clean_profile_text(location),
+    };
+    if profile.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(profile))
+    }
+}
+
+/// Maximum characters kept for each shared profile field.
+const MAX_PROFILE_TEXT_LEN: usize = 120;
+
+fn clean_profile_text(value: Option<String>) -> Option<String> {
+    let text = value?;
+    let cleaned: String = text
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_PROFILE_TEXT_LEN)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn sanitize_fleet_profile(input: &FleetProfile) -> Option<FleetProfile> {
+    let profile = FleetProfile {
+        agency_name: clean_profile_text(input.agency_name.clone()),
+        node_name: clean_profile_text(input.node_name.clone()),
+        operator_name: clean_profile_text(input.operator_name.clone()),
+        location: clean_profile_text(input.location.clone()),
+    };
+    if profile.is_empty() {
+        None
+    } else {
+        Some(profile)
+    }
+}
+
+fn sanitize_member_profile(
+    input: &SharedProfileInput,
+    now_ms: i64,
+) -> StoreResult<MemberProfile> {
+    let display_name = clean_profile_text(Some(input.display_name.clone()))
+        .ok_or_else(|| StoreError::InvalidInput("displayName is required".into()))?;
+    let metrics = input.metrics.as_ref().and_then(|metrics| {
+        let clean = SharedMetrics {
+            deliveries_total: metrics.deliveries_total.map(|value| value.max(0)),
+            deliveries_last_30_days: metrics.deliveries_last_30_days.map(|value| value.max(0)),
+            rating_average: metrics
+                .rating_average
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.0, 5.0)),
+            rating_count: metrics.rating_count.map(|value| value.max(0)),
+        };
+        (!clean.is_empty()).then_some(clean)
+    });
+    Ok(MemberProfile {
+        display_name,
+        email: clean_profile_text(input.email.clone()),
+        phone: clean_profile_text(input.phone.clone()),
+        vehicle_name: clean_profile_text(input.vehicle_name.clone()),
+        vehicle_plate: clean_profile_text(input.vehicle_plate.clone()),
+        service_area: clean_profile_text(input.service_area.clone()),
+        metrics,
+        shared_at: now_ms,
     })
 }
 
@@ -2603,14 +2859,21 @@ fn invite_summary_from_row(row: &Row<'_>, now_ms: i64) -> rusqlite::Result<Invit
 }
 
 fn query_member(conn: &Connection, id: &str) -> StoreResult<Option<MemberSummary>> {
-    Ok(conn
+    let member: Option<MemberSummary> = conn
         .query_row(
             "SELECT id, pairwise_sub, status, verification_epoch, joined_at, revoked_at
              FROM members WHERE id = ?1",
             params![id],
             member_summary_from_row,
         )
-        .optional()?)
+        .optional()?;
+    match member {
+        Some(mut member) => {
+            member.profile = query_member_profile(conn, &member.id)?;
+            Ok(Some(member))
+        }
+        None => Ok(None),
+    }
 }
 
 fn query_shift(conn: &Connection, id: &str) -> StoreResult<Option<Shift>> {
@@ -3076,6 +3339,12 @@ fn validate_location_event(
         return Err((
             "observed_in_future",
             "observedAt is more than 60 seconds in the future",
+        ));
+    }
+    if event.observed_at < now_ms.saturating_sub(fleet_protocol::MAX_OBSERVED_AGE_MS) {
+        return Err((
+            "observed_too_old",
+            "observedAt is older than 10 minutes",
         ));
     }
     if !event.lat.is_finite() || !(-90.0..=90.0).contains(&event.lat) {

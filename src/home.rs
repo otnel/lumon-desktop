@@ -15,7 +15,6 @@
 //! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled);
 //! search, distances and per-category/business buckets come from `src/index.rs`.
 
-use std::time::Duration;
 
 use rune::{
     Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
@@ -65,7 +64,11 @@ pub fn home_panel(s: &State, t: &Tokens) -> El {
 }
 
 fn marketplace_home(s: &State, t: &Tokens) -> El {
-    let (searching, matched) = matching_products(s);
+    if catalog::products().is_empty() || catalog::businesses().is_empty() {
+        return panel_shell("panel-left", t).child(catalog_wait_panel(s, t));
+    }
+    let searching = !s.search.text.trim().is_empty();
+    let matched = s.results.home(s, || matching_products(s));
     let scroll = col()
         .key("home-scroll")
         .grow(1.0)
@@ -74,7 +77,7 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
-        .gap(18.0);
+        .gap(24.0);
 
     let content = if searching {
         // Search mode: the global query replaces the editorial sections and
@@ -88,7 +91,7 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         }
         results
     } else {
-        // Default discovery order: compact hero → search → categories →
+        // Default discovery order: search → compact hero → categories →
         // bounded products (first full product card visible without scroll) →
         // businesses → picks → reorder → recent.
         scroll
@@ -173,6 +176,57 @@ pub(crate) fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
     }
 }
 
+/// Shown by Cliente marketplace surfaces while the live LUMON catalog is
+/// downloading or when it could not be reached.
+pub(crate) fn catalog_wait_panel(s: &State, t: &Tokens) -> El {
+    let loading = !s.cloud.enabled || s.cloud.catalog_loading;
+    let mut block = col()
+        .key("catalog-loading")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .center()
+        .gap(10.0)
+        .child(
+            icon(&STORE_ICON, 34.0).color(if loading { t.text_secondary } else { t.danger }),
+        )
+        .child(
+            text(if loading {
+                "Cargando el catálogo de LUMON…"
+            } else {
+                "No pudimos cargar el catálogo"
+            })
+            .font(theme::SECTION_TITLE)
+            .color(t.text)
+            .align(Align::Center),
+        )
+        .child(
+            text(if loading {
+                "Descargando negocios y productos desde LUMON."
+            } else {
+                "Revisa tu conexión e intenta de nuevo."
+            })
+            .font(theme::BODY)
+            .color(t.text_secondary)
+            .max_w(360.0)
+            .wrap()
+            .align(Align::Center),
+        );
+    if !loading {
+        block = block.child(crate::ui::button(
+            "catalog-retry",
+            "Reintentar",
+            None,
+            crate::ui::ButtonTone::Primary,
+            crate::ui::ButtonSize::Regular,
+            None,
+            t,
+            |state| crate::cloud::retry_live_catalog(state),
+        ));
+    }
+    block
+}
+
 /// Quiet count caption next to a section title.
 pub(crate) fn count_pill(label: String, t: &Tokens) -> El {
     crate::ui::count_text(label, t)
@@ -219,7 +273,7 @@ fn photo_top_scrim(height: f32, t: &Tokens) -> El {
 }
 
 /// Hero slide count for the compact home banner.
-const HERO_SLIDES: usize = 3;
+pub(crate) const HERO_SLIDES: usize = 3;
 /// Compact hero height: an editorial banner, not a full landing block.
 const HERO_H: f32 = 144.0;
 /// Visible gap between hero dot pills.
@@ -233,7 +287,7 @@ const HERO_OVERLAY_W: f32 = 172.0;
 /// Hero carousel slide: a real catalog subject (featured product, top
 /// category or nearest business) with its own copy, photo, overlay card and
 /// primary call to action.
-struct HeroSlide {
+pub(crate) struct HeroSlide {
     title: String,
     caption: String,
     cta_label: String,
@@ -244,10 +298,8 @@ struct HeroSlide {
 }
 
 fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
-    let listed = product_categories();
-    let (cat_name, cat_count, cat_first) = listed
-        .first()
-        .cloned()
+    let (cat_name, cat_count, cat_first) = index::categories().first()
+        .map(|c| (c.name.to_owned(), c.count, c.first_idx))
         .unwrap_or_else(|| ("Categorías".to_string(), 0, 0));
 
     let nearest = (0..catalog::businesses().len()).min_by(|&a, &b| {
@@ -306,10 +358,10 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
     ]
 }
 
-fn hero_slide_photo<'a>(s: &'a State, slide: usize, slide_idx: usize) -> Option<&'a rune::Image> {
+fn hero_slide_photo(s: &State, slide: usize, slide_idx: usize) -> Option<rune::Image> {
     let photos = s.photos.as_ref()?;
     match slide {
-        0 => Some(photos.hero()),
+        0 => Some(photos.hero().clone()),
         1 => photos.product(slide_idx),
         _ => photos.business(slide_idx),
     }
@@ -329,8 +381,8 @@ fn hero_arrow(
             .help(label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .size(26.0, 26.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .size(32.0, 32.0)
             .radius(13.0)
             .center()
             .fill(t.panel)
@@ -348,7 +400,7 @@ fn hero_arrow(
 /// soft accent glow, slowly turning conic light, top hairline, a single
 /// primary CTA and slide controls (arrows + dots). Keeps the carousel keys.
 fn hero(s: &State, t: &Tokens) -> El {
-    let slides = hero_slides(s);
+    let slides = s.results.hero.get(s, || hero_slides(s));
     let active = s.hero_slide % HERO_SLIDES;
     let slide = &slides[active];
     let slide_idx = slide.slide_idx;
@@ -360,7 +412,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .label(slide.cta_label.clone())
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .shrink()
             .min_w(0.0)
             .h(40.0)
@@ -405,7 +457,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .label("Explorar todo el catálogo")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(40.0)
             .px(10.0)
             .radius(10.0)
@@ -467,7 +519,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .label(format!("{} — {}", slide.card_title, slide.card_meta))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .absolute(-64.0, 24.0)
             .w(HERO_OVERLAY_W)
             .padding(10.0)
@@ -532,7 +584,7 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .checked(on)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .size(hit_w, 28.0)
                 .radius(12.0)
                 .center()
@@ -612,7 +664,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             el().key("hero-photo")
                 .w_frac(0.38)
                 .h_full()
-                .child(image_el(hero_slide_photo(s, active, slide.slide_idx), t))
+                .child(image_el(hero_slide_photo(s, active, slide.slide_idx).as_ref(), t))
                 .child(photo_top_scrim(64.0, t))
                 .child(photo_scrim(HERO_H - 48.0, 48.0, t))
                 .child(card)
@@ -627,13 +679,13 @@ fn top_row(s: &State, t: &Tokens) -> El {
     let mut search = row()
         .key("home-search")
         .grow(1.0)
-        .min_w(180.0)
-        .h(46.0)
-        .radius(23.0)
+        .min_w(178.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .focus_within_ring_except("search-clear")
         .px(15.0)
         .gap(10.0)
@@ -663,8 +715,8 @@ fn top_row(s: &State, t: &Tokens) -> El {
                 .help("Limpiar búsqueda")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
-                .size(26.0, 26.0)
+                .focus_ring(2.0, 2.0, t.focus)
+                .size(32.0, 32.0)
                 .radius(13.0)
                 .center()
                 .fill(t.control_strong)
@@ -682,11 +734,11 @@ fn top_row(s: &State, t: &Tokens) -> El {
             .label(format!("Cambiar ubicación, actual: {}", location_label))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(46.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(40.0)
             .px(12.0)
             .gap(8.0)
-            .radius(23.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -709,7 +761,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
                             .font(theme::CHIP_SUB)
                             .color(t.text_secondary),
                     )
-                    .child(text(location_label).font(theme::CHIP_TITLE).color(t.text)),
+                    .child(text(location_label.clone()).font(theme::CHIP_TITLE).color(t.text).max_w(175.0).truncate().help_when_truncated(location_label)),
             )
             .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary)),
     );
@@ -717,6 +769,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
     row()
         .key("home-top")
         .w_full()
+        .flex_wrap()
         .gap(10.0)
         .center_y()
         .child(search)
@@ -736,14 +789,14 @@ fn selected_category(s: &State) -> Option<String> {
     if s.category == 0 {
         None
     } else {
-        product_categories()
+        index::categories()
             .get(s.category - 1)
-            .map(|(name, _, _)| name.clone())
+            .map(|c| c.name.to_owned())
     }
 }
 
 fn categories(s: &State, t: &Tokens) -> El {
-    let listed = product_categories();
+    let listed = index::categories();
     let all_active = s.category == 0;
 
     let all_pill = interactive(
@@ -754,32 +807,30 @@ fn categories(s: &State, t: &Tokens) -> El {
             .checked(all_active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(40.0)
             .px(14.0)
             .gap(6.0)
             .radius(20.0)
             .center_y()
-            .fill(if all_active { t.accent } else { t.control })
-            .border(1.0, if all_active { t.accent } else { t.panel_border })
+            .fill(if all_active { t.accent_soft } else { t.control })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
             .hover_fill(if all_active {
-                t.accent_hover
+                t.accent_wash
             } else {
                 t.control_strong
             })
-            .hover_border(if all_active { t.accent_hover } else { t.accent })
-            .press_fill(if all_active { t.accent_press } else { t.press })
-            .press_border(if all_active { t.accent_press } else { t.accent })
+            .press_fill(if all_active { t.accent_wash } else { t.press })
             .hover_group()
             .on_press(|state: &mut State| {
                 state.category = 0;
                 state.business_filter = None;
             })
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
-                t.on_accent
+                t.accent_text
             } else {
                 t.text
             })),
@@ -818,18 +869,12 @@ fn categories(s: &State, t: &Tokens) -> El {
         .scroll_x_wheel(true)
         .scroll_edge_fade(28.0)
         .gap(8.0)
-        .on_scroll_offset_state(
-            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-                if observe_ticker(&mut state.categories_ticker, pos, tx.clock()) {
-                    tx.request_poll();
-                }
-            },
-        )
         .child(all_pill);
-    for (idx, (name, count, first_idx)) in listed.iter().enumerate() {
+    for (idx, info) in listed.iter().enumerate().take(16) {
+        let (name, count, first_idx) = (info.name, info.count, info.first_idx);
         let selected = s.category == idx + 1;
-        let fg = if selected { t.on_accent } else { t.text };
-        let thumb = image_el(s.photos.as_ref().and_then(|p| p.product(*first_idx)), t);
+        let fg = if selected { t.accent_text } else { t.text };
+        let thumb = image_el(s.photos.as_ref().and_then(|p| p.product(first_idx)).as_ref(), t);
         let count_label = match count {
             1 => "1 producto".to_string(),
             n => format!("{n} productos"),
@@ -843,26 +888,24 @@ fn categories(s: &State, t: &Tokens) -> El {
                 .checked(selected)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(40.0)
                 .pl(5.0)
                 .pr(13.0)
                 .gap(8.0)
                 .radius(20.0)
                 .center_y()
-                .fill(if selected { t.accent } else { t.control })
-                .border(1.0, if selected { t.accent } else { t.panel_border })
+                .fill(if selected { t.accent_soft } else { t.control })
+                .border(1.0, t.panel_border)
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(if selected {
-                    t.accent_hover
+                    t.accent_wash
                 } else {
                     t.control_strong
                 })
-                .hover_border(if selected { t.accent_hover } else { t.accent })
-                .press_fill(if selected { t.accent_press } else { t.press })
-                .press_border(if selected { t.accent_press } else { t.accent })
+                .press_fill(if selected { t.accent_wash } else { t.press })
                 .hover_group()
                 .on_press(move |state: &mut State| {
                     state.category = idx + 1;
@@ -874,28 +917,21 @@ fn categories(s: &State, t: &Tokens) -> El {
                         .radius(15.0)
                         .clip_rounded(15.0)
                         .fill(t.control_strong)
-                        .border(
-                            1.0,
-                            if selected {
-                                t.on_accent.alpha(0.45)
-                            } else {
-                                t.panel_border
-                            },
-                        )
+                        .border(1.0, t.panel_border)
                         .border_layout()
                         .child(thumb),
                 )
-                .child(text(name.clone()).font(theme::TAB_LABEL).color(fg))
+                .child(text(name).font(theme::TAB_LABEL).color(fg))
                 .child(
                     text(count.to_string())
                         .font(theme::CHIP_SUB)
                         .color(if selected {
-                            t.on_accent.alpha(0.78)
+                            t.accent_text
                         } else {
                             t.text_secondary
                         })
                         .group_color(if selected {
-                            t.on_accent.alpha(0.78)
+                            t.accent_text
                         } else {
                             t.text
                         }),
@@ -941,9 +977,9 @@ fn see_all_action(
             .label(label)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .shrink()
-            .h(28.0)
+            .h(32.0)
             .px(10.0)
             .gap(4.0)
             .radius(14.0)
@@ -975,7 +1011,7 @@ fn filter_chip(
             .label(aria)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .shrink()
             .h(26.0)
             .px(10.0)
@@ -1026,7 +1062,7 @@ fn search_tier(product: &Product, folded_query: &str) -> u8 {
 /// Products matching the home search query and active filters, already ordered
 /// for `s.sort`: search relevance (ties broken by distance), price ascending or
 /// price descending. With an empty query the list stays in catalog order.
-fn matching_products(s: &State) -> (bool, Vec<usize>) {
+fn matching_products(s: &State) -> Vec<usize> {
     let raw = s.search.text.trim();
     let searching = !raw.is_empty();
     let category = selected_category(s);
@@ -1034,11 +1070,14 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
         .business_filter
         .and_then(|idx| catalog::businesses().get(idx))
         .map(|b| b.name);
+    let favorites = s.only_favorites.then(|| {
+        s.favorites.iter().copied().collect::<std::collections::HashSet<_>>()
+    });
     let passes = |idx: usize| -> bool {
         let Some(product) = catalog::products().get(idx) else {
             return false;
         };
-        if s.only_favorites && !s.favorites.contains(&idx) {
+        if favorites.as_ref().is_some_and(|set| !set.contains(&idx)) {
             return false;
         }
         if category
@@ -1083,7 +1122,7 @@ fn matching_products(s: &State) -> (bool, Vec<usize>) {
         }
         _ => {}
     }
-    (searching, hits)
+    hits
 }
 
 /// Bounded product section shared by the default home and search mode: true
@@ -1205,14 +1244,14 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
             .checked(fav_active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(28.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
             .px(10.0)
             .gap(5.0)
             .radius(14.0)
             .center_y()
             .fill(if fav_active { t.accent_soft } else { t.control })
-            .border(1.0, if fav_active { t.accent.alpha(0.4) } else { t.panel_border })
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -1250,18 +1289,18 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 .checked(active)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
-                .h(28.0)
+                .focus_ring(2.0, 2.0, t.focus)
+                .h(32.0)
                 .px(12.0)
                 .radius(14.0)
                 .center_y()
                 .fill(if active { t.accent_soft } else { t.control })
-                .border(1.0, if active { t.accent.alpha(0.4) } else { t.panel_border })
+                .border(1.0, t.panel_border)
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
                 .hover_fill(t.control_strong)
-                .hover_border(if active { t.accent.alpha(0.4) } else { t.panel_border })
+                .hover_border(t.panel_border)
                 .on_press(move |state: &mut State| state.sort = idx)
                 .child(
                     text(*label)
@@ -1311,7 +1350,7 @@ fn products_empty(searching: bool, t: &Tokens) -> El {
                 .label("Limpiar filtros")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(34.0)
                 .px(14.0)
                 .gap(6.0)
@@ -1358,24 +1397,45 @@ fn product_card_grid(s: &State, idx: usize, p: &Product, t: &Tokens) -> El {
     )
 }
 
+const BUSINESS_PREVIEW: usize = 12;
+
+fn rank_business_strip(items: &mut [(usize, &Business, f32)]) {
+    let nearest = |a: &(usize, &Business, f32), b: &(usize, &Business, f32)| {
+        a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0))
+    };
+    if items.len() > BUSINESS_PREVIEW {
+        items.select_nth_unstable_by(BUSINESS_PREVIEW, nearest);
+    }
+    let shown = BUSINESS_PREVIEW.min(items.len());
+    items[..shown].sort_unstable_by(nearest);
+}
+
 /// Distance-sorted business strip for the default home (query empty). Cards
 /// open the business storefront (`business_view`) instead of filtering.
 fn businesses(s: &State, t: &Tokens) -> El {
-    let category = selected_category(s);
-    let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| {
-            category.as_deref().is_none_or(|name| {
-                index::business_products(*idx)
-                    .iter()
-                    .any(|&p| catalog::products()[p].category == name)
+    let visible = s.results.nearby.get(s, || {
+        let category = selected_category(s);
+        let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| {
+                category.as_deref().is_none_or(|name| {
+                    index::business_products(*idx)
+                        .iter()
+                        .any(|&p| catalog::products()[p].category == name)
+                })
             })
-        })
-        .map(|(idx, b)| (idx, b, index::business_distance(location::user_point(s), idx)))
-        .collect();
-    visible.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
-
+            .map(|(idx, b)| {
+                (
+                    idx,
+                    b,
+                    index::business_distance(location::user_point(s), idx),
+                )
+            })
+            .collect();
+        rank_business_strip(&mut visible);
+        visible
+    });
     let count = business_count_label(visible.len());
     let body = if visible.is_empty() {
         empty_state(
@@ -1384,7 +1444,7 @@ fn businesses(s: &State, t: &Tokens) -> El {
             t,
         )
     } else {
-        business_strip(s, visible, t)
+        business_strip(s, &visible, t)
     };
 
     col()
@@ -1416,37 +1476,47 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
     if folded.is_empty() {
         return None;
     }
-    let category = selected_category(s);
-    let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
-        .iter()
-        .enumerate()
-        .filter(|(idx, b)| {
-            if s.business_filter.is_some_and(|filtered| filtered != *idx) {
-                return false;
-            }
-            let products = index::business_products(*idx);
-            if let Some(name) = category.as_deref() {
-                if !products
-                    .iter()
-                    .any(|&p| catalog::products()[p].category == name)
-                {
+    let visible = s.results.nearby.get(s, || {
+        let matched: std::collections::HashSet<_> = matched_products.iter().copied().collect();
+        let category = selected_category(s);
+        let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
+            .iter()
+            .enumerate()
+            .filter(|(idx, b)| {
+                if s.business_filter.is_some_and(|filtered| filtered != *idx) {
                     return false;
                 }
-            }
-            if s.only_favorites && !products.iter().any(|p| s.favorites.contains(p)) {
-                return false;
-            }
-            let text_hit =
-                index::fold(b.name).contains(&folded) || index::fold(b.category).contains(&folded);
-            let product_hit = products.iter().any(|p| matched_products.contains(p));
-            text_hit || product_hit
-        })
-        .map(|(idx, b)| (idx, b, index::business_distance(location::user_point(s), idx)))
-        .collect();
+                let products = index::business_products(*idx);
+                if let Some(name) = category.as_deref() {
+                    if !products
+                        .iter()
+                        .any(|&p| catalog::products()[p].category == name)
+                    {
+                        return false;
+                    }
+                }
+                if s.only_favorites && !products.iter().any(|p| s.favorites.contains(p)) {
+                    return false;
+                }
+                let text_hit = index::fold(b.name).contains(&folded)
+                    || index::fold(b.category).contains(&folded);
+                let product_hit = products.iter().any(|p| matched.contains(p));
+                text_hit || product_hit
+            })
+            .map(|(idx, b)| {
+                (
+                    idx,
+                    b,
+                    index::business_distance(location::user_point(s), idx),
+                )
+            })
+            .collect();
+        rank_business_strip(&mut visible);
+        visible
+    });
     if visible.is_empty() {
         return None;
     }
-    visible.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
     let count = business_count_label(visible.len());
     Some(
         col()
@@ -1463,152 +1533,22 @@ fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Optio
                     .child(section_heading("DESCUBRE", "Negocios", t))
                     .child(count_pill(count, t)),
             )
-            .child(business_strip(s, visible, t)),
+            .child(business_strip(s, &visible, t)),
     )
 }
 
-fn business_strip(s: &State, visible: Vec<(usize, &Business, f32)>, t: &Tokens) -> El {
+fn business_strip(s: &State, visible: &[(usize, &Business, f32)], t: &Tokens) -> El {
     let mut grid = row()
         .key("business-grid")
         .w_full()
         .scroll_x()
         .scroll_x_wheel(true)
         .scroll_edge_fade(28.0)
-        .gap(10.0)
-        .on_scroll_offset_state(
-            |state: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx| {
-                if observe_ticker(&mut state.home_biz_ticker, pos, tx.clock()) {
-                    tx.request_poll();
-                }
-            },
-        );
-    for (idx, business, km) in visible.into_iter().take(12) {
+        .gap(10.0);
+    for &(idx, business, km) in visible.iter().take(BUSINESS_PREVIEW) {
         grid = grid.child(business_card(s, idx, business, km, t));
     }
     grid
-}
-
-/// Slow odometer state for a horizontal product/business strip.
-#[derive(Clone, Copy, Debug)]
-pub struct Ticker {
-    pub x: f32,
-    pub max: f32,
-    pub dir: f32,
-    pub hold_until: f64,
-    pub at: f64,
-}
-
-impl Default for Ticker {
-    fn default() -> Self {
-        Self {
-            x: 0.0,
-            max: 0.0,
-            dir: 1.0,
-            hold_until: 0.0,
-            at: 0.0,
-        }
-    }
-}
-
-/// Track one horizontal ticker viewport. Returns true when its range changed so
-/// the caller can request a poll and launch the slow glide.
-pub fn observe_ticker(ticker: &mut Ticker, pos: rune::ScrollPos, clock: f64) -> bool {
-    let mut changed = false;
-    if (pos.max[0] - ticker.max).abs() > 0.5 {
-        ticker.max = pos.max[0];
-        changed = true;
-    }
-    if matches!(
-        pos.source,
-        rune::ScrollSource::Direct
-            | rune::ScrollSource::Momentum
-            | rune::ScrollSource::EdgeReturn
-    ) {
-        ticker.x = pos.offset[0];
-        ticker.hold_until = clock + 2.5;
-        ticker.at = 0.0;
-        ticker.dir = if ticker.x < pos.max[0] / 2.0 { 1.0 } else { -1.0 };
-    }
-    changed
-}
-
-fn advance_ticker(ticker: &mut Ticker, key: &str, clock: f64, tx: &mut rune::Tx) -> bool {
-    if ticker.max <= 1.0 {
-        ticker.at = clock;
-        return false;
-    }
-    if ticker.hold_until > clock {
-        ticker.at = clock;
-        let wait = (ticker.hold_until - clock).clamp(0.05, 0.25);
-        tx.wake_after(Duration::from_secs_f64(wait));
-        return false;
-    }
-    // 24 fps content on a 60 Hz UI: one discrete odometer step per 1/24 s.
-    const TICK_SECS: f64 = 1.0 / 24.0;
-    const SPEED: f32 = 24.0;
-    if ticker.at <= 0.0 {
-        ticker.at = clock;
-        tx.wake_after(Duration::from_secs_f64(TICK_SECS));
-        return false;
-    }
-    let elapsed = (clock - ticker.at).max(0.0);
-    if elapsed < TICK_SECS * 0.9 {
-        tx.wake_after(Duration::from_secs_f64(TICK_SECS - elapsed));
-        return false;
-    }
-    // Catch up whole 24 Hz ticks if the frame loop was delayed; never speed up
-    // beyond one constant step per tick.
-    let steps = ((elapsed / TICK_SECS).floor() as u32).clamp(1, 4) as f32;
-    ticker.at += f64::from(steps) * TICK_SECS;
-    let next_wait = (TICK_SECS - (clock - ticker.at).max(0.0)).max(0.004);
-    tx.wake_after(Duration::from_secs_f64(next_wait));
-    let step = SPEED * TICK_SECS as f32 * steps;
-    let max = ticker.max.max(1.0);
-    let mut x = ticker.x + ticker.dir * step;
-    if x >= max - 0.01 {
-        x = max;
-        ticker.dir = -1.0;
-    } else if x <= 0.01 {
-        x = 0.0;
-        ticker.dir = 1.0;
-    }
-    if (x - ticker.x).abs() < 0.001 {
-        return false;
-    }
-    ticker.x = x;
-    tx.scroll_to_x(key, x);
-    true
-}
-
-/// Slow odometer tickers for horizontal product/business strips on Cliente
-/// Inicio. The content rolls at 24 fps (one 1 px step per tick) while Rune
-/// keeps the UI at 60 Hz. User wheel/drag pauses the drift.
-pub fn advance_tickers(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
-    let on_home = s.role == Role::Cliente
-        && s.selected == 0
-        && s.business_view.is_none()
-        && s.search.text.trim().is_empty();
-    let on_storefront = s.role == Role::Cliente && s.business_view.is_some();
-    if !on_home {
-        s.home_biz_ticker = Ticker::default();
-        s.categories_ticker = Ticker::default();
-        s.picks_ticker = Ticker::default();
-        s.recent_ticker = Ticker::default();
-        s.reorder_ticker = Ticker::default();
-    } else {
-        let _ = advance_ticker(&mut s.home_biz_ticker, "business-grid", clock, tx);
-        let _ = advance_ticker(&mut s.categories_ticker, "categories", clock, tx);
-        let _ = advance_ticker(&mut s.picks_ticker, "picks-row", clock, tx);
-        let _ = advance_ticker(&mut s.recent_ticker, "recent-row", clock, tx);
-        let _ = advance_ticker(&mut s.reorder_ticker, "reorder-row", clock, tx);
-    }
-    if on_storefront {
-        let _ = advance_ticker(&mut s.storefront_cats_ticker, "storefront-cats", clock, tx);
-    } else {
-        s.storefront_cats_ticker = Ticker::default();
-    }
-    // Scroll requests schedule their own redraw; poll itself does not commit a view.
-    false
 }
 
 fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El {
@@ -1617,6 +1557,9 @@ fn business_card(s: &State, idx: usize, b: &Business, km: f32, t: &Tokens) -> El
 
 /// Favoritos panel (Cliente): products hearted from the product window.
 pub fn favorites_panel(s: &State, t: &Tokens) -> El {
+    if catalog::products().is_empty() || catalog::businesses().is_empty() {
+        return panel_shell("panel-left", t).child(catalog_wait_panel(s, t));
+    }
     let favs: Vec<(usize, &Product)> = s
         .favorites
         .iter()
@@ -1661,8 +1604,8 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                                     .label("Vaciar favoritos")
                                     .focusable(true)
                                     .press_on_return()
-                                    .focus_ring(2.0, 2.0, t.accent)
-                                    .h(28.0)
+                                    .focus_ring(2.0, 2.0, t.focus)
+                                    .h(32.0)
                                     .px(12.0)
                                     .radius(14.0)
                                     .center_y()
@@ -1723,7 +1666,7 @@ pub fn favorites_panel(s: &State, t: &Tokens) -> El {
                             .label("Explorar")
                             .focusable(true)
                             .press_on_return()
-                            .focus_ring(2.0, 2.0, t.accent)
+                            .focus_ring(2.0, 2.0, t.focus)
                             .h(34.0)
                             .px(16.0)
                             .radius(17.0)
@@ -1774,7 +1717,7 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
                 .label("Limpiar filtros")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(34.0)
                 .px(14.0)
                 .gap(6.0)

@@ -324,3 +324,34 @@ pub async fn me(
     .await;
     json_response(StatusCode::OK, &req_id, uri.path(), result)
 }
+
+/// `PUT /fleet/v1/me/profile`: share (or withdraw, with `profile: null`) the
+/// courier's personal details with the fleet's LUMON Desktop console. The
+/// actor always comes from the verified session, never the body.
+pub async fn update_profile(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result: Result<ProfileUpdateResponse, ApiError> = async {
+        let req: ProfileUpdateRequest =
+            parse_json(&body, 8 * 1024, "profile update request")?;
+        let (now_secs, now_ms) = now_pair();
+        let auth = authenticate(&state, &method, &uri, &headers, now_secs, now_ms)?;
+        let store = state.store.clone();
+        let input = req.profile;
+        let profile = blocking_store(move || {
+            store.update_member_profile(&auth, input.as_ref(), now_ms)
+        })
+        .await?;
+        Ok(ProfileUpdateResponse {
+            profile,
+            server_time: now_ms,
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}

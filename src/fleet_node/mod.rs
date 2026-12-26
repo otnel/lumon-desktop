@@ -19,16 +19,17 @@ mod model;
 
 pub use actions::{
     create_incident, create_invite, delete_invite, patch_incident, poll, request_refresh,
-    request_retention, revoke_invite, startup,
+    request_retention, revoke_courier, revoke_invite, startup, sync_fleet_identity,
 };
-pub use config::{FleetConfig, FUTURE_SKEW_MS, STALE_AFTER_MS};
+pub use config::{FleetConfig, FUTURE_SKEW_MS, LAST_KNOWN_AFTER_MS, STALE_AFTER_MS};
 pub use managed::activate_local;
 pub use model::{
-    ActionKind, CourierFix, CreatedInvite, FleetEvent, FleetState, FleetStatus, LiveFrame,
-    RestBundle, courier_fix, courier_label, format_node_timestamp, node_category_label,
-    node_incident_filter_matches, node_incident_status_label,
-    node_invite_status, node_invite_status_label, node_severity, node_time_secs,
-    parse_live_frame, qr_runs, short_id, unix_ms, validate_qr,
+    ActionKind, CourierFix, CreatedInvite, FleetEvent, FleetState, FleetStatus, LastKnown,
+    LiveFrame, RestBundle, courier_fix, courier_label, courier_last_known,
+    courier_metrics_summary, courier_shared_contact_lines, courier_shared_summary,
+    format_node_timestamp, node_category_label, node_incident_filter_matches,
+    node_incident_status_label, node_invite_status, node_invite_status_label, node_severity,
+    node_time_secs, parse_live_frame, qr_runs, relative_age_label, short_id, unix_ms, validate_qr,
 };
 
 #[cfg(test)]

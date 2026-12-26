@@ -11,7 +11,7 @@
 // Key generation (maintainers only; never commit the private key):
 //   node scripts/release_manifest.mjs keygen
 // Store PRIVATE_KEY_BASE64 as the GitHub Actions secret UPDATE_SIGNING_KEY and
-// put PUBLIC_KEY_HEX into src/updater/verify.rs only when rotating the key.
+// put UPDATE_PUBLIC_KEY_HEX into src/updater/verify.rs only when rotating the key.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -54,7 +54,7 @@ function keygen() {
   const privateDer = privateKey.export({ format: "der", type: "pkcs8" });
   const publicSpki = publicKey.export({ format: "der", type: "spki" });
   const publicRaw = publicSpki.subarray(publicSpki.length - 32);
-  console.log(`PUBLIC_KEY_HEX=${publicRaw.toString("hex")}`);
+  console.log(`UPDATE_PUBLIC_KEY_HEX=${publicRaw.toString("hex")}`);
   console.log(`PRIVATE_KEY_BASE64=${privateDer.toString("base64")}`);
   console.log("Store PRIVATE_KEY_BASE64 as the GitHub secret UPDATE_SIGNING_KEY; never commit it.");
 }

@@ -5,23 +5,29 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   windows-release:
+    name: Windows release
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -30,27 +36,61 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          cargo_version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$cargo_version" ]; then
+            echo "::error::could not read [package].version from Cargo.toml"
+            exit 1
+          fi
           if [ "$version" != "$cargo_version" ]; then
-            echo "Tag version ($version) does not match Cargo.toml ($cargo_version)" >&2
+            echo "::error::Tag version ($version) does not match Cargo.toml ($cargo_version)"
             exit 1
           fi
 
-      - name: Build Fleet Node sidecar
-        shell: bash
-        run: cargo build --release --manifest-path fleet/Cargo.toml -p fleet-node
-
-      - name: Build desktop app
-        shell: bash
-        run: cargo build --release
-
-      - name: Stage release binaries
+      - name: Verify legal documents and asset clearance
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/update
+          for doc in PRIVACY.md SECURITY.md TERMS.md; do
+            if grep -nEi '\[[^]]*placeholder|Maintainer placeholder|OPERATOR LEGAL NAME|Effective date placeholder' "$doc"; then
+              echo "::error::$doc still contains placeholder text; complete it before publishing a release"
+              exit 1
+            fi
+          done
+          if grep -nE '\| \*\*Excluded\*\*' ASSETS.md; then
+            echo "::error::ASSETS.md still lists excluded assets; clear or replace their provenance/trademark status before a public release"
+            exit 1
+          fi
+
+      - name: Run desktop tests
+        shell: bash
+        run: cargo test --locked
+
+      - name: Run Fleet Node tests
+        shell: bash
+        run: cargo test --locked --manifest-path fleet/Cargo.toml
+
+      - name: Build Fleet Node sidecar
+        shell: bash
+        run: cargo build --release --locked --manifest-path fleet/Cargo.toml -p fleet-node
+
+      - name: Build desktop app
+        shell: bash
+        run: cargo build --release --locked
+
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/update dist/legal
           cp target/release/lumon-desktop.exe dist/lumon-desktop.exe
           cp fleet/target/release/fleet-node.exe dist/fleet-node.exe
+          for doc in LICENSE NOTICE.md ACKNOWLEDGEMENTS.md THIRD_PARTY_NOTICES.md PRIVACY.md SECURITY.md; do
+            if [ ! -s "$doc" ]; then
+              echo "::error::required release document is missing or empty: $doc" >&2
+              exit 1
+            fi
+            cp "$doc" "dist/legal/$doc"
+          done
 
       - name: Build and sign update manifest
         shell: bash
@@ -58,6 +98,10 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::UPDATE_SIGNING_KEY secret is not configured; refusing to publish an unsigned release." >&2
+            exit 1
+          fi
           version="${GITHUB_REF_NAME#v}"
           node scripts/release_manifest.mjs build \
             --version "$version" \
@@ -66,6 +110,72 @@ jobs:
             --fleet-node dist/fleet-node.exe \
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
             --out dist/update
+
+      - name: Verify manifest signature and artifact integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import crypto from "node:crypto";
+          import fs from "node:fs";
+
+          const fail = (message) => {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          };
+
+          const verifySource = fs.readFileSync("src/updater/verify.rs", "utf8");
+          const keyMatch = verifySource.match(/UPDATE_PUBLIC_KEY_HEX:\s*&str\s*=\s*"([0-9a-f]{64})"/);
+          if (!keyMatch) fail("could not read the embedded update public key from src/updater/verify.rs");
+
+          const manifestBytes = fs.readFileSync("dist/update/manifest.json");
+          const signatureHex = fs.readFileSync("dist/update/manifest.sig", "utf8").trim();
+          if (!/^[0-9a-f]{128}$/.test(signatureHex)) {
+            fail("manifest.sig is not a 128-character hex Ed25519 signature");
+          }
+
+          const publicKey = crypto.createPublicKey({
+            key: {
+              kty: "OKP",
+              crv: "Ed25519",
+              x: Buffer.from(keyMatch[1], "hex").toString("base64url"),
+            },
+            format: "jwk",
+          });
+          const signatureOk = crypto.verify(
+            null,
+            manifestBytes,
+            publicKey,
+            Buffer.from(signatureHex, "hex"),
+          );
+          if (!signatureOk) fail("manifest signature does not verify against the embedded update public key");
+
+          const manifest = JSON.parse(manifestBytes.toString("utf8"));
+          const tag = process.env.GITHUB_REF_NAME;
+          const expectedVersion = tag.replace(/^v/, "");
+          if (manifest.version !== expectedVersion) {
+            fail(`manifest version ${manifest.version} does not match tag ${tag}`);
+          }
+
+          const platform = manifest.files?.["windows-x64"];
+          if (!platform) fail("manifest is missing files.windows-x64");
+          const expectedBase = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/`;
+          for (const [name, filePath] of [
+            ["desktop", "dist/lumon-desktop.exe"],
+            ["fleetNode", "dist/fleet-node.exe"],
+          ]) {
+            const entry = platform[name];
+            if (!entry || typeof entry.url !== "string" || !entry.url.startsWith(expectedBase)) {
+              fail(`manifest entry ${name} does not point at the ${tag} release`);
+            }
+            const bytes = fs.readFileSync(filePath);
+            const digest = crypto.createHash("sha256").update(bytes).digest("hex");
+            if (entry.sha256 !== digest || entry.size !== bytes.length) {
+              fail(`manifest entry ${name} does not match ${filePath}`);
+            }
+          }
+          console.log("Manifest signature, version and artifact hashes verified.");
+          NODE
 
       - name: Publish GitHub Release
         shell: bash
@@ -78,5 +188,12 @@ jobs:
             dist/fleet-node.exe \
             dist/update/manifest.json \
             dist/update/manifest.sig \
+            dist/legal/LICENSE \
+            dist/legal/NOTICE.md \
+            dist/legal/ACKNOWLEDGEMENTS.md \
+            dist/legal/THIRD_PARTY_NOTICES.md \
+            dist/legal/PRIVACY.md \
+            dist/legal/SECURITY.md \
+            --verify-tag \
             --title "LUMON Desktop $GITHUB_REF_NAME" \
             --generate-notes

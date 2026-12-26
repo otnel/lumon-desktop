@@ -12,7 +12,7 @@
 //! `sort`, `only_favorites`, `explore_price`, `explore_distance`,
 //! `explore_biz_query`, `explore_limit`, `explore_filters_open`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{
     Align, Color, El, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
@@ -33,18 +33,96 @@ const CARD_H: f32 = 92.0;
 const THUMB: f32 = 64.0;
 const PAGE_SIZE: usize = 24;
 /// Bounded category list viewport: Todas + sector heading + first categories.
-const CAT_LIST_H: f32 = 80.0;
+const CAT_LIST_H: f32 = 94.0;
 /// Bounded business list viewport when no storefront action is shown.
-const BIZ_LIST_H: f32 = 120.0;
+const BIZ_LIST_H: f32 = 102.0;
 /// Bounded business list viewport while "Abrir tienda" occupies the gap.
 const BIZ_OPEN_LIST_H: f32 = 84.0;
 /// Maximum business rows rendered at once; the search capsule narrows the list.
 const BIZ_LIMIT: usize = 40;
-const SORT_LABELS: [&str; 5] = ["Relevancia", "Precio ↑", "Precio ↓", "Distancia", "Rating"];
+const SORT_LABELS: [&str; 5] = ["Relevancia", "Precio ↑", "Precio ↓", "Distancia", "Calificación"];
 const DISTANCE_LABELS: [&str; 3] = ["Todas", "Hasta 1 km", "Hasta 3 km"];
 
-/// Full-page browsing workspace for Cliente.
-pub fn explore_panel(s: &State, t: &Tokens) -> El {
+use std::{cell::RefCell, rc::Rc};
+
+/// A single entry per surface. Scrolling, opening a dialog or changing
+/// appearance can reuse the result without retaining a history of queries.
+#[derive(PartialEq)]
+struct Query {
+    revision: u64,
+    term: String,
+    business_term: String,
+    storefront: (Option<usize>, usize, String),
+    category: usize,
+    business: Option<usize>,
+    sort: usize,
+    price: usize,
+    distance: usize,
+    origin: Option<(f32, f32)>,
+    favorites: Option<Vec<usize>>,
+}
+
+pub(crate) struct Cached<T>(RefCell<Option<(Query, Rc<T>)>>);
+
+impl<T> Default for Cached<T> {
+    fn default() -> Self {
+        Self(RefCell::new(None))
+    }
+}
+
+impl<T> Cached<T> {
+    pub(crate) fn get(&self, s: &State, compute: impl FnOnce() -> T) -> Rc<T> {
+        let key = Query {
+            revision: catalog::revision(),
+            storefront: (
+                s.business_view,
+                s.storefront_category,
+                s.storefront_query.text.trim().to_owned(),
+            ),
+            term: s.search.text.trim().to_owned(),
+            business_term: s.explore_biz_query.text.trim().to_owned(),
+            category: s.category,
+            business: s.business_filter,
+            sort: s.sort,
+            price: s.explore_price,
+            distance: s.explore_distance,
+            origin: location::user_point(s),
+            favorites: s.only_favorites.then(|| s.favorites.clone()),
+        };
+        if let Some((old, value)) = self.0.borrow().as_ref()
+            && old == &key
+        {
+            return value.clone();
+        }
+        let value = Rc::new(compute());
+        self.0.replace(Some((key, value.clone())));
+        value
+    }
+}
+
+#[derive(Default)]
+pub struct ResultsCache {
+    home: Cached<Vec<usize>>,
+    pub(crate) hero: Cached<[home::HeroSlide; home::HERO_SLIDES]>,
+    pub(crate) nearby: Cached<Vec<(usize, &'static catalog::Business, f32)>>,
+    pub(crate) storefront: Cached<crate::storefront::Listing>,
+    explore: Cached<Matches>,
+}
+
+impl ResultsCache {
+    pub fn home(&self, s: &State, find: impl FnOnce() -> Vec<usize>) -> Rc<Vec<usize>> {
+        self.home.get(s, find)
+    }
+}
+
+struct Matches {
+    visible: Vec<(usize, f32)>,
+    businesses: Vec<(usize, f32)>,
+    query_counts: Option<HashMap<&'static str, usize>>,
+    matched_query_total: Option<usize>,
+}
+
+fn collect_results(s: &State) -> Matches {
     let trimmed_query = s.search.text.trim();
     let query_active = !trimmed_query.is_empty();
     let search_hits = if query_active {
@@ -93,6 +171,9 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         (0..catalog::products().len()).collect()
     };
 
+    let favorites = s
+        .only_favorites
+        .then(|| s.favorites.iter().copied().collect::<HashSet<_>>());
     let mut visible: Vec<(usize, f32)> = Vec::new();
     for idx in candidates {
         let Some(product) = catalog::products().get(idx) else {
@@ -108,7 +189,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 continue;
             }
         }
-        if s.only_favorites && !s.favorites.contains(&idx) {
+        if favorites.as_ref().is_some_and(|set| !set.contains(&idx)) {
             continue;
         }
         if !price_matches(price_band, product.price) {
@@ -162,6 +243,51 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         _ => {}
     }
 
+    let folded_biz_query = index::fold(s.explore_biz_query.text.trim());
+    let mut businesses: Vec<(usize, f32)> = catalog::businesses()
+        .iter()
+        .enumerate()
+        .filter(|(_, business)| {
+            folded_biz_query.is_empty() || index::fold(business.name).contains(&folded_biz_query)
+        })
+        .map(|(idx, _)| (idx, index::business_distance(location::user_point(s), idx)))
+        .collect();
+    // Preserve the exact count while ranking only the rows the picker can show.
+    let nearest = |a: &(usize, f32), b: &(usize, f32)| {
+        a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))
+    };
+    if businesses.len() > BIZ_LIMIT {
+        businesses.select_nth_unstable_by(BIZ_LIMIT, nearest);
+    }
+    let shown = BIZ_LIMIT.min(businesses.len());
+    businesses[..shown].sort_unstable_by(nearest);
+
+    Matches {
+        visible,
+        businesses,
+        query_counts,
+        matched_query_total,
+    }
+}
+
+/// Full-page browsing workspace for Cliente.
+pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
+    if catalog::products().is_empty() || catalog::businesses().is_empty() {
+        return panel_shell("panel-left", t).child(crate::home::catalog_wait_panel(s, t));
+    }
+    let trimmed_query = s.search.text.trim();
+    let query_active = !trimmed_query.is_empty();
+    let cats = index::categories();
+    let price_band = s.explore_price.min(3);
+    let distance_band = s.explore_distance.min(2);
+    let sort = s.sort.min(SORT_LABELS.len() - 1);
+    let matches = s.results.explore.get(s, || collect_results(s));
+    let Matches {
+        visible,
+        businesses,
+        query_counts,
+        matched_query_total,
+    } = matches.as_ref();
     let visible_count = visible.len();
     let total_products = catalog::products().len();
     let result_filters_active = query_active
@@ -195,20 +321,12 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         product_count_label(visible_count)
     };
 
-    let folded_biz_query = index::fold(s.explore_biz_query.text.trim());
-    let mut businesses: Vec<(usize, f32)> = catalog::businesses()
-        .iter()
-        .enumerate()
-        .filter(|(_, business)| {
-            folded_biz_query.is_empty() || index::fold(business.name).contains(&folded_biz_query)
-        })
-        .map(|(idx, _)| (idx, index::business_distance(location::user_point(s), idx)))
-        .collect();
-    businesses.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-
+    let narrow = width < FILTER_COL_W + CARD_MIN_W + 12.0;
+    let open = s.explore_filters_open && (!narrow || s.disclosure.narrow_filters);
     let header = row()
         .key("explore-header")
         .w_full()
+        .flex_wrap()
         .center_y()
         .justify_between()
         .gap(10.0)
@@ -219,11 +337,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(home::count_pill(count_label, t))
-                .child(filters_toggle(
-                    s.explore_filters_open,
-                    active_control_count,
-                    t,
-                )),
+                .child(filters_toggle(open, narrow, active_control_count, t)),
         );
 
     let mut content = col()
@@ -234,7 +348,7 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .gap(12.0)
         .child(header);
-    if filters_dirty && !s.explore_filters_open {
+    if filters_dirty {
         content = content.child(active_filters_row(
             s,
             t,
@@ -251,20 +365,27 @@ pub fn explore_panel(s: &State, t: &Tokens) -> El {
         .grow(1.0)
         .min_h(0.0)
         .gap(12.0);
-    if s.explore_filters_open {
+    if open {
         body = body.child(filter_column(
             s,
             t,
             cats,
             query_counts.as_ref(),
-            matched_query_total,
-            &businesses,
+            *matched_query_total,
+            businesses,
             price_band,
             distance_band,
             sort,
         ));
     }
-    body = body.child(results_pane(s, t, &visible));
+    if !narrow || !open {
+        let remaining = if open {
+            width - FILTER_COL_W - 12.0
+        } else {
+            width
+        };
+        body = body.child(results_pane(s, t, matches.clone(), remaining));
+    }
     content = content.child(body);
 
     panel_shell("panel-left", t).child(content)
@@ -281,7 +402,32 @@ fn filter_column(
     distance_band: usize,
     sort: usize,
 ) -> El {
-    let inner = col()
+    let favorite = s.only_favorites;
+    let favorites_toggle = interactive(
+        selectable_base(
+            "explore-fav-filter".to_string(),
+            "Solo favoritos".to_string(),
+            favorite,
+            t,
+            |state: &mut State| {
+                state.only_favorites = !state.only_favorites;
+                state.explore_limit = PAGE_SIZE;
+            },
+        )
+        .child(icon(&HEART_ICON, 13.0).color(if favorite {
+            t.accent_text
+        } else {
+            t.text_secondary
+        }))
+        .child(
+            text("Favoritos")
+                .font(theme::TAB_LABEL)
+                .color(if favorite { t.accent_text } else { t.text })
+                .grow(1.0),
+        ),
+    );
+
+    let mut inner = col()
         .key("explore-filters-scroll")
         .w_full()
         .grow(1.0)
@@ -290,22 +436,40 @@ fn filter_column(
         .scroll_edge_fade(12.0)
         .gap(4.0)
         .child(search_field(s, t))
-        .child(separator(t))
-        .child(categories_group(
-            s,
+        .child(favorites_toggle);
+    let sections = [
+        ("explore-toggle-category", "Categorías"),
+        ("explore-toggle-business", "Negocios"),
+        ("explore-toggle-price", "Precio"),
+        ("explore-toggle-distance", "Distancia"),
+        ("explore-toggle-sort", "Ordenar"),
+    ];
+    for (i, (key, title)) in sections.into_iter().enumerate() {
+        let open = !s.disclosure.filters[i];
+        inner = inner.child(separator(t)).child(crate::ui::disclosure(
+            key,
+            title,
+            open,
             t,
-            cats,
-            query_counts,
-            matched_query_total,
-        ))
-        .child(separator(t))
-        .child(businesses_group(s, t, businesses))
-        .child(separator(t))
-        .child(price_group(price_band, t))
-        .child(separator(t))
-        .child(distance_group(distance_band, t))
-        .child(separator(t))
-        .child(sort_group(s, sort, t));
+            move |state| state.disclosure.filters[i] = open,
+        ));
+        if open {
+            inner = inner.child(match i {
+                0 => categories_group(s, t, cats, query_counts, matched_query_total),
+                1 => businesses_group(s, t, businesses),
+                2 => price_group(price_band, t),
+                3 if location::user_point(s).is_none() => crate::ui::quiet_action(
+                    "explore-choose-location",
+                    "Elegir ubicación",
+                    "Elegir ubicación para filtrar por distancia",
+                    location::open_modal,
+                    t,
+                ),
+                3 => distance_group(distance_band, t),
+                _ => sort_group(s, sort, t),
+            });
+        }
+    }
 
     col()
         .key("explore-filters")
@@ -321,19 +485,19 @@ fn filter_column(
 }
 
 fn separator(t: &Tokens) -> El {
-    el().w_full().h(1.0).fill(t.panel_border)
+    el().w_full().h(1.0).fill(t.divider)
 }
 
 fn search_field(s: &State, t: &Tokens) -> El {
     let mut field = row()
         .key("explore-search")
         .w_full()
-        .h(32.0)
-        .radius(16.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .focus_within_ring_except("explore-search-clear")
         .px(10.0)
         .gap(6.0)
@@ -348,7 +512,7 @@ fn search_field(s: &State, t: &Tokens) -> El {
                 .align_y(Align::Center)
                 .grow(1.0)
                 .shrink()
-                .h(28.0)
+                .h(32.0)
                 .on_submit(|state: &mut State, _tx: &mut rune::Tx| {
                     state.explore_limit = PAGE_SIZE;
                 })
@@ -362,7 +526,7 @@ fn search_field(s: &State, t: &Tokens) -> El {
                 .help("Limpiar búsqueda")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .size(22.0, 22.0)
                 .radius(11.0)
                 .center()
@@ -423,7 +587,7 @@ fn categories_group(
                 text(all_count.to_string())
                     .font(theme::CHIP_SUB)
                     .color(if all_selected {
-                        t.accent_text.alpha(0.78)
+                        t.accent_text
                     } else {
                         t.text_secondary
                     }),
@@ -476,7 +640,6 @@ fn categories_group(
         .key("explore-filter-cats")
         .w_full()
         .gap(4.0)
-        .child(text("Categorías").font(theme::CARD_TITLE).color(t.text))
         .child(list)
 }
 
@@ -503,7 +666,7 @@ fn category_row(
                 text(count.to_string())
                     .font(theme::CHIP_SUB)
                     .color(if selected {
-                        t.accent_text.alpha(0.78)
+                        t.accent_text
                     } else {
                         t.text_secondary
                     }),
@@ -515,12 +678,12 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
     let mut input = row()
         .key("explore-biz-search")
         .w_full()
-        .h(32.0)
-        .radius(16.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.accent)
+        .focus_within_ring(1.5, 0.0, t.focus)
         .focus_within_ring_except("explore-biz-clear")
         .px(10.0)
         .gap(6.0)
@@ -535,7 +698,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                 .align_y(Align::Center)
                 .grow(1.0)
                 .shrink()
-                .h(28.0)
+                .h(32.0)
                 .on_edit(|state: &mut State| &mut state.explore_biz_query),
         );
     if !s.explore_biz_query.text.trim().is_empty() {
@@ -546,7 +709,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                 .help("Limpiar búsqueda")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .size(22.0, 22.0)
                 .radius(11.0)
                 .center()
@@ -596,7 +759,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                 text(businesses.len().to_string())
                     .font(theme::CHIP_SUB)
                     .color(if all_selected {
-                        t.accent_text.alpha(0.78)
+                        t.accent_text
                     } else {
                         t.text_secondary
                     }),
@@ -639,7 +802,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                 text(distance_label)
                     .font(theme::CHIP_SUB)
                     .color(if selected {
-                        t.accent_text.alpha(0.78)
+                        t.accent_text
                     } else {
                         t.text_secondary
                     }),
@@ -671,7 +834,6 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
         .key("explore-filter-biz")
         .w_full()
         .gap(4.0)
-        .child(text("Negocios").font(theme::CARD_TITLE).color(t.text))
         .child(input);
     if let Some(idx) = chosen {
         group = group.child(open_storefront_button(idx, t));
@@ -687,7 +849,7 @@ fn open_storefront_button(idx: usize, t: &Tokens) -> El {
             .label("Abrir tienda")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .w_full()
             .h(32.0)
             .radius(16.0)
@@ -748,7 +910,6 @@ fn price_group(price_band: usize, t: &Tokens) -> El {
         .key("explore-filter-price")
         .w_full()
         .gap(4.0)
-        .child(text("Precio").font(theme::CARD_TITLE).color(t.text))
         .child(rows)
 }
 
@@ -775,7 +936,6 @@ fn distance_group(distance_band: usize, t: &Tokens) -> El {
         .key("explore-filter-distance")
         .w_full()
         .gap(4.0)
-        .child(text("Distancia").font(theme::CARD_TITLE).color(t.text))
         .child(line)
 }
 
@@ -796,42 +956,21 @@ fn sort_group(s: &State, sort: usize, t: &Tokens) -> El {
             row()
                 .w_full()
                 .gap(4.0)
-                .child(sort_pill(3, sort, t))
+                .child(if location::user_point(s).is_some() {
+                    sort_pill(3, sort, t)
+                } else {
+                    sort_pill(3, sort, t)
+                        .disabled(true)
+                        .help("Elige una ubicación para ordenar por distancia")
+                })
                 .child(sort_pill(4, sort, t)),
         );
-
-    let favorite = s.only_favorites;
-    let favorites_toggle = interactive(
-        selectable_base(
-            "explore-fav-filter".to_string(),
-            "Solo favoritos".to_string(),
-            favorite,
-            t,
-            |state: &mut State| {
-                state.only_favorites = !state.only_favorites;
-                state.explore_limit = PAGE_SIZE;
-            },
-        )
-        .child(icon(&HEART_ICON, 13.0).color(if favorite {
-            t.accent_text
-        } else {
-            t.text_secondary
-        }))
-        .child(
-            text("Favoritos")
-                .font(theme::TAB_LABEL)
-                .color(if favorite { t.accent_text } else { t.text })
-                .grow(1.0),
-        ),
-    );
 
     col()
         .key("explore-filter-sort")
         .w_full()
         .gap(4.0)
-        .child(text("Ordenar").font(theme::CARD_TITLE).color(t.text))
         .child(sort_control)
-        .child(favorites_toggle)
 }
 
 fn sort_pill(idx: usize, sort: usize, t: &Tokens) -> El {
@@ -864,21 +1003,14 @@ fn filter_pill(
             .checked(selected)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(28.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
             .px(4.0)
             .radius(14.0)
             .center_y()
             .justify_center()
             .fill(if selected { t.accent_soft } else { t.panel })
-            .border(
-                1.0,
-                if selected {
-                    t.accent.alpha(0.45)
-                } else {
-                    t.panel_border
-                },
-            )
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .hover_fill(if selected {
@@ -886,9 +1018,7 @@ fn filter_pill(
             } else {
                 t.control_strong
             })
-            .hover_border(t.accent)
             .press(t.press)
-            .press_border(t.accent)
             .on_press(on_press)
             .child(
                 text(label)
@@ -919,9 +1049,9 @@ fn selectable_base(
         .checked(selected)
         .focusable(true)
         .press_on_return()
-        .focus_ring(2.0, 2.0, t.accent)
+        .focus_ring(2.0, 2.0, t.focus)
         .w_full()
-        .h(28.0)
+        .h(32.0)
         .pl(8.0)
         .pr(8.0)
         .radius(8.0)
@@ -935,7 +1065,7 @@ fn selectable_base(
         .border(
             1.0,
             if selected {
-                t.accent.alpha(0.45)
+                t.panel_border
             } else {
                 Color::TRANSPARENT
             },
@@ -951,7 +1081,7 @@ fn selectable_base(
         }))
 }
 
-fn filters_toggle(open: bool, active_count: usize, t: &Tokens) -> El {
+fn filters_toggle(open: bool, narrow: bool, active_count: usize, t: &Tokens) -> El {
     let mut toggle = interactive(
         row()
             .key("explore-filters-toggle")
@@ -964,26 +1094,20 @@ fn filters_toggle(open: bool, active_count: usize, t: &Tokens) -> El {
             .checked(open)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(28.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
             .px(10.0)
             .gap(6.0)
             .radius(14.0)
             .center_y()
             .fill(if open { t.accent_soft } else { t.control })
-            .border(
-                1.0,
-                if open {
-                    t.accent.alpha(0.45)
-                } else {
-                    t.panel_border
-                },
-            )
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| {
-                state.explore_filters_open = !state.explore_filters_open;
+            .on_press(move |state: &mut State| {
+                state.explore_filters_open = !open;
+                state.disclosure.narrow_filters = narrow && !open;
             })
             .child(icon(&FILTER_ICON, 13.0).color(if open {
                 t.accent_text
@@ -1027,7 +1151,9 @@ fn active_filters_row(
     let mut chips = row()
         .key("explore-active-filters")
         .w_full()
-        .flex_wrap()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(10.0)
         .gap(6.0);
 
     let trimmed = s.search.text.trim();
@@ -1135,8 +1261,8 @@ fn active_filters_row(
             .label("Limpiar filtros")
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(28.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
             .px(10.0)
             .gap(4.0)
             .radius(14.0)
@@ -1166,14 +1292,14 @@ fn active_chip(
             .label(format!("Quitar filtro: {label}"))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
-            .h(28.0)
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
             .px(10.0)
             .gap(4.0)
             .radius(14.0)
             .center_y()
             .fill(t.accent_soft)
-            .border(1.0, t.accent.alpha(0.35))
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -1189,7 +1315,8 @@ fn active_chip(
     )
 }
 
-fn results_pane(s: &State, t: &Tokens, visible: &[(usize, f32)]) -> El {
+fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
+    let visible = &matches.visible;
     let mut results = col()
         .key("explore-results")
         .grow(1.0)
@@ -1213,16 +1340,23 @@ fn results_pane(s: &State, t: &Tokens, visible: &[(usize, f32)]) -> El {
 
     let limit = s.explore_limit.max(1);
     let shown = visible.len().min(limit);
-    let mut grid = row()
+    let keys = matches.clone();
+    let tiles = matches.clone();
+    let tokens = *t;
+    let grid = col()
         .key("explore-grid")
         .w_full()
-        .auto_fill_columns(CARD_MIN_W)
-        .gap(10.0);
-    for &(idx, _) in visible.iter().take(shown) {
-        if let Some(product) = catalog::products().get(idx) {
-            grid = grid.child(product_row(s, idx, product, t));
-        }
-    }
+        .gap(12.0)
+        .virtual_grid(
+            shown,
+            (crate::ui::grid_width(width, CARD_MIN_W), CARD_H),
+            move |_: &State, i| format!("explore-product-{}", keys.visible[i].0).into(),
+            move |state: &State, i| {
+                let idx = tiles.visible[i].0;
+                product_row(state, idx, &catalog::products()[idx], &tokens)
+            },
+        )
+        .virtual_overscan(204.0, 102.0);
     scroller = scroller.child(grid);
 
     let total = visible.len();
@@ -1246,7 +1380,7 @@ fn more_button(t: &Tokens) -> El {
             .label(format!("Cargar {PAGE_SIZE} productos más"))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .h(34.0)
             .px(14.0)
             .gap(6.0)
@@ -1333,7 +1467,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
         .h_full()
         .justify_center()
         .gap(1.0)
-        .child(top)
+        .child(top.hidden(option_count == 0 && p.category.eq_ignore_ascii_case(p.name)))
         .child(
             text(p.name)
                 .font(theme::CARD_TITLE)
@@ -1365,7 +1499,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
             .label(format!("{} — {} — {}", p.name, p.business, price))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.accent)
+            .focus_ring(2.0, 2.0, t.focus)
             .w_full()
             .min_w(0.0)
             .h(CARD_H)
@@ -1416,14 +1550,14 @@ fn empty_state(t: &Tokens) -> El {
                 .label("Limpiar filtros")
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.accent)
+                .focus_ring(2.0, 2.0, t.focus)
                 .h(36.0)
                 .px(16.0)
                 .gap(6.0)
                 .radius(18.0)
                 .center_y()
                 .fill(t.accent_soft)
-                .border(1.0, t.accent.alpha(0.35))
+                .border(1.0, t.panel_border)
                 .border_layout()
                 .hover(t.hover)
                 .hover_fill(t.control_strong)

@@ -99,7 +99,7 @@ fn log_line(root: &Path, message: &str) {
 
 /// Root directory for versioned installs.
 pub(super) fn install_root() -> Result<PathBuf, String> {
-    if let Ok(raw) = env::var("LUMON_UPDATE_INSTALL_ROOT") {
+    if let Some(raw) = crate::dev_env::var("LUMON_UPDATE_INSTALL_ROOT") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return Ok(PathBuf::from(trimmed));
