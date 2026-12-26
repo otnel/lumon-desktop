@@ -13,7 +13,7 @@ use crate::catalog::{
     RemoteBusinessInput, RemoteOptionChoice, RemoteOptionGroup, RemoteProductInput,
 };
 
-const CACHE_VERSION: u64 = 1;
+const CACHE_VERSION: u64 = 2;
 /// A cached catalog is reused for this long before another API refresh.
 pub const CATALOG_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 const MAX_CATALOG_BYTES: u64 = 8 * 1024 * 1024;

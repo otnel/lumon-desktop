@@ -722,7 +722,7 @@ fn download_images(
     if pending.is_empty() {
         return;
     }
-    let workers = 20.min(pending.len()).max(1);
+    let workers = 32.min(pending.len()).max(1);
     let chunk = pending.len().div_ceil(workers);
     std::thread::scope(|scope| {
         for slice in pending.chunks(chunk) {
@@ -761,6 +761,90 @@ fn download_images(
             });
         }
     });
+}
+
+/// Warm the media cache without emitting UI events, so image transfer can
+/// overlap catalog detail requests and the first catalog render has pictures.
+fn prefetch_images(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    urls: &[String],
+    limit: usize,
+) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
+    for raw in urls {
+        if seen.len() >= limit {
+            break;
+        }
+        let Some(url) = media_url(base, raw) else {
+            continue;
+        };
+        if seen.contains(&url) {
+            continue;
+        }
+        seen.push(url.clone());
+        if crate::catalog_cache::read_image(&url).is_none() {
+            pending.push(url);
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    let workers = 32.min(pending.len()).max(1);
+    let chunk = pending.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        for slice in pending.chunks(chunk) {
+            let client = client.clone();
+            let token = token.map(str::to_string);
+            scope.spawn(move || {
+                for url in slice {
+                    let result = client
+                        .get(url)
+                        .headers(auth_headers(token.as_deref()))
+                        .timeout(Duration::from_secs(15))
+                        .send();
+                    let Ok(response) = result else {
+                        continue;
+                    };
+                    if !response.status().is_success() {
+                        continue;
+                    }
+                    let Ok(bytes) = response.bytes() else {
+                        continue;
+                    };
+                    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+                        continue;
+                    }
+                    crate::catalog_cache::write_image(url, &bytes);
+                }
+            });
+        }
+    });
+}
+
+fn send_cached_media_events(urls: &[String], tx: &Sender<CloudEvent>) {
+    let mut seen: Vec<String> = Vec::new();
+    for url in urls {
+        if seen.len() >= 160 {
+            break;
+        }
+        if url.trim().is_empty() || seen.contains(url) {
+            continue;
+        }
+        seen.push(url.clone());
+        if let Some(bytes) = crate::catalog_cache::read_image(url) {
+            send_event(
+                tx,
+                CloudEvent::RemoteImage {
+                    key: url.clone(),
+                    bytes,
+                    scaled: true,
+                },
+            );
+        }
+    }
 }
 
 fn catalog_image_urls(
@@ -2409,6 +2493,7 @@ fn live_product_from_detail(
     business: &str,
     fallback_category: &str,
     fallback_image: &str,
+    base: &str,
     detail: &Value,
 ) -> Option<crate::catalog::RemoteProductInput> {
     let name = detail
@@ -2436,8 +2521,7 @@ fn live_product_from_detail(
     let image = detail
         .get("imageUrl")
         .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_string)
+        .and_then(|raw| media_url(base, raw))
         .unwrap_or_else(|| fallback_image.to_string());
     let mut options: Vec<crate::catalog::RemoteOptionGroup> = Vec::new();
     if let Some(groups) = detail.get("optionGroups").and_then(Value::as_array) {
@@ -2491,6 +2575,92 @@ fn live_product_from_detail(
 
 /// Fetch the public marketplace (businesses, their products and option groups)
 /// from LUMON Core. The UI keeps the bundled fallback only until this lands.
+fn trpc_query_batch(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    procedure: &str,
+    inputs: &[Value],
+) -> Result<Vec<Option<Value>>, (u16, Value)> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let procedures = std::iter::repeat(procedure)
+        .take(inputs.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut envelope = serde_json::Map::new();
+    for (index, input) in inputs.iter().enumerate() {
+        envelope.insert(index.to_string(), json!({ "json": input }));
+    }
+    let url = format!(
+        "{base}/trpc/{procedures}?batch=1&input={}",
+        percent_encode(&Value::Object(envelope).to_string())
+    );
+    let (status, body) =
+        get_json(client, &url, token).map_err(|error| (0u16, json!({ "message": error })))?;
+    if status >= 400 {
+        return Err((status, body));
+    }
+    let items = body.as_array().cloned().unwrap_or_default();
+    Ok((0..inputs.len())
+        .map(|index| {
+            items
+                .get(index)
+                .and_then(|entry| entry.get("result"))
+                .and_then(|result| result.get("data"))
+                .and_then(|data| data.get("json"))
+                .cloned()
+        })
+        .collect())
+}
+
+struct LiveBusinessCard {
+    id: String,
+    name: String,
+    category: String,
+    city: String,
+    prep_minutes: u32,
+    rating: f32,
+    rating_count: u32,
+    lat: f32,
+    lng: f32,
+    image_url: Option<String>,
+}
+
+fn collect_live_product_page(
+    page: &Value,
+    business: &LiveBusinessCard,
+    base: &str,
+    seeds: &mut Vec<LiveProductSeed>,
+    urls: &mut Vec<String>,
+) -> Option<String> {
+    if let Some(items) = page.get("items").and_then(Value::as_array) {
+        for item in items {
+            let Some(product_id) = item.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let fallback_image = item
+                .get("imageUrl")
+                .and_then(Value::as_str)
+                .and_then(|raw| media_url(base, raw))
+                .unwrap_or_default();
+            if !fallback_image.is_empty() {
+                urls.push(fallback_image.clone());
+            }
+            seeds.push(LiveProductSeed {
+                id: product_id.to_string(),
+                business: business.name.clone(),
+                business_category: business.category.clone(),
+                fallback_image,
+            });
+        }
+    }
+    page.get("nextCursor")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 fn fetch_live_catalog(
     client: &Client,
     base: &str,
@@ -2522,8 +2692,7 @@ fn fetch_live_catalog(
         return false;
     }
 
-    let mut businesses: Vec<crate::catalog::RemoteBusinessInput> = Vec::new();
-    let mut seeds: Vec<LiveProductSeed> = Vec::new();
+    let mut pending_businesses: Vec<LiveBusinessCard> = Vec::new();
     let mut urls: Vec<String> = Vec::new();
     for card in &cards {
         let Some(id) = card.get("id").and_then(Value::as_str) else {
@@ -2566,107 +2735,123 @@ fn fetch_live_catalog(
             .get("ratingCount")
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32;
-        let lat = card
-            .get("lat")
-            .and_then(Value::as_f64)
-            .unwrap_or(9.9907) as f32;
-        let lng = card
-            .get("lng")
-            .and_then(Value::as_f64)
-            .unwrap_or(-83.0359) as f32;
-        businesses.push(crate::catalog::RemoteBusinessInput {
+        let lat = card.get("lat").and_then(Value::as_f64).unwrap_or(9.9907) as f32;
+        let lng = card.get("lng").and_then(Value::as_f64).unwrap_or(-83.0359) as f32;
+        pending_businesses.push(LiveBusinessCard {
+            id: id.to_string(),
             name: name.to_string(),
-            city: city.clone(),
-            category: category.clone(),
+            category,
+            city,
             prep_minutes,
             rating,
             rating_count,
-            address: city,
             lat,
             lng,
             image_url,
         });
+    }
 
-        let mut product_cursor: Option<String> = None;
-        for _ in 0..20 {
-            let mut product_input = json!({
-                "businessId": id,
+    let list_inputs: Vec<Value> = pending_businesses
+        .iter()
+        .map(|business| {
+            json!({
+                "businessId": business.id,
                 "limit": 50,
                 "sort": "newest",
                 "sortDirection": "desc",
-            });
-            if let Some(next) = product_cursor.as_deref() {
-                product_input["cursor"] = json!(next);
-            }
-            let Ok(page) =
-                trpc_query_value(client, base, token, "products.list", Some(&product_input))
-            else {
-                break;
+            })
+        })
+        .collect();
+    let mut seeds: Vec<LiveProductSeed> = Vec::new();
+    for (chunk_index, chunk) in list_inputs.chunks(10).enumerate() {
+        let start = chunk_index * 10;
+        let pages = match trpc_query_batch(client, base, token, "products.list", chunk) {
+            Ok(values) => values,
+            Err(_) => vec![None; chunk.len()],
+        };
+        for (offset, first_page) in pages.into_iter().enumerate() {
+            let Some(business) = pending_businesses.get(start + offset) else {
+                continue;
             };
-            if let Some(items) = page.get("items").and_then(Value::as_array) {
-                for item in items {
-                    let Some(product_id) = item.get("id").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let fallback_image = item
-                        .get("imageUrl")
-                        .and_then(Value::as_str)
-                        .and_then(|raw| media_url(base, raw))
-                        .unwrap_or_default();
-                    if !fallback_image.is_empty() {
-                        urls.push(fallback_image.clone());
-                    }
-                    seeds.push(LiveProductSeed {
-                        id: product_id.to_string(),
-                        business: name.to_string(),
-                        business_category: category.clone(),
-                        fallback_image,
-                    });
+            let mut page = first_page.or_else(|| {
+                trpc_query_value(
+                    client,
+                    base,
+                    token,
+                    "products.list",
+                    Some(&json!({
+                        "businessId": business.id,
+                        "limit": 50,
+                        "sort": "newest",
+                        "sortDirection": "desc",
+                    })),
+                )
+                .ok()
+            });
+            let mut rounds = 0;
+            while let Some(current) = page {
+                let next = collect_live_product_page(&current, business, base, &mut seeds, &mut urls);
+                rounds += 1;
+                if rounds > 20 {
+                    break;
                 }
-            }
-            product_cursor = page
-                .get("nextCursor")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            if product_cursor.is_none() {
-                break;
+                page = next.and_then(|cursor| {
+                    trpc_query_value(
+                        client,
+                        base,
+                        token,
+                        "products.list",
+                        Some(&json!({
+                            "businessId": business.id,
+                            "limit": 50,
+                            "sort": "newest",
+                            "sortDirection": "desc",
+                            "cursor": cursor,
+                        })),
+                    )
+                    .ok()
+                });
             }
         }
     }
 
-    let products: Vec<crate::catalog::RemoteProductInput> = if seeds.is_empty() {
-        Vec::new()
-    } else {
-        let workers = 16.min(seeds.len()).max(1);
-        let chunk = seeds.len().div_ceil(workers);
-        let collected: Vec<Vec<(usize, crate::catalog::RemoteProductInput)>> =
+    let prefetch_client = client.clone();
+    let prefetch_base = base.to_string();
+    let prefetch_token = token.map(str::to_string);
+    let prefetch_urls = urls.clone();
+    let prefetch = thread::spawn(move || {
+        prefetch_images(
+            &prefetch_client,
+            &prefetch_base,
+            prefetch_token.as_deref(),
+            &prefetch_urls,
+            160,
+        );
+    });
+    let detail_inputs: Vec<Value> = seeds
+        .iter()
+        .map(|seed| json!({ "id": seed.id }))
+        .collect();
+    let chunk_size = 20usize;
+    let mut details: Vec<Option<Value>> = vec![None; seeds.len()];
+    if !detail_inputs.is_empty() {
+        let batch_results: Vec<(usize, Result<Vec<Option<Value>>, (u16, Value)>)> =
             std::thread::scope(|scope| {
                 let mut handles = Vec::new();
-                for (chunk_idx, slice) in seeds.chunks(chunk).enumerate() {
+                for (chunk_index, chunk) in detail_inputs.chunks(chunk_size).enumerate() {
                     let client = client.clone();
                     let base = base.to_string();
                     let token = token.map(str::to_string);
+                    let chunk = chunk.to_vec();
                     handles.push(scope.spawn(move || {
-                        let mut out = Vec::new();
-                        for (offset, seed) in slice.iter().enumerate() {
-                            let idx = chunk_idx * chunk + offset;
-                            let input = json!({ "id": seed.id });
-                            if let Ok(detail) = trpc_query_value(
-                                &client,
-                                &base,
-                                token.as_deref(),
-                                "products.byId",
-                                Some(&input),
-                            ) && let Some(product) = live_product_from_detail(
-                                &seed.business,
-                                &seed.business_category,
-                                &seed.fallback_image,
-                                &detail,
-                            ) {
-                                out.push((idx, product));
-                            }
-                        }
-                        out
+                        let result = trpc_query_batch(
+                            &client,
+                            &base,
+                            token.as_deref(),
+                            "products.byId",
+                            &chunk,
+                        );
+                        (chunk_index, result)
                     }));
                 }
                 handles
@@ -2674,18 +2859,74 @@ fn fetch_live_catalog(
                     .filter_map(|handle| handle.join().ok())
                     .collect()
             });
-        let mut by_idx: Vec<Option<crate::catalog::RemoteProductInput>> =
-            (0..seeds.len()).map(|_| None).collect();
-        for chunk in collected {
-            for (idx, product) in chunk {
-                if let Some(slot) = by_idx.get_mut(idx) {
-                    *slot = Some(product);
+        let mut ordered: Vec<Option<Result<Vec<Option<Value>>, (u16, Value)>>> =
+            (0..detail_inputs.len().div_ceil(chunk_size))
+                .map(|_| None)
+                .collect();
+        for (chunk_index, result) in batch_results {
+            if let Some(slot) = ordered.get_mut(chunk_index) {
+                *slot = Some(result);
+            }
+        }
+        for (chunk_index, result) in ordered.into_iter().enumerate() {
+            let start = chunk_index * chunk_size;
+            match result {
+                Some(Ok(values)) => {
+                    for (offset, value) in values.into_iter().enumerate() {
+                        if let Some(slot) = details.get_mut(start + offset) {
+                            *slot = value;
+                        }
+                    }
+                }
+                _ => {
+                    let end = (start + chunk_size).min(detail_inputs.len());
+                    for index in start..end {
+                        if let Ok(value) = trpc_query_value(
+                            client,
+                            base,
+                            token,
+                            "products.byId",
+                            Some(&detail_inputs[index]),
+                        ) {
+                            details[index] = Some(value);
+                        }
+                    }
                 }
             }
         }
-        by_idx.into_iter().flatten().collect()
-    };
+    }
 
+    let products: Vec<crate::catalog::RemoteProductInput> = seeds
+        .iter()
+        .zip(details.into_iter())
+        .filter_map(|(seed, detail)| {
+            let detail = detail?;
+            live_product_from_detail(
+                &seed.business,
+                &seed.business_category,
+                &seed.fallback_image,
+                base,
+                &detail,
+            )
+        })
+        .collect();
+    let businesses: Vec<crate::catalog::RemoteBusinessInput> = pending_businesses
+        .into_iter()
+        .map(|business| crate::catalog::RemoteBusinessInput {
+            name: business.name,
+            city: business.city.clone(),
+            category: business.category,
+            prep_minutes: business.prep_minutes,
+            rating: business.rating,
+            rating_count: business.rating_count,
+            address: business.city,
+            lat: business.lat,
+            lng: business.lng,
+            image_url: business.image_url,
+        })
+        .collect();
+
+    let _ = prefetch.join();
     let mut all_urls = urls;
     for product in &products {
         if let Some(url) = product.image_url.as_ref() {
@@ -2693,8 +2934,10 @@ fn fetch_live_catalog(
         }
     }
     crate::catalog_cache::write(base, &businesses, &products);
-    send_event(tx, CloudEvent::LiveCatalog { businesses, products });
+    // Download/cache media before announcing the catalog so the first visible
+    // grid already has its images instead of a wall of skeletons.
     download_images(client, base, token, tx, &all_urls, 160);
+    send_event(tx, CloudEvent::LiveCatalog { businesses, products });
     true
 }
 
@@ -2806,32 +3049,52 @@ pub fn startup(s: &mut State) {
     s.cloud.busy = true;
     s.cloud.catalog_loading = true;
     thread::spawn(move || {
-        let cached = crate::catalog_cache::read(&base);
-        let fresh_cached = cached
-            .as_ref()
-            .is_some_and(|cached| crate::catalog_cache::is_fresh(cached.saved_at));
-        if let Some(cached) = cached {
-            send_event(
-                &tx,
-                CloudEvent::CachedCatalog {
-                    businesses: cached.businesses,
-                    products: cached.products,
-                },
-            );
-        }
         let Ok(client) = http_client() else {
-            send_event(&tx, CloudEvent::AuthError("No se pudo iniciar el cliente HTTP.".to_string()));
-            send_event(&tx, CloudEvent::CatalogUnavailable);
-            return;
-        };
-        let load_catalog = |token: Option<&str>| {
-            if fresh_cached {
-                return;
-            }
-            if !fetch_live_catalog(&client, &base, token, &tx) {
+            if let Some(cached) = crate::catalog_cache::read(&base) {
+                let urls = catalog_image_urls(&cached.businesses, &cached.products);
+                send_cached_media_events(&urls, &tx);
+                send_event(
+                    &tx,
+                    CloudEvent::CachedCatalog {
+                        businesses: cached.businesses,
+                        products: cached.products,
+                    },
+                );
+            } else {
                 send_event(&tx, CloudEvent::CatalogUnavailable);
             }
+            send_event(&tx, CloudEvent::AuthError("No se pudo iniciar el cliente HTTP.".to_string()));
+            return;
         };
+        // Always revalidate the catalog against LUMON Core so suspended or
+        // edited businesses disappear; cached media still avoids re-downloads.
+        // The disk catalog is only an offline fallback when the API fails.
+        let catalog_client = client.clone();
+        let catalog_base = base.clone();
+        let catalog_token = token.clone();
+        let catalog_tx = tx.clone();
+        thread::spawn(move || {
+            if !fetch_live_catalog(
+                &catalog_client,
+                &catalog_base,
+                catalog_token.as_deref(),
+                &catalog_tx,
+            ) {
+                if let Some(cached) = crate::catalog_cache::read(&catalog_base) {
+                    let urls = catalog_image_urls(&cached.businesses, &cached.products);
+                    send_cached_media_events(&urls, &catalog_tx);
+                    send_event(
+                        &catalog_tx,
+                        CloudEvent::CachedCatalog {
+                            businesses: cached.businesses,
+                            products: cached.products,
+                        },
+                    );
+                } else {
+                    send_event(&catalog_tx, CloudEvent::CatalogUnavailable);
+                }
+            }
+        });
         let providers = trpc_query(&client, &base, None, "auth.providers", None).unwrap_or(Value::Null);
         let passkey = match get_json(&client, &format!("{base}/auth/passkey/capabilities"), None) {
             Ok((status, body)) if status < 400 => {
@@ -2866,25 +3129,19 @@ pub fn startup(s: &mut State) {
                     let name = me.get("name").and_then(Value::as_str).map(str::to_string);
                     send_event(&tx, CloudEvent::Connected { email: Some(email), role: Some(role), name });
                     fetch_saved_address(&client, &base, &token, &tx);
-                    // Live catalog events are sent before any merchant payload so the
-                    // UI's base index is settled when merchant records are applied.
-                    load_catalog(Some(&token));
                 }
                 Err(err) if err == "unauthorized" => {
                     clear_token();
                     send_event(&tx, CloudEvent::SessionExpired);
-                    load_catalog(None);
                 }
                 Err(_) => {
                     // Keep the stored session while offline; the UI can still use
                     // the last local profile and retry later.
                     send_event(&tx, CloudEvent::Connected { email: None, role: None, name: None });
-                    load_catalog(Some(&token));
                 }
             }
         } else {
             send_event(&tx, CloudEvent::Connected { email: None, role: None, name: None });
-            load_catalog(None);
         }
     });
 }
@@ -3957,21 +4214,26 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 if !apply_remote_catalog(s, businesses, products) {
                     continue;
                 }
-                let image_tx = s.cloud.tx.clone();
-                let image_base = s.cloud.base_url.clone();
-                let image_token = s.cloud.token.clone();
-                thread::spawn(move || {
-                    if let Ok(client) = http_client() {
-                        download_images(
-                            &client,
-                            &image_base,
-                            image_token.as_deref(),
-                            &image_tx,
-                            &urls,
-                            160,
-                        );
-                    }
-                });
+                let has_missing = urls
+                    .iter()
+                    .any(|url| crate::catalog_cache::read_image(url).is_none());
+                if has_missing {
+                    let image_tx = s.cloud.tx.clone();
+                    let image_base = s.cloud.base_url.clone();
+                    let image_token = s.cloud.token.clone();
+                    thread::spawn(move || {
+                        if let Ok(client) = http_client() {
+                            download_images(
+                                &client,
+                                &image_base,
+                                image_token.as_deref(),
+                                &image_tx,
+                                &urls,
+                                160,
+                            );
+                        }
+                    });
+                }
                 if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
                     request_merchant(s);
                 }

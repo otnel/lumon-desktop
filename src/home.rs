@@ -18,7 +18,7 @@
 
 
 use rune::{
-    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
+    Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
 };
 
 use crate::catalog::{self, Business, Product};
@@ -155,25 +155,7 @@ pub(crate) fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
             .h_full()
             .radius(0.0)
             .clip_rounded(0.0)
-            .fill(t.control_strong)
-            .child(
-                el().key("photo-shimmer")
-                    .absolute(0.0, 0.0)
-                    .h_full()
-                    .w(100.0)
-                    .linear_gradient(
-                        1.57,
-                        [
-                            (0.0, rune::Color::TRANSPARENT),
-                            (0.5, t.hover),
-                            (1.0, rune::Color::TRANSPARENT),
-                        ],
-                    )
-                    .looping(LoopSpec {
-                        delay: 0.0,
-                        ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
-                    }),
-            ),
+            .fill(t.control_strong),
     }
 }
 

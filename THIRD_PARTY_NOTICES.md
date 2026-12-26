@@ -22,11 +22,10 @@ limit, or modify those licenses.
   or notice differs from a summary here, **the upstream license governs**.
 - Nothing in this file implies endorsement by any third party, and no
   third-party trademark rights are granted.
-- Excluded, unverified project assets (B3 Beacon and app icons, plus removed
-  historical catalog photos/media in git history) are **not** credited here
-  and no rights are asserted for them; see [`ASSETS.md`](ASSETS.md) and
-  [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md). `landing-hero.webp`
-  is original procedural artwork authored for this repository.
+- Excluded, unverified project assets (hero photo, B3 Beacon and app icons,
+  plus removed historical catalog photos/media in git history) are **not**
+  credited here and no rights are asserted for them; see
+  [`ASSETS.md`](ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 
 ## Summary of principal components
 
@@ -439,6 +438,7 @@ The following are **not** third-party credits and no rights are asserted
 for them. They are excluded from public credits and must not be
 redistributed until provenance and trademark status are confirmed:
 
+- `assets/photos/landing-hero.webp`
 - the B3 Beacon mark and all app icons, favicons, touch icons, and adaptive
   icon layers in `assets/icons/`
 - historical catalog photo sets, media captures, and snapshots in git history

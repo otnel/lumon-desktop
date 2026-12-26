@@ -29,11 +29,12 @@ map terms are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 |---|---|---|---|
 | `assets/icons/*` | 28 image files (+ `README.md`) | **Excluded** | B3 Beacon mark, vector marks, app icons, favicons (`favicon.ico`), Windows icon (`icon.ico`), touch icon, and Android adaptive layers. Provenance and trademark clearance not verified. See [`assets/icons/README.md`](assets/icons/README.md). Replace or clear before release; also covers the `BEACON` constant in `src/icons.rs` and icon embedding via `rune.toml`, `build.rs`/`resources/windows/lumon.rc`, and `src/main.rs`. |
 | Legacy catalog photos (`assets/photos/{products,businesses,categories}/*`) | removed | **Removed** | Deleted from the current tree after the live API catalog migration; production builds neither embed nor reference them. Historical copies in git history remain excluded. |
-| `assets/photos/landing-hero.webp` | 1 | **Project-authored** | Original procedural vector artwork generated for this repository (dark ambient gradient, rings and ribbon paths); no third-party photograph, people, or marks. Not covered by third-party credits. |
+| `assets/photos/landing-hero.webp` | 1 | **Excluded** | Home hero photograph loaded by `src/photos.rs`. Source, license, and model/property releases not documented. Replace or obtain written permission. |
 | `assets/media/*` | removed | **Removed** | Legacy demo/marketing captures deleted from the current tree because they showed unverified UI/brand assets; historical copies in git history remain excluded. |
 | `assets/photos/map-limon.webp` | 1 | **OpenStreetMap-derived** | Static raster map of Limón rendered from OpenStreetMap tiles (used by `src/location.rs` / `src/photos.rs`). Keep "© OpenStreetMap contributors" attribution; document tile source/date/provider; verify ODbL produced-work and tile-provider terms before redistribution. |
 | `src/icons.rs` (stroke glyphs) | source | **Documented third-party** | Lucide ISC + Feather MIT icon geometry; recorded in `THIRD_PARTY_NOTICES.md` section 2. The `BEACON` constant in the same file is an **Excluded** project mark. |
 | `src/catalog.rs` (runtime catalog) | source | **Project code** | Runtime catalog overlay (live API catalog + local merchant overlay) and synthetic `#[cfg(test)]` fixtures. Production builds ship no bundled businesses/products; historical snapshots in git history remain excluded. |
+| `docs/screenshots/*.webp` | 7 | **Documentation capture** | Captured from the live desktop app against the LUMON API for the README (Cliente catalog + Fleet Node Courier admin views); they depict live catalog/Fleet data and images whose rights belong to their uploaders/operator. Not bundled in the executable. |
 | Remote catalog/business images | runtime | **Not in repo** | Fetched from the LUMON API at runtime; rights belong to uploaders/operator and are governed by applicable LUMON terms. Not credited as project assets. |
 
 **Bundled file counts:** 2 files under `assets/photos/` (`landing-hero.webp`
@@ -46,6 +47,7 @@ The following assets are **excluded from public credits and
 acknowledgements** (including [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md) and
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)):
 
+- `assets/photos/landing-hero.webp`
 - the B3 Beacon mark and every icon/favicon/platform layer in
   `assets/icons/*`
 - the `BEACON` constant in `src/icons.rs`
@@ -69,11 +71,11 @@ history; see the git history caveat in
    path in `src/icons.rs`, `rune.toml` bundle icon, `build.rs` /
    `resources/windows/lumon.rc`, and `src/main.rs` runtime icon. Re-capture
    media afterward.
-2. **Removed legacy media and refreshed the hero** — the legacy catalog
+2. **Hero photo and removed legacy media** — the legacy catalog
    product/business/category photos and `assets/media/*` captures were removed
-   from the current tree (they remain in git history); `landing-hero.webp` is
-   original procedural artwork authored for this repository. Do not re-import
-   the removed files without documented clearance.
+   from the current tree (they remain in git history). Clear or replace
+   `landing-hero.webp` with documented provenance; do not re-import the removed
+   files without documented clearance.
 3. **Keep marketplace data out of the repository** — production builds fetch
    businesses, products, prices, ratings, and images from the LUMON API at
    runtime and cache them locally; do not re-introduce bundled marketplace data

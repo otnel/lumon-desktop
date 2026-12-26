@@ -5,7 +5,7 @@
 //! slots fall back to the two most stocked catalog categories, weighted below
 //! real history, so the row is never empty or invented.
 
-use rune::{El, LoopSpec, SurfaceFit, col, el, row, text};
+use rune::{El, SurfaceFit, col, el, row, text};
 
 use crate::State;
 use crate::catalog;
@@ -226,25 +226,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
             .size(PICK_THUMB, PICK_THUMB)
             .radius(10.0)
             .clip_rounded(10.0)
-            .fill(t.control_strong)
-            .child(
-                el().key("pick-photo-shimmer")
-                    .absolute(0.0, 0.0)
-                    .h_full()
-                    .w(100.0)
-                    .linear_gradient(
-                        1.57,
-                        [
-                            (0.0, rune::Color::TRANSPARENT),
-                            (0.5, t.hover),
-                            (1.0, rune::Color::TRANSPARENT),
-                        ],
-                    )
-                    .looping(LoopSpec {
-                        delay: 0.0,
-                        ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
-                    }),
-            ),
+            .fill(t.control_strong),
     };
 
     interactive(

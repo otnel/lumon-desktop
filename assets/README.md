@@ -10,8 +10,7 @@ clearance for unverified imagery or marks.
 - `icons/` — B3 Beacon mark, app icons, favicons and platform icon layers.
   See [`icons/README.md`](icons/README.md).
 - `photos/` — bundled imagery:
-  - `landing-hero.webp` — original procedural hero artwork authored for this
-    repository (`src/photos.rs`); no third-party photography or marks.
+  - `landing-hero.webp` — home hero photograph (`src/photos.rs`)
   - `map-limon.webp` — static OpenStreetMap raster map of Limón used by the
     location picker and delivery step (`src/location.rs`, `src/photos.rs`).
     The UI keeps the required "© OpenStreetMap contributors" attribution.
@@ -25,6 +24,7 @@ downloads and caches marketplace assets from the LUMON API at runtime.
 The following assets have **not** had provenance, ownership, property/model
 releases or trademark status verified:
 
+- `assets/photos/landing-hero.webp`
 - the B3 Beacon symbol and every app icon, favicon and Android/iOS icon layer
   in `assets/icons/*` (see [`icons/README.md`](icons/README.md))
 

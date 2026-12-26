@@ -26,6 +26,32 @@ https://github.com/user-attachments/assets/db6ce976-74db-44ad-a38f-89b44e2130c8
 The clip shows the update prompt and the lens restart sequence that reveals the
 interface after accepting a signed update.
 
+## Screenshots
+
+Live catalog captured from the Windows desktop app against the LUMON API.
+
+### Inicio
+
+![Inicio de LUMON Desktop](docs/screenshots/home.webp)
+
+### Explorar
+
+![Explorar](docs/screenshots/explore.webp)
+
+### Ventana de producto
+
+![Ventana de producto](docs/screenshots/product-modal.webp)
+
+### Fleet Node (Courier admin)
+
+| Panel | Couriers |
+|---|---|
+| ![Panel de agencia](docs/screenshots/fleet-panel.webp) | ![Couriers del nodo](docs/screenshots/fleet-couriers.webp) |
+
+| Invitaciones | Administración |
+|---|---|
+| ![Invitaciones del Fleet Node](docs/screenshots/fleet-invites.webp) | ![Administración del Fleet Node](docs/screenshots/fleet-admin.webp) |
+
 ## Documentation
 
 | Document | What it covers |
@@ -518,19 +544,19 @@ or trademark status verified, and are **excluded from public credits and
 acknowledgements** (including `ACKNOWLEDGEMENTS.md` and
 `THIRD_PARTY_NOTICES.md`):
 
+- `assets/photos/landing-hero.webp`
 - the B3 Beacon mark, the `BEACON` constant in `src/icons.rs`, and every app
   icon/favicon/platform icon under `assets/icons/*` (left untouched in this
   pass pending the maintainer's brand/trademark clearance)
 
 The legacy catalog photos and `assets/media/*` captures were removed from the
-current tree. `assets/photos/landing-hero.webp` is original procedural artwork
-authored for this repository, and `assets/photos/map-limon.webp` remains
-OpenStreetMap-derived. The icon set still remains in the repository and is
-embedded via the Windows resource and runtime app icon; it is **not** cleared
-for public redistribution and is excluded from public credits. A public release
-is blocked until the icons are cleared or replaced; the release workflow checks
-`ASSETS.md`. No rights or credits are invented for them. See
-[`ASSETS.md`](ASSETS.md), [`assets/README.md`](assets/README.md), and
+current tree, and `assets/photos/map-limon.webp` remains OpenStreetMap-derived.
+The hero photo and icon set still remain in the repository and are embedded in
+local builds; they are **not** cleared for public redistribution and are
+excluded from public credits. A public release is blocked until each is
+cleared or replaced; the release workflow checks `ASSETS.md`. No rights or
+credits are invented for them. See [`ASSETS.md`](ASSETS.md),
+[`assets/README.md`](assets/README.md), and
 [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 
 ## Layout

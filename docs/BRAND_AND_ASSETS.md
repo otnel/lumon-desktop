@@ -47,7 +47,7 @@ and [`assets/README.md`](../assets/README.md).
 | Asset group | Files | Status | Why excluded / action needed |
 |---|---|---|---|
 | Legacy catalog photos (`assets/photos/{products,businesses,categories}/*`) | removed | **Removed** | Deleted from the current tree after the API catalog migration; historical copies in git history remain excluded. |
-| `assets/photos/landing-hero.webp` | 1 | **Project-authored** | Original procedural vector artwork generated for this repository (dark ambient gradient, rings and ribbon paths); no third-party photograph, people, or marks. |
+| `assets/photos/landing-hero.webp` | 1 | **Excluded** | Marketing hero photograph (`src/photos.rs`); source, license, and model/property releases not documented. Replace or obtain written permission. |
 | `assets/media/*` | removed | **Removed** | Legacy demo/marketing captures deleted from the current tree; historical copies in git history remain excluded. |
 | `assets/icons/*` | 28 image files + `README.md` | **Excluded** | B3 Beacon mark, vector marks, app icons, favicons, touch icon, and adaptive layers; provenance and trademark clearance not verified. Replace or clear. |
 | `src/icons.rs` `BEACON` constant | source | **Excluded** (mark portion) | Embeds the B3 Beacon path; the executable/bundle icon also embeds it. Replace if the mark is not cleared. Lucide/Feather stroke glyphs in the same file are separately credited. |
@@ -83,8 +83,8 @@ and [`assets/README.md`](../assets/README.md).
      runtime. Historical copies in git history remain excluded; do not
      re-import them without documented permission.
 3. **`landing-hero.webp`**
-   - Replaced with original procedural vector artwork authored for this
-     repository; no third-party imagery or model/property releases apply.
+   - Document source, author, license/permission, and releases, or commission
+     a replacement.
 4. **`assets/media/*`**
    - Legacy captures removed from the current tree; historical copies in git
      history remain excluded. Do not re-import without documented clearance.

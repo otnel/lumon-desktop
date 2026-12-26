@@ -108,11 +108,11 @@ The following are **excluded from public credits and acknowledgements** and
 must not be redistributed as public assets until provenance and trademark
 status are confirmed:
 
+- `assets/photos/landing-hero.webp`
 - the B3 Beacon mark and every icon, favicon, touch icon, and adaptive layer
   in `assets/icons/`
 - any legacy catalog photo sets, media captures, or historical snapshots still
-  present in git history (removed from the current tree; `landing-hero.webp` is
-  now original procedural artwork authored for this repository)
+  present in git history (removed from the current tree)
 
 No public credit, license, or ownership claim is invented for these files.
 See [`ASSETS.md`](../ASSETS.md) and
@@ -170,11 +170,10 @@ map providers, or assets change.
 
 ## Known unresolved items
 
-- **Asset provenance/trademark blocker:** the B3 Beacon mark and app icons
-  remain excluded from public redistribution or credit until cleared or
-  replaced. Legacy catalog photos, demo media, and the catalog generator were
-  removed from the current tree; `landing-hero.webp` is original procedural
-  artwork authored for this repository.
+- **Asset provenance/trademark blocker:** the B3 Beacon mark, app icons, and
+  hero photograph remain excluded from public redistribution or credit until
+  cleared or replaced. Legacy catalog photos, demo media, and the catalog
+  generator were removed from the current tree.
 - **Map providers:** Esri keyless access and exact required attribution;
   Nominatim rate limiting/caching; OpenStreetMap tile policy for on-disk
   caching and production load; `map-limon.webp` tile provenance.

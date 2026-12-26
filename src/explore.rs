@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rune::{
-    Align, Color, El, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
+    Align, Color, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
 };
 
 use crate::State;
@@ -1420,25 +1420,7 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
                 .key("photo-skeleton")
                 .w_full()
                 .h_full()
-                .fill(t.control_strong)
-                .child(
-                    el().key("photo-shimmer")
-                        .absolute(0.0, 0.0)
-                        .h_full()
-                        .w(100.0)
-                        .linear_gradient(
-                            1.57,
-                            [
-                                (0.0, rune::Color::TRANSPARENT),
-                                (0.5, t.hover),
-                                (1.0, rune::Color::TRANSPARENT),
-                            ],
-                        )
-                        .looping(LoopSpec {
-                            delay: 0.0,
-                            ..LoopSpec::slide(1.6, [-1.0, 0.0], [3.0, 0.0])
-                        }),
-                ),
+                .fill(t.control_strong),
         });
 
     let meta_line = if option_count > 0 {
