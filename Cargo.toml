@@ -1,3 +1,4 @@
+# Single Cargo workspace: the desktop app and Fleet crates share one Cargo.lock.
 [workspace]
 members = [
     ".",
