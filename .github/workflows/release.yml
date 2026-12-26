@@ -11,12 +11,17 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
 jobs:
-  windows-release:
-    name: Windows release
+  build:
+    name: Build Windows release
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,10 +31,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
 
-      - name: Install Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Cache Cargo (release target)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          node-version: 24
+          workspaces: ". -> target"
+          shared-key: windows-release
+          add-job-id-key: false
+          cache-on-failure: false
 
       - name: Verify tag matches Cargo version
         shell: bash
@@ -66,13 +74,9 @@ jobs:
             exit 1
           fi
 
-      - name: Run desktop tests
+      - name: Run workspace tests (release profile, shared build cache)
         shell: bash
-        run: cargo test --locked
-
-      - name: Run Fleet Node tests
-        shell: bash
-        run: cargo test --locked --workspace --exclude lumon-desktop
+        run: cargo test --release --locked --workspace
 
       - name: Build Fleet Node sidecar
         shell: bash
@@ -98,6 +102,39 @@ jobs:
             fi
             cp "$doc" "dist/legal/$doc"
           done
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-assets
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 1
+
+  publish:
+    name: Sign and publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-release-assets
+          path: dist
 
       - name: Build and sign update manifest
         shell: bash

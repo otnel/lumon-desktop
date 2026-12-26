@@ -7,8 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,6 +22,8 @@ jobs:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +49,9 @@ jobs:
   desktop:
     name: Desktop (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,24 +63,33 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          shared-key: windows-release
+          add-job-id-key: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
-      - name: Run tests
+      - name: Run tests (release profile, shared release cache)
         shell: bash
-        run: cargo test --locked
+        run: cargo test --release --locked
 
       - name: Build Fleet Node sidecar
         shell: bash
-        run: cargo build --locked -p fleet-node
+        run: cargo build --release --locked -p fleet-node
 
       - name: Validate self-contained desktop build
         shell: bash
         env:
-          LUMON_FLEET_NODE_BIN: target/debug/fleet-node.exe
-        run: cargo build --locked --features bundled-sidecar
+          LUMON_FLEET_NODE_BIN: target/release/fleet-node.exe
+        run: cargo build --release --locked --features bundled-sidecar
 
   fleet:
     name: Fleet Node (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +101,10 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Run tests
         shell: bash
@@ -96,6 +113,9 @@ jobs:
   docs:
     name: Docs and notice
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

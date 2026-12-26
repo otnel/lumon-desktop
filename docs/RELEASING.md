@@ -151,20 +151,25 @@ uses one secret, coordinated rotation is a maintainer release operation.
 
 ## Build, manifest, and verification
 
-The workflow runs these steps after the tag guard:
+The workflow has two jobs. The Windows `build` job runs with `contents: read`
+and no signing secret, warms a release Cargo cache, and runs these steps after
+the tag guard:
 
 1. Verify the legal documents are complete and `ASSETS.md` has no excluded
    release blocker.
-2. Run `cargo test --locked` and `cargo test --locked --workspace --exclude
-   lumon-desktop` before building any release artifact.
-3. Build `fleet-node` in release mode with `cargo build --release --locked -p
-   fleet-node`.
-4. Build the desktop crate in release mode with `cargo build --release
-   --locked --features bundled-sidecar` and
-   `LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe`.
+2. Run `cargo test --release --locked --workspace` once, before building any
+   release artifact. Using the release profile reuses the same compiled
+   dependencies for every later build step.
+3. Build `fleet-node` with `cargo build --release --locked -p fleet-node`.
+4. Build the desktop app with `cargo build --release --locked --features
+   bundled-sidecar` and `LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe`.
 5. Stage `target/release/lumon-desktop.exe`,
    `target/release/fleet-node.exe`, and the six non-empty legal documents
-   under `dist/` and `dist/legal/`.
+   under `dist/` and `dist/legal/`, then upload `dist/` as a one-day artifact.
+
+The Ubuntu `publish` job is the only job with `contents: write` and the only
+job that receives `UPDATE_SIGNING_KEY`. It downloads the build artifact and:
+
 6. Run `scripts/release_manifest.mjs build` with the tag version, the `v*`
    tag, both binaries, the GitHub release download base URL, and `dist/update`,
    with `UPDATE_SIGNING_KEY` supplied from the repository secret.
@@ -302,10 +307,10 @@ Before creating the first or any subsequent `v*` tag:
       match the intended tag (tag is `v` + crate version), the root
       `Cargo.lock` is committed if changed, and `CHANGELOG.md`/release notes
       are ready.
-- [ ] `cargo test --locked` and `cargo test --locked --workspace --exclude
-      lumon-desktop` pass (including updater signature, SHA-256/size, staging
-      tamper, and rollback tests). Confirm `cargo build --release --locked` and
-      `cargo build --release --locked -p fleet-node` succeed.
+- [ ] `cargo test --release --locked --workspace` passes (including updater
+      signature, SHA-256/size, staging tamper, and rollback tests). Confirm
+      `cargo build --release --locked -p fleet-node` and the bundled desktop
+      build succeed.
 - [ ] UI checks are current: `cargo test` passes; any visual or performance
       check run is reported accurately (the legacy perf script needs a catalog
       fixture or live cached catalog).
@@ -317,8 +322,8 @@ Before creating the first or any subsequent `v*` tag:
 - [ ] Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 - [ ] After the workflow finishes, verify the GitHub Release contains both
       executables, `manifest.json`, `manifest.sig`, and the six legal
-      attachments; check that the tag job used the expected version and that
-      the verification step passed.
+      attachments; check that the build and publish jobs used the expected version
+      and that the verification step passed.
 - [ ] Exercise the update path from the previous version (using a test install
       root or a local manifest/signature fixture with the dev overrides) and
       confirm the new version launches, confirms setup, and that a simulated
@@ -330,9 +335,10 @@ Before creating the first or any subsequent `v*` tag:
   origin at the time of writing.
 - The current root version is `0.2.0`.
 - Only Windows x64 is produced and accepted by the updater.
-- The workflow currently publishes four update assets plus six legal
-  documents, pins all actions to full commit SHAs, verifies the manifest
-  signature and artifact hashes before publishing, and fails closed when
+- The workflow splits the Windows read-only build job from the Ubuntu
+  signing/publish job, publishes four update assets plus six legal documents,
+  pins all actions to full commit SHAs, verifies the manifest signature and
+  artifact hashes before publishing, and fails closed when
   `UPDATE_SIGNING_KEY` is missing.
 - Asset clearance and the first tag/release remain pre-release work; the
   workflow also runs both test suites and checks legal/asset gates before
