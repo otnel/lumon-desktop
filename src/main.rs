@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+// Keep the shipped Windows GUI executable free of a console window; debug/test
+// builds retain the console for diagnostics.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod agency;
 mod agency_ops;
