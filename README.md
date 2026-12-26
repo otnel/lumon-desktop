@@ -19,26 +19,53 @@ no webview and no JavaScript runtime.
   and macOS builds are not supported release targets.
 - **Documentation index:** [`docs/README.md`](docs/README.md)
 
-## Demo
+**Jump to:** [Architecture](#architecture) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [Fleet Node](#fleet-node-one-click) · [Documentation](#documentation) · [License](#license)
 
-https://github.com/user-attachments/assets/db6ce976-74db-44ad-a38f-89b44e2130c8
+## Architecture
 
-The clip shows the update prompt and the lens restart sequence that reveals the
-interface after accepting a signed update.
+```mermaid
+flowchart LR
+  subgraph Desktop["LUMON Desktop · Rust + Rune"]
+    UI["Cliente · Negocio · Courier admin"]
+    Catalog["Live catalog + disk cache"]
+    Orders["Cart · checkout · orders"]
+    FleetConsole["Fleet console"]
+    Updater["Signed updater"]
+  end
+
+  subgraph Core["LUMON Core"]
+    API["Auth · catalog · orders · fleet issuer"]
+    Media["Media storage"]
+  end
+
+  subgraph Services["Local sidecar and external services"]
+    Node["Fleet Node · Axum + SQLite"]
+    Maps["OSM / Esri tiles · Nominatim"]
+    Releases["GitHub Releases · manifest + signature"]
+  end
+
+  UI --> Catalog
+  UI --> Orders
+  UI --> FleetConsole
+  Catalog -->|"REST catalog"| API
+  Catalog -->|"cached images"| Media
+  Orders -->|"REST checkout"| API
+  FleetConsole -->|"REST + WebSocket"| Node
+  Node -->|"events"| FleetConsole
+  Node -->|"register + ingest"| API
+  Catalog --> Maps
+  Updater -->|"HTTPS + Ed25519"| Releases
+```
 
 ## Screenshots
 
-Live catalog captured from the Windows desktop app against the LUMON API.
+Captured from the Windows desktop app against the live LUMON API.
 
-### Inicio
+### Cliente marketplace
 
-![Inicio de LUMON Desktop](docs/screenshots/home.webp)
-
-### Explorar
-
-![Explorar](docs/screenshots/explore.webp)
-
-### Ventana de producto
+| Inicio | Explorar |
+|---|---|
+| ![Inicio de LUMON Desktop](docs/screenshots/home.webp) | ![Explorar](docs/screenshots/explore.webp) |
 
 ![Ventana de producto](docs/screenshots/product-modal.webp)
 
@@ -52,6 +79,25 @@ Live catalog captured from the Windows desktop app against the LUMON API.
 |---|---|
 | ![Invitaciones del Fleet Node](docs/screenshots/fleet-invites.webp) | ![Administración del Fleet Node](docs/screenshots/fleet-admin.webp) |
 
+## Demo
+
+https://github.com/user-attachments/assets/db6ce976-74db-44ad-a38f-89b44e2130c8
+
+The clip shows the update prompt and the lens restart sequence that reveals the
+interface after accepting a signed update.
+
+## Quick start
+
+Windows x64 with the Rust MSVC toolchain:
+
+```powershell
+cargo run --release
+```
+
+For the Fleet console, build `fleet-node.exe` beside the desktop binary. Full
+prerequisites, tests, packaging and development overrides live in
+[`docs/BUILDING.md`](docs/BUILDING.md).
+
 ## Documentation
 
 | Document | What it covers |
@@ -62,7 +108,7 @@ Live catalog captured from the Windows desktop app against the LUMON API.
 | [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | Fleet Node deployment, issuer/JWKS, Core boundaries, OpenTunnel/TLS, retention. |
 | [`docs/RELEASING.md`](docs/RELEASING.md) | Version/tag rules, signing key, manifest build, release assets, rollback. |
 | [`fleet/README.md`](fleet/README.md) | Fleet v1 HTTP/WebSocket wire contract, profile endpoints, configuration, CLI. |
-| [`scripts/README.md`](scripts/README.md) | Perf script, catalog generation, and release manifest signing. |
+| [`scripts/README.md`](scripts/README.md) | Perf script and release manifest signing. |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup, code rules, DCO, verification, pull request process. |
 | [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md) / [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Credits and binding third-party notices. |
 | [`SECURITY.md`](SECURITY.md) | Private vulnerability reporting, supported versions, security boundaries. |
@@ -405,7 +451,7 @@ signing keys, or account data.
 
 | Variable | Default / effect |
 |---|---|
-| `LUMON_API_URL` | LUMON API base URL. Default `https://api.pymeshub.lat`. Used for auth, registration, user roles, merchant data, catalog warmup, Fleet issuer/registration, and order KPIs. |
+| `LUMON_API_URL` | LUMON API base URL. Default `https://api.pymeshub.lat`. Used for auth, registration, user roles, live catalog, merchant data, Fleet issuer/registration, and order KPIs. |
 | `LUMON_WEB_URL` | Public web origin for Apple/passkey handoffs and the passkey security link. Default `https://lumon.sh`. |
 | `LUMON_FLEET_NODE_URL` | Developer/remote Fleet Node base URL (or full `/fleet/v1/admin/live` WebSocket URL). Must be paired with `LUMON_FLEET_ADMIN_TOKEN`; a partial pair is ignored. Takes precedence over a managed local node. |
 | `LUMON_FLEET_ADMIN_TOKEN` | Fleet admin bearer token for the env override. Sent only in the `Authorization` header; memory-only, never persisted or logged. |
