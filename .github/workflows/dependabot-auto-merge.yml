@@ -204,7 +204,7 @@ jobs:
     needs: verify
     if: needs.verify.outputs.eligible == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 180
     permissions:
       contents: write
       pull-requests: write
@@ -216,6 +216,41 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+
+      - name: Delete the merged branch after the verified head lands
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" == dependabot/* ]] || exit 0
+          deadline=$((SECONDS + 150 * 60))
+          merged_at=""
+          while (( SECONDS < deadline )); do
+            info=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state,mergedAt)
+            state=$(jq -r '.state' <<<"$info")
+            merged_at=$(jq -r '.mergedAt // ""' <<<"$info")
+            [[ "$state" == "OPEN" && -z "$merged_at" ]] || break
+            sleep 30
+          done
+          if [[ -z "$merged_at" ]]; then
+            echo "PR closed without merge or timed out; leaving branch intact"
+            exit 0
+          fi
+          current=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -z "$current" ]]; then
+            echo "Branch already deleted: $BRANCH"
+            exit 0
+          fi
+          [[ "$current" == "$HEAD_SHA" ]] || {
+            echo "Branch head changed; leaving $BRANCH untouched"
+            exit 0
+          }
+          gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH"
 
   disable-stale:
     name: Disable stale Dependabot auto-merge
