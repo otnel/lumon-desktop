@@ -39,6 +39,9 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 fn handle_request(stream: &mut TcpStream, routes: &HashMap<String, Vec<u8>>) {
+    // On Windows an accepted socket can inherit the listener's nonblocking
+    // mode; force blocking reads before arming the short request timeout.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = Vec::new();
     let mut buffer = [0u8; 1024];

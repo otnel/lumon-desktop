@@ -14,7 +14,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       eligible: ${{ steps.verify.outputs.eligible }}
+      stale: ${{ steps.verify.outputs.stale }}
       head_sha: ${{ steps.verify.outputs.head_sha }}
     steps:
       - name: Fetch Dependabot metadata
@@ -54,9 +55,14 @@ jobs:
           set -euo pipefail
           eligible=false
           echo "eligible=false" >> "$GITHUB_OUTPUT"
+          echo "stale=false" >> "$GITHUB_OUTPUT"
           skip() {
             echo "Not auto-merging: $1"
             exit 0
+          }
+          skip_stale() {
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            skip "$1"
           }
 
           # Only the ecosystems configured in .github/dependabot.yml.
@@ -71,7 +77,7 @@ jobs:
             <<<"$PR_JSON" >/dev/null || skip "PR is not an open non-draft Dependabot PR targeting main"
 
           HEAD_SHA=$(jq -r '.headRefOid' <<<"$PR_JSON")
-          [[ "$HEAD_SHA" == "$EXPECTED_HEAD_SHA" ]] || skip "PR head hash changed during verification"
+          [[ "$HEAD_SHA" == "$EXPECTED_HEAD_SHA" ]] || skip_stale "PR head hash changed during verification"
 
           # Dependabot commits must be signed and verified by GitHub.
           COMMIT_JSON=$(gh api "repos/$REPO/commits/$HEAD_SHA")
@@ -207,6 +213,7 @@ jobs:
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
+      needs.verify.outputs.stale != 'true' &&
       needs.verify.outputs.eligible != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
