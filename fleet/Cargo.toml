@@ -20,7 +20,7 @@ fleet-node = { path = "crates/fleet-node" }
 fleet-transport = { path = "crates/fleet-transport" }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 serde = { version = "1.0", features = ["derive"] }
