@@ -607,52 +607,72 @@ credits are invented for them. See [`ASSETS.md`](ASSETS.md),
 
 ## Layout
 
-```
-src/main.rs          Role, State, scenes, app icon, startup, poll
-src/view.rs          Borderless titlebar, sidebar, floating panels, modals, toasts
-src/home.rs          Cliente home, categories, products, businesses, favoritos
-src/explore.rs       Explorar: filter column, active chips, incremental load-more
-src/index.rs         Shared catalog indexes, accent-folded search, geo distances
-src/storefront.rs    Business storefronts (banner, search, categories, products)
-src/deals.rs         "Para ti" picks, "Vistos recientemente", "Vuelve a pedir"
-src/shop.rs          Product window, cart, checkout, fees, orders, confirmation
-src/location.rs      User location modal, OSM map panel, distances, geocoding hooks
-src/map_tiles.rs     Four basemap layers, attributions, tile projection, fallback
-src/map_cache.rs     Persistent on-disk map tile cache
-src/roles.rs         Negocio (Panel/Pedidos/Productos/Clientes) + Courier deliveries
-src/merchant.rs      Owned business setup, local catalog CRUD, runtime catalog sync
-src/merchant_ui.rs   Shared operations primitives (Negocio + Fleet console)
-src/ui.rs            Quiet UI primitives, disclosures, focus helpers
-src/marketplace_ui.rs Shared product/business cards
-src/agency.rs        Owner-scoped Fleet dashboard: side-by-side map/detail, roster
-src/agency_ops.rs    Fleet console: invites/QR/detail, incidents/consult, reports,
-                     admin disclosures, retention toggles, diagnostics, virtual audit
-src/fleet_node/      Fleet Node bridge: config, model, REST/WS client, actions, managed
-src/updater/         Signed GitHub Releases updater: manifest, verify, install, worker
-src/auth.rs          Auth overlay, local fallback accounts, session apply/sign-out
-src/auth_validate.rs Registration validation (cédula, email, password rules)
-src/cloud.rs         LUMON API client, auth, OAuth/passkey handoffs, merchant
-                     reads, geocoding, tile fetch, device location
-src/settings.rs      Ajustes: theme, appearance, map, updates, security, session
-src/onboarding.rs    First-run welcome overlay
-src/notifications.rs Titlebar bell + notices panel
-src/chat.rs          Temporary customer↔courier chat panel
-src/tracking.rs      Order tracking modal
-src/persistence.rs   Local preferences encode/load/autosave
-src/transition.rs    Update-only lens transition + update prompt/notice
-src/toasts.rs        Toast queue and view
-src/catalog.rs       Runtime catalog overlay + synthetic test fixtures
-src/catalog_cache.rs On-disk API catalog and media cache
-src/photos.rs        ImageCache loading, tiles, settle_ready
-src/theme.rs         Five theme styles, appearance, tokens, type scale
-src/icons.rs         Lucide-geometry stroke icons + B3 Beacon mark
-fleet/               Fleet workspace: fleet-protocol, fleet-node, fleet-transport,
-                     fleet-cli (shared fleet-protocol imported by the desktop)
-docs/                Public technical documentation
-assets/              Icons, photos, media (see ASSETS.md for exclusions)
-scripts/             Catalog generator, perf script, release manifest signer
-DESIGN.md            Canonical design direction
-```
+### Shell and design system
+
+| Path | Responsibility |
+|---|---|
+| `src/main.rs` | Entry point, `State`, lifecycle, startup/poll wiring, app icon |
+| `src/view.rs` | Borderless titlebar, sidebar, floating panels, modals, toasts |
+| `src/ui.rs` | Quiet UI primitives, disclosures, focus helpers |
+| `src/marketplace_ui.rs` | Shared product/business cards |
+| `src/theme.rs` | Theme styles, appearance, tokens, type scale |
+| `src/icons.rs` | Lucide-geometry stroke icons and project mark |
+| `src/transition.rs` | Update lens transition + update prompt/notice |
+| `src/onboarding.rs` | First-run welcome overlay |
+| `src/notifications.rs` | Titlebar bell + notices panel |
+| `src/toasts.rs` | Toast queue and view |
+| `src/settings.rs` | Ajustes: theme, appearance, map, updates, security, session |
+| `src/persistence.rs` | Local preferences encode/load/autosave |
+
+### Cliente marketplace, checkout and maps
+
+| Path | Responsibility |
+|---|---|
+| `src/home.rs` | Cliente home, categories, products, businesses, favoritos |
+| `src/explore.rs` | Explorar: filter column, active chips, incremental load-more |
+| `src/index.rs` | Shared catalog indexes, accent-folded search, geo distances |
+| `src/storefront.rs` | Business storefronts: banner, search, categories, products |
+| `src/deals.rs` | "Para ti" picks, "Vistos recientemente", "Vuelve a pedir" |
+| `src/shop.rs` | Product window, cart, checkout, fees, orders, confirmation |
+| `src/tracking.rs` | Order tracking modal |
+| `src/chat.rs` | Temporary customer↔courier chat panel |
+| `src/location.rs` | User location modal, OSM map panel, distances, geocoding hooks |
+| `src/map_tiles.rs` | Basemap layers, attributions, tile projection, fallback |
+| `src/map_cache.rs` | Persistent on-disk map tile cache |
+| `src/photos.rs` | ImageCache loading for bundled, map and remote media |
+
+### Catalog, identity and API
+
+| Path | Responsibility |
+|---|---|
+| `src/catalog.rs` | Runtime catalog overlay + synthetic test fixtures |
+| `src/catalog_cache.rs` | On-disk API catalog and media cache |
+| `src/cloud.rs` | LUMON API client, auth, OAuth/passkey handoffs, catalog/orders/merchant, geocoding, tiles, device location |
+| `src/auth.rs` | Auth overlay, local fallback accounts, session apply/sign-out |
+| `src/auth_validate.rs` | Registration validation (cédula, email, password rules) |
+
+### Negocio, Fleet Node and updates
+
+| Path | Responsibility |
+|---|---|
+| `src/roles.rs` | Negocio (Panel/Pedidos/Productos/Clientes) + Courier deliveries |
+| `src/merchant.rs` | Owned business setup, local catalog CRUD, runtime catalog sync |
+| `src/merchant_ui.rs` | Shared operations primitives (Negocio + Fleet console) |
+| `src/agency.rs` | Owner-scoped Fleet dashboard: map/detail, roster |
+| `src/agency_ops.rs` | Fleet console: invites/QR/detail, incidents/consult, reports, admin, retention, diagnostics, audit |
+| `src/fleet_node/` | Fleet Node bridge: config, model, REST/WS client, actions, managed sidecar |
+| `src/updater/` | Signed GitHub Releases updater: manifest, verify, install, worker |
+
+### Repository
+
+| Path | Responsibility |
+|---|---|
+| `fleet/` | Fleet workspace: `fleet-protocol`, `fleet-node`, `fleet-transport`, `fleet-cli` |
+| `docs/` | Public technical documentation |
+| `docs/screenshots/` | Live desktop app screenshots used by this README |
+| `assets/` | Project icons and bundled map/fallback media (see [`ASSETS.md`](ASSETS.md)) |
+| `scripts/` | Perf script and release manifest signer |
+| `DESIGN.md` | Canonical design direction |
 
 ## Privacy, security, and contributing
 
