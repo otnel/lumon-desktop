@@ -992,7 +992,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "tungstenite 0.29.0",
+ "tungstenite 0.30.0",
  "windows",
  "windows-future",
 ]
@@ -2899,12 +2899,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror",
- "url",
 ]
 
 [[package]]
@@ -2920,9 +2916,11 @@ dependencies = [
  "log",
  "rand 0.10.5",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror",
+ "url",
 ]
 
 [[package]]
