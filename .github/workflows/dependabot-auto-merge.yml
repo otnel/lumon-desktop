@@ -67,7 +67,7 @@ jobs:
 
           PR_JSON=$(gh pr view "$PR_NUMBER" --repo "$REPO" \
             --json author,isDraft,state,headRefOid,baseRefName,changedFiles)
-          jq -e '.author.login == "dependabot[bot]" and .isDraft == false and .state == "OPEN" and .baseRefName == "main"' \
+          jq -e '(.author.login == "dependabot[bot]" or .author.login == "app/dependabot") and .isDraft == false and .state == "OPEN" and .baseRefName == "main"' \
             <<<"$PR_JSON" >/dev/null || skip "PR is not an open non-draft Dependabot PR targeting main"
 
           HEAD_SHA=$(jq -r '.headRefOid' <<<"$PR_JSON")
@@ -80,7 +80,7 @@ jobs:
           [[ "$VERIFIED" == "true" && "$REASON" == "valid" ]] \
             || skip "commit verification failed ($VERIFIED/$REASON)"
           COMMIT_AUTHOR=$(jq -r '.author.login // ""' <<<"$COMMIT_JSON")
-          [[ "$COMMIT_AUTHOR" == "dependabot[bot]" ]] \
+          [[ "$COMMIT_AUTHOR" == "dependabot[bot]" || "$COMMIT_AUTHOR" == "app/dependabot" ]] \
             || skip "commit author is not dependabot[bot]"
 
           PR_FILES=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate --slurp | jq 'add')
