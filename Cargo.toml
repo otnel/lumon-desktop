@@ -1,3 +1,43 @@
+[workspace]
+members = [
+    ".",
+    "fleet/crates/fleet-protocol",
+    "fleet/crates/fleet-node",
+    "fleet/crates/fleet-transport",
+    "fleet/crates/fleet-cli",
+]
+default-members = ["."]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license-file = "LICENSE"
+publish = false
+repository = "https://github.com/otnel/lumon-desktop"
+
+[workspace.dependencies]
+fleet-protocol = { path = "fleet/crates/fleet-protocol" }
+fleet-node = { path = "fleet/crates/fleet-node" }
+fleet-transport = { path = "fleet/crates/fleet-transport" }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
+ring = "0.17"
+base64 = "0.22"
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+url = "2.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-util = "0.3"
+
 [package]
 name = "lumon-desktop"
 version = "0.2.0"

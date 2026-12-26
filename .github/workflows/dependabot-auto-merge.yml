@@ -7,6 +7,9 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+      - converted_to_draft
+      - edited
+      - closed
 
 permissions: {}
 
@@ -15,19 +18,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-and-auto-merge:
-    name: Verify Dependabot update and enable auto-merge
+  verify:
+    name: Verify Dependabot update
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     if: >-
+      github.event.action != 'closed' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
-      github.event.pull_request.draft == false
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
     permissions:
-      contents: write
-      pull-requests: write
-      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.verify.outputs.eligible }}
+      head_sha: ${{ steps.verify.outputs.head_sha }}
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -48,9 +53,9 @@ jobs:
         run: |
           set -euo pipefail
           eligible=false
+          echo "eligible=false" >> "$GITHUB_OUTPUT"
           skip() {
             echo "Not auto-merging: $1"
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
 
@@ -61,7 +66,7 @@ jobs:
           esac
 
           PR_JSON=$(gh pr view "$PR_NUMBER" --repo "$REPO" \
-            --json author,isDraft,state,headRefOid,files,baseRefName,mergeable)
+            --json author,isDraft,state,headRefOid,baseRefName,changedFiles)
           jq -e '.author.login == "dependabot[bot]" and .isDraft == false and .state == "OPEN" and .baseRefName == "main"' \
             <<<"$PR_JSON" >/dev/null || skip "PR is not an open non-draft Dependabot PR targeting main"
 
@@ -78,32 +83,27 @@ jobs:
           [[ "$COMMIT_AUTHOR" == "dependabot[bot]" ]] \
             || skip "commit author is not dependabot[bot]"
 
-          FILES=$(jq -r '.files[].path' <<<"$PR_JSON")
-          [[ -n "$FILES" ]] || skip "PR has no changed files"
+          PR_FILES=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate --slurp | jq 'add')
+          CHANGED_FILES=$(jq -r '.changedFiles' <<<"$PR_JSON")
+          FILE_COUNT=$(jq 'length' <<<"$PR_FILES")
+          [[ "$FILE_COUNT" -gt 0 && "$FILE_COUNT" == "$CHANGED_FILES" ]] \
+            || skip "could not enumerate every changed file ($FILE_COUNT/$CHANGED_FILES)"
 
+          PATHS=$(jq -r '.[].filename' <<<"$PR_FILES")
           has_manifest=false
           has_lock=false
           has_workflow=false
-          cargo_scope=""
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$ECOSYSTEM" in
               cargo)
-                case "$path" in
-                  Cargo.toml|Cargo.lock)
-                    [[ -z "$cargo_scope" || "$cargo_scope" == "root" ]] \
-                      || skip "mixed root and fleet cargo files"
-                    cargo_scope="root"
-                    ;;
-                  fleet/Cargo.toml|fleet/Cargo.lock|fleet/crates/*/Cargo.toml)
-                    [[ -z "$cargo_scope" || "$cargo_scope" == "fleet" ]] \
-                      || skip "mixed root and fleet cargo files"
-                    cargo_scope="fleet"
-                    ;;
-                  *) skip "unexpected file in cargo update: $path" ;;
-                esac
-                [[ "$path" == *Cargo.toml ]] && has_manifest=true
-                [[ "$path" == *Cargo.lock ]] && has_lock=true
+                if [[ "$path" == "Cargo.lock" ]]; then
+                  has_lock=true
+                elif [[ "$path" == "Cargo.toml" || "$path" =~ ^fleet/crates/[a-z0-9-]+/Cargo\.toml$ ]]; then
+                  has_manifest=true
+                else
+                  skip "unexpected file in cargo update: $path"
+                fi
                 ;;
               github_actions|github-actions)
                 [[ "$path" =~ ^\.github/workflows/[^/]+\.ya?ml$ ]] \
@@ -111,22 +111,23 @@ jobs:
                 has_workflow=true
                 ;;
             esac
-          done <<<"$FILES"
-
-          PR_FILES=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate --slurp | jq 'add')
+          done <<<"$PATHS"
 
           if [[ "$ECOSYSTEM" == "cargo" ]]; then
-            [[ -n "$cargo_scope" && "$has_lock" == true ]] \
+            [[ "$has_lock" == true ]] \
               || skip "cargo update must include Cargo.lock"
 
             if [[ "$has_manifest" == true ]]; then
               MANIFEST_PATCHES=$(jq -r '.[] | select(.filename | test("(^|/)Cargo\\.toml$")) | .patch // empty' <<<"$PR_FILES")
-              if grep -Eq '^\+[^+].*(git|path)[[:space:]]*=' <<<"$MANIFEST_PATCHES"; then
+              if grep -Eq '^\+[^+].*(\{|,|[[:space:]])(git|path)[[:space:]]*=|^\+[^+][[:space:]]*(git|path)[[:space:]]*=' <<<"$MANIFEST_PATCHES"; then
                 skip "Cargo manifest adds a git/path dependency"
+              fi
+              if grep -Eq '^\+[^+][[:space:]]*\[(patch|replace)' <<<"$MANIFEST_PATCHES"; then
+                skip "Cargo manifest adds a patch/replace section"
               fi
             fi
 
-            LOCK_PATCHES=$(jq -r '.[] | select(.filename | test("(^|/)Cargo\\.lock$")) | .patch // empty' <<<"$PR_FILES")
+            LOCK_PATCHES=$(jq -r '.[] | select(.filename == "Cargo.lock") | .patch // empty' <<<"$PR_FILES")
             while IFS= read -r line; do
               [[ "$line" == +* && "$line" != "+++"* ]] || continue
               added="${line:1}"
@@ -153,19 +154,19 @@ jobs:
 
             while IFS= read -r line; do
               [[ -z "$line" ]] && continue
-              if [[ "$line" =~ ^uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@[:space:]]+)?)@([0-9a-f]{40})([[:space:]]*#.*)?$ ]]; then
-                action="${BASH_REMATCH[1]}"
+              if [[ "$line" =~ ^(-[[:space:]]+)?uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@[:space:]]+)?)@([0-9a-f]{40})([[:space:]]*#.*)?$ ]]; then
+                action="${BASH_REMATCH[2]}"
                 action_repo=$(awk -F/ '{print $1"/"$2}' <<<"$action")
-                sha="${BASH_REMATCH[3]}"
+                sha="${BASH_REMATCH[4]}"
                 existing=false
                 while IFS= read -r old; do
                   [[ -z "$old" ]] && continue
-                  if [[ "$old" =~ ^uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[^@[:space:]]+)?@ ]]; then
-                    [[ "${BASH_REMATCH[1]}" == "$action_repo" ]] && existing=true
+                  if [[ "$old" =~ ^(-[[:space:]]+)?uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@[:space:]]+)?)@ ]]; then
+                    [[ "${BASH_REMATCH[2]}" == "$action" ]] && existing=true
                   fi
                 done <<<"$REMOVED_USES"
                 [[ "$existing" == true ]] \
-                  || skip "action $action is not an update to an existing action"
+                  || skip "action $action is not an update to an existing action reference"
                 resolved=$(gh api "repos/$action_repo/commits/$sha" --jq '.sha' 2>/dev/null || true)
                 [[ "$resolved" == "$sha" ]] \
                   || skip "action $action is not pinned to a verified commit hash"
@@ -175,67 +176,81 @@ jobs:
             done <<<"$ADDED_USES"
           fi
 
-          eligible=true
           echo "eligible=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           echo "Verified official Dependabot update ($ECOSYSTEM, $UPDATE_TYPE) for $HEAD_SHA"
 
-      - name: Wait for required CI checks
-        id: checks
-        if: steps.verify.outputs.eligible == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          required=(
-            "Secret scan (gitleaks)"
-            "Desktop (Windows)"
-            "Fleet Node (Windows)"
-            "Docs and notice"
-          )
-          deadline=$((SECONDS + 45 * 60))
-          while (( SECONDS < deadline )); do
-            checks=$(gh pr checks "$PR_NUMBER" --repo "$REPO" --json name,state,bucket 2>/dev/null || true)
-            [[ -n "$checks" ]] || checks='[]'
-            all_pass=true
-            for name in "${required[@]}"; do
-              bucket=$(jq -r --arg name "$name" '[.[] | select(.name == $name)][0].bucket // "missing"' <<<"$checks")
-              case "$bucket" in
-                pass) ;;
-                fail|cancel)
-                  echo "Required CI check did not pass: $name ($bucket)"
-                  exit 1
-                  ;;
-                *)
-                  echo "Waiting for CI check: $name ($bucket)"
-                  all_pass=false
-                  ;;
-              esac
-            done
-            if [[ "$all_pass" == true ]]; then
-              echo "All required CI checks passed."
-              exit 0
-            fi
-            sleep 20
-          done
-          echo "Timed out waiting for required CI checks." >&2
-          exit 1
-
-      - name: Enable auto-merge on the verified head commit
-        if: steps.verify.outputs.eligible == 'true' && steps.checks.outcome == 'success'
+  auto-merge:
+    name: Enable auto-merge on verified head
+    needs: verify
+    if: needs.verify.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable auto-merge for the verified commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
 
-      - name: Disable stale auto-merge when a Dependabot PR is not eligible or ready
-        if: always() && (steps.verify.outputs.eligible != 'true' || steps.checks.outcome != 'success')
+  disable-stale:
+    name: Disable stale Dependabot auto-merge
+    needs: verify
+    if: >-
+      always() &&
+      github.event.action != 'closed' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
+      needs.verify.outputs.eligible != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Remove stale auto-merge from ineligible PR
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --disable-auto "$PR_URL" || true
+
+  delete-branch:
+    name: Delete merged Dependabot branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the merged branch after verifying its head commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" == dependabot/* ]] || exit 0
+          current=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -z "$current" ]]; then
+            echo "Branch already deleted: $BRANCH"
+            exit 0
+          fi
+          [[ "$current" == "$HEAD_SHA" ]] || {
+            echo "Branch head changed after merge; leaving $BRANCH untouched"
+            exit 0
+          }
+          gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH"

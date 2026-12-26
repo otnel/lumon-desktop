@@ -72,29 +72,25 @@ tag, and complete the asset-clearance and third-party review described in
 
 ## Version and tag rules
 
-1. **`Cargo.toml` is the version source.** Bump `version` in the root
-   `Cargo.toml` and commit `Cargo.lock` if it changes; keep `fleet/Cargo.toml`
-   and `fleet/Cargo.lock` at the same version when both ship together. At the
-   time of writing both are `0.2.0`.
+1. **`Cargo.toml` is the single version source.** Bump `version` in the root
+   `[package]` and `[workspace.package]` (both currently `0.2.0`) and commit the
+   root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
+   version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
    For `Cargo.toml` version `X.Y.Z`, push tag `vX.Y.Z`. The workflow's
-   **Verify tag matches Cargo version** step reads the version from the
-   `[package]` section of `Cargo.toml` and fails closed if it cannot read the
-   version or if it differs from the tag suffix.
+   **Verify tag matches Cargo version** step checks both `[package].version`
+   and `[workspace.package].version` in `Cargo.toml` and fails closed if either
+   is missing or differs from the tag suffix.
 3. Use semantic versions (`X.Y.Z`; the manifest validator also parses
    prerelease/build suffixes, but the release manifest is signed on the
    `stable` channel and the updater only offers strictly newer semantic
    versions). Prefer a normal `vX.Y.Z` release for the current workflow.
-4. The Fleet workspace has its own workspace version in `fleet/Cargo.toml`
-   (currently aligned at `0.2.0`). The current tag guard checks the root
-   desktop `Cargo.toml`; keep the Fleet workspace version aligned when both
-   ship together. The release manifest uses the tag-derived version for the
-   release and includes the `fleet-node.exe` artifact.
+4. The release manifest uses the tag-derived version for the release and
+   includes the `fleet-node.exe` artifact.
 5. Both Rust builds in the workflow use `--locked` (`cargo build --release
-   --locked` and `cargo build --release --locked --manifest-path
-   fleet/Cargo.toml -p fleet-node`). Commit `Cargo.lock` and
-   `fleet/Cargo.lock` changes so the locked builds match the source. Run the
-   same locked builds locally if you reproduce the release.
+   --locked` and `cargo build --release --locked -p fleet-node`). Commit the
+   root `Cargo.lock` so both locked builds match the source. Run the same
+   locked builds locally if you reproduce the release.
 6. Tags are pushed only after the checklist below. Pushing a tag starts the
    build/sign/verify/publish workflow; there is no separate manual dispatch in
    the current workflow.
@@ -155,13 +151,15 @@ The workflow runs these steps after the tag guard:
 
 1. Verify the legal documents are complete and `ASSETS.md` has no excluded
    release blocker.
-2. Run `cargo test --locked` and `cargo test --locked --manifest-path
-   fleet/Cargo.toml` before building any release artifact.
-3. Build `fleet-node` from `fleet/Cargo.toml` in release mode with `--locked`.
-4. Build the desktop crate in release mode with `--locked`.
+2. Run `cargo test --locked` and `cargo test --locked --workspace --exclude
+   lumon-desktop` before building any release artifact.
+3. Build `fleet-node` in release mode with `cargo build --release --locked -p
+   fleet-node`.
+4. Build the desktop crate in release mode with `cargo build --release
+   --locked`.
 5. Stage `target/release/lumon-desktop.exe`,
-   `fleet/target/release/fleet-node.exe`, and the six non-empty legal
-   documents under `dist/` and `dist/legal/`.
+   `target/release/fleet-node.exe`, and the six non-empty legal documents
+   under `dist/` and `dist/legal/`.
 6. Run `scripts/release_manifest.mjs build` with the tag version, the `v*`
    tag, both binaries, the GitHub release download base URL, and `dist/update`,
    with `UPDATE_SIGNING_KEY` supplied from the repository secret.
@@ -295,13 +293,14 @@ Before creating the first or any subsequent `v*` tag:
       [LICENSING.md](LICENSING.md), and
       [BRAND_AND_ASSETS.md](BRAND_AND_ASSETS.md). Do not publish uncleared
       assets.
-- [ ] The root `Cargo.toml` version matches the intended tag (tag is `v` +
-      crate version), `Cargo.lock`/`fleet/Cargo.lock` are committed if
-      changed, and `CHANGELOG.md`/release notes are ready.
-- [ ] `cargo test` passes (including updater signature, SHA-256/size, staging
-      tamper, and rollback tests) and `cargo test --manifest-path
-      fleet/Cargo.toml` passes. Confirm `cargo build --release --locked` and
-      the locked Fleet Node build succeed.
+- [ ] The root `Cargo.toml` `[package]` and `[workspace.package]` versions
+      match the intended tag (tag is `v` + crate version), the root
+      `Cargo.lock` is committed if changed, and `CHANGELOG.md`/release notes
+      are ready.
+- [ ] `cargo test --locked` and `cargo test --locked --workspace --exclude
+      lumon-desktop` pass (including updater signature, SHA-256/size, staging
+      tamper, and rollback tests). Confirm `cargo build --release --locked` and
+      `cargo build --release --locked -p fleet-node` succeed.
 - [ ] UI checks are current: `cargo test` passes; any visual or performance
       check run is reported accurately (the legacy perf script needs a catalog
       fixture or live cached catalog).

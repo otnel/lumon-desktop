@@ -14,10 +14,10 @@
       `cargo fmt --all -- --check`,
       `cargo clippy --all-targets --locked -- -D warnings`,
       `cargo test --locked`
-- [ ] Fleet workspace checks (when `fleet/` changes):
+- [ ] Fleet crate checks (when `fleet/` changes):
       `cargo fmt --all -- --check`,
-      `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-      `cargo test --workspace --locked`
+      `cargo clippy --workspace --exclude lumon-desktop --all-targets --locked -- -D warnings`,
+      `cargo test --locked --workspace --exclude lumon-desktop`
 - [ ] UI changes: headless snapshots reviewed and
       `cargo run -- --script scripts/perf-scroll.json` reports `over budget 0`
 - [ ] Docs or release workflow changes: relevant checks from `ci.yml` pass

@@ -9,7 +9,8 @@ a future roadmap.
 
 LUMON Desktop is one native Rune binary plus a bundled `fleet-node.exe`
 sidecar for the Courier admin Fleet console. The desktop crate contains no
-server code; the self-hosted Fleet workspace lives in `fleet/`.
+server code; the self-hosted Fleet crates live under `fleet/crates/` in the
+same root Cargo workspace.
 
 ```text
                          Windows workstation
@@ -104,7 +105,7 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
 | Courier admin and Fleet bridge | `src/agency.rs`, `src/agency_ops.rs`, `src/fleet_node/` |
 | Updates and transition | `src/updater/`, `src/transition.rs` |
 | Preferences and support | `src/persistence.rs`, `src/settings.rs`, `src/onboarding.rs`, `src/notifications.rs`, `src/chat.rs`, `src/tracking.rs`, `src/palette.rs`, `src/theme.rs`, `src/icons.rs` |
-| Fleet Node workspace | `fleet/crates/fleet-protocol`, `fleet-node`, `fleet-transport`, `fleet-cli` |
+| Fleet crates | `fleet/crates/fleet-protocol`, `fleet-node`, `fleet-transport`, `fleet-cli` (root workspace members) |
 
 ## Trust boundaries and flows
 
@@ -146,8 +147,8 @@ The Courier admin profile has two ways to obtain a Fleet Node connection:
    Fleet Node** in Panel / **Activar servicio** in Administración) calls the API
    for Fleet issuer metadata (`/fleet/v1/issuer`), generates a local admin
    token, agency id, node id, free loopback port, and SQLite path, and starts
-   the bundled `fleet-node.exe` sidecar next to the app (or the built binary in
-   `fleet/target/{release,debug}` during development). The node's managed
+   the bundled `fleet-node.exe` sidecar next to the app (or in the shared
+   `target/{release,debug}` directory during development). The node's managed
    default transport is **OpenTunnel** (`FLEET_TRANSPORT=opentunnel`, profile
    `default`, route `fleet`). The desktop waits up to 30 s for `/healthz`,
    persists `fleet-node.json` in the app config directory, and auto-starts the

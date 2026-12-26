@@ -85,8 +85,7 @@ There is **no automated notice generator** in `scripts/` at this time.
 [`ACKNOWLEDGEMENTS.md`](../ACKNOWLEDGEMENTS.md) and
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) are maintained manually
 following the review checklist in [`docs/LICENSING.md`](../docs/LICENSING.md),
-using `cargo metadata` and both lockfiles (`Cargo.lock` and
-`fleet/Cargo.lock`). If a generator is added later, document its inputs and
+using `cargo metadata` and the root `Cargo.lock`. If a generator is added later, document its inputs and
 command here, keep the review date current, and preserve the CI check that
 validates the required public notice files. Excluded, unverified assets must
 never be added to public credits or notices.

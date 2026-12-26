@@ -139,16 +139,15 @@ request. The standard checks are:
 
 ```sh
 # Root desktop crate (tests are the CI gate)
-cargo test
+cargo test --locked
 
 # Formatting/lint review while the existing backlog is cleaned up
-cargo fmt --check
-cargo clippy --all-targets
+cargo fmt --check --all
+cargo clippy --all-targets --locked
 
-# Fleet workspace (tests are the CI gate)
-cargo test --manifest-path fleet/Cargo.toml --workspace
-cargo fmt --check --manifest-path fleet/Cargo.toml
-cargo clippy --manifest-path fleet/Cargo.toml --workspace --all-targets
+# Fleet crates (tests are the CI gate)
+cargo test --locked --workspace --exclude lumon-desktop
+cargo clippy --workspace --exclude lumon-desktop --all-targets --locked
 ```
 
 CI currently gates the desktop, Fleet, and documentation checks on tests and

@@ -11,14 +11,14 @@ limit, or modify those licenses.
 
 ## How to read this file
 
-- Component versions come from the root [`Cargo.lock`](Cargo.lock) and
-  [`fleet/Cargo.lock`](fleet/Cargo.lock) at the review date above, plus the
-  pinned Rune revision in [`Cargo.toml`](Cargo.toml).
+- Component versions come from the root [`Cargo.lock`](Cargo.lock) at the
+  review date above, plus the pinned Rune revision in
+  [`Cargo.toml`](Cargo.toml).
 - License texts are reproduced below where practical. Longer texts are
   linked instead of copied; exact upstream texts should be fetched from the
   linked source or the package archive when preparing a release.
-- License declarations were checked with `cargo metadata` against both
-  workspaces and the local Cargo registry. If an upstream package's license
+- License declarations were checked with `cargo metadata` against the root
+  Cargo workspace and the local Cargo registry. If an upstream package's license
   or notice differs from a summary here, **the upstream license governs**.
 - Nothing in this file implies endorsement by any third party, and no
   third-party trademark rights are granted.
@@ -44,7 +44,7 @@ limit, or modify those licenses.
 | SQLite / rusqlite | SQLite bundled via `rusqlite` 0.44.0 (`libsqlite3-sys` 0.41.0) | SQLite public domain; rusqlite/libsqlite3-sys MIT | Fleet Node storage |
 | ICU4X / Unicode | ICU4X 2.4.0 family | Unicode-3.0 | IDNA and normalization |
 | Tokio / Axum / Tower / Hyper | `tokio` 1.55.0, `axum` 0.8.9, `tower` 0.5.3, `hyper` 1.13.1 | MIT / MIT OR Apache-2.0 | Async runtime and Fleet HTTP/WebSocket |
-| Rust crate ecosystem | 249 root lock entries, 248 Fleet lock entries | Mixed permissive licenses (see below) | Both workspaces |
+| Rust crate ecosystem | 341 root `Cargo.lock` entries (including 5 workspace crates) | Mixed permissive licenses (see below) | Root workspace (desktop + Fleet crates) |
 
 ---
 
@@ -313,7 +313,7 @@ OpenTunnel).
   <https://boringssl.googlesource.com/boringssl/>).
 - **once_cell polyfill:** `ring` includes code in `src/polyfill/once_cell`
   from the **once_cell** project under Apache-2.0 OR MIT (once_cell 1.21.4
-  also appears as a separate crate in both lockfiles under MIT OR Apache-2.0).
+  also appears as a separate crate in the root lockfile under MIT OR Apache-2.0).
   Links: <https://github.com/matklad/once_cell>,
   <https://www.apache.org/licenses/LICENSE-2.0>.
 - `ring` also carries `LICENSE-other-bits` with additional ISC notices;
@@ -364,8 +364,8 @@ OpenTunnel).
 - **rusqlite 0.44.0** and **libsqlite3-sys 0.41.0** — MIT License,
   Copyright (c) 2014 The rusqlite developers
   (<https://github.com/rusqlite/rusqlite>). MIT text in Appendix A.
-- **sqlite-wasm-rs 0.7.1** and **rsqlite-vfs 0.2.0** — MIT (crate
-  metadata); present in the Fleet lockfile as target/optional support
+- **sqlite-wasm-rs 0.7.1** and **rsqlite-vfs 0.2.0** - MIT (crate
+  metadata); present in the root lockfile as target/optional support
   crates.
 - **hashlink 0.12.3**, **fallible-iterator 0.3.0**,
   **fallible-streaming-iterator 0.1.9**, **hashbrown 0.17.2**,
@@ -379,8 +379,8 @@ OpenTunnel).
 
 ## 7. Rust crate ecosystem
 
-Versions in the root and Fleet lockfiles were reviewed with `cargo metadata`
-on 2026-12-25. Every crate in those files is third-party software under its
+Versions in the root `Cargo.lock` were reviewed with `cargo metadata`
+on 2026-12-25. Every crate in that file is third-party software under its
 own license. The families below cover the direct dependencies and the
 transitive graph; exact copyright lines and full texts live in each crate
 archive (usually `LICENSE*` in the package).
@@ -389,17 +389,17 @@ archive (usually `LICENSE*` in the package).
 
 - **Desktop (`Cargo.toml` → root lock):** Rune (git pinned rev, above),
   reqwest 0.13.5, rustls 0.23.49, ring 0.17.14, serde 1.0.230,
-  serde_json 1.0.157, fleet-protocol 0.1.0 (this repository),
+  serde_json 1.0.157, fleet-protocol 0.2.0 (this repository),
   tungstenite 0.29.0, windows 0.62.2, windows-future 0.3.2,
   embed-resource 3.0.12.
-- **Fleet workspace (`fleet/Cargo.toml` → Fleet lock):** axum 0.8.9,
+- **Fleet crates (root `Cargo.toml` workspace → root lock):** axum 0.8.9,
   tokio 1.55.0, tokio-tungstenite 0.29.0 (dev), tower 0.5.3 (dev),
   tower-http 0.6.11, serde 1.0.230, serde_json 1.0.157, rusqlite 0.44.0,
   ring 0.17.14, base64 0.22.1, qrcode 0.15.0, url 2.5.9, tracing 0.1.45,
   tracing-subscriber 0.3.24, reqwest 0.13.5, rustls 0.23.49,
   futures-util 0.3.34, opentunnel 0.6.2.
 
-### 7.2 Families present in the lockfiles
+### 7.2 Families present in the root lockfile
 
 | Family | Representative crates | Declared license(s) upstream |
 |---|---|---|

@@ -13,7 +13,8 @@ request/response examples, and CLI reference remain in
 
 ## What is in this repository
 
-The Fleet workspace lives under `fleet/` and has four crates:
+The Fleet crates live under `fleet/crates/` in the root Cargo workspace and
+share the single root `Cargo.lock`:
 
 | Crate | Path | Purpose |
 |---|---|---|
@@ -28,10 +29,10 @@ All crates use `#![forbid(unsafe_code)]`.
 
 `fleet-protocol` is shared, but **not a published standalone package**:
 
-- The root desktop crate depends on it by path:
+- The root desktop crate and the workspace configuration depend on it by path:
   `fleet-protocol = { path = "fleet/crates/fleet-protocol" }`.
 - `fleet-node`, `fleet-cli`, and the desktop all consume the same crate from
-  the same repository (`publish = false`).
+  the same Cargo workspace and repository (`publish = false`).
 - There is no crates.io release or separately versioned wire-protocol
   package. Build the desktop and node from the same checkout revision, or
   vendor/copy the exact `fleet/crates/fleet-protocol` source alongside any
@@ -111,8 +112,8 @@ or prefs. The node's log goes to `%APPDATA%\lumon-desktop\fleet-node.log`.
 Build the desktop and the Fleet binaries from the repository root:
 
 ```powershell
-cargo build --release
-cargo build --release --manifest-path fleet/Cargo.toml -p fleet-node -p fleet-cli
+cargo build --release --locked
+cargo build --release --locked -p fleet-node -p fleet-cli
 ```
 
 Set configuration from the deployment environment. The example uses
@@ -125,7 +126,7 @@ $env:FLEET_NODE_ID = "node-demo"
 $env:FLEET_ISSUER = "https://issuer.example"
 $env:FLEET_ISSUER_JWK = '{"kty":"EC","crv":"P-256","x":"...","y":"...","alg":"ES256","kid":"key-1"}'
 $env:FLEET_ADMIN_TOKEN = "<high-entropy-admin-secret>"
-.\fleet\target\release\fleet.exe serve
+.\target\release\fleet.exe serve
 ```
 
 Alternatively, run the `fleet-node.exe` binary directly; `fleet serve` is the
@@ -134,12 +135,12 @@ operator entry point that starts the same service with `FLEET_*` config.
 Useful operator commands (from the same shell, with `FLEET_ADMIN_TOKEN` set):
 
 ```powershell
-.\fleet\target\release\fleet.exe capabilities
-.\fleet\target\release\fleet.exe invite create --note "morning shift"
-.\fleet\target\release\fleet.exe couriers
-.\fleet\target\release\fleet.exe metrics
-.\fleet\target\release\fleet.exe incidents list --status open
-.\fleet\target\release\fleet.exe retention apply
+.\target\release\fleet.exe capabilities
+.\target\release\fleet.exe invite create --note "morning shift"
+.\target\release\fleet.exe couriers
+.\target\release\fleet.exe metrics
+.\target\release\fleet.exe incidents list --status open
+.\target\release\fleet.exe retention apply
 ```
 
 The CLI reads the admin token from `FLEET_ADMIN_TOKEN` (never a flag) and
@@ -399,17 +400,14 @@ Core.
 
 ## Tests
 
-Run the Fleet workspace tests from the repository root:
+Run the Fleet crate tests from the repository root:
 
 ```powershell
-cargo test --manifest-path fleet/Cargo.toml
+cargo test --locked --workspace --exclude lumon-desktop
 ```
 
-Or from inside `fleet/`:
-
-```powershell
-cargo test --workspace
-```
+Or target individual crates with `cargo test --locked -p fleet-node` (or
+`fleet-protocol`, `fleet-transport`, `fleet-cli`).
 
 Coverage includes JWS validation (algorithms, embedded keys, type, issuer,
 audience, agency/node tenancy, scope, time skew, confirmation), DPoP

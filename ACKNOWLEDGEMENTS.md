@@ -71,7 +71,7 @@ open-source software; these acknowledgements do not change any license.
 ## The wider crate ecosystem
 
 Thank you to the authors and maintainers of all the crates that appear in
-`Cargo.lock` and `fleet/Cargo.lock`: serde and serde_json, reqwest,
+the root `Cargo.lock`: serde and serde_json, reqwest,
 tungstenite and tokio-tungstenite, qrcode, URL and IDNA, ICU4X and Unicode
 data, the `windows-rs` family, `embed-resource`, tracing, TLS and certificate
 crates, and the many small utility crates that hold everything together. Their work is credited in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)

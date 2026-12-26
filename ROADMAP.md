@@ -173,7 +173,7 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
   audit, aggregated metrics every 60 s) plus public origin publication to
   `POST /fleet/v1/nodes/origin`. Raw GPS samples and the 10-minute trail never
   leave the node.
-- **Fleet workspace:** `fleet-protocol` (shared with the desktop by path),
+- **Fleet crates (root workspace):** `fleet-protocol` (shared with the desktop by path),
   `fleet-node`, `fleet-transport` (direct + pinned OpenTunnel `=0.6.2`), and
   `fleet-cli`; SQLite WAL with serialized writes and schema migrations;
   ES256 JWS + RFC 9449 DPoP verification with persisted replay protection;
@@ -192,7 +192,7 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
   sessions stay outside the versioned install root.
 - Release workflow `.github/workflows/release.yml` builds desktop + Fleet Node,
   checks tag/version match, signs the manifest, and attaches legal documents;
-  CI workflow runs formatting, clippy, and tests for both workspaces.
+  CI workflow runs gitleaks, documentation checks, and locked tests for the desktop and Fleet crates.
 - Headless snapshot scenes, scripted perf check (`over budget 0`), catalog
   generator, and manifest signer scripts.
 

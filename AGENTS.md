@@ -249,8 +249,8 @@ Read before changing code or UI:
 ### Verification before claiming done
 
 ```sh
-cargo test
-cargo test --manifest-path fleet/Cargo.toml --workspace
+cargo test --locked
+cargo test --locked --workspace --exclude lumon-desktop
 ```
 
 Named scenes, synthetic catalog records, and demo merchant/agency data are

@@ -10,23 +10,7 @@ updates:
     labels:
       - dependencies
     groups:
-      desktop-minor-and-patch:
-        update-types:
-          - minor
-          - patch
-        patterns:
-          - "*"
-  - package-ecosystem: cargo
-    directory: /fleet
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-    open-pull-requests-limit: 10
-    labels:
-      - dependencies
-    groups:
-      fleet-minor-and-patch:
+      cargo-minor-and-patch:
         update-types:
           - minor
           - patch

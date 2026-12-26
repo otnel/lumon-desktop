@@ -380,10 +380,9 @@ The supported build and release path is **Windows x64**.
    ```
 
 Rune is pinned to `705c95710c6ed650dcb5888081542f3efbd27a1e` in `Cargo.toml`.
-The desktop crate uses Rust edition 2024; the `fleet/` workspace uses edition
-2021 and has its own `Cargo.lock`. The desktop depends on
-`fleet/crates/fleet-protocol` by path and both workspaces share that protocol
-crate.
+The repository is one Cargo workspace with a single root `Cargo.lock`: the
+desktop crate uses Rust edition 2024, while the four `fleet/crates/*` crates
+use edition 2021 and share the same lockfile.
 
 ## Build, run, and test
 
@@ -397,26 +396,28 @@ cargo run --release
 cargo run
 ```
 
-For the Courier admin Fleet console, build the sidecar so it sits next to the
-desktop binary (or in `fleet\target\release` for development):
+For the Courier admin Fleet console, build the sidecar into the shared
+`target\release` directory next to the desktop binary:
 
 ```powershell
-cargo build --release --manifest-path fleet\Cargo.toml -p fleet-node
-cargo build --release --manifest-path fleet\Cargo.toml -p fleet-cli   # optional operator CLI
+cargo build --release --locked -p fleet-node
+cargo build --release --locked -p fleet-cli   # optional operator CLI
 ```
 
-Packaged builds place `fleet-node.exe` beside `lumon-desktop.exe`. The
-managed node also honors `LUMON_FLEET_NODE_BIN` and searches
-`fleet\target\{release,debug}` in the executable's ancestors during
-development. See [`docs/BUILDING.md`](docs/BUILDING.md).
+Packaged builds place `fleet-node.exe` beside `lumon-desktop.exe`. During
+development `cargo build -p fleet-node` puts it in `target\debug\fleet-node.exe`
+beside the debug desktop binary. The managed node also honors
+`LUMON_FLEET_NODE_BIN` and searches the executable's directory and ancestors
+(including legacy `fleet\target\{release,debug}` folders). See
+[`docs/BUILDING.md`](docs/BUILDING.md).
 
 Tests and checks:
 
 ```powershell
-cargo test
-cargo test --manifest-path fleet\Cargo.toml
-cargo clippy --all-targets
-cargo clippy --manifest-path fleet\Cargo.toml --all-targets
+cargo test --locked
+cargo test --locked --workspace --exclude lumon-desktop
+cargo clippy --all-targets --locked
+cargo clippy --workspace --exclude lumon-desktop --all-targets --locked
 cargo fmt --all -- --check
 ```
 
@@ -667,7 +668,7 @@ credits are invented for them. See [`ASSETS.md`](ASSETS.md),
 
 | Path | Responsibility |
 |---|---|
-| `fleet/` | Fleet workspace: `fleet-protocol`, `fleet-node`, `fleet-transport`, `fleet-cli` |
+| `fleet/` | Fleet crates in the root Cargo workspace: `fleet-protocol`, `fleet-node`, `fleet-transport`, `fleet-cli` |
 | `docs/` | Public technical documentation |
 | `docs/screenshots/` | Live desktop app screenshots used by this README |
 | `assets/` | Project icons and bundled map/fallback media (see [`ASSETS.md`](ASSETS.md)) |

@@ -38,9 +38,10 @@ overview lives in the repository root.
 - **Supported platform:** Windows x64 with the MSVC toolchain, Visual Studio C++
   build tools, and the Windows SDK (`rc.exe` for the embedded app icon).
   Linux and macOS builds are not supported or released.
-- **Toolchain:** Rust `1.99.1` (pinned by `rust-toolchain.toml`), edition 2024
-  for the desktop crate and edition 2021 for the Fleet workspace. Rune is a
-  pinned git dependency at commit `705c95710c6ed650dcb5888081542f3efbd27a1e`.
+- **Toolchain:** Rust `1.99.1` (pinned by `rust-toolchain.toml`) in one root
+  Cargo workspace with a single `Cargo.lock`; edition 2024 for the desktop
+  crate and edition 2021 for the Fleet crates. Rune is a pinned git dependency
+  at commit `705c95710c6ed650dcb5888081542f3efbd27a1e`.
 - **Backend boundary:** interactive launches use the configurable LUMON /
   LUMON API (`https://api.pymeshub.lat` by default, overridden by
   `LUMON_API_URL`). The desktop can run a bundled managed local Fleet Node

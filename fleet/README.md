@@ -76,7 +76,7 @@ Panel no-service state, **Activar Fleet Node** / **Activar servicio**:
    token for optional Core reporting. Registration failure does not prevent
    the node from starting; reporting stays pending until a token exists.
 4. Starts the bundled `fleet-node` sidecar (`fleet-node.exe` beside
-   `lumon-desktop.exe`, or `fleet/target/{debug,release}` during development;
+   `lumon-desktop.exe`, or `target/{debug,release}` beside it during development;
    override with `LUMON_FLEET_NODE_BIN`) with **OpenTunnel** as the managed
    default (`FLEET_TRANSPORT=opentunnel`, profile `default`, route `fleet`).
    Existing direct-mode managed configs are migrated to a fresh loopback port
@@ -106,8 +106,8 @@ supplied by the deployment (or generated ephemerally in tests); nothing
 secret is checked into this repository.
 
 ```powershell
-cd fleet
-cargo test --workspace
+# From the repository root
+cargo test --locked --workspace --exclude lumon-desktop
 
 # Run a node (replace issuer/key values with your Core values)
 $env:FLEET_AGENCY_ID = "agency-demo"
@@ -115,7 +115,7 @@ $env:FLEET_NODE_ID = "node-demo"
 $env:FLEET_ISSUER = "https://issuer.example"
 $env:FLEET_ISSUER_JWK = '{"kty":"EC","crv":"P-256","x":"...","y":"...","alg":"ES256","kid":"key-1"}'
 $env:FLEET_ADMIN_TOKEN = "<high-entropy-admin-secret>"
-cargo run -p fleet-cli -- serve
+cargo run --locked -p fleet-cli -- serve
 ```
 
 Alternatively run the `fleet-node` binary directly; `fleet serve` is the
@@ -608,9 +608,9 @@ cargo run -p fleet-cli -- retention apply
 ## Tests
 
 ```sh
-cargo test --manifest-path fleet/Cargo.toml
-# or, from inside fleet/
-cargo test --workspace
+cargo test --locked --workspace --exclude lumon-desktop
+# or target individual crates, e.g.
+cargo test --locked -p fleet-node
 ```
 
 Coverage includes: capability descriptor minimality and fleet profile

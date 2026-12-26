@@ -29,15 +29,17 @@ Install these before the first build:
 
 ### Pinned toolchain details
 
-- Desktop crate: Rust edition 2024, `Cargo.toml` package `lumon-desktop`;
-  Rune is pinned to the git revision
+- Root Cargo workspace: one `Cargo.toml` and one `Cargo.lock` for the desktop
+  and the four Fleet crates. The desktop package `lumon-desktop` uses Rust
+  edition 2024; Rune is pinned to the git revision
   `705c95710c6ed650dcb5888081542f3efbd27a1e`.
-- Fleet workspace (`fleet/`): Rust edition 2021, its own `Cargo.lock`, and
-  four crates: `fleet-protocol`, `fleet-node`, `fleet-transport`, and
-  `fleet-cli`. `fleet-transport` pins `opentunnel = "=0.6.2"`.
+- Fleet crates (`fleet/crates/`): Rust edition 2021, inheriting the shared
+  workspace version/license metadata. The crates are `fleet-protocol`,
+  `fleet-node`, `fleet-transport`, and `fleet-cli`. `fleet-transport` pins
+  `opentunnel = "=0.6.2"`.
 - The desktop depends on `fleet/crates/fleet-protocol` by path and uses the
-  shared Fleet DTO/protocol helpers. Keep the desktop and Fleet workspace from
-  the same checkout revision.
+  shared Fleet DTO/protocol helpers. Keep `[package].version` and
+  `[workspace.package].version` aligned when bumping releases.
 - The desktop and every Fleet crate use `#![forbid(unsafe_code)]`.
 
 ## Build and run
@@ -60,23 +62,24 @@ changes.
 For the Courier admin Fleet console, build the sidecar as well:
 
 ```powershell
-cargo build --release --manifest-path fleet/Cargo.toml -p fleet-node
+cargo build --release --locked -p fleet-node
 ```
 
-The sidecar is written to `fleet\target\release\fleet-node.exe`. Build the
-operator CLI too when you want `fleet.exe`:
+The sidecar is written to `target\release\fleet-node.exe` beside the desktop
+binary. Build the operator CLI too when you want `fleet.exe`:
 
 ```powershell
-cargo build --release --manifest-path fleet/Cargo.toml -p fleet-cli
+cargo build --release --locked -p fleet-cli
 ```
 
 The managed local node looks for `fleet-node.exe` in this order:
 
 1. `LUMON_FLEET_NODE_BIN`, if set and the file exists;
-2. next to the running `lumon-desktop.exe`;
+2. next to the running `lumon-desktop.exe` (the shared `target\debug` or
+   `target\release` directory during development);
 3. one directory above the running executable;
-4. `fleet\target\release` or `fleet\target\debug` in the current executable's
-   ancestors (development convenience).
+4. legacy `fleet\target\release` or `fleet\target\debug` folders in the
+   current executable's ancestors (development convenience).
 
 For packaged builds, place `fleet-node.exe` beside `lumon-desktop.exe`.
 Without the sidecar or a remote node, the Courier admin shows its honest
@@ -142,11 +145,11 @@ config, SQLite databases, and sessions so updates do not touch user data.
 
 ## Tests and verification
 
-Run the desktop tests and the Fleet workspace tests from the repository root:
+Run the desktop tests and the Fleet crate tests from the repository root:
 
 ```powershell
-cargo test
-cargo test --manifest-path fleet/Cargo.toml
+cargo test --locked
+cargo test --locked --workspace --exclude lumon-desktop
 ```
 
 The desktop suite covers headless interaction tests, auth/local fallback,
@@ -160,8 +163,8 @@ checks rather than claiming full coverage.
 Optional lint pass:
 
 ```powershell
-cargo clippy --all-targets
-cargo clippy --manifest-path fleet/Cargo.toml --all-targets
+cargo clippy --all-targets --locked
+cargo clippy --workspace --exclude lumon-desktop --all-targets --locked
 ```
 
 ### Test fixtures and visual checks

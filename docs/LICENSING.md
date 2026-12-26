@@ -38,7 +38,7 @@ in git history remain excluded from public credits and redistribution (see
 
 **Project Materials (covered by `LICENSE` + `NOTICE.md`):**
 
-- Otnel-authored source code under `src/`, the Fleet workspace crates under
+- Otnel-authored source code under `src/`, the Fleet crates under
   `fleet/crates/`, `build.rs`, and helper scripts authored for this project.
 - Otnel-authored documentation, including this page, the root README, and
   repository docs.
@@ -50,9 +50,9 @@ in git history remain excluded from public credits and redistribution (see
   `rune-text-fonts` MIT AND OFL-1.1), including bundled Inter and any
   Rune-bundled cursor bitmaps and Win32 bindings.
 - Lucide and Feather icon geometry used in `src/icons.rs` (ISC / MIT).
-- Rust crates in `Cargo.lock` and `fleet/Cargo.lock` (mixed permissive
-  licenses), including `ring`/BoringSSL, rustls, webpki-root-certs, SQLite,
-  rusqlite, Tokio, Axum, OpenTunnel, and the ICU4X family.
+- Rust crates in the root `Cargo.lock` (mixed permissive licenses), including
+  `ring`/BoringSSL, rustls, webpki-root-certs, SQLite, rusqlite, Tokio, Axum,
+  OpenTunnel, and the ICU4X family.
 - Map data and services: OpenStreetMap (ODbL 1.0), Esri ArcGIS Online
   basemaps with HERE/Garmin attribution, and Nominatim.
 - Runtime content fetched from remote services (for example remote catalog
@@ -69,20 +69,22 @@ license governs that component.
 
 ## Cargo metadata alignment
 
-### Current state (reviewed 2026-12-25)
+### Current state (reviewed 2026-12-26)
 
-- **Root [`Cargo.toml`](../Cargo.toml):** version `0.2.0`, `publish = false`,
-  `repository = "https://github.com/otnel/lumon-desktop"`, `readme =
-  "README.md"`, and `license-file = "LICENSE"`. No bare SPDX `license` token is
-  set, because the LICENSE carries the additional NOTICE restriction.
-- **Fleet [`Cargo.toml`](../fleet/Cargo.toml):** `[workspace.package]` sets
-  version `0.2.0`, `license-file = "../LICENSE"`, `publish = false`, and
-  `repository = "https://github.com/otnel/lumon-desktop"`. All four Fleet
-  crates inherit `license-file.workspace = true`; `fleet-transport` also sets
-  `publish = false` explicitly.
-- **Lockfiles:** `Cargo.lock` and `fleet/Cargo.lock` contain package names,
-  versions (`0.2.0` for the desktop and Fleet workspace crates), checksums, and
-  dependency edges, but no license text.
+- **Root [`Cargo.toml`](../Cargo.toml):** the package sets version `0.2.0`,
+  `publish = false`, `repository = "https://github.com/otnel/lumon-desktop"`,
+  `readme = "README.md"`, and `license-file = "LICENSE"`. No bare SPDX
+  `license` token is set, because the LICENSE carries the additional NOTICE
+  restriction.
+- **Workspace [`Cargo.toml`](../Cargo.toml):** `[workspace.package]` sets the
+  shared Fleet crate version `0.2.0`, `edition = "2021"`,
+  `license-file = "LICENSE"`, `publish = false`, and `repository =
+  "https://github.com/otnel/lumon-desktop"`. All four Fleet crates inherit
+  these workspace fields; `fleet-transport` also sets `publish = false`
+  explicitly. The desktop package sets `edition = "2024"` directly.
+- **Lockfile:** the single root `Cargo.lock` contains package names, versions
+  (`0.2.0` for the desktop and Fleet crates), checksums, and dependency edges,
+  but no license text.
 - **README:** the License section states source-available, MIT plus the
   `NOTICE.md` restriction.
 - **In-app Ajustes:** the Datos card shows `MIT + NOTICE · código disponible`
@@ -139,7 +141,7 @@ map providers, or assets change.
    `ASSETS.md`, `docs/BRAND_AND_ASSETS.md`, and the affected generated files.
    Remember that removing a file from a future commit does not remove it from
    existing git history.
-4. **Third-party inventory** — review both lockfiles and the Rune pin
+4. **Third-party inventory** - review the root `Cargo.lock` and the Rune pin
    (`705c95710c6ed650dcb5888081542f3efbd27a1e`); inspect new/changed direct
    dependencies and their license files; update `THIRD_PARTY_NOTICES.md`
    (including the "Last reviewed" date) and `ACKNOWLEDGEMENTS.md`.
@@ -158,10 +160,10 @@ map providers, or assets change.
    `NOTICE.md`, `ACKNOWLEDGEMENTS.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`,
    and `SECURITY.md`, and runs legal/asset gates plus both test suites before
    publishing. Re-check that list whenever a document is renamed.
-8. **Verification** — run `cargo metadata` on both workspaces, diff the
-   lockfiles, grep for "open-source" and bare "MIT" claims, confirm no excluded
-   asset appears in `ACKNOWLEDGEMENTS.md` or `THIRD_PARTY_NOTICES.md`, check
-   relative links, and confirm no secrets or personal data were added.
+8. **Verification** — run `cargo metadata --locked` against the root
+   workspace, check the root `Cargo.lock`, grep for "open-source" and bare
+   "MIT" claims, guard against excluded assets in credits, check relative
+   links, and confirm no secrets or personal data were added.
 9. **Legal review** — before the first public release, have counsel review
    the `NOTICE.md` restriction scope/enforceability, trademark risk for the
    LUMON and B3 Beacon names/marks, ODbL/Esri/Nominatim/tile-provider
