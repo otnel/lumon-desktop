@@ -1,4 +1,4 @@
-# Single Cargo workspace: the desktop app and Fleet crates share one Cargo.lock;
+# Single Cargo workspace: the desktop app and Fleet crates share one Cargo.lock.
 # Dependabot updates the workspace dependency table below.
 [workspace]
 members = [
