@@ -405,7 +405,7 @@ name = "fleet-node"
 version = "0.2.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "fleet-protocol",
  "fleet-transport",
  "futures-util",
@@ -427,7 +427,7 @@ dependencies = [
 name = "fleet-protocol"
 version = "0.2.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "qrcode",
  "ring",
  "serde",
