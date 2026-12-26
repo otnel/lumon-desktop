@@ -1,11 +1,8 @@
-//! Bundled photos for the marketplace home.
+//! Photo loading for the marketplace and maps.
 //!
-//! - Catalog photos (products, businesses, category covers) come from
-//!   `catalog.rs` snapshots in `assets/photos/{products,businesses,categories}`.
-//! - `hero` is LUMON marketing photography (`assets/photos/landing-hero.webp`).
-//!
-//! Decoded off-thread by Rune's `ImageCache`; `Photos::ready` lets the headless
-//! snapshot wait for decode before capturing.
+//! Catalog and hero imagery comes from the live LUMON API (decoded off-thread
+//! by Rune's `ImageCache`); `map-limon.webp` is the bundled OSM fallback.
+//! `Photos::ready` lets the headless snapshot wait for decode before capturing.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -15,7 +12,6 @@ use crate::catalog;
 
 pub struct Photos {
     _cache: ImageCache,
-    hero: Image,
     map: Image,
     thumbnails: RefCell<VecDeque<((bool, usize), Image)>>,
     remote: HashMap<String, Image>,
@@ -29,10 +25,8 @@ const TILE_CACHE_CAP: usize = 256;
 impl Photos {
     pub fn load(waker: Waker) -> Self {
         let cache = ImageCache::new(waker);
-        let hero = cache.load_scaled(&include_bytes!("../assets/photos/landing-hero.webp")[..], 640.0, 2.0);
         let map = cache.load_scaled(&include_bytes!("../assets/photos/map-limon.webp")[..], 768.0, 2.0);
         let photos = Self {
-            hero,
             map,
             thumbnails: RefCell::default(),
             remote: HashMap::new(),
@@ -51,10 +45,6 @@ impl Photos {
             }
         }
         photos
-    }
-
-    pub fn hero(&self) -> &Image {
-        &self.hero
     }
 
     pub fn map(&self) -> &Image {
@@ -136,8 +126,7 @@ impl Photos {
 
     pub fn ready(&self) -> bool {
         let done = |img: &Image| img.size().is_some() || img.error().is_some();
-        done(&self.hero)
-            && done(&self.map)
+        done(&self.map)
             && self.thumbnails.borrow().iter().all(|(_, image)| done(image))
     }
 }

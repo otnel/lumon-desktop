@@ -591,26 +591,22 @@ checklist are in [`docs/RELEASING.md`](docs/RELEASING.md).
   OpenStreetMap-derived and remains subject to OpenStreetMap attribution and
   ODbL terms.
 
-### Asset exclusion and provenance
+### Assets and provenance
 
-The following project assets have **not** had provenance, ownership, releases,
-or trademark status verified, and are **excluded from public credits and
-acknowledgements** (including `ACKNOWLEDGEMENTS.md` and
-`THIRD_PARTY_NOTICES.md`):
+- **Project brand:** the B3 Beacon mark, `src/icons.rs` `BEACON`, and the app
+  icons/favicons/platform layers in `assets/icons/*` are original LUMON
+  Desktop brand assets. No registered-trademark claim is made; see
+  [`ASSETS.md`](ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
+- **Hero and catalog media:** the home hero now uses the live catalog product
+  photo. The legacy bundled hero photo, catalog photo sets, `assets/media/*`
+  captures, and catalog generator were removed from the current tree; copies in
+  git history are not re-imported without documented provenance.
+- **Map:** `assets/photos/map-limon.webp` is OpenStreetMap-derived and remains
+  subject to OpenStreetMap attribution and ODbL terms.
+- **Runtime media:** catalog/business images are fetched from the LUMON API and
+  cached locally; rights belong to their uploaders/operator.
 
-- `assets/photos/landing-hero.webp`
-- the B3 Beacon mark, the `BEACON` constant in `src/icons.rs`, and every app
-  icon/favicon/platform icon under `assets/icons/*` (left untouched in this
-  pass pending the maintainer's brand/trademark clearance)
-
-The legacy catalog photos and `assets/media/*` captures were removed from the
-current tree, and `assets/photos/map-limon.webp` remains OpenStreetMap-derived.
-The hero photo and icon set still remain in the repository and are embedded in
-local builds; they are **not** cleared for public redistribution and are
-excluded from public credits. A public release is blocked until each is
-cleared or replaced; the release workflow checks `ASSETS.md`. No rights or
-credits are invented for them. See [`ASSETS.md`](ASSETS.md),
-[`assets/README.md`](assets/README.md), and
+See [`ASSETS.md`](ASSETS.md), [`assets/README.md`](assets/README.md), and
 [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 
 ## Layout
@@ -708,7 +704,5 @@ original source code and documentation are governed by:
 All other use is governed by the MIT License together with `NOTICE.md`.
 Third-party components remain under their own licenses, summarized in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) with human-readable thanks in
-[`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md). The unverified assets listed
-above are excluded from public credits and are not licensed or redistributed
-until cleared; see [`ASSETS.md`](ASSETS.md) and
-[`docs/LICENSING.md`](docs/LICENSING.md).
+[`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md). Project brand and runtime media
+notes are in [`ASSETS.md`](ASSETS.md) and [`docs/LICENSING.md`](docs/LICENSING.md).

@@ -343,10 +343,10 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
 
 fn hero_slide_photo(s: &State, slide: usize, slide_idx: usize) -> Option<rune::Image> {
     let photos = s.photos.as_ref()?;
-    match slide {
-        0 => Some(photos.hero().clone()),
-        1 => photos.product(slide_idx),
-        _ => photos.business(slide_idx),
+    if slide == 2 {
+        photos.business(slide_idx)
+    } else {
+        photos.product(slide_idx)
     }
 }
 

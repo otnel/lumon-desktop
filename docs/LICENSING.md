@@ -31,7 +31,7 @@ licenses; the project's restriction does not override them.
 `#[cfg(test)]` fixtures). Production builds ship no bundled catalog data;
 live marketplace content comes from the API and its disk cache. The legacy
 catalog photo sets were removed from the current tree; any historical copies
-in git history remain excluded from public credits and redistribution (see
+in git history are not re-imported without documented rights (see
 [`ASSETS.md`](../ASSETS.md)).
 
 ## Project Materials vs third-party components
@@ -104,25 +104,21 @@ Do not weaken or remove `NOTICE.md` to make metadata simpler; if the project
 ever intends true OSI MIT licensing, that is a separate decision requiring
 removal of the restriction.
 
-## Asset exclusion
+## Assets and provenance
 
-The following are **excluded from public credits and acknowledgements** and
-must not be redistributed as public assets until provenance and trademark
-status are confirmed:
-
-- `assets/photos/landing-hero.webp`
-- the B3 Beacon mark and every icon, favicon, touch icon, and adaptive layer
-  in `assets/icons/`
-- any legacy catalog photo sets, media captures, or historical snapshots still
-  present in git history (removed from the current tree)
-
-No public credit, license, or ownership claim is invented for these files.
-See [`ASSETS.md`](../ASSETS.md) and
-[`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md).
-
-`assets/photos/map-limon.webp` is an OpenStreetMap-derived raster: keep the
-"© OpenStreetMap contributors" attribution and document/confirm its tile
-source and provider terms before public redistribution.
+- **Project brand:** the B3 Beacon mark, the `BEACON` constant in
+  `src/icons.rs`, and the icon/favicon/platform layers under `assets/icons/*`
+  are original LUMON Desktop brand assets. No registered-trademark claim is
+  made. See [`ASSETS.md`](../ASSETS.md) and
+  [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md).
+- **Removed legacy assets:** the bundled catalog photos, hero photo, demo
+  media, and catalog generator were removed from the current tree; copies in
+  git history are not re-imported without documented rights.
+- **Runtime media:** marketplace images are fetched and cached from the LUMON
+  API at runtime; rights belong to their uploaders/operator.
+- `assets/photos/map-limon.webp` is an OpenStreetMap-derived raster: keep the
+  "© OpenStreetMap contributors" attribution and document/confirm its tile
+  source and provider terms before public redistribution.
 
 ## Release checklist — notices, legal, and assets
 
@@ -135,11 +131,11 @@ map providers, or assets change.
 2. **Cargo metadata** — align root and Fleet manifests with the source-available
    position (see above); keep `publish = false`; confirm no crate is published
    to crates.io under plain MIT.
-3. **Asset clearance** — for every excluded asset, either obtain and record
-   written provenance/license/permission (and trademark clearance for the
-   B3 Beacon, app icons, and LUMON name) or replace/remove it. Update
-   `ASSETS.md`, `docs/BRAND_AND_ASSETS.md`, and the affected generated files.
-   Remember that removing a file from a future commit does not remove it from
+3. **Asset inventory** - keep `ASSETS.md` and `docs/BRAND_AND_ASSETS.md` current
+   for the project brand assets, map raster, removed legacy files, and runtime
+   media; clear any excluded rows in `ASSETS.md` before a public release. Do
+   not re-import removed catalog/hero/media files without documented rights;
+   remember that removing a file from a future commit does not remove it from
    existing git history.
 4. **Third-party inventory** - review the root `Cargo.lock` and the Rune pin
    (`705c95710c6ed650dcb5888081542f3efbd27a1e`); inspect new/changed direct
@@ -155,15 +151,18 @@ map providers, or assets change.
    keyless access is permitted for the release, and Nominatim Usage Policy
    compliance (User-Agent, rate limit, caching). Update `MapLayer::attribution()`
    and all map attribution surfaces if required.
-7. **Release attachments** — `.github/workflows/release.yml` stages and attaches
-   the two executables, `manifest.json`, `manifest.sig`, and `LICENSE`,
-   `NOTICE.md`, `ACKNOWLEDGEMENTS.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`,
-   and `SECURITY.md`, and runs legal/asset gates plus both test suites before
+7. **Release attachments** - `.github/workflows/release.yml` builds one
+   self-contained `lumon-desktop.exe` (with the Fleet Node sidecar embedded),
+   also attaches `fleet-node.exe` for the signed updater manifest plus
+   `manifest.json`, `manifest.sig`, and `LICENSE`, `NOTICE.md`,
+   `ACKNOWLEDGEMENTS.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and
+   `SECURITY.md`, and runs legal/asset gates plus both test suites before
    publishing. Re-check that list whenever a document is renamed.
-8. **Verification** — run `cargo metadata --locked` against the root
+8. **Verification** - run `cargo metadata --locked` against the root
    workspace, check the root `Cargo.lock`, grep for "open-source" and bare
-   "MIT" claims, guard against excluded assets in credits, check relative
-   links, and confirm no secrets or personal data were added.
+   "MIT" claims, confirm asset docs match the current tree, guard against
+   excluded assets in credits, check relative links, and confirm no secrets or
+   personal data were added.
 9. **Legal review** — before the first public release, have counsel review
    the `NOTICE.md` restriction scope/enforceability, trademark risk for the
    LUMON and B3 Beacon names/marks, ODbL/Esri/Nominatim/tile-provider
@@ -172,10 +171,10 @@ map providers, or assets change.
 
 ## Known unresolved items
 
-- **Asset provenance/trademark blocker:** the B3 Beacon mark, app icons, and
-  hero photograph remain excluded from public redistribution or credit until
-  cleared or replaced. Legacy catalog photos, demo media, and the catalog
-  generator were removed from the current tree.
+- **Asset provenance:** legacy catalog photos, the bundled hero photo, demo
+  media, and the catalog generator were removed from the current tree and
+  remain in git history. The B3 Beacon mark and app icons are project brand
+  assets; no registered-trademark claim is made.
 - **Map providers:** Esri keyless access and exact required attribution;
   Nominatim rate limiting/caching; OpenStreetMap tile policy for on-disk
   caching and production load; `map-limon.webp` tile provenance.

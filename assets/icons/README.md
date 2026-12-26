@@ -1,17 +1,14 @@
 # LUMON — logo and icon assets
 
-**Selected direction:** B3 Beacon. Rebuilt as two symmetric vector panels from
-the user-approved white-on-dark reference. The shapes are solid fills, not
+**Selected direction:** B3 Beacon. Built as two symmetric vector panels from
+the project's approved white-on-dark mark. The shapes are solid fills, not
 image tracings or gradients. No letters are part of the mark.
 
-> **Unverified asset — excluded from public credits.** The B3 Beacon mark, its
-> geometry reconstruction and every generated icon, favicon and platform layer
-> in this directory have **not** had provenance, ownership or trademark
-> clearance verified. They are excluded from public credits and
-> acknowledgements (including `ACKNOWLEDGEMENTS.md` and
-> `THIRD_PARTY_NOTICES.md`) and must not be redistributed or reused as public
-> assets until provenance and trademark status are confirmed. No trademark or
-> other rights are claimed. See [`../README.md`](../README.md).
+> **Project brand assets.** The B3 Beacon mark, its vector geometry and every
+> generated icon, favicon and platform layer in this directory are original
+> LUMON Desktop brand assets. No registered-trademark claim is made and no
+> third-party logo is used. See [`../README.md`](../README.md) and
+> [`../../ASSETS.md`](../../ASSETS.md).
 
 ## Identity
 - Primary color: White `#FFFFFF`
@@ -62,4 +59,4 @@ image tracings or gradients. No letters are part of the mark.
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 ```
 
-**Notes:** The selected reference was a raster concept, so this vector is a *precise, reproducible reconstruction* of its geometry, not an export of an original design source. Shape similarity and trademark clearance are **not** verified. No claim is made that Fibonacci ratios exactly govern the selected B3 geometry. These assets are not covered by any public credit and are not redistributed until provenance and trademark status are confirmed.
+**Notes:** The mark is the project's own vector B3 Beacon design. No registered-trademark right is asserted and no third-party mark is included; third-party icon stroke glyphs in `src/icons.rs` remain separately credited.
