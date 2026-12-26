@@ -18,6 +18,7 @@ mod fleet_node;
 mod home;
 mod icons;
 mod index;
+mod landing;
 mod location;
 mod map_cache;
 mod map_tiles;
@@ -47,6 +48,16 @@ use rune::{AppSpec, KeyEvent, TextEdit, Titlebar};
 
 use crate::photos::Photos;
 use crate::shop::{CartItem, Flow, PlacedOrder, ProductView};
+
+/// OpenMono (SIL OFL 1.1) replaces Rune's built-in Inter faces for the window:
+/// five upright weights cover body, labels, actions and the landing wordmark.
+static OPENMONO_FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/OpenMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/OpenMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/OpenMono-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/OpenMono-Bold.ttf"),
+    include_bytes!("../assets/fonts/OpenMono-ExtraBold.ttf"),
+];
 
 /// The three LUMON profiles. Each one has its own navigation, home and
 /// content — never mix them.
@@ -130,6 +141,8 @@ pub struct State {
     pub notifications: Vec<notifications::Notice>,
     pub notifications_open: bool,
     pub notice_seq: u64,
+    /// Branded landing cover shown on launch and after sign-out.
+    pub landing: bool,
     /// First-run welcome overlay; persisted once dismissed.
     pub onboarding: bool,
     /// Session-only "Más temas" disclosure in the onboarding sheet.
@@ -239,6 +252,7 @@ impl Default for State {
             notifications: Vec::new(),
             notifications_open: false,
             notice_seq: 0,
+            landing: false,
             onboarding: false,
             onboarding_more_themes: false,
             order_tracking: None,
@@ -633,6 +647,11 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.auth.open = true;
         s.auth.screen = auth::Screen::SignIn;
     }),
+    ("landing", |s| {
+        s.landing = true;
+        s.auth.open = true;
+        s.auth.screen = auth::Screen::SignIn;
+    }),
     ("signin-cloud", |s| {
         s.auth.open = true;
         s.auth.screen = auth::Screen::SignIn;
@@ -704,6 +723,8 @@ fn main() {
     let app = rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
         scenes: SCENES,
+        fonts: OPENMONO_FONTS,
+        families: ("OpenMono", "OpenMono"),
         setup: Some(|s, waker| {
             s.photos = Some(Photos::load(waker));
             // Headless snapshots and scripted runs must start from a clean
@@ -718,6 +739,7 @@ fn main() {
                 cloud::install_tls();
                 s.cloud.enable();
                 auth::load_into(s);
+                s.landing = true;
                 cloud::startup(s);
                 fleet_node::startup(s);
                 updater::startup(s);
@@ -2397,6 +2419,123 @@ mod tests {
         assert!(!rt.state.onboarding);
         assert!(rt.find("onboarding-dialog").is_none());
         assert_eq!(rt.state.selected, 1, "start opens Explorar");
+    }
+
+    #[test]
+    fn landing_shows_cover_and_routes_new_user_to_register() {
+        let mut state = State::default();
+        apply_scene("landing", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("landing").is_some());
+        assert!(rt.find("landing-wordmark").is_some());
+        assert!(rt.find("landing-tagline").is_some());
+        assert!(rt.find("landing-coconut").is_some());
+        assert!(rt.find("landing-version").is_some());
+        assert!(
+            rt.find("auth-dialog").is_none(),
+            "the landing replaces the immediate sign-in dialog"
+        );
+
+        // The shell underneath stays inert while the cover is mounted.
+        rt.click("nav-1");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, 0);
+        assert!(rt.state.landing);
+
+        press(&mut rt, "landing-primary");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.landing);
+        assert!(rt.state.auth.open);
+        assert_eq!(rt.state.auth.screen, auth::Screen::Register);
+        assert!(rt.find("auth-dialog").is_some());
+        assert!(rt.find("auth-confirm").is_some());
+    }
+
+    #[test]
+    fn landing_existing_account_opens_sign_in_and_saved_session_enters_app() {
+        let mut state = State::default();
+        apply_scene("landing", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "landing-secondary");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.landing);
+        assert!(rt.state.auth.open);
+        assert_eq!(rt.state.auth.screen, auth::Screen::SignIn);
+        assert!(rt.find("auth-dialog").is_some());
+
+        let signed_in = State {
+            landing: true,
+            account: Some(auth::Session {
+                email: "cliente@lumon.cr".to_string(),
+                role: Role::Cliente,
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(signed_in, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("landing-primary").is_some());
+        assert!(rt.find("landing-coconut").is_some());
+        press(&mut rt, "landing-primary");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.landing);
+        assert!(!rt.state.auth.open);
+        assert!(rt.state.account.is_some());
+    }
+
+    #[test]
+    fn landing_state_follows_first_launch_session_restore_and_sign_out() {
+        let (store, dir) = test_auth_store("landing-auth");
+        let mut state = State::default();
+        auth::load_into_store(&mut state, &store);
+        assert!(state.landing);
+        assert!(state.auth.open);
+        assert_eq!(state.auth.screen, auth::Screen::SignIn);
+
+        fill_registration(&mut state, "landing@lumon.cr", "secreto12345");
+        state.auth.role = Role::Cliente;
+        auth::register_in(&mut state, &store);
+        let code = state.auth.local_code.clone().expect("local verification code");
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert!(!state.landing, "signing in enters the app");
+        assert!(!state.auth.open);
+
+        let mut restored = State::default();
+        auth::load_into_store(&mut restored, &store);
+        assert!(!restored.landing);
+        assert!(!restored.auth.open);
+
+        auth::sign_out_in(&mut state, &store);
+        assert!(state.landing, "signing out returns to the landing cover");
+        assert!(state.auth.open);
+        assert_eq!(state.auth.screen, auth::Screen::SignIn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn landing_bundles_the_coconut_world_asset() {
+        let bytes = include_bytes!("../assets/photos/coconut.webp");
+        assert!(bytes.len() > 100_000);
+        assert_eq!(&bytes[..4], b"RIFF".as_slice());
+        assert_eq!(&bytes[8..12], b"WEBP".as_slice());
+    }
+
+    #[test]
+    fn openmono_fonts_are_bundled_with_their_license() {
+        assert_eq!(OPENMONO_FONTS.len(), 5);
+        for face in OPENMONO_FONTS {
+            assert!(face.len() > 1_000_000, "complete OpenMono face");
+            assert_eq!(
+                &face[..4],
+                [0u8, 1, 0, 0].as_slice(),
+                "TrueType sfnt header"
+            );
+        }
+        let license = include_str!("../assets/fonts/OFL.txt");
+        assert!(license.contains("SIL Open Font License"));
+        assert!(license.contains("Anomaly"));
     }
 
     #[test]

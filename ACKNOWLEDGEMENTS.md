@@ -16,8 +16,12 @@ open-source software; these acknowledgements do not change any license.
   LUMON Desktop is built on Rune at commit
   `705c95710c6ed650dcb5888081542f3efbd27a1e`
   ([github.com/anomalyco/rune](https://github.com/anomalyco/rune)).
-- **The Inter Project Authors** — thank you for the Inter typeface, bundled
-  through Rune under the SIL Open Font License 1.1
+- **Anomaly and the OpenMono contributors** - thank you for the OpenMono
+  typeface, the monospace family that sets LUMON Desktop under the SIL Open
+  Font License 1.1 (bundled in `assets/fonts/`, with its license text)
+  ([github.com/anomalyco/openmono](https://github.com/anomalyco/openmono)).
+- **The Inter Project Authors** - thank you for the Inter typeface bundled
+  inside Rune under the SIL Open Font License 1.1
   ([github.com/rsms/inter](https://github.com/rsms/inter)).
 - **Lucide, Feather, and Cole Bemis** — thank you for the stroke icon
   geometry in the inline icon set in `src/icons.rs`

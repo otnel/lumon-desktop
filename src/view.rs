@@ -210,6 +210,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.caption_color(t.text);
 
     let window_w = cx.window_width();
+    let window_h = cx.window_height();
     let sidebar_w = if s.sidebar_open {
         (window_w * SIDEBAR_RATIO).clamp(220.0, 320.0)
     } else {
@@ -326,20 +327,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let update_prompt_visible =
         s.update_available || (s.swap_active() && s.swap_progress < 0.12);
-    if update_prompt_visible && !s.onboarding {
+    if update_prompt_visible && !s.onboarding && !s.landing {
         root = root.child(update_popup(s, &t));
     }
-    if s.update_notice_until.is_some() && !s.onboarding {
+    if s.update_notice_until.is_some() && !s.onboarding && !s.landing {
         root = root.child(update_notice_card(&t));
     }
-    if s.role == Role::Cliente && s.notifications_open {
+    if s.role == Role::Cliente && s.notifications_open && !s.landing {
         root = root.child(notifications::panel(s, &t));
     }
-    if s.account_menu_open && s.account.is_some() && !s.auth.open {
+    if s.account_menu_open && s.account.is_some() && !s.auth.open && !s.landing {
         root = root.child(account_menu(s, &t));
     }
-    if s.auth.open && !s.onboarding {
-        root = root.child(crate::auth::overlay(s, &t, cx.window_height()));
+    if s.landing && !s.onboarding {
+        root = root.child(crate::landing::overlay(
+            s,
+            window_w,
+            window_h,
+            insets.trailing,
+        ));
+    } else if s.auth.open && !s.onboarding {
+        root = root.child(crate::auth::overlay(s, &t, window_h));
     }
     root = root.child(toasts::view(s, &t));
     let swap_data = if s.swap_active() && !cx.is_reduced_motion() {

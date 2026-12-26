@@ -1,7 +1,8 @@
 //! Photo loading for the marketplace and maps.
 //!
 //! Catalog and hero imagery comes from the live LUMON API (decoded off-thread
-//! by Rune's `ImageCache`); `map-limon.webp` is the bundled OSM fallback.
+//! by Rune's `ImageCache`); `map-limon.webp` is the bundled OSM fallback and
+//! `coconut.webp` is the bundled Limón world for the landing cover.
 //! `Photos::ready` lets the headless snapshot wait for decode before capturing.
 
 use std::cell::RefCell;
@@ -13,6 +14,7 @@ use crate::catalog;
 pub struct Photos {
     _cache: ImageCache,
     map: Image,
+    landing: Image,
     thumbnails: RefCell<VecDeque<((bool, usize), Image)>>,
     remote: HashMap<String, Image>,
     tiles: HashMap<String, Image>,
@@ -26,8 +28,10 @@ impl Photos {
     pub fn load(waker: Waker) -> Self {
         let cache = ImageCache::new(waker);
         let map = cache.load_scaled(&include_bytes!("../assets/photos/map-limon.webp")[..], 768.0, 2.0);
+        let landing = cache.load_scaled(&include_bytes!("../assets/photos/coconut.webp")[..], 480.0, 2.0);
         let photos = Self {
             map,
+            landing,
             thumbnails: RefCell::default(),
             remote: HashMap::new(),
             tiles: HashMap::new(),
@@ -49,6 +53,10 @@ impl Photos {
 
     pub fn map(&self) -> &Image {
         &self.map
+    }
+
+    pub fn landing(&self) -> &Image {
+        &self.landing
     }
 
     pub fn load_remote(&mut self, key: &str, bytes: Vec<u8>, scaled: bool) {
@@ -127,6 +135,7 @@ impl Photos {
     pub fn ready(&self) -> bool {
         let done = |img: &Image| img.size().is_some() || img.error().is_some();
         done(&self.map)
+            && done(&self.landing)
             && self.thumbnails.borrow().iter().all(|(_, image)| done(image))
     }
 }

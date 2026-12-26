@@ -225,7 +225,10 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| state.onboarding = false)
+            .on_press(|state: &mut State| {
+                state.onboarding = false;
+                state.landing = false;
+            })
             .child(text("Ahora no").font(theme::BUTTON).color(t.text)),
     );
 
@@ -247,6 +250,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             .press_fill(t.accent_press)
             .on_press(|state: &mut State| {
                 state.onboarding = false;
+                state.landing = false;
                 state.go_to(1);
             })
             .child(
@@ -279,7 +283,10 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .clip_rounded(20.0)
-        .modal_tx(true, |state: &mut State, _tx| state.onboarding = false)
+        .modal_tx(true, |state: &mut State, _tx| {
+            state.onboarding = false;
+            state.landing = false;
+        })
         .child(hero_band(t))
         .child(body)
         .child(footer);

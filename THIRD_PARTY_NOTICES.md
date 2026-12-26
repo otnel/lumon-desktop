@@ -35,7 +35,8 @@ limit, or modify those licenses.
 | Component | Version / source | License / terms | Where used |
 |---|---|---|---|
 | Rune (Anomaly) | git `705c95710c6ed650dcb5888081542f3efbd27a1e` | MIT; `rune-svg` MIT AND BSD-3-Clause; `rune-text-fonts` MIT AND OFL-1.1 | Desktop UI, rendering, images, text |
-| Inter | bundled by Rune (Regular, Medium, SemiBold) | SIL OFL 1.1 | Default sans typeface |
+| OpenMono | font files in `assets/fonts/OpenMono-*.ttf` (upstream `anomalyco/openmono` dev commit `6a91729ee0fcdd22894bac658db77145cf128401`, release 1.002) | SIL OFL 1.1 | Bundled desktop UI and landing typeface (Regular, Medium, SemiBold, Bold, ExtraBold) |
+| Inter | bundled inside Rune (Regular, Medium, SemiBold) | SIL OFL 1.1 | Rune's built-in fallback faces; replaced at runtime by OpenMono in this app |
 | IBM Plex Mono | bundled by Rune for browser `wasm32` only | SIL OFL 1.1 | Not shipped by this native desktop build; conditional |
 | Lucide / Feather | inline geometry in `src/icons.rs` | ISC (Lucide) + MIT (Feather portions / Cole Bemis) | Stroke icon set |
 | OpenStreetMap | map data and standard tiles | ODbL 1.0; © OpenStreetMap contributors | Standard map layer, geocoding, `map-limon.webp` |
@@ -107,7 +108,23 @@ Rune bundles `Inter-Regular.ttf`, `Inter-Medium.ttf`, and
 - **License:** SIL Open Font License, Version 1.1 — full text in Appendix D.
 - Upstream notice: `crates/rune/assets/Inter-LICENSE.txt` in Rune.
 
-#### IBM Plex Mono (conditional — browser WASM builds only)
+#### OpenMono (bundled app typeface)
+
+`src/main.rs` passes five upright OpenMono TTF files from
+`assets/fonts/` to Rune's `AppSpec::fonts` and names OpenMono for both the
+sans and mono slots, replacing Rune's built-in Inter faces at runtime.
+
+- **Copyright:** Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis,
+  belleve@typeof.net); Copyright (c) 2025, Ahmed Hatem; Copyright (c) 2026,
+  Anomaly.
+- **License:** SIL Open Font License, Version 1.1 - full text in
+  [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt) and Appendix D.
+- **Source:** <https://github.com/anomalyco/openmono> (dev branch commit
+  `6a91729ee0fcdd22894bac658db77145cf128401`, release 1.002), files
+  `fonts/OpenMono/ttf/OpenMono-{Regular,Medium,SemiBold,Bold,ExtraBold}.ttf`.
+- **Built on:** Iosevka by Belleve Invis; Anomaly's Punch type editor.
+
+#### IBM Plex Mono (conditional - browser WASM builds only)
 
 Rune bundles `IBMPlexMono-Regular.ttf` only for browser `wasm32` targets
 (the `embedded-mono` feature has no effect on native or WASI targets). This

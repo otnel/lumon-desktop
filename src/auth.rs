@@ -280,10 +280,12 @@ pub fn load_into_store(state: &mut State, store: &Store) {
     if let Some(session) = store.read_session() {
         apply_session(state, session);
         state.auth.open = false;
+        state.landing = false;
     } else {
         state.auth.open = true;
         state.auth.screen = Screen::SignIn;
         state.account = None;
+        state.landing = true;
     }
 }
 
@@ -325,6 +327,7 @@ fn apply_session(state: &mut State, session: Session) {
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
     state.account_menu_open = false;
+    state.landing = false;
     state.selected = 0;
     state.left_tab = 0;
     state.business_view = None;
@@ -634,6 +637,7 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.draft.replace_text("");
     state.auth.open = true;
     state.auth.screen = Screen::SignIn;
+    state.landing = true;
     state.auth.error = None;
     state.auth.notice = Some("Sesión cerrada.".to_string());
     state.auth.local_code = None;
