@@ -10,4 +10,4 @@ description = "Transport providers for exposing a Fleet Node without assuming a 
 [dependencies]
 tokio = { workspace = true }
 tracing = { workspace = true }
-opentunnel = "=0.6.2"
+opentunnel = "=0.7.0"
