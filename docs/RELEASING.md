@@ -151,33 +151,33 @@ uses one secret, coordinated rotation is a maintainer release operation.
 
 ## Build, manifest, and verification
 
-The workflow has two jobs. The Windows `build` job runs with `contents: read`
-and no signing secret, warms a release Cargo cache, and runs these steps after
-the tag guard:
+The Windows release artifact is built once by the `main` CI desktop job and
+uploaded as a one-day `windows-release-assets` artifact (a single
+`cargo test --release --locked` compile, `cargo build --release --locked -p
+fleet-node`, and `cargo build --release --locked --features bundled-sidecar`
+with the release Cargo cache). That job uses `contents: read` and has no
+signing secret.
 
-1. Verify the legal documents are complete and `ASSETS.md` has no excluded
-   release blocker.
-2. Run `cargo test --release --locked --workspace` once, before building any
-   release artifact. Using the release profile reuses the same compiled
-   dependencies for every later build step.
-3. Build `fleet-node` with `cargo build --release --locked -p fleet-node`.
-4. Build the desktop app with `cargo build --release --locked --features
-   bundled-sidecar` and `LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe`.
-5. Stage `target/release/lumon-desktop.exe`,
-   `target/release/fleet-node.exe`, and the six non-empty legal documents
-   under `dist/` and `dist/legal/`, then upload `dist/` as a one-day artifact.
+The tag workflow has one fast Ubuntu `publish` job with `actions: read` and
+`contents: write`, and the only job that receives `UPDATE_SIGNING_KEY`. It
+checks the tag/Cargo versions and legal/asset gates, resolves the exact-commit
+successful `main` CI run through the Actions API, and downloads its
+`windows-release-assets` artifact (GitHub CLI uses the token from
+`actions: read`). It then:
 
-The Ubuntu `publish` job is the only job with `contents: write` and the only
-job that receives `UPDATE_SIGNING_KEY`. It downloads the build artifact and:
-
-6. Run `scripts/release_manifest.mjs build` with the tag version, the `v*`
+1. Runs `scripts/release_manifest.mjs build` with the tag version, the `v*`
    tag, both binaries, the GitHub release download base URL, and `dist/update`,
    with `UPDATE_SIGNING_KEY` supplied from the repository secret.
-7. Verify the generated manifest signature, version, artifact URLs, SHA-256
+2. Verifies the generated manifest signature, version, artifact URLs, SHA-256
    hashes, and sizes in a Node step against the embedded public key and the
    built binaries.
-8. Publish a GitHub Release with `gh release create --verify-tag`, the update
+3. Publishes a GitHub Release with `gh release create --verify-tag`, the update
    assets, and the staged legal documents.
+
+Release fails closed when there is no successful `main` CI run for the tagged
+commit or its one-day artifact has expired; push/merge the exact commit to
+`main`, let CI finish, and tag again. This guarantees the published binaries
+came from a tested commit and keeps the signing secret off the Windows runner.
 
 Local equivalent (only with your own signing secret; do not paste a real key
 into shared history; replace `X.Y.Z` with the actual version and tag):
@@ -335,8 +335,9 @@ Before creating the first or any subsequent `v*` tag:
   origin at the time of writing.
 - The current root version is `0.2.0`.
 - Only Windows x64 is produced and accepted by the updater.
-- The workflow splits the Windows read-only build job from the Ubuntu
-  signing/publish job, publishes four update assets plus six legal documents,
+- The workflow reuses the verified same-commit main CI artifact and keeps
+  signing/publishing in a separate least-privilege Ubuntu job; it publishes four
+  update assets plus six legal documents,
   pins all actions to full commit SHAs, verifies the manifest signature and
   artifact hashes before publishing, and fails closed when
   `UPDATE_SIGNING_KEY` is missing.

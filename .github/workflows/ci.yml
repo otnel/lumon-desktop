@@ -84,6 +84,32 @@ jobs:
           LUMON_FLEET_NODE_BIN: target/release/fleet-node.exe
         run: cargo build --release --locked --features bundled-sidecar
 
+      - name: Stage release artifacts for tag reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/legal
+          cp target/release/lumon-desktop.exe dist/lumon-desktop.exe
+          cp target/release/fleet-node.exe dist/fleet-node.exe
+          for doc in LICENSE NOTICE.md ACKNOWLEDGEMENTS.md THIRD_PARTY_NOTICES.md PRIVACY.md SECURITY.md; do
+            if [ ! -s "$doc" ]; then
+              echo "::error::required release document is missing or empty: $doc" >&2
+              exit 1
+            fi
+            cp "$doc" "dist/legal/$doc"
+          done
+
+      - name: Upload release artifact for tag reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-assets
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 1
+
   fleet:
     name: Fleet Node (Windows)
     runs-on: windows-latest
