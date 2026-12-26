@@ -42,7 +42,7 @@ reqwest = { version = "0.13.2", default-features = false, features = ["json", "r
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tungstenite = { version = "0.29", features = ["url", "rustls-tls-native-roots"] }
 futures-util = "0.3"
-windows = { version = "=0.62.2", features = ["Devices_Geolocation", "Foundation"] }
+windows = { version = "=0.101.0", features = ["Devices_Geolocation", "Foundation"] }
 windows-future = "=0.101.0"
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 embed-resource = "3.0.8"
