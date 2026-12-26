@@ -22,10 +22,13 @@ limit, or modify those licenses.
   or notice differs from a summary here, **the upstream license governs**.
 - Nothing in this file implies endorsement by any third party, and no
   third-party trademark rights are granted.
-- Excluded, unverified project assets (hero photo, B3 Beacon and app icons,
-  plus removed historical catalog photos/media in git history) are **not**
-  credited here and no rights are asserted for them; see
+- The B3 Beacon mark, the `BEACON` glyph in `src/icons.rs`, and the icons
+  under `assets/icons/*` are original LUMON Desktop project brand assets, not
+  third-party components, and are not credited here as third-party work; see
   [`ASSETS.md`](ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
+  Removed legacy catalog photos, the old bundled hero photo, `assets/media/*`,
+  and historical copies in git history are not re-imported without documented
+  rights.
 
 ## Summary of principal components
 
@@ -170,9 +173,9 @@ lockfiles. If you enable those Rune features, consult Rune's
 
 `src/icons.rs` contains inline stroke SVGs described in the source as
 Lucide geometry at 1.75 stroke width. Lucide's lineage includes icons from
-Feather by Cole Bemis. The LUMON "B3 Beacon" mark in the same file is a
-project brand asset and is **excluded** from this section (see
-[`ASSETS.md`](ASSETS.md)).
+Feather by Cole Bemis. The LUMON "B3 Beacon" mark in the same file is an
+original project brand asset, not a third-party icon, and is documented in
+[`ASSETS.md`](ASSETS.md).
 
 - **Lucide** (<https://lucide.dev/>, <https://github.com/lucide-icons/lucide>)
   — ISC License, Copyright (c) 2026 Lucide Icons and Contributors. Current
@@ -432,23 +435,24 @@ or the links above when assembling a release notice bundle.
 
 ---
 
-## 8. Excluded and unverified assets
+## 8. Project brand and removed legacy assets
 
-The following are **not** third-party credits and no rights are asserted
-for them. They are excluded from public credits and must not be
-redistributed until provenance and trademark status are confirmed:
+The B3 Beacon mark in `src/icons.rs` and the app icons, favicons, touch icon,
+and adaptive icon layers in `assets/icons/*` are original LUMON Desktop
+project brand assets (project materials), not third-party components; no
+registered-trademark claim is made. They are documented in
+[`ASSETS.md`](ASSETS.md) and
+[`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 
-- `assets/photos/landing-hero.webp`
-- the B3 Beacon mark and all app icons, favicons, touch icons, and adaptive
-  icon layers in `assets/icons/`
-- historical catalog photo sets, media captures, and snapshots in git history
-  (the legacy catalog photos, `assets/media/*`, and the catalog generator were
-  removed from the current tree; production builds fetch catalog data from the
-  API and ship no bundled marketplace records)
+Removed historical catalog photo sets, the legacy bundled hero photograph,
+`assets/media/*` captures, and the catalog generator remain in older git
+commits only and are not re-imported without documented rights. Production
+builds fetch catalog data and marketplace media from the LUMON API at runtime
+and ship no bundled marketplace records; those remote images belong to their
+uploaders or the service operator.
 
-See [`ASSETS.md`](ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
-`assets/photos/map-limon.webp` is instead an OpenStreetMap-derived raster and
-is covered under section 3.1.
+`assets/photos/map-limon.webp` is an OpenStreetMap-derived raster and is
+covered under section 3.1.
 
 ---
 
@@ -834,5 +838,6 @@ exact version from the linked source before shipping a public release:
 When dependencies, the Rune pin, map providers, or bundled assets change,
 update this file together with [`docs/LICENSING.md`](docs/LICENSING.md).
 Before each public release, re-run the notice checklist in
-[`docs/LICENSING.md`](docs/LICENSING.md) and confirm that no excluded asset
-has been credited or redistributed.
+[`docs/LICENSING.md`](docs/LICENSING.md) and confirm that project brand,
+runtime-media and map attributions remain accurate and that no removed legacy
+asset has been re-imported.

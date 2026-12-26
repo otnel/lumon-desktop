@@ -231,14 +231,14 @@ Read before changing code or UI:
   (referenced from the Ajustes → Datos credits line); `DESIGN.md`, `AGENTS.md`,
   `CLAUDE.md` and both skill mirrors must stay consistent with them and with the
   current code. Do not add internal backend references to any public doc.
-- **Excluded project assets — not redistributed and not credited publicly until
-  provenance/trademark is confirmed**: catalog photos
-  (`assets/photos/{products,businesses,categories}`), the brand hero
-  `assets/photos/landing-hero.webp`, `assets/media/*` (trailer/screenshots),
-  the B3 Beacon mark and the application icons (`assets/icons/*`,
-  `resources/windows/*`, embedded exe icon). Do not list them as third-party
-  credits or imply a license for them; document them only as unverified project
-  assets pending confirmation.
+- **Project brand assets**: the B3 Beacon mark (`BEACON` in `src/icons.rs`)
+  and the application icons/favicons/platform layers (`assets/icons/*`,
+  `resources/windows/*`, embedded exe icon) are original LUMON Desktop project
+  brand assets under `LICENSE` + `NOTICE.md`; no registered-trademark claim is
+  made and they are documented in `ASSETS.md`, not listed as third-party
+  credits. Removed historical catalog photos, the old bundled hero photo, and
+  `assets/media/*` are not re-imported without documented rights; production
+  builds fetch marketplace data and media from the live LUMON API.
 - Third-party credits are limited to verified dependencies and services
   (Rune/Anomaly, Inter, Lucide geometry, OpenStreetMap, Esri, Rust ecosystem,
   etc.); keep them accurate and factual.

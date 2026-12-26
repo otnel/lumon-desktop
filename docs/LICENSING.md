@@ -20,12 +20,12 @@ licenses; the project's restriction does not override them.
 
 | Document | Covers | Does not cover |
 |---|---|---|
-| [`LICENSE`](../LICENSE) | MIT license text for the Project Materials | Third-party components; excluded assets; trademarks |
-| [`NOTICE.md`](../NOTICE.md) | Source-available restriction, scope, and relationship to `LICENSE` | Third-party license terms; asset provenance or trademark rights |
+| [`LICENSE`](../LICENSE) | MIT license text for the Project Materials | Third-party components; trademarks |
+| [`NOTICE.md`](../NOTICE.md) | Source-available restriction, scope, and relationship to `LICENSE` | Third-party license terms; trademark rights |
 | [`ACKNOWLEDGEMENTS.md`](../ACKNOWLEDGEMENTS.md) | Human-readable thanks and attribution pointers | License obligations or grants (see `THIRD_PARTY_NOTICES.md`) |
-| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Third-party components, licenses, notices, and external service terms | Otnel's Project Materials; excluded assets |
-| [`ASSETS.md`](../ASSETS.md) | Asset inventory, exclusion status, and provenance requirements | Rights or licenses for unverified assets |
-| [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md) | Brand/trademark caveat and asset clearance plan | Trademark clearance or ownership claims |
+| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Third-party components, licenses, notices, and external service terms | Otnel's Project Materials (including project brand assets) |
+| [`ASSETS.md`](../ASSETS.md) | Bundled and runtime asset inventory, provenance record, and removed-legacy notes | Rights or licenses for remote marketplace media |
+| [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md) | Brand/trademark notes and asset inventory | Registered-trademark clearance or ownership claims |
 
 `src/catalog.rs` is project code (runtime catalog overlay plus synthetic
 `#[cfg(test)]` fixtures). Production builds ship no bundled catalog data;
@@ -58,9 +58,11 @@ in git history are not re-imported without documented rights (see
 - Runtime content fetched from remote services (for example remote catalog
   or business images), which is not bundled in this repository and belongs
   to its respective uploaders or service operator.
-- Excluded assets listed in [`ASSETS.md`](../ASSETS.md) and
-  [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md): no license or
-  redistribution right is granted by this repository.
+- The B3 Beacon mark, `assets/icons/*`, `assets/photos/map-limon.webp`'s
+  OpenStreetMap attribution requirement, and other items listed in
+  [`ASSETS.md`](../ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md):
+  project brand assets are original project materials and the map retains its
+  third-party attribution terms.
 
 **Conflict rule:** if a third-party license grants you rights in a
 third-party component, `NOTICE.md` does not take them away. If a summary in
@@ -160,9 +162,9 @@ map providers, or assets change.
    publishing. Re-check that list whenever a document is renamed.
 8. **Verification** - run `cargo metadata --locked` against the root
    workspace, check the root `Cargo.lock`, grep for "open-source" and bare
-   "MIT" claims, confirm asset docs match the current tree, guard against
-   excluded assets in credits, check relative links, and confirm no secrets or
-   personal data were added.
+   "MIT" claims, confirm asset docs match the current tree, confirm no
+   removed legacy asset was re-imported or credited, check relative links, and
+   confirm no secrets or personal data were added.
 9. **Legal review** — before the first public release, have counsel review
    the `NOTICE.md` restriction scope/enforceability, trademark risk for the
    LUMON and B3 Beacon names/marks, ODbL/Esri/Nominatim/tile-provider
