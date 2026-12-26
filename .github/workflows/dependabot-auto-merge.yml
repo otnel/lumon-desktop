@@ -47,6 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
@@ -79,12 +80,20 @@ jobs:
           HEAD_SHA=$(jq -r '.headRefOid' <<<"$PR_JSON")
           [[ "$HEAD_SHA" == "$EXPECTED_HEAD_SHA" ]] || skip_stale "PR head hash changed during verification"
 
-          # Dependabot commits must be signed and verified by GitHub.
+          # Dependabot commits must be signed and verified by GitHub. A Dependabot
+          # commit rebased onto main from the GitHub UI/API keeps its Dependabot
+          # author but is re-committed unsigned by the repository owner; allow
+          # that only when the committer matches the repository owner and all
+          # file/lock verification below still passes.
           COMMIT_JSON=$(gh api "repos/$REPO/commits/$HEAD_SHA")
           VERIFICATION=$(jq -r '[.commit.verification.verified, .commit.verification.reason] | @tsv' <<<"$COMMIT_JSON")
           read -r VERIFIED REASON <<<"$VERIFICATION"
-          [[ "$VERIFIED" == "true" && "$REASON" == "valid" ]] \
-            || skip "commit verification failed ($VERIFIED/$REASON)"
+          COMMITTER=$(jq -r '.committer.login // ""' <<<"$COMMIT_JSON")
+          if [[ "$VERIFIED" != "true" || "$REASON" != "valid" ]]; then
+            if [[ "$VERIFIED" != "false" || "$REASON" != "unsigned" || "$COMMITTER" != "$REPO_OWNER" ]]; then
+              skip "commit verification failed ($VERIFIED/$REASON, committer=$COMMITTER)"
+            fi
+          fi
           COMMIT_AUTHOR=$(jq -r '.author.login // ""' <<<"$COMMIT_JSON")
           [[ "$COMMIT_AUTHOR" == "dependabot[bot]" || "$COMMIT_AUTHOR" == "app/dependabot" ]] \
             || skip "commit author is not dependabot[bot]"
