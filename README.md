@@ -13,8 +13,12 @@ no webview and no JavaScript runtime.
 > own licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 - **Repository:** `github.com/otnel/lumon-desktop`
-- **Current version:** `0.2.0` (root `Cargo.toml`). No `v*` tag or GitHub
-  Release has been published yet; see [`docs/RELEASING.md`](docs/RELEASING.md).
+- **Download (Windows x64, single self-contained `.exe`):**
+  [`lumon-desktop.exe`](https://github.com/otnel/lumon-desktop/releases/latest/download/lumon-desktop.exe)
+  from the [`v0.2.0` GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
+  The executable includes the Fleet Node sidecar.
+- **Current version:** `0.2.0` (root `Cargo.toml`); release notes are in
+  [`CHANGELOG.md`](CHANGELOG.md) and [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Supported platform:** Windows x64 (Windows 10/11, MSVC toolchain). Linux
   and macOS builds are not supported release targets.
 - **Documentation index:** [`docs/README.md`](docs/README.md)
@@ -404,11 +408,14 @@ cargo build --release --locked -p fleet-node
 cargo build --release --locked -p fleet-cli   # optional operator CLI
 ```
 
-Packaged builds place `fleet-node.exe` beside `lumon-desktop.exe`. During
-development `cargo build -p fleet-node` puts it in `target\debug\fleet-node.exe`
-beside the debug desktop binary. The managed node also honors
-`LUMON_FLEET_NODE_BIN` and searches the executable's directory and ancestors
-(including legacy `fleet\target\{release,debug}` folders). See
+The published `lumon-desktop.exe` is self-contained: release builds embed
+`fleet-node.exe` through the `bundled-sidecar` Cargo feature and extract a
+hash-verified copy under `%APPDATA%\lumon-desktop\sidecar\` when the managed
+local node starts. Source builds can still place `fleet-node.exe` beside
+`lumon-desktop.exe`; during development `cargo build -p fleet-node` puts it in
+`target\debug\fleet-node.exe` beside the debug desktop binary. The managed node
+also honors `LUMON_FLEET_NODE_BIN` and searches the executable's directory and
+ancestors (including legacy `fleet\target\{release,debug}` folders). See
 [`docs/BUILDING.md`](docs/BUILDING.md).
 
 Tests and checks:

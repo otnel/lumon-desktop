@@ -64,6 +64,16 @@ jobs:
         shell: bash
         run: cargo test --locked
 
+      - name: Build Fleet Node sidecar
+        shell: bash
+        run: cargo build --locked -p fleet-node
+
+      - name: Validate self-contained desktop build
+        shell: bash
+        env:
+          LUMON_FLEET_NODE_BIN: target/debug/fleet-node.exe
+        run: cargo build --locked --features bundled-sidecar
+
   fleet:
     name: Fleet Node (Windows)
     runs-on: windows-latest

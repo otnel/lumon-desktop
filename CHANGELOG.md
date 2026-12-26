@@ -10,10 +10,12 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-25
+## [0.2.0] - 2026-12-26
 
-> Prepared in the repository for version 0.2.0. No `v0.2.0` tag or public
-> release exists yet; publishing is gated on asset clearance in `ASSETS.md`.
+First public source-available release (`v0.2.0`). The published
+`lumon-desktop.exe` for Windows x64 is one self-contained executable with the
+Fleet Node sidecar embedded and verified on extraction; the sidecar binary is
+also attached for the signed updater manifest.
 
 ### Added
 
@@ -39,10 +41,11 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   helper. Shell navigation, profile/theme/appearance changes and storefront
   transitions never mask; transparent fallback and Reduce Motion use an instant
   cut. Sidebar, settings and data-card versions come from `CARGO_PKG_VERSION`.
-- **Release pipeline** — `.github/workflows/release.yml` builds the desktop app
-  and Fleet Node sidecar, verifies the tag matches `Cargo.toml`, writes and
-  signs the manifest with `scripts/release_manifest.mjs`, and publishes the
-  desktop, sidecar, manifest and signature to the GitHub Release. The signing
+- **Release pipeline** - `.github/workflows/release.yml` builds the Fleet Node
+  sidecar, embeds it into the self-contained desktop executable
+  (`bundled-sidecar` feature), verifies the tag matches `Cargo.toml`, writes
+  and signs the manifest with `scripts/release_manifest.mjs`, and publishes
+  the desktop, sidecar, manifest and signature to the GitHub Release. The signing
   private key exists only in a GitHub Actions secret; only the Ed25519 public
   key is embedded in the app.
 - **LUMON account authentication (`src/cloud.rs`, `src/auth.rs`)** — LUMON API

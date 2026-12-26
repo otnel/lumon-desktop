@@ -81,9 +81,14 @@ The managed local node looks for `fleet-node.exe` in this order:
 4. legacy `fleet\target\release` or `fleet\target\debug` folders in the
    current executable's ancestors (development convenience).
 
-For packaged builds, place `fleet-node.exe` beside `lumon-desktop.exe`.
-Without the sidecar or a remote node, the Courier admin shows its honest
-**Sin servicio / Solo datos locales** state.
+Release builds pass `--features bundled-sidecar` with
+`LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe` so the published
+`lumon-desktop.exe` embeds a hash-verified copy of the Fleet Node sidecar and
+extracts it under `%APPDATA%\lumon-desktop\sidecar\` on first managed use. For
+development builds, place `fleet-node.exe` beside `lumon-desktop.exe` or rely
+on the target-directory lookup above. Without the sidecar or a remote node,
+the Courier admin shows its honest **Sin servicio / Solo datos locales**
+state.
 
 ## Development overrides
 

@@ -87,10 +87,14 @@ tag, and complete the asset-clearance and third-party review described in
    versions). Prefer a normal `vX.Y.Z` release for the current workflow.
 4. The release manifest uses the tag-derived version for the release and
    includes the `fleet-node.exe` artifact.
-5. Both Rust builds in the workflow use `--locked` (`cargo build --release
-   --locked` and `cargo build --release --locked -p fleet-node`). Commit the
-   root `Cargo.lock` so both locked builds match the source. Run the same
-   locked builds locally if you reproduce the release.
+5. Both Rust builds in the workflow use `--locked`: it builds the Fleet Node
+   sidecar first, then builds the desktop with `--features bundled-sidecar`
+   and `LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe` so the published
+   `lumon-desktop.exe` is one self-contained executable that embeds a verified
+   copy of the sidecar. The sidecar binary is still attached for the signed
+   updater manifest and existing installs. Commit the root `Cargo.lock` so both
+   locked builds match the source. Run the same locked builds locally if you
+   reproduce the release.
 6. Tags are pushed only after the checklist below. Pushing a tag starts the
    build/sign/verify/publish workflow; there is no separate manual dispatch in
    the current workflow.
@@ -156,7 +160,8 @@ The workflow runs these steps after the tag guard:
 3. Build `fleet-node` in release mode with `cargo build --release --locked -p
    fleet-node`.
 4. Build the desktop crate in release mode with `cargo build --release
-   --locked`.
+   --locked --features bundled-sidecar` and
+   `LUMON_FLEET_NODE_BIN=target/release/fleet-node.exe`.
 5. Stage `target/release/lumon-desktop.exe`,
    `target/release/fleet-node.exe`, and the six non-empty legal documents
    under `dist/` and `dist/legal/`.

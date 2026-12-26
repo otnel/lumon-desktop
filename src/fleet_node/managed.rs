@@ -19,6 +19,11 @@ use super::config::FleetConfig;
 use super::model::FleetStatus;
 use crate::State;
 
+#[cfg(feature = "bundled-sidecar")]
+mod bundled_sidecar {
+    include!(concat!(env!("OUT_DIR"), "/bundled_sidecar.rs"));
+}
+
 fn default_transport() -> String {
     "opentunnel".to_string()
 }
@@ -276,6 +281,10 @@ fn node_binary() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
+    #[cfg(feature = "bundled-sidecar")]
+    if let Some(extracted) = materialize_bundled_sidecar() {
+        return Some(extracted);
+    }
     let exe_name = if cfg!(windows) {
         "fleet-node.exe"
     } else {
@@ -306,6 +315,59 @@ fn node_binary() -> Option<PathBuf> {
         );
     }
     candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+#[cfg(any(feature = "bundled-sidecar", test))]
+fn sidecar_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+#[cfg(any(feature = "bundled-sidecar", test))]
+fn materialize_sidecar_bytes(dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let expected = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let digest = sidecar_hex(expected.as_ref());
+    let short = &digest[..16];
+    let file_name = if cfg!(windows) {
+        format!("fleet-node-{short}.exe")
+    } else {
+        format!("fleet-node-{short}")
+    };
+    fs::create_dir_all(dir).ok()?;
+    let target = dir.join(file_name);
+    let matches = fs::read(&target).ok().is_some_and(|existing| {
+        ring::digest::digest(&ring::digest::SHA256, &existing).as_ref() == expected.as_ref()
+    });
+    if matches {
+        return Some(target);
+    }
+    let temp = dir.join(format!(".fleet-node-{short}-{}.tmp", std::process::id()));
+    fs::write(&temp, bytes).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o700));
+    }
+    if fs::rename(&temp, &target).is_err() {
+        let _ = fs::remove_file(&target);
+        if fs::rename(&temp, &target).is_err() {
+            let _ = fs::remove_file(&temp);
+            return None;
+        }
+    }
+    Some(target)
+}
+
+#[cfg(feature = "bundled-sidecar")]
+fn materialize_bundled_sidecar() -> Option<PathBuf> {
+    let dir = config_dir()?.join("sidecar");
+    materialize_sidecar_bytes(&dir, bundled_sidecar::FLEET_NODE)
 }
 
 /// Legacy OpenTunnel data roots that earlier builds used implicitly. The
@@ -601,6 +663,35 @@ mod tests {
         fs::create_dir_all(&empty).expect("mkdir empty");
         let picked = newest_legacy_opentunnel_root(&[empty, old, newer.clone()]);
         assert_eq!(picked, Some(newer));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(feature = "bundled-sidecar")]
+    #[test]
+    fn bundled_sidecar_contains_a_windows_fleet_node_binary() {
+        let bytes = bundled_sidecar::FLEET_NODE;
+        assert!(bytes.len() > 1_000_000, "embedded sidecar is too small");
+        assert_eq!(&bytes[..2], b"MZ", "embedded sidecar is not a PE binary");
+    }
+
+    #[test]
+    fn bundled_sidecar_extracts_once_and_repairs_tampering() {
+        let root = std::env::temp_dir().join(format!(
+            "lumon-sidecar-test-{}",
+            random_hex(6).expect("random")
+        ));
+        let payload = b"embedded-fleet-node-payload";
+        let path = materialize_sidecar_bytes(&root, payload).expect("extract sidecar");
+        assert_eq!(fs::read(&path).expect("read sidecar"), payload);
+        assert_eq!(
+            materialize_sidecar_bytes(&root, payload).expect("cache sidecar"),
+            path
+        );
+        fs::write(&path, b"tampered").expect("tamper sidecar");
+        let repaired = materialize_sidecar_bytes(&root, payload).expect("repair sidecar");
+        assert_eq!(repaired, path);
+        assert_eq!(fs::read(&repaired).expect("read repaired sidecar"), payload);
+        assert!(materialize_sidecar_bytes(&root, b"").is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }

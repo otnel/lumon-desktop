@@ -78,9 +78,11 @@ jobs:
         shell: bash
         run: cargo build --release --locked -p fleet-node
 
-      - name: Build desktop app
+      - name: Build self-contained desktop app
         shell: bash
-        run: cargo build --release --locked
+        env:
+          LUMON_FLEET_NODE_BIN: target/release/fleet-node.exe
+        run: cargo build --release --locked --features bundled-sidecar
 
       - name: Stage release assets
         shell: bash
