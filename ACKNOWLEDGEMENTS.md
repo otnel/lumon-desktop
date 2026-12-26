@@ -20,6 +20,10 @@ open-source software; these acknowledgements do not change any license.
   typeface, the monospace family that sets LUMON Desktop under the SIL Open
   Font License 1.1 (bundled in `assets/fonts/`, with its license text)
   ([github.com/anomalyco/openmono](https://github.com/anomalyco/openmono)).
+- **The Space Grotesk Project Authors** - thank you for the Space Grotesk
+  display typeface that sets the landing wordmark under the SIL Open Font
+  License 1.1 (bundled in `assets/fonts/`, with its license text)
+  ([github.com/floriankarsten/space-grotesk](https://github.com/floriankarsten/space-grotesk)).
 - **The Inter Project Authors** - thank you for the Inter typeface bundled
   inside Rune under the SIL Open Font License 1.1
   ([github.com/rsms/inter](https://github.com/rsms/inter)).

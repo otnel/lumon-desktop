@@ -49,14 +49,15 @@ use rune::{AppSpec, KeyEvent, TextEdit, Titlebar};
 use crate::photos::Photos;
 use crate::shop::{CartItem, Flow, PlacedOrder, ProductView};
 
-/// OpenMono (SIL OFL 1.1) replaces Rune's built-in Inter faces for the window:
-/// five upright weights cover body, labels, actions and the landing wordmark.
-static OPENMONO_FONTS: &[&[u8]] = &[
+/// OpenMono (SIL OFL 1.1) replaces Rune's built-in Inter faces for the window,
+/// and Space Grotesk (SIL OFL 1.1) sets the landing wordmark.
+static BUNDLED_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/OpenMono-Regular.ttf"),
     include_bytes!("../assets/fonts/OpenMono-Medium.ttf"),
     include_bytes!("../assets/fonts/OpenMono-SemiBold.ttf"),
     include_bytes!("../assets/fonts/OpenMono-Bold.ttf"),
     include_bytes!("../assets/fonts/OpenMono-ExtraBold.ttf"),
+    include_bytes!("../assets/fonts/SpaceGrotesk.ttf"),
 ];
 
 /// The three LUMON profiles. Each one has its own navigation, home and
@@ -723,7 +724,7 @@ fn main() {
     let app = rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
         scenes: SCENES,
-        fonts: OPENMONO_FONTS,
+        fonts: BUNDLED_FONTS,
         families: ("OpenMono", "OpenMono"),
         setup: Some(|s, waker| {
             s.photos = Some(Photos::load(waker));
@@ -2523,9 +2524,9 @@ mod tests {
     }
 
     #[test]
-    fn openmono_fonts_are_bundled_with_their_license() {
-        assert_eq!(OPENMONO_FONTS.len(), 5);
-        for face in OPENMONO_FONTS {
+    fn bundled_fonts_have_valid_headers_and_licenses() {
+        assert_eq!(BUNDLED_FONTS.len(), 6);
+        for face in &BUNDLED_FONTS[..5] {
             assert!(face.len() > 1_000_000, "complete OpenMono face");
             assert_eq!(
                 &face[..4],
@@ -2533,9 +2534,19 @@ mod tests {
                 "TrueType sfnt header"
             );
         }
+        let display = BUNDLED_FONTS[5];
+        assert!(display.len() > 100_000);
+        assert_eq!(
+            &display[..4],
+            [0u8, 1, 0, 0].as_slice(),
+            "Space Grotesk TrueType header"
+        );
         let license = include_str!("../assets/fonts/OFL.txt");
         assert!(license.contains("SIL Open Font License"));
         assert!(license.contains("Anomaly"));
+        let display_license = include_str!("../assets/fonts/OFL-SpaceGrotesk.txt");
+        assert!(display_license.contains("SIL Open Font License"));
+        assert!(display_license.contains("Space Grotesk"));
     }
 
     #[test]

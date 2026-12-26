@@ -7,7 +7,7 @@
 //! the existing register / sign-in screens or straight into a saved session.
 
 use rune::{
-    Color, El, Icon, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text,
+    Color, El, Family, Icon, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text,
 };
 
 use crate::State;
@@ -261,7 +261,7 @@ fn switch_account(state: &mut State) {
 pub fn overlay(s: &State, window_w: f32, window_h: f32, trailing_inset: f32) -> El {
     let signed_in = s.account.is_some();
     let button_w = (window_w * 0.36).clamp(346.0, 440.0);
-    let wordmark_pt = (window_w * 0.165).clamp(118.0, 260.0);
+    let wordmark_pt = (window_w * 0.15).clamp(110.0, 232.0);
 
     let glow = el()
         .key("landing-glow")
@@ -315,9 +315,10 @@ pub fn overlay(s: &State, window_w: f32, window_h: f32, trailing_inset: f32) -> 
     let wordmark = text("LUMON")
         .key("landing-wordmark")
         .font(
-            TextStyle::new(wordmark_pt, 800.0)
+            TextStyle::new(wordmark_pt, 700.0)
+                .family(Family::Named("Space Grotesk"))
                 .lh(wordmark_pt * 0.86)
-                .tracking(-wordmark_pt * 0.05),
+                .tracking(-wordmark_pt * 0.045),
         )
         .color(c(WHITE))
         .text_shadow(

@@ -35,7 +35,8 @@ limit, or modify those licenses.
 | Component | Version / source | License / terms | Where used |
 |---|---|---|---|
 | Rune (Anomaly) | git `705c95710c6ed650dcb5888081542f3efbd27a1e` | MIT; `rune-svg` MIT AND BSD-3-Clause; `rune-text-fonts` MIT AND OFL-1.1 | Desktop UI, rendering, images, text |
-| OpenMono | font files in `assets/fonts/OpenMono-*.ttf` (upstream `anomalyco/openmono` dev commit `6a91729ee0fcdd22894bac658db77145cf128401`, release 1.002) | SIL OFL 1.1 | Bundled desktop UI and landing typeface (Regular, Medium, SemiBold, Bold, ExtraBold) |
+| OpenMono | font files in `assets/fonts/OpenMono-*.ttf` (upstream `anomalyco/openmono` dev commit `6a91729ee0fcdd22894bac658db77145cf128401`, release 1.002) | SIL OFL 1.1 | Bundled desktop UI typeface (Regular, Medium, SemiBold, Bold, ExtraBold) |
+| Space Grotesk | `assets/fonts/SpaceGrotesk.ttf` from `google/fonts` `ofl/spacegrotesk/SpaceGrotesk[wght].ttf` | SIL OFL 1.1 | Landing wordmark display face only |
 | Inter | bundled inside Rune (Regular, Medium, SemiBold) | SIL OFL 1.1 | Rune's built-in fallback faces; replaced at runtime by OpenMono in this app |
 | IBM Plex Mono | bundled by Rune for browser `wasm32` only | SIL OFL 1.1 | Not shipped by this native desktop build; conditional |
 | Lucide / Feather | inline geometry in `src/icons.rs` | ISC (Lucide) + MIT (Feather portions / Cole Bemis) | Stroke icon set |
@@ -123,6 +124,19 @@ sans and mono slots, replacing Rune's built-in Inter faces at runtime.
   `6a91729ee0fcdd22894bac658db77145cf128401`, release 1.002), files
   `fonts/OpenMono/ttf/OpenMono-{Regular,Medium,SemiBold,Bold,ExtraBold}.ttf`.
 - **Built on:** Iosevka by Belleve Invis; Anomaly's Punch type editor.
+
+#### Space Grotesk (landing wordmark)
+
+The landing wordmark uses `Family::Named("Space Grotesk")` with the bundled
+variable TTF `assets/fonts/SpaceGrotesk.ttf` (obtained from
+`google/fonts` `ofl/spacegrotesk/SpaceGrotesk[wght].ttf` on 2026-12-26).
+No other text uses it; the rest of the app is OpenMono.
+
+- **Copyright:** Copyright 2020 The Space Grotesk Project Authors
+  (<https://github.com/floriankarsten/space-grotesk>).
+- **License:** SIL Open Font License, Version 1.1 - full text in
+  [`assets/fonts/OFL-SpaceGrotesk.txt`](assets/fonts/OFL-SpaceGrotesk.txt) and
+  Appendix D.
 
 #### IBM Plex Mono (conditional - browser WASM builds only)
 
