@@ -1,5 +1,4 @@
 version: 2
-
 updates:
   - package-ecosystem: cargo
     directory: /
@@ -7,7 +6,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
     labels:
       - dependencies
     groups:
@@ -15,14 +14,15 @@ updates:
         update-types:
           - minor
           - patch
-
+        patterns:
+          - "*"
   - package-ecosystem: cargo
     directory: /fleet
     schedule:
       interval: weekly
       day: monday
       time: "06:00"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
     labels:
       - dependencies
     groups:
@@ -30,14 +30,15 @@ updates:
         update-types:
           - minor
           - patch
-
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
       day: monday
       time: "06:00"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
     labels:
       - dependencies
       - github-actions
@@ -46,3 +47,5 @@ updates:
         update-types:
           - minor
           - patch
+        patterns:
+          - "*"

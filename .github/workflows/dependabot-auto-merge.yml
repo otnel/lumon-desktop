@@ -18,6 +18,7 @@ jobs:
   verify-and-auto-merge:
     name: Verify Dependabot update and enable auto-merge
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -26,6 +27,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      checks: read
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -43,7 +45,6 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          DIRECTORY: ${{ steps.metadata.outputs.directory }}
         run: |
           set -euo pipefail
           eligible=false
@@ -59,28 +60,23 @@ jobs:
             *) skip "unsupported ecosystem '$ECOSYSTEM'" ;;
           esac
 
-          # Auto-merge minor/patch updates only; major updates stay manual.
-          case "$UPDATE_TYPE" in
-            version-update:semver-patch|version-update:semver-minor) ;;
-            *) skip "update type '$UPDATE_TYPE' is manual review only" ;;
-          esac
-
           PR_JSON=$(gh pr view "$PR_NUMBER" --repo "$REPO" \
-            --json author,isDraft,state,headRefOid,files,labels,mergeable)
-          jq -e '.author.login == "dependabot[bot]" and .isDraft == false and .state == "OPEN"' \
-            <<<"$PR_JSON" >/dev/null || skip "PR is not an open non-draft Dependabot PR"
-          jq -e '.labels | map(.name) | index("dependencies") != null' \
-            <<<"$PR_JSON" >/dev/null || skip "PR lacks the dependencies label"
+            --json author,isDraft,state,headRefOid,files,baseRefName,mergeable)
+          jq -e '.author.login == "dependabot[bot]" and .isDraft == false and .state == "OPEN" and .baseRefName == "main"' \
+            <<<"$PR_JSON" >/dev/null || skip "PR is not an open non-draft Dependabot PR targeting main"
 
           HEAD_SHA=$(jq -r '.headRefOid' <<<"$PR_JSON")
           [[ "$HEAD_SHA" == "$EXPECTED_HEAD_SHA" ]] || skip "PR head hash changed during verification"
 
           # Dependabot commits must be signed and verified by GitHub.
-          VERIFICATION=$(gh api "repos/$REPO/commits/$HEAD_SHA" \
-            --jq '[.commit.verification.verified, .commit.verification.reason] | @tsv')
+          COMMIT_JSON=$(gh api "repos/$REPO/commits/$HEAD_SHA")
+          VERIFICATION=$(jq -r '[.commit.verification.verified, .commit.verification.reason] | @tsv' <<<"$COMMIT_JSON")
           read -r VERIFIED REASON <<<"$VERIFICATION"
           [[ "$VERIFIED" == "true" && "$REASON" == "valid" ]] \
             || skip "commit verification failed ($VERIFIED/$REASON)"
+          COMMIT_AUTHOR=$(jq -r '.author.login // ""' <<<"$COMMIT_JSON")
+          [[ "$COMMIT_AUTHOR" == "dependabot[bot]" ]] \
+            || skip "commit author is not dependabot[bot]"
 
           FILES=$(jq -r '.files[].path' <<<"$PR_JSON")
           [[ -n "$FILES" ]] || skip "PR has no changed files"
@@ -88,21 +84,24 @@ jobs:
           has_manifest=false
           has_lock=false
           has_workflow=false
+          cargo_scope=""
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$ECOSYSTEM" in
               cargo)
-                if [[ "$DIRECTORY" == "/fleet" || "$DIRECTORY" == "fleet" ]]; then
-                  case "$path" in
-                    fleet/Cargo.toml|fleet/Cargo.lock|fleet/crates/*/Cargo.toml) ;;
-                    *) skip "unexpected file in fleet cargo update: $path" ;;
-                  esac
-                else
-                  case "$path" in
-                    Cargo.toml|Cargo.lock) ;;
-                    *) skip "unexpected file in root cargo update: $path" ;;
-                  esac
-                fi
+                case "$path" in
+                  Cargo.toml|Cargo.lock)
+                    [[ -z "$cargo_scope" || "$cargo_scope" == "root" ]] \
+                      || skip "mixed root and fleet cargo files"
+                    cargo_scope="root"
+                    ;;
+                  fleet/Cargo.toml|fleet/Cargo.lock|fleet/crates/*/Cargo.toml)
+                    [[ -z "$cargo_scope" || "$cargo_scope" == "fleet" ]] \
+                      || skip "mixed root and fleet cargo files"
+                    cargo_scope="fleet"
+                    ;;
+                  *) skip "unexpected file in cargo update: $path" ;;
+                esac
                 [[ "$path" == *Cargo.toml ]] && has_manifest=true
                 [[ "$path" == *Cargo.lock ]] && has_lock=true
                 ;;
@@ -117,12 +116,14 @@ jobs:
           PR_FILES=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate --slurp | jq 'add')
 
           if [[ "$ECOSYSTEM" == "cargo" ]]; then
-            [[ "$has_manifest" == true && "$has_lock" == true ]] \
-              || skip "cargo update must touch its manifest and Cargo.lock"
+            [[ -n "$cargo_scope" && "$has_lock" == true ]] \
+              || skip "cargo update must include Cargo.lock"
 
-            MANIFEST_PATCHES=$(jq -r '.[] | select(.filename | test("(^|/)Cargo\\.toml$")) | .patch // empty' <<<"$PR_FILES")
-            if grep -Eq '^\+[^+].*(git|path)[[:space:]]*=' <<<"$MANIFEST_PATCHES"; then
-              skip "Cargo manifest adds a git/path dependency"
+            if [[ "$has_manifest" == true ]]; then
+              MANIFEST_PATCHES=$(jq -r '.[] | select(.filename | test("(^|/)Cargo\\.toml$")) | .patch // empty' <<<"$PR_FILES")
+              if grep -Eq '^\+[^+].*(git|path)[[:space:]]*=' <<<"$MANIFEST_PATCHES"; then
+                skip "Cargo manifest adds a git/path dependency"
+              fi
             fi
 
             LOCK_PATCHES=$(jq -r '.[] | select(.filename | test("(^|/)Cargo\\.lock$")) | .patch // empty' <<<"$PR_FILES")
@@ -147,6 +148,7 @@ jobs:
 
             WORKFLOW_PATCHES=$(jq -r '.[] | select(.filename | test("^\\.github/workflows/.*\\.ya?ml$")) | .patch // empty' <<<"$PR_FILES")
             ADDED_USES=$(grep -E '^\+[^+].*uses:' <<<"$WORKFLOW_PATCHES" | sed -E 's/^\+[[:space:]]*//' || true)
+            REMOVED_USES=$(grep -E '^-[^-].*uses:' <<<"$WORKFLOW_PATCHES" | sed -E 's/^-[[:space:]]*//' || true)
             [[ -n "$ADDED_USES" ]] || skip "no updated action references found"
 
             while IFS= read -r line; do
@@ -155,6 +157,15 @@ jobs:
                 action="${BASH_REMATCH[1]}"
                 action_repo=$(awk -F/ '{print $1"/"$2}' <<<"$action")
                 sha="${BASH_REMATCH[3]}"
+                existing=false
+                while IFS= read -r old; do
+                  [[ -z "$old" ]] && continue
+                  if [[ "$old" =~ ^uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[^@[:space:]]+)?@ ]]; then
+                    [[ "${BASH_REMATCH[1]}" == "$action_repo" ]] && existing=true
+                  fi
+                done <<<"$REMOVED_USES"
+                [[ "$existing" == true ]] \
+                  || skip "action $action is not an update to an existing action"
                 resolved=$(gh api "repos/$action_repo/commits/$sha" --jq '.sha' 2>/dev/null || true)
                 [[ "$resolved" == "$sha" ]] \
                   || skip "action $action is not pinned to a verified commit hash"
@@ -166,13 +177,65 @@ jobs:
 
           eligible=true
           echo "eligible=true" >> "$GITHUB_OUTPUT"
-          echo "Verified official Dependabot update for $HEAD_SHA"
+          echo "Verified official Dependabot update ($ECOSYSTEM, $UPDATE_TYPE) for $HEAD_SHA"
+
+      - name: Wait for required CI checks
+        id: checks
+        if: steps.verify.outputs.eligible == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          required=(
+            "Secret scan (gitleaks)"
+            "Desktop (Windows)"
+            "Fleet Node (Windows)"
+            "Docs and notice"
+          )
+          deadline=$((SECONDS + 45 * 60))
+          while (( SECONDS < deadline )); do
+            checks=$(gh pr checks "$PR_NUMBER" --repo "$REPO" --json name,state,bucket 2>/dev/null || true)
+            [[ -n "$checks" ]] || checks='[]'
+            all_pass=true
+            for name in "${required[@]}"; do
+              bucket=$(jq -r --arg name "$name" '[.[] | select(.name == $name)][0].bucket // "missing"' <<<"$checks")
+              case "$bucket" in
+                pass) ;;
+                fail|cancel)
+                  echo "Required CI check did not pass: $name ($bucket)"
+                  exit 1
+                  ;;
+                *)
+                  echo "Waiting for CI check: $name ($bucket)"
+                  all_pass=false
+                  ;;
+              esac
+            done
+            if [[ "$all_pass" == true ]]; then
+              echo "All required CI checks passed."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "Timed out waiting for required CI checks." >&2
+          exit 1
 
       - name: Enable auto-merge on the verified head commit
-        if: steps.verify.outputs.eligible == 'true'
+        if: steps.verify.outputs.eligible == 'true' && steps.checks.outcome == 'success'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+
+      - name: Disable stale auto-merge when a Dependabot PR is not eligible or ready
+        if: always() && (steps.verify.outputs.eligible != 'true' || steps.checks.outcome != 'success')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --disable-auto "$PR_URL" || true
