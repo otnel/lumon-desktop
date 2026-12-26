@@ -69,9 +69,9 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
   removable active-filter chips, honest counts, and incremental "Cargar más".
 - Dedicated business storefronts, product window with real option groups and
   deltas, shared `OnceLock` catalog/search/geo index.
-- Interactive sessions load the live LUMON API catalog (businesses, products,
-  option groups, and images) and fall back to the bundled snapshot offline or
-  in headless runs.
+- Production builds load the live LUMON API catalog (businesses, products,
+  option groups, and images), cache it on disk for 12 hours and reuse cached
+  media; unit tests use synthetic fixtures, not bundled production data.
 - Cart → pickup or express delivery → payment → review → confirmation.
   Signed-in checkout syncs the cart to the LUMON API, reads the server quote
   and payment methods, uploads a user-selected SINPE receipt image, and places
@@ -237,7 +237,7 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
 | **2. Offline cache and sync replay** — account-scoped cache of catalog, businesses, addresses, and active orders with idempotent write replay. | Flaky local connections should not blank the marketplace or create duplicate orders. | • Last synced catalog/orders open without network with a last-update label; writes are disabled or explicitly queued.<br>• Reconnect replay is idempotent (at most one order per submission).<br>• Cache is cleared on sign-out, bounded by a documented cap, and stored in an OS-protected location. |
 | **3. Multi-language** — externalized strings with Spanish (default, Costa Rica) and English, system-locale detection, and an in-app selector. | Opens the app to English-speaking users and contributors without forking the interface. | • No user-facing literals remain in UI code; switching language applies without restart and missing keys fall back to Spanish.<br>• CRC prices, dates, and numbers follow locale conventions.<br>• Both locales pass snapshot and truncation checks for cards, buttons, and modals. |
 | **4. Performance budgets in CI** — documented frame-time, startup, and memory budgets enforced on reference hardware. | The 60 Hz feel is a product promise and regresses easily as features land. | • Perf checks report `over budget 0` for home, grid scroll, product window, cart, checkout, tracking, and Fleet map on reference hardware.<br>• Release cold start to interactive is ≤ 2 s; sustained grid scroll keeps p95 frame time ≤ 16.7 ms; memory stays within a published cap.<br>• CI blocks a release when a budget regresses and publishes current numbers. |
-| **5. Scale path for catalog** — full row virtualization, server cursor pagination, and an indexed search service. | The bundled snapshot is small; real catalogs reach thousands of businesses and tens of thousands of products. | • Grids virtualize rows with stable keys instead of bounded slices.<br>• Search/facets/geo ranking move behind a versioned endpoint with cursor + limit + total counts.<br>• Folded search, counts, and empty states remain identical in behavior and honest under API errors. |
+| **5. Scale path for catalog** — full row virtualization, server cursor pagination, and an indexed search service. | The local cache is bounded; real catalogs reach thousands of businesses and tens of thousands of products. | • Grids virtualize rows with stable keys instead of bounded slices.<br>• Search/facets/geo ranking move behind a versioned endpoint with cursor + limit + total counts.<br>• Folded search, counts, and empty states remain identical in behavior and honest under API errors. |
 | **6. Fleet administration maturity** — optional multi-admin RBAC, retention/audit review tooling, and deployment observability. | Larger agencies need shared administration and verifiable operational history beyond one bearer token. | • Admin roles/actions are enforced server-side with audit attribution; existing single-token mode remains supported.<br>• Retention runs, report replication, and WebSocket health are observable without exposing secrets or GPS.<br>• Backup/restore and key-rotation runbooks are documented and tested. |
 | **7. Optional rendering exploration** — evaluate archived Rune effects/glass/shaders research only where it respects Quiet Interface, contrast, Reduce Motion, and the frame budget. | The pinned Rune runtime offers gradients, materials, and effect slots, but decorative complexity must not compromise legibility or 60 Hz. | • Any adopted effect has a static fallback, is inert where decorative, and holds zero-frame rest behavior.<br>• Text contrast and layout stay identical across all themes and appearances; Reduce Motion holds loops at a calm pose.<br>• `over budget 0` and snapshot verification remain mandatory for every change. |
 
@@ -247,7 +247,7 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
   Rust + Rune on the desktop.
 - No fabricated metrics, reviews, testimonials, discounts, couriers,
   positions, or availability; all data traces to the API, an authenticated
-  Fleet Node, the bundled snapshot, or explicit session state.
+  Fleet Node, cached/API catalog data, or explicit session state.
 - No manual courier creation, sample fleet, or synthetic positioning in
   product builds.
 - No card data handling, in-house payment processing, or cryptocurrency

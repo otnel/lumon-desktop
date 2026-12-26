@@ -145,15 +145,6 @@ cargo test
 cargo fmt --check
 cargo clippy --all-targets
 
-# Headless snapshots (debug tooling)
-cargo run -- --snap target/home.png --theme dark
-cargo run -- --snap target/home-light.png --theme light
-cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
-cargo run -- --snap target/product.png --scene product
-
-# Frame-budget check: the run must report "over budget 0"
-cargo run -- --script scripts/perf-scroll.json
-
 # Fleet workspace (tests are the CI gate)
 cargo test --manifest-path fleet/Cargo.toml --workspace
 cargo fmt --check --manifest-path fleet/Cargo.toml
@@ -164,16 +155,17 @@ CI currently gates the desktop, Fleet, and documentation checks on tests and
 release-gate scripts; formatting and clippy findings are advisory until the
 existing backlog is cleared. Do not introduce new warnings in touched code.
 
-Release builds do not expose the debug snapshot/script tooling; use the default
-dev profile for those checks. See [`scripts/README.md`](scripts/README.md) for
-the perf script.
+Production/dev binaries ship no bundled demo catalog or named snapshot scenes;
+UI tests use `#[cfg(test)]` fixtures through the Rune `Runtime` harness. The
+legacy `scripts/perf-scroll.json` check requires a catalog fixture or live
+cached catalog; see [`scripts/README.md`](scripts/README.md).
 
 Additional expectations:
 
-- **UI changes**: run the snapshots that cover the affected scenes and include
-  before/after images in the pull request when practical. The perf script must
-  report `over budget 0`; do not round a non-zero result down or claim success
-  when a check could not be run. Report any check you could not run.
+- **UI changes**: add or update headless `Runtime` tests for the affected
+  flows and include screenshots/snapshots in the pull request when practical.
+  If a performance script run is possible and reports a non-zero budget, do not
+  round it down or claim success; report any check you could not run.
 - **Updater changes**: keep the manifest signature/SHA-256 tests, version
   comparison tests, staging/commit tamper test, and launcher rollback test
   green. Release workflows must continue to fail closed when the signing

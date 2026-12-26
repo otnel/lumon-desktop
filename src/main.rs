@@ -945,7 +945,8 @@ mod tests {
         };
         // Zero-product categories are hidden; every shown category has products.
         let cats = home::product_categories();
-        assert_eq!(cats.len(), 25);
+        let cat_count = cats.len();
+        assert!(cat_count > 1, "fixture must expose more than one category");
         assert!(cats.iter().all(|(_, count, _)| *count > 0));
         assert_eq!(cats.iter().map(|(_, c, _)| *c).sum::<usize>(), catalog::products().len());
 
@@ -953,7 +954,10 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.category, 0);
         assert!(rt.find("cat-1").is_some());
-        assert!(rt.find("cat-26").is_none(), "only 25 product categories exist");
+        assert!(
+            rt.find(&format!("cat-{}", cat_count + 1)).is_none(),
+            "only the fixture's product categories exist"
+        );
 
         let (x, y) = rt.find("cat-1").expect("first category rendered");
         rt.pointer_down(x, y);
@@ -1598,7 +1602,7 @@ mod tests {
         merchant::create_business(&mut state);
         let second = merchant::owned_business_index(&state).unwrap();
         assert_ne!(first, second);
-        assert!(!merchant::owns_product(&state, catalog::SNAPSHOT_PRODUCTS.len()));
+        assert!(!merchant::owns_product(&state, catalog::product_base()));
         merchant::save(&mut state);
         merchant::close_form(&mut state);
         merchant::open_edit(&mut state, id);
@@ -1747,10 +1751,10 @@ mod tests {
         assert!(rt.find("negocio-scroll").is_some());
         assert_eq!(rt.state.merchant.local_businesses.len(), 1);
         let local_biz = merchant::owned_business_index(&rt.state).expect("owned business");
-        assert_eq!(local_biz, catalog::SNAPSHOT_BUSINESSES.len());
+        assert_eq!(local_biz, catalog::business_base());
         assert_eq!(
             catalog::businesses().len(),
-            catalog::SNAPSHOT_BUSINESSES.len() + 1
+            catalog::business_base() + 1
         );
         assert_eq!(
             catalog::businesses()[local_biz].name,
@@ -1772,7 +1776,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.merchant.products.len(), 1);
 
-        let local_idx = catalog::SNAPSHOT_PRODUCTS.len();
+        let local_idx = catalog::product_base();
         assert_eq!(catalog::products().len(), local_idx + 1);
         assert_eq!(catalog::products()[local_idx].name, "Pan artesanal");
         assert_eq!(
@@ -2018,7 +2022,7 @@ mod tests {
         assert_eq!(state.merchant.products[0].sku, "CAS-01");
         assert!(state.merchant.products[0].track_stock);
         assert!(state.merchant.products[0].featured);
-        let base = catalog::SNAPSHOT_PRODUCTS.len();
+        let base = catalog::product_base();
         assert_eq!(catalog::products().len(), base, "sold-out local product hidden from Client catalog");
         if let Some(draft) = state.merchant.draft.as_mut() {
             let _ = draft;
@@ -2072,7 +2076,7 @@ mod tests {
         });
         state.merchant.products.push(merchant::MerchantProduct {
             id: 1,
-            business_idx: catalog::SNAPSHOT_BUSINESSES.len(),
+            business_idx: catalog::business_base(),
             name: "Casado".to_string(),
             description: String::new(),
             category: "Casados".to_string(),
@@ -2085,8 +2089,8 @@ mod tests {
             image_url: "https://api.pymeshub.lat/files/product".to_string(),
         });
         merchant::sync_catalog(&mut state);
-        let biz_idx = catalog::SNAPSHOT_BUSINESSES.len();
-        let product_idx = catalog::SNAPSHOT_PRODUCTS.len();
+        let biz_idx = catalog::business_base();
+        let product_idx = catalog::product_base();
         let business = &catalog::businesses()[biz_idx];
         assert!((business.lat - 9.987_654).abs() < 0.000_01);
         assert!((business.lng + 83.041_234).abs() < 0.000_01);
@@ -2728,7 +2732,7 @@ mod tests {
         for id in 1..=25 {
             state.merchant.products.push(merchant::MerchantProduct {
                 id,
-                business_idx: catalog::SNAPSHOT_BUSINESSES.len(),
+                business_idx: catalog::business_base(),
                 name: format!("Producto {id}"),
                 description: String::new(),
                 category: "Café".into(),

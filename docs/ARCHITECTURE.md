@@ -69,11 +69,12 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
 - **Marketplace:** `src/home.rs`, `src/explore.rs`, `src/storefront.rs`,
   `src/deals.rs`, `src/shop.rs`, `src/index.rs`, and `src/catalog.rs` cover
   discovery, the shared catalog index, product windows, cart/checkout, and
-  orders. Interactive sessions replace the bundled offline/headless fallback
-  with the live LUMON API catalog and merge local merchant products into the
-  runtime catalog overlay, remapping indices on rebuild. Signed-in checkout
-  syncs the cart, reads server quotes/payment methods, uploads SINPE proof, and
-  places orders with `orders.place`; offline/local checkout stays on-device.
+  orders. Production builds ship no bundled catalog: interactive sessions fetch
+  the live LUMON API catalog, reuse a 12-hour disk cache (catalog JSON + remote
+  media), and merge local merchant products into the runtime catalog overlay,
+  remapping indices on rebuild. Signed-in checkout syncs the cart, reads server
+  quotes/payment methods, uploads SINPE proof, and places orders with
+  `orders.place`; offline/local checkout stays on-device.
 - **Operations:** `src/roles.rs`, `src/merchant.rs`, `src/merchant_ui.rs`,
   `src/agency.rs`, `src/agency_ops.rs`, `src/marketplace_ui.rs`, and
   `src/ui.rs` provide the Negocio console and Courier admin Fleet console,
@@ -312,6 +313,7 @@ LUMON Desktop distinguishes session-local, persisted local, and node/Core data.
 | Fleet Node process log | `%APPDATA%\lumon-desktop\fleet-node.log` | Launcher/sidecar output; no invite tokens or admin tokens should be logged. |
 | Stable OpenTunnel identity | `%APPDATA%\lumon-desktop\opentunnel-data\` | Managed node pins XDG data/config/state here so the tunnel hostname stays stable. |
 | Map tile cache | `%APPDATA%\lumon-desktop\map-cache\` | Public raster tiles only; per-tile 2 MiB cap. |
+| Catalog cache | `%APPDATA%\lumon-desktop\catalog-cache\` | API catalog JSON (8 MiB cap, 12-hour TTL) and cached remote media (2 MiB per image cap). |
 | Versioned app installs | `%LOCALAPPDATA%\Lumon\` | Root `lumon-desktop.exe` launcher, `update-state.json`, `versions/<version>/`, `staging/`, `update.log`. Override with `LUMON_UPDATE_INSTALL_ROOT` for dev/tests. |
 | Fleet Node operational data | Node's `FLEET_DB_PATH` (standalone) or managed path above | Members, devices, invites, sessions, shifts, latest location + 10-minute trail, incidents, audit, outbox, events, idempotency, DPoP replay. |
 | Core reports and order KPIs | LUMON Core (external) | Structured reports/metrics only; raw GPS and ten-minute trail never leave the node. Core report retention defaults to 90 days (configurable per node within 7–365 days). |

@@ -39,8 +39,8 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 
 ## Modules
 
-- `src/main.rs` — entry, `Role`, `State`, named scenes, photo setup,
-  persistence wiring, poll hook, icon embedding, app icon, `--snap`/`--script`.
+- `src/main.rs` — entry, `Role`, `State`, test-only scenes, photo setup,
+  persistence wiring, poll hook, icon embedding, app icon, dev env overrides.
 - `src/view.rs` — shell: titlebar (sidebar toggle, command capsule “Comandos”,
   notifications bell, cart), collapsible sidebar (profile nav, profile chip,
   dynamic version footer), floating panels, modal mounting, toasts, auth/update
@@ -136,12 +136,14 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   back on next launch. `auto_check` is persisted; `LUMON_UPDATE_INSTALL_ROOT`
   overrides the install root for tests/dev. Never persists secrets or
   downloaded paths; no `unsafe`. `current_version()` is the crate version.
-- `src/catalog.rs` — bundled offline/headless fallback constants
-  (`SNAPSHOT_BUSINESSES`, `SNAPSHOT_PRODUCTS`, never hand-edit) plus the live
-  API catalog and local overlay (`set_live()` / `clear_live()` / `set_local()` /
-  `products()` / `businesses()` / `business_base()` / `product_base()` /
-  `revision()`); thread-local so the unified catalog stays isolated per
-  app/test thread.
+- `src/catalog.rs` — runtime catalog: live API catalog + local overlay
+  (`set_live()` / `clear_live()` / `set_local()` / `products()` /
+  `businesses()` / `business_base()` / `product_base()` / `revision()`),
+  thread-local so state stays isolated per app/test thread. Production builds
+  ship no bundled catalog; synthetic test fixtures are `#[cfg(test)]` only.
+- `src/catalog_cache.rs` — disk cache for the live API catalog and remote
+  media under `%APPDATA%\lumon-desktop\catalog-cache` (12-hour catalog TTL,
+  8 MiB catalog cap, 2 MiB media cap, keyed by API base).
 - `src/persistence.rs` — local prefs encode / load / autosave (theme, appearance,
   motion, map layer/detail/auto-fit/sync, user location, sort, business,
   favorites, onboarding, auto-update, local merchant products, agency name and
@@ -261,25 +263,15 @@ Key `State` fields in `src/main.rs`:
 ```sh
 cargo run --release          # smooth 60 Hz build
 cargo run                    # optimized dev profile
-cargo test                   # headless interaction tests
-cargo run -- --snap out.png --theme dark --scene product
-cargo run -- --script scripts/perf-scroll.json   # scripted scroll/nav timings
+cargo test                   # headless interaction tests (fixtures)
 rune dev / rune bundle       # with rune-cli installed
 node scripts/release_manifest.mjs keygen         # maintainers: rotate signing key
 ```
 
-The perf script must report `over budget 0` (details in `scripts/README.md`).
-Scenes: `chat`, `courier`, `merchant`, `location`, `product`, `cart`,
-`payment`, `palette`, `onboarding`, `explore`, `notifications`, `tracking`,
-`done`, `recent`, `mono-dark`, `mono-light`, `color-dark`, `color-light`,
-`emerald-dark`, `emerald-light`, `sunset-dark`, `sunset-light`, `violet-dark`,
-`violet-light`, `hero-1`, `hero-2`, `settings`, `favorites`, `update`,
-`signin`, `signup`, `verify`, plus the v0.2 discovery scenes `storefront`,
-`search`, `explore-filters`, `chat-collapsed`, `courier-admin` (no-service
-shell), `courier-invitations`, `courier-incidents`, `courier-reports`,
-`courier-administration`, `merchant-setup`, `merchant-catalog`,
-`merchant-promos`, `merchant-hours`, `merchant-locations`, `merchant-team`,
-`merchant-analytics` and `signin-cloud`.
+Production builds ship no bundled catalog or demo scenes. Named scenes and
+synthetic catalog/merchant/Fleet fixtures are `#[cfg(test)]` only and are
+driven through Rune `Runtime` tests. The legacy perf script needs a catalog
+fixture or live cached catalog; report any unrun check honestly.
 
 ## Source-available and contribution rules
 

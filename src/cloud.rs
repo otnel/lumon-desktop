@@ -694,6 +694,7 @@ fn download_images(
     limit: usize,
 ) {
     let mut seen: Vec<String> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
     for raw in urls {
         if seen.len() >= limit {
             break;
@@ -714,58 +715,52 @@ fn download_images(
                     scaled: true,
                 },
             );
-            continue;
-        }
-        let result = client
-            .get(&url)
-            .headers(auth_headers(token))
-            .timeout(Duration::from_secs(15))
-            .send();
-        let Ok(response) = result else {
-            continue;
-        };
-        if !response.status().is_success() {
-            continue;
-        }
-        let Ok(bytes) = response.bytes() else {
-            continue;
-        };
-        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-            continue;
-        }
-        crate::catalog_cache::write_image(&url, &bytes);
-        send_event(
-            tx,
-            CloudEvent::RemoteImage {
-                key: url,
-                bytes: bytes.to_vec(),
-                scaled: true,
-            },
-        );
-    }
-}
-
-fn send_cached_catalog_images(urls: Vec<String>, tx: Sender<CloudEvent>) {
-    let mut seen: Vec<String> = Vec::new();
-    for url in urls {
-        if seen.len() >= 160 {
-            break;
-        }
-        if url.trim().is_empty() || seen.contains(&url) {
-            continue;
-        }
-        seen.push(url.clone());
-        if let Some(bytes) = crate::catalog_cache::read_image(&url) {
-            send_event(
-                &tx,
-                CloudEvent::RemoteImage {
-                    key: url,
-                    bytes,
-                    scaled: true,
-                },
-            );
+        } else {
+            pending.push(url);
         }
     }
+    if pending.is_empty() {
+        return;
+    }
+    let workers = 20.min(pending.len()).max(1);
+    let chunk = pending.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        for slice in pending.chunks(chunk) {
+            let client = client.clone();
+            let token = token.map(str::to_string);
+            let tx = tx.clone();
+            scope.spawn(move || {
+                for url in slice {
+                    let result = client
+                        .get(url)
+                        .headers(auth_headers(token.as_deref()))
+                        .timeout(Duration::from_secs(15))
+                        .send();
+                    let Ok(response) = result else {
+                        continue;
+                    };
+                    if !response.status().is_success() {
+                        continue;
+                    }
+                    let Ok(bytes) = response.bytes() else {
+                        continue;
+                    };
+                    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+                        continue;
+                    }
+                    crate::catalog_cache::write_image(url, &bytes);
+                    send_event(
+                        &tx,
+                        CloudEvent::RemoteImage {
+                            key: url.clone(),
+                            bytes: bytes.to_vec(),
+                            scaled: true,
+                        },
+                    );
+                }
+            });
+        }
+    });
 }
 
 fn catalog_image_urls(
@@ -2642,7 +2637,7 @@ fn fetch_live_catalog(
     let products: Vec<crate::catalog::RemoteProductInput> = if seeds.is_empty() {
         Vec::new()
     } else {
-        let workers = 8.min(seeds.len()).max(1);
+        let workers = 16.min(seeds.len()).max(1);
         let chunk = seeds.len().div_ceil(workers);
         let collected: Vec<Vec<(usize, crate::catalog::RemoteProductInput)>> =
             std::thread::scope(|scope| {
@@ -3963,7 +3958,20 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     continue;
                 }
                 let image_tx = s.cloud.tx.clone();
-                thread::spawn(move || send_cached_catalog_images(urls, image_tx));
+                let image_base = s.cloud.base_url.clone();
+                let image_token = s.cloud.token.clone();
+                thread::spawn(move || {
+                    if let Ok(client) = http_client() {
+                        download_images(
+                            &client,
+                            &image_base,
+                            image_token.as_deref(),
+                            &image_tx,
+                            &urls,
+                            160,
+                        );
+                    }
+                });
                 if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
                     request_merchant(s);
                 }
@@ -4449,10 +4457,10 @@ mod tests {
             image_url: None,
         };
         set_live(
-            vec![business("Demo"), business("Adictooss Food")],
+            vec![business("Demo"), business("Negocio de prueba 0")],
             vec![
                 product("Demo", "Pan largo"),
-                product("Adictooss Food", "Chicharrones"),
+                product("Negocio de prueba 0", "Pollo asado de prueba"),
             ],
         );
         assert!(live_loaded());
@@ -4476,11 +4484,11 @@ mod tests {
         assert!(!live_loaded());
         assert_eq!(
             crate::catalog::business_base(),
-            crate::catalog::SNAPSHOT_BUSINESSES.len()
+            6
         );
         assert_eq!(
             crate::catalog::product_base(),
-            crate::catalog::SNAPSHOT_PRODUCTS.len()
+            68
         );
     }
 

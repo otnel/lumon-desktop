@@ -131,7 +131,10 @@ may persist locally so they can be synced into the runtime catalog.
   tiles for other layers (with attribution to the data providers shown on the
   map). Tile requests reveal your IP address, requested tile coordinates, and
   approximate viewed area to those providers. Public map imagery is cached
-  locally under `map-cache` so recent areas can render offline.
+  locally under `map-cache` so recent areas can render offline. Live catalog
+  responses and selected remote images are similarly cached under
+  `catalog-cache` (catalog JSON with a 12-hour TTL; media by URL hash) so
+  launches do not re-download the marketplace each time.
 - Courier locations shown in the Fleet console are courier data supplied by the
   Fleet Node, not map-provider data. See "Fleet operations" below.
 
@@ -211,11 +214,12 @@ Windows or an XDG/home cache directory elsewhere.
 | `accounts.txt` | Email, role, verification flag, salted PBKDF2 password digest, verification-code digest | Local/headless fallback only; no raw password. |
 | `email-outbox.txt` | Local verification-email preview with email and code | Local/headless fallback only. |
 | `session.txt` | Signed-in email and role (or email in local fallback) | Removed on sign-out. |
-| `cloud-token.txt` | Backend bearer session token | Written as plain text; protect with OS permissions and disk encryption. |
+| `cloud-token.txt` | Legacy plain-text Backend bearer token | Migrated once to Windows Credential Manager and deleted; only used on non-Windows config fallback. |
 | `fleet-node.json` | Managed node admin token, agency/node IDs, issuer/JWKS URLs, loopback address, SQLite path, transport settings, optional report-ingest token | Sensitive credential file; 0600 permissions are set on Unix; Windows relies on user-profile access controls. |
 | `fleet-node.sqlite3` (+ WAL/SHM) | Fleet Node operational data: members/devices, hashed invites and sessions, shifts, latest positions, ten-minute trail, incidents, audit, metrics, replay/idempotency state, and the outbound report queue | Not encrypted by the app; keep on local disk and protect with OS permissions and volume encryption. The path may be different for a separately deployed node. |
 | `fleet-node.log` | Local sidecar runtime diagnostics | Review and redact before sharing; tokens and GPS trails are not intentionally logged, but operational metadata may appear. |
 | `map-cache/` | Public raster map tiles keyed by layer and numeric tile coordinates | No user input reaches file paths; the cache reveals viewed map areas locally. |
+| `catalog-cache/` | API catalog JSON (businesses, products, option groups, image URLs) and cached remote media keyed by a hash of the URL | Catalog cache expires after 12 hours and is bounded (8 MiB catalog, 2 MiB per image); it reveals marketplace data you viewed locally. |
 | `opentunnel-data/` | OpenTunnel identity and tunnel state | Sensitive local identity material; protect like a credential. |
 | `%LOCALAPPDATA%\Lumon` | Versioned app binaries, verified staging files, `update-state.json`, `update.log` | Local install/update state; config, SQLite, and sessions are kept separate. |
 
@@ -241,7 +245,7 @@ You can control local data in several ways:
   clears local merchant and agency records by removing `prefs.txt`.
 - **Manual deletion:** close the app and delete files you no longer need, such
   as `prefs.txt`, `accounts.txt`, `email-outbox.txt`, `session.txt`,
-  `cloud-token.txt`, `map-cache`, `fleet-node.json`, `fleet-node.sqlite3` with
+  `cloud-token.txt`, `map-cache`, `catalog-cache`, `fleet-node.json`, `fleet-node.sqlite3` with
   its WAL/SHM files, `fleet-node.log`, and `opentunnel-data`. Uninstalling the
   app may leave configuration and data directories behind.
 - **Fleet Administration:** use retention sweeps and the scoped manual delete

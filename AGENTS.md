@@ -18,7 +18,7 @@ no webview, no JavaScript). It implements the LUMON neighborhood marketplace
 for three separate profiles — Cliente (Inicio, Explorar, Pedidos, Favoritos,
 Ajustes), Courier admin and Negocio — with five themes (Monocromo default,
 Ultramar, Esmeralda, Atardecer, Violeta), the Quiet Interface design system, a
-bundled catalog snapshot, catalog search, "Para ti" picks, storefronts, product
+API catalog + disk cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
@@ -47,7 +47,7 @@ Current version is 0.2.0 (no `v*` release tag or GitHub Release published yet).
   `src/notifications.rs`, `src/chat.rs`, `src/palette.rs`, `src/toasts.rs`,
   `src/photos.rs`, `src/icons.rs`, `src/persistence.rs`, `src/catalog.rs` —
   API/auth/validation, first-run, notices, delivery chat, command palette,
-  toasts, images, icons, prefs and catalog snapshot/overlay.
+  toasts, images, icons, prefs and catalog overlay; `src/catalog_cache.rs` caches the live API catalog and media.
 - `src/transition.rs`, `src/updater/` — update-only WGSL transition and signed
   GitHub Releases updater (manifest signature, SHA-256, staging, rollback).
 - `src/merchant.rs`, `src/merchant_ui.rs`, `src/roles.rs`, `src/settings.rs` —
@@ -76,10 +76,10 @@ Read before changing code or UI:
 - **Three profiles never mix**: `Cliente`, `CourierAdmin`, `Negocio`. Each has
   its own sidebar, home and content.
 - **Real data only**: everything shown comes from the live LUMON API catalog
-  when loaded (falling back to the bundled snapshot offline/headless) plus
-  merchant-created local businesses/products in the runtime catalog
-  (`src/catalog.rs`), catalog indexes in `src/index.rs`, fleet node data, or
-  session/account state (`State`). No fake metrics, discounts, couriers, order
+  (and its on-disk cache) plus merchant-created local businesses/products in
+  the runtime catalog (`src/catalog.rs`), catalog indexes in `src/index.rs`,
+  fleet node data, or session/account state (`State`). Production builds ship
+  no bundled catalog; `#[cfg(test)]` fixtures exist only for tests. No fake metrics, discounts, couriers, order
   KPIs, or testimonials. Local merchant products are owned by the signed-in
   Negocio account and are purchasable by Cliente; courier agencies are
   owner-scoped to the signed-in Courier admin. The Courier admin's Fleet
@@ -250,21 +250,17 @@ Read before changing code or UI:
 
 ```sh
 cargo test
-cargo run -- --snap target/mono-dark.png --theme dark --scene mono-dark
-cargo run -- --snap target/mono-light.png --theme light --scene mono-light
-cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
-cargo run -- --snap target/color-light.png --theme light --scene color-light
-cargo run -- --snap target/emerald-dark.png --theme dark --scene emerald-dark
-cargo run -- --snap target/sunset-dark.png --theme dark --scene sunset-dark
-cargo run -- --snap target/violet-dark.png --theme dark --scene violet-dark
-cargo run -- --snap target/product.png --scene product
-cargo run -- --snap target/settings.png --scene settings
-cargo run -- --script scripts/perf-scroll.json
+cargo test --manifest-path fleet/Cargo.toml --workspace
 ```
+
+Named scenes, synthetic catalog records, and demo merchant/agency data are
+`#[cfg(test)]` fixtures only; production/dev binaries ship no demo catalog and
+the old `--scene`/`--snap` commands are not a valid verification path. UI tests
+drive the Rune `Runtime` headless harness through `cargo test`. The legacy
+`scripts/perf-scroll.json` script needs a catalog fixture or live cached
+catalog; report any performance check you could not run instead of inventing
+`over budget 0`.
 
 Updater changes must keep the manifest signature/SHA-256 tests, version
 comparison tests, staging/commit tamper test and launcher rollback test green;
 release workflows must fail closed when `UPDATE_SIGNING_KEY` is missing.
-
-The perf check script (`scripts/perf-scroll.json`, see `scripts/README.md`)
-must report `over budget 0`. Report any check you could not run.

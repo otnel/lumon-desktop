@@ -46,15 +46,12 @@ and [`assets/README.md`](../assets/README.md).
 
 | Asset group | Files | Status | Why excluded / action needed |
 |---|---|---|---|
-| `assets/photos/products/*.webp` | 68 | **Excluded** | Real catalog product uploads (resized); photographer/merchant permission and property/model releases not documented. Replace or obtain written licenses and record provenance. |
-| `assets/photos/businesses/*.webp` | 6 | **Excluded** | Business photos; provenance and permission not documented. Replace or obtain written licenses/releases. |
-| `assets/photos/categories/*.webp` | 10 | **Excluded** | Category cover photos; provenance not documented. Replace or obtain licenses. |
-| `assets/photos/landing-hero.webp` | 1 | **Excluded** | Marketing hero photograph (`src/photos.rs`); source, license, and model/property releases not documented. Replace or obtain written permission. |
-| `assets/media/lumon-desktop.png` | 1 | **Excluded** | Demo/marketing capture; may show excluded UI and brand marks. Confirm ownership or replace after clearance. |
-| `assets/media/lumon-update-wave.mp4` | 1 | **Excluded** | Demo/marketing video capture; may show excluded brand marks. Confirm ownership and any audio/music licenses or replace. |
+| Legacy catalog photos (`assets/photos/{products,businesses,categories}/*`) | removed | **Removed** | Deleted from the current tree after the API catalog migration; historical copies in git history remain excluded. |
+| `assets/photos/landing-hero.webp` | 1 | **Project-authored** | Original procedural vector artwork generated for this repository (dark ambient gradient, rings and ribbon paths); no third-party photograph, people, or marks. |
+| `assets/media/*` | removed | **Removed** | Legacy demo/marketing captures deleted from the current tree; historical copies in git history remain excluded. |
 | `assets/icons/*` | 28 image files + `README.md` | **Excluded** | B3 Beacon mark, vector marks, app icons, favicons, touch icon, and adaptive layers; provenance and trademark clearance not verified. Replace or clear. |
 | `src/icons.rs` `BEACON` constant | source | **Excluded** (mark portion) | Embeds the B3 Beacon path; the executable/bundle icon also embeds it. Replace if the mark is not cleared. Lucide/Feather stroke glyphs in the same file are separately credited. |
-| `src/catalog.rs` generated snapshot | source | **Excluded** (embedded content) | Embeds the unverified catalog photos plus real marketplace business/product data (names, addresses, prices, descriptions, ratings). Treat as unverified third-party content, not project-owned. |
+| `src/catalog.rs` runtime catalog | source | **Project code** | Runtime catalog overlay and synthetic test fixtures; production builds no longer embed catalog photos or real marketplace data (fetched and cached from the API at runtime). Legacy photo files and git history remain excluded. |
 | `promo/` (untracked local scratch) | local only | **Excluded** | Promo captures and audio generated locally; not part of the tracked repository. Do not publish or credit without clearance of every underlying asset. |
 
 ### Third-party-derived asset (not project-owned)
@@ -80,27 +77,22 @@ and [`assets/README.md`](../assets/README.md).
      afterward.
    - Note: `rune.toml` and `build.rs` embed the icon into builds; a binary
      built with an uncleared mark still contains that mark.
-2. **Catalog photos (68 product, 6 business, 10 category)**
-   - Obtain written permission/license from the photographer, merchant, or
-     rights holder, or replace with original, commissioned, or stock-licensed
-     images;
-   - record model/property releases where applicable and confirm no
-     third-party logos/brands appear without permission;
-   - strip unnecessary EXIF metadata and confirm no personal data leaks;
-   - regenerate `src/catalog.rs` / assets via the catalog script, and record
-     every replacement in the provenance ledger below.
+2. **Legacy catalog photos (removed from the current tree)**
+   - The 68 product, 6 business, and 10 category photos were deleted from the
+     current tree; production builds fetch marketplace media from the API at
+     runtime. Historical copies in git history remain excluded; do not
+     re-import them without documented permission.
 3. **`landing-hero.webp`**
-   - Document source, author, license/permission, and releases, or commission
-     a replacement.
+   - Replaced with original procedural vector artwork authored for this
+     repository; no third-party imagery or model/property releases apply.
 4. **`assets/media/*`**
-   - Document ownership of the capture, recording, and any audio; obtain
-     music licenses if applicable; if the clip shows excluded assets, replace
-     or re-capture after those assets are cleared. Do not publish until then.
-5. **Catalog data in `src/catalog.rs`**
-   - Confirm the basis for reproducing business names, addresses, coordinates,
-     product text, prices, ratings, and photos; treat the snapshot as
-     third-party marketplace content, not project-owned data. Update or
-     replace it if the underlying rights or terms do not permit bundling.
+   - Legacy captures removed from the current tree; historical copies in git
+     history remain excluded. Do not re-import without documented clearance.
+5. **Legacy catalog assets and history**
+   - Current production builds fetch catalog data and images from the API at
+     runtime and ship no bundled marketplace records. The legacy
+     `assets/photos/products`, `businesses`, and `categories` files were
+     removed from the current tree; copies in git history remain excluded.
 6. **Remote content**
    - Catalog/business images fetched at runtime from the LUMON API are not in
      this repository. Their rights belong to the uploaders/operator and are

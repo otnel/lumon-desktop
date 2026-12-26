@@ -22,10 +22,11 @@ limit, or modify those licenses.
   or notice differs from a summary here, **the upstream license governs**.
 - Nothing in this file implies endorsement by any third party, and no
   third-party trademark rights are granted.
-- Excluded, unverified project assets (catalog photos, hero photo, media,
-  B3 Beacon and app icons) are **not** credited here and no rights are
-  asserted for them; see [`ASSETS.md`](ASSETS.md) and
-  [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
+- Excluded, unverified project assets (B3 Beacon and app icons, plus removed
+  historical catalog photos/media in git history) are **not** credited here
+  and no rights are asserted for them; see [`ASSETS.md`](ASSETS.md) and
+  [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md). `landing-hero.webp`
+  is original procedural artwork authored for this repository.
 
 ## Summary of principal components
 
@@ -438,14 +439,12 @@ The following are **not** third-party credits and no rights are asserted
 for them. They are excluded from public credits and must not be
 redistributed until provenance and trademark status are confirmed:
 
-- catalog photos in `assets/photos/products/`, `assets/photos/businesses/`,
-  and `assets/photos/categories/`
-- `assets/photos/landing-hero.webp`
-- `assets/media/lumon-desktop.png` and `assets/media/lumon-update-wave.mp4`
 - the B3 Beacon mark and all app icons, favicons, touch icons, and adaptive
   icon layers in `assets/icons/`
-- the generated catalog snapshot in `src/catalog.rs`, which embeds those
-  photos and real marketplace business/product data
+- historical catalog photo sets, media captures, and snapshots in git history
+  (the legacy catalog photos, `assets/media/*`, and the catalog generator were
+  removed from the current tree; production builds fetch catalog data from the
+  API and ship no bundled marketplace records)
 
 See [`ASSETS.md`](ASSETS.md) and [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 `assets/photos/map-limon.webp` is instead an OpenStreetMap-derived raster and

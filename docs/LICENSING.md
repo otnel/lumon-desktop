@@ -27,10 +27,12 @@ licenses; the project's restriction does not override them.
 | [`ASSETS.md`](../ASSETS.md) | Asset inventory, exclusion status, and provenance requirements | Rights or licenses for unverified assets |
 | [`docs/BRAND_AND_ASSETS.md`](BRAND_AND_ASSETS.md) | Brand/trademark caveat and asset clearance plan | Trademark clearance or ownership claims |
 
-`src/catalog.rs` is a generated data snapshot, not a legal document. It
-embeds the excluded catalog photos and real marketplace business/product
-data; treat it as unverified third-party content, not project-owned material
-(see [`ASSETS.md`](../ASSETS.md)).
+`src/catalog.rs` is project code (runtime catalog overlay plus synthetic
+`#[cfg(test)]` fixtures). Production builds ship no bundled catalog data;
+live marketplace content comes from the API and its disk cache. The legacy
+catalog photo sets were removed from the current tree; any historical copies
+in git history remain excluded from public credits and redistribution (see
+[`ASSETS.md`](../ASSETS.md)).
 
 ## Project Materials vs third-party components
 
@@ -106,15 +108,11 @@ The following are **excluded from public credits and acknowledgements** and
 must not be redistributed as public assets until provenance and trademark
 status are confirmed:
 
-- `assets/photos/products/*` (68 catalog product photos)
-- `assets/photos/businesses/*` (6 business photos)
-- `assets/photos/categories/*` (10 category covers)
-- `assets/photos/landing-hero.webp`
-- `assets/media/lumon-desktop.png` and `assets/media/lumon-update-wave.mp4`
 - the B3 Beacon mark and every icon, favicon, touch icon, and adaptive layer
   in `assets/icons/`
-- the catalog snapshot in `src/catalog.rs`, which embeds those photos and real
-  marketplace business/product data
+- any legacy catalog photo sets, media captures, or historical snapshots still
+  present in git history (removed from the current tree; `landing-hero.webp` is
+  now original procedural artwork authored for this repository)
 
 No public credit, license, or ownership claim is invented for these files.
 See [`ASSETS.md`](../ASSETS.md) and
@@ -172,9 +170,11 @@ map providers, or assets change.
 
 ## Known unresolved items
 
-- **Asset provenance/trademark blocker:** the excluded catalog photos, hero
-  image, demo media, B3 Beacon mark, and app icons are not cleared for public
-  redistribution or credit.
+- **Asset provenance/trademark blocker:** the B3 Beacon mark and app icons
+  remain excluded from public redistribution or credit until cleared or
+  replaced. Legacy catalog photos, demo media, and the catalog generator were
+  removed from the current tree; `landing-hero.webp` is original procedural
+  artwork authored for this repository.
 - **Map providers:** Esri keyless access and exact required attribution;
   Nominatim rate limiting/caching; OpenStreetMap tile policy for on-disk
   caching and production load; `map-limon.webp` tile provenance.

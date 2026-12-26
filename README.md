@@ -348,37 +348,17 @@ cargo clippy --manifest-path fleet\Cargo.toml --all-targets
 cargo fmt --all -- --check
 ```
 
-Headless snapshots and frame-budget script (dev profile only; the release
-profile does not expose these flags):
+### Test fixtures and visual checks
 
-```powershell
-cargo run -- --snap target/home.png --theme dark
-cargo run -- --snap target/home-light.png --theme light
-cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
-cargo run -- --snap target/product.png --scene product
-cargo run -- --script scripts/perf-scroll.json   # must report "over budget 0"
-```
-
-`--snap <png>` renders a frame; `--theme dark|light`, `--scene <name>`,
-`--size WxH`, and `--tree` are available in dev builds. Headless runs start
-from a clean deterministic state and do not read or write preferences or
-accounts. The perf script passes only when it reports `over budget 0`; see
+The production/dev binary ships no built-in demo catalog or snapshot scenes:
+named scenes, synthetic catalog records, and demo merchant/agency data live
+only under `#[cfg(test)]` and are compiled into the test harness. UI behavior,
+modal dismissal, navigation, checkout, and Fleet flows are verified through
+`cargo test` with the Rune `Runtime` headless harness. The legacy
+`scripts/perf-scroll.json` script expects the `home-scroll` marketplace view
+and cannot run until a fixture or live API catalog is present; report any
+performance check that was not run instead of claiming a result. See
 [`scripts/README.md`](scripts/README.md).
-
-### Scenes
-
-Current headless scenes (`--scene`):
-
-`chat`, `courier`, `courier-admin`, `courier-invitations`,
-`courier-incidents`, `courier-reports`, `courier-administration`, `merchant`,
-`merchant-setup`, `merchant-catalog`, `merchant-promos`, `merchant-hours`,
-`merchant-locations`, `merchant-team`, `merchant-analytics`, `location`,
-`product`, `cart`, `payment`, `palette`, `onboarding`, `explore`,
-`notifications`, `tracking`, `color-dark`, `color-light`, `emerald-dark`,
-`emerald-light`, `sunset-dark`, `sunset-light`, `violet-dark`, `violet-light`,
-`mono-dark`, `mono-light`, `done`, `recent`, `storefront`, `search`,
-`explore-filters`, `chat-collapsed`, `settings`, `hero-1`, `hero-2`, `update`,
-`signin`, `signin-cloud`, `signup`, `verify`, `favorites`.
 
 ### Packaging
 
@@ -408,7 +388,6 @@ signing keys, or account data.
 | `LUMON_UPDATE_SIGNATURE_URL` | Updater signature URL override (default `manifest.sig` next to the manifest). |
 | `LUMON_UPDATE_INSTALL_ROOT` | Overrides `%LOCALAPPDATA%\Lumon` for updater tests/development. |
 | `LUMON_UPDATE_AVAILABLE` | Development prompt flag for the update UI; not a substitute for a verified update. |
-| `LUMON_EXPORT_DIR` | Input directory for `scripts/gen_catalog.py`; not needed at runtime. |
 
 Other network peers used at runtime:
 
@@ -427,23 +406,24 @@ Other network peers used at runtime:
 
 ### Local and offline mode
 
-- In interactive sessions, LUMON Desktop fetches the live LUMON catalog from the
-  API (`businesses.list` and `products.byId` with their option groups and
-  images) and uses it as the marketplace base, remapping favorites, cart lines,
-  orders, and merchant drafts when it replaces the fallback. The bundled
-  snapshot (`src/catalog.rs`: 68 products across 25 product categories, 6
-  businesses, 18 root sectors with 10 category covers, option groups,
-  descriptions) remains the offline/headless fallback when the API is
-  unreachable or headless tooling runs. Local merchant businesses and products
-  are appended through the same runtime catalog overlay with dynamic index
-  rebuilds.
-- If the API is unreachable at launch, the stored session is kept with the last
-  local profile and retried later; the bundled catalog remains available as a
-  fallback, and sign-in, registration, catalog loading, checkout, and cloud
-  merchant reads surface explicit connection errors rather than fake data.
-- Headless runs and tests use the local account fallback, bundled catalog, and
-  bundled Limón map raster. Interactive maps use network tiles with a
-  persistent disk cache, so recent areas can render offline.
+- Production builds ship no bundled businesses or products. An interactive
+  session fetches the live LUMON catalog from the API (`businesses.list` and
+  `products.byId` with option groups and image URLs), caches it under
+  `%APPDATA%\lumon-desktop\catalog-cache\` with a 12-hour TTL, and uses the
+  cached catalog on the next launch while refreshing when stale. Favorites,
+  cart lines, orders, product views, and merchant drafts are remapped when the
+  live base changes. Local merchant businesses and products are appended
+  through the same runtime catalog overlay. Unit tests use synthetic
+  `#[cfg(test)]` fixtures; they are not compiled into the application binary.
+- If the API is unreachable and no cached catalog exists, the app shows an
+  honest loading/error state instead of invented products; a valid cached
+  catalog can still render offline. The stored session is kept with the last
+  local profile and retried later; sign-in, registration, catalog loading,
+  checkout, and cloud merchant reads surface explicit connection errors.
+- Headless runs and unit tests use the deterministic local account fallback and
+  synthetic `#[cfg(test)]` catalog fixtures; production builds have no bundled
+  catalog data. Interactive maps use network tiles with a persistent disk cache,
+  so recent areas can render offline.
 - Fleet works only with a configured node: managed local sidecar or env
   override. Without one, Courier admin shows honest "Sin servicio" / "Solo
   datos locales" states and makes no Fleet network call.
@@ -461,6 +441,7 @@ Other network peers used at runtime:
 | `%APPDATA%\lumon-desktop\fleet-node.log` | Managed node process output. |
 | `%APPDATA%\lumon-desktop\opentunnel-data\` | Stable managed OpenTunnel identity/config/state. |
 | `%APPDATA%\lumon-desktop\map-cache\` | Persisted public raster tiles. |
+| `%APPDATA%\lumon-desktop\catalog-cache\` | API catalog JSON (8 MiB cap, 12-hour TTL, keyed by API base) and cached remote media (2 MiB per image cap). |
 | `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt` | Local fallback auth store (headless/tests/local fallback). |
 | `%LOCALAPPDATA%\Lumon\` | Versioned updater install root: root launcher, `update-state.json`, `versions\<version>\`, `staging\`, `update.log`. |
 
@@ -519,11 +500,11 @@ checklist are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Catalog, maps, and assets
 
-- `src/catalog.rs` holds the generated offline/headless fallback snapshot (68 products,
-  25 product categories, 6 businesses, 18 root sectors, option groups,
-  descriptions). Regenerate it from JSON exports with `scripts/gen_catalog.py`;
-  do not hand-edit it. The export inputs are not shipped in this repository;
-  see [`scripts/README.md`](scripts/README.md).
+- `src/catalog.rs` holds the runtime catalog overlay and synthetic
+  `#[cfg(test)]` fixtures used only by unit tests; production builds ship no
+  bundled businesses, products, or catalog photos. The legacy snapshot assets
+  and `gen_catalog.py` generator were removed; live data comes from LUMON Core
+  and its local disk cache (`src/catalog_cache.rs`).
 - Map surfaces use live Esri/OpenStreetMap raster tiles with a disk cache and a
   bundled `assets/photos/map-limon.webp` offline/headless fallback. Required
   attribution is shown for the active layer. `assets/photos/map-limon.webp` is
@@ -537,22 +518,18 @@ or trademark status verified, and are **excluded from public credits and
 acknowledgements** (including `ACKNOWLEDGEMENTS.md` and
 `THIRD_PARTY_NOTICES.md`):
 
-- catalog photos: `assets/photos/products/*`, `assets/photos/businesses/*`,
-  `assets/photos/categories/*`
-- `assets/photos/landing-hero.webp`
-- `assets/media/*` (`lumon-desktop.png`, `lumon-update-wave.mp4`)
 - the B3 Beacon mark, the `BEACON` constant in `src/icons.rs`, and every app
-  icon/favicon/platform icon under `assets/icons/*`
-- the generated catalog snapshot `src/catalog.rs` that embeds those photos and
-  real marketplace data
+  icon/favicon/platform icon under `assets/icons/*` (left untouched in this
+  pass pending the maintainer's brand/trademark clearance)
 
-These files currently remain in the repository and are embedded in local
-builds (catalog photos in `src/catalog.rs`, icons via the Windows resource);
-they are **not** cleared for public redistribution and are excluded from public
-credits. Do not reuse, reproduce, republish, sublicense, or redistribute them
-until provenance and trademark status are confirmed. A public release is
-blocked until each is replaced, cleared, or removed; the release workflow
-checks `ASSETS.md`. No rights or credits are invented for them. See
+The legacy catalog photos and `assets/media/*` captures were removed from the
+current tree. `assets/photos/landing-hero.webp` is original procedural artwork
+authored for this repository, and `assets/photos/map-limon.webp` remains
+OpenStreetMap-derived. The icon set still remains in the repository and is
+embedded via the Windows resource and runtime app icon; it is **not** cleared
+for public redistribution and is excluded from public credits. A public release
+is blocked until the icons are cleared or replaced; the release workflow checks
+`ASSETS.md`. No rights or credits are invented for them. See
 [`ASSETS.md`](ASSETS.md), [`assets/README.md`](assets/README.md), and
 [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md).
 
@@ -592,7 +569,8 @@ src/tracking.rs      Order tracking modal
 src/persistence.rs   Local preferences encode/load/autosave
 src/transition.rs    Update-only lens transition + update prompt/notice
 src/toasts.rs        Toast queue and view
-src/catalog.rs       Generated catalog snapshot (do not hand-edit)
+src/catalog.rs       Runtime catalog overlay + synthetic test fixtures
+src/catalog_cache.rs On-disk API catalog and media cache
 src/photos.rs        ImageCache loading, tiles, settle_ready
 src/theme.rs         Five theme styles, appearance, tokens, type scale
 src/icons.rs         Lucide-geometry stroke icons + B3 Beacon mark

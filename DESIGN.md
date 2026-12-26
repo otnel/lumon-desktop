@@ -923,13 +923,13 @@ Compact scroll (`settings-scroll`, gap 14), no prose. Order:
 
 ## 13. Verification
 
-- Before claiming UI work done: `cargo test`; snapshots for Mono dark, Mono
-  light, Ultramar dark/light (`--scene color-dark`, `color-light`), Esmeralda,
-  Atardecer and Violeta (`emerald-*`, `sunset-*`, `violet-*`); scenes `product`,
-  `cart`, `payment`, `location`, `palette`, `chat`, `courier`, `merchant`,
-  `favorites`, `settings`, `onboarding`, `storefront`, `explore-filters`,
-  `signin-cloud`, `courier-admin`, `courier-administration`; and
-  `cargo run -- --script scripts/perf-scroll.json` must report `over budget 0`.
+- Before claiming UI work done: `cargo test` (Rune `Runtime` tests with
+  `#[cfg(test)]` scenes/fixtures across Mono dark/light, Ultramar, Esmeralda,
+  Atardecer and Violeta; product, cart, payment, location, palette, chat,
+  courier, merchant, favorites, settings, onboarding, storefront, explore,
+  signin, and Fleet scenes). Production/dev binaries have no built-in scenes or
+  demo catalog; the legacy perf script needs a catalog fixture or live cached
+  catalog. Report any visual/perf check not run honestly.
 - Manual checks: Ctrl/Cmd+K opens and filters; Esc closes each dialog; outside
   click closes and inside click does not; theme and appearance switch live in
   all five styles; favorites persist in-session and badge; onboarding reopens

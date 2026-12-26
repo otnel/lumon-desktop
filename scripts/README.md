@@ -18,6 +18,12 @@ Run it from the repository root:
 cargo run -- --script scripts/perf-scroll.json
 ```
 
+> Current limitation: production/dev binaries ship no bundled catalog or
+> built-in scenes. The script expects `home-scroll`, so it fails with
+> `script: no element with key "home-scroll"` unless a catalog fixture or live
+> cached catalog is present. Do not claim `over budget 0` without a real
+> successful run.
+
 The headless runner uses the optimized dev profile (`cargo run`, `opt-level 1`
 for this crate and `opt-level 2` for dependencies), so no window opens and
 preferences are neither read nor written. Builds without the debug tooling
@@ -27,46 +33,6 @@ The run prints scripted frame timings. **The check passes only when it reports
 `over budget 0`**: every sampled frame must stay inside the 16.67 ms budget for
 60 Hz. A non-zero over-budget count blocks claiming UI or performance work
 done; report the number instead of rounding it down.
-
-## `gen_catalog.py`
-
-Regenerates `src/catalog.rs` and copies the referenced photos into
-`assets/photos/` from JSON exports set in `LUMON_EXPORT_DIR` (default: system
-temp). Expected input files:
-
-- `roots.json` — root/category list
-- `products_full.json` — product rows with descriptions, prices, category,
-  business, sector, and image ids
-- `businesses_full.json` — business rows with metadata, addresses, coordinates
-- `optgroups.json` and `optrows.json` — option groups and choices with price
-  deltas
-
-`src/catalog.rs` is generated — **do not hand-edit it**. The script validates
-that every product maps to a known business and writes a snapshot containing
-the current bundled counts (68 products across 25 product categories, 6
-businesses, 18 root sectors, and 10 category covers).
-
-**Export limitation:** the JSON exports and the source photo uploads are
-**not included** in this repository. The script only works when pointed at a
-local export directory with those files and the corresponding images; it is
-not a self-contained data build. Regenerating also overwrites the bundled
-catalog data and photo files.
-
-**Provenance:** catalog photos (`assets/photos/products/*`,
-`assets/photos/businesses/*`, `assets/photos/categories/*`) and the generated
-`src/catalog.rs` snapshot (which embeds the photos plus real marketplace
-business/product data) are **unverified project assets**. They are excluded
-from public credits and acknowledgements (`ACKNOWLEDGEMENTS.md`,
-`THIRD_PARTY_NOTICES.md`) and must **not** be redistributed, reused,
-republished, or sublicensed until their provenance, ownership, permission, and
-trademark status are confirmed. Run the script only with data and imagery you
-have the right to distribute. See [`ASSETS.md`](../ASSETS.md),
-[`assets/README.md`](../assets/README.md), and
-[`docs/BRAND_AND_ASSETS.md`](../docs/BRAND_AND_ASSETS.md).
-
-`assets/photos/map-limon.webp` is not produced by this script; it is an
-OpenStreetMap-derived raster and remains subject to “© OpenStreetMap
-contributors” attribution and ODbL terms.
 
 ## `release_manifest.mjs`
 

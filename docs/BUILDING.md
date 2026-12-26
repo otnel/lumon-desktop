@@ -102,7 +102,6 @@ keys, or account data.
 | `LUMON_UPDATE_SIGNATURE_URL` | Updater test/dev signature URL. Defaults to the manifest URL with `manifest.sig` next to it. |
 | `LUMON_UPDATE_INSTALL_ROOT` | Overrides `%LOCALAPPDATA%\Lumon` for updater tests/development. |
 | `LUMON_UPDATE_AVAILABLE` | Development prompt flag for the update UI. Not a substitute for a verified update. |
-| `LUMON_EXPORT_DIR` | Input directory for `scripts/gen_catalog.py`; not needed at runtime. |
 
 Example: point the desktop at a locally running node for manual bridge work
 (only if you already have a node token; do not paste real secrets into shared
@@ -131,6 +130,7 @@ it on loopback with OpenTunnel as the managed default transport.
 | `%APPDATA%\lumon-desktop\fleet-node.log` | Managed node process output. |
 | `%APPDATA%\lumon-desktop\opentunnel-data\` | Stable managed OpenTunnel identity/state. |
 | `%APPDATA%\lumon-desktop\map-cache\` | Persisted public raster map tiles. |
+| `%APPDATA%\lumon-desktop\catalog-cache\` | API catalog JSON (8 MiB cap, 12-hour TTL) and cached remote media (2 MiB per image cap). |
 | `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt` | Local fallback auth store used by headless snapshots and tests. |
 | `%LOCALAPPDATA%\Lumon\` | Versioned install root used by the signed updater: root launcher, `update-state.json`, `versions\<version>\`, `staging\`, `update.log`. |
 
@@ -164,29 +164,18 @@ cargo clippy --all-targets
 cargo clippy --manifest-path fleet/Cargo.toml --all-targets
 ```
 
-### Headless snapshots and perf
+### Test fixtures and visual checks
 
-Debug/dev builds (`cargo run`, not `cargo run --release`) expose the Rune
-headless tooling. Common checks:
+Production and dev binaries ship no built-in demo catalog or named snapshot
+scenes. Synthetic catalog records, demo merchant/agency data, and the named
+scene functions used by `Runtime` tests are `#[cfg(test)]` only. Run UI
+behavior checks through `cargo test`; the Rune headless harness exercises
+navigation, overlays, checkout, settings, and Fleet surfaces deterministically.
 
-```powershell
-cargo run -- --snap target/home.png --theme dark
-cargo run -- --snap target/home-light.png --theme light
-cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
-cargo run -- --snap target/product.png --scene product
-cargo run -- --script scripts/perf-scroll.json
-```
-
-- `--snap <png>` renders a frame; `--theme dark|light`, `--scene <name>`,
-  `--size WxH`, and `--tree` are also available in dev builds.
-- `--script <json>` plays a scripted scroll/navigation run and prints frame
-  timings. The performance check **passes only when it reports
-  `over budget 0`** (every sampled frame within the 16.67 ms budget for
-  60 Hz). See [scripts/README.md](../scripts/README.md).
-- The release profile does not expose `--script`. If a check was not run,
-  state that explicitly.
-- Available scenes and current feature notes are listed in
-  [README.md](../README.md) and [CHANGELOG.md](../CHANGELOG.md).
+The legacy `scripts/perf-scroll.json` script expects `home-scroll` and is not
+runnable against a binary with no catalog fixture or live cached catalog. If a
+performance or visual check was not run, say so explicitly; do not claim
+`over budget 0` without a real run.
 
 ## Packaging notes
 
@@ -201,9 +190,10 @@ cargo run -- --script scripts/perf-scroll.json
   for the current asset list and pre-tag checks.
 - The updater expects both executables in each version directory; keep the
   sidecar next to the desktop binary in any manual package.
-- Never modify the generated `src/catalog.rs` by hand. Regenerate it with
-  `scripts/gen_catalog.py` and the JSON exports described in
-  [scripts/README.md](../scripts/README.md) if the catalog data changes.
+- `src/catalog.rs` is runtime code: production builds download the marketplace
+  catalog from LUMON Core (`businesses.list`, `products.list`, `products.byId`)
+  and cache it under `catalog-cache`; there is no bundled catalog snapshot or
+  catalog export script.
 
 ## Troubleshooting
 

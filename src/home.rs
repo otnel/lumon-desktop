@@ -12,8 +12,9 @@
 //! - Courier admin: operations monitoring landing.
 //! - Negocio: merchant dashboard landing.
 //!
-//! Catalog data lives in `src/catalog.rs` (generated snapshot, images bundled);
-//! search, distances and per-category/business buckets come from `src/index.rs`.
+//! Catalog data comes from the live LUMON API catalog (cached on disk by
+//! `src/catalog_cache.rs`); search, distances and per-category/business buckets
+//! come from `src/index.rs`.
 
 
 use rune::{

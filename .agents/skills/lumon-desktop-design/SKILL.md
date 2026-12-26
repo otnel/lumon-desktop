@@ -20,8 +20,9 @@ Use virtual grids with stable product keys for Explore and storefronts. Keep
 destructive resets behind explicit confirmation (focus starts on Cancelar,
 Escape/outside cancels) and chat specific to delivery. Password fields offer a
 labelled Mostrar/Ocultar reveal. Verify collapsed groups, keyboard navigation
-and 960×600 layouts alongside the standard snapshots. Run
-`cargo run -- --script scripts/perf-scroll.json`.
+and 960×600 layouts with Rune `Runtime` tests. Named scenes/fixtures are
+`#[cfg(test)]` only; the legacy perf script needs a catalog fixture or live
+cached catalog.
 
 ## Visual identity
 
@@ -162,19 +163,13 @@ tracking +1.3 (uppercase, limited to existing overlines).
 
 ```sh
 cargo test
-cargo run -- --snap target/mono-dark.png --theme dark --scene mono-dark
-cargo run -- --snap target/mono-light.png --theme light --scene mono-light
-cargo run -- --snap target/color-dark.png --theme dark --scene color-dark
-cargo run -- --snap target/color-light.png --theme light --scene color-light
-cargo run -- --snap target/emerald-dark.png --theme dark --scene emerald-dark
-cargo run -- --snap target/sunset-dark.png --theme dark --scene sunset-dark
-cargo run -- --snap target/violet-dark.png --theme dark --scene violet-dark
-cargo run -- --snap target/product.png --scene product
-cargo run -- --snap target/settings.png --scene settings
 ```
 
-Check all five themes and both appearances. Run the perf script and require
-`over budget 0` before claiming smoothness. No mock data, no fake counts, no
+Named scenes and synthetic catalog/merchant/Fleet fixtures are `#[cfg(test)]`
+only; production/dev binaries have no built-in scenes or demo catalog. UI
+checks drive Rune `Runtime` tests through `cargo test` across all five themes
+and both appearances. The legacy perf script needs a catalog fixture or live
+cached catalog; report any performance check not run honestly. No mock data, no fake counts, no
 dead buttons, honest empty/loading/error/stale states. Project assets with
 unconfirmed provenance/trademark (catalog photos, landing-hero.webp,
 assets/media/*, B3 Beacon/app icons) are excluded from public credits and not

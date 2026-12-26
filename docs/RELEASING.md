@@ -302,9 +302,9 @@ Before creating the first or any subsequent `v*` tag:
       tamper, and rollback tests) and `cargo test --manifest-path
       fleet/Cargo.toml` passes. Confirm `cargo build --release --locked` and
       the locked Fleet Node build succeed.
-- [ ] UI/performance checks are current: snapshots as needed and
-      `cargo run -- --script scripts/perf-scroll.json` reports
-      `over budget 0`.
+- [ ] UI checks are current: `cargo test` passes; any visual or performance
+      check run is reported accurately (the legacy perf script needs a catalog
+      fixture or live cached catalog).
 - [ ] `UPDATE_SIGNING_KEY` exists as a GitHub Actions secret outside the
       repository and corresponds to the `UPDATE_PUBLIC_KEY_HEX` embedded in
       `src/updater/verify.rs`. Confirm key rotation has not been half-applied.

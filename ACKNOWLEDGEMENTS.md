@@ -80,9 +80,11 @@ and in each package's own license files.
 ## What is not listed here
 
 Unverified project assets are deliberately **not** credited here and no
-rights are claimed for them. That includes catalog product, business, and
-category photos, `landing-hero.webp`, `assets/media/*`, and the B3 Beacon
-mark and app icons. See [`ASSETS.md`](ASSETS.md) and
+rights are claimed for them. That includes the B3 Beacon mark and app icons,
+and removed historical catalog photos/media in git history. The legacy catalog
+photos and `assets/media/*` were removed from the current tree;
+`landing-hero.webp` is original procedural artwork authored for this
+repository. See [`ASSETS.md`](ASSETS.md) and
 [`docs/BRAND_AND_ASSETS.md`](docs/BRAND_AND_ASSETS.md) for the exclusion and
 provenance blockers. No third-party credit is invented for those files.
 

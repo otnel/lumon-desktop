@@ -78,10 +78,10 @@ under the software license.
 
 ## Marketplace, orders, and payments
 
-The App is a client for a marketplace and operational tools. Catalog snapshots,
-photos, descriptions, prices, stock, hours, promotions, reviews, and merchant
-information may come from a bundled snapshot, local merchant records, or the
-Backend and may be incomplete, delayed, or out of date. Confirm critical
+The App is a client for a marketplace and operational tools. Catalog data, photos,
+descriptions, prices, stock, hours, promotions, reviews, and merchant
+information may come from the Backend, a local cache, or local merchant
+records and may be incomplete, delayed, or out of date. Confirm critical
 information with the merchant or operator before relying on it.
 
 - Orders, deliveries, payments, refunds, and merchant services are handled by

@@ -192,17 +192,21 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   map coordinates come from the business record. Local businesses and available
   products sync into the runtime catalog so Cliente can discover and buy them
   through Home, Explorar, storefront, search, product window, cart and checkout.
-- **Live LUMON API catalog and server-side checkout (`src/catalog.rs`,
-  `src/cloud.rs`, `src/shop.rs`)** — interactive sessions fetch businesses,
-  products, option groups, and image URLs from the LUMON API and use them as the
-  marketplace base instead of the hardcoded snapshot; favorites, cart lines,
-  orders, product views, and merchant records are remapped when the live base
-  replaces the fallback. Signed-in checkout syncs the cart (`cart.clear` /
-  `cart.addItem`), reads the server quote and payment methods, shows the real
-  SINPE recipient, accepts a user-selected receipt image (PNG/JPG/WebP up to
-  5 MB), uploads it as checkout proof, and places the order with `orders.place`
-  and a client request id. The bundled snapshot and local checkout remain the
-  offline/headless fallback.
+- **Production catalog from the LUMON API (`src/catalog.rs`,
+  `src/catalog_cache.rs`, `src/cloud.rs`)** — production builds ship no bundled
+  businesses or products. Interactive sessions fetch businesses, products,
+  option groups, and image URLs from the LUMON API, cache the catalog (12-hour
+  TTL, 8 MiB cap) and remote media (2 MiB per image cap) under
+  `%APPDATA%\lumon-desktop\catalog-cache\`, and reuse fresh cache across
+  launches. Favorites, cart lines, orders, product views, and merchant records
+  are remapped when the live base changes. Unit tests use synthetic
+  `#[cfg(test)]` fixtures instead of real catalog data.
+- **Server-side checkout (`src/cloud.rs`, `src/shop.rs`)** — signed-in checkout
+  syncs the cart (`cart.clear` / `cart.addItem`), reads the server quote and
+  payment methods, shows the real SINPE recipient, accepts a user-selected
+  receipt image (PNG/JPG/WebP up to 5 MB), uploads it as checkout proof, and
+  places the order with `orders.place` and a client request id. Local/offline
+  checkout stays available when the server path is unavailable.
 - **Marketplace discovery v0.2 (`src/home.rs`, `src/explore.rs`,
   `src/storefront.rs`, `src/index.rs`, `src/palette.rs`)** — Home leads with
   search and location, a compact three-slide hero, category rail, bounded
@@ -374,13 +378,13 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   model.
 - **Source-available licensing and asset credits** — LUMON Desktop is
   documented as source-available (MIT `LICENSE` plus the restriction in
-  `NOTICE.md`), not OSI-approved. Unverified project assets — bundled catalog
-  photos, `landing-hero.webp`, `assets/media/*`, and the LUMON B3 Beacon/app
-  icon artwork — are excluded from public credits and are not redistributed
-  until their provenance and trademark status are confirmed.
-- **Verification** — root test suite: 177 tests (`cargo test`), 176 passed,
-  0 failed and 1 ignored at version 0.2.0. The ignored test requires a live
-  network connection. Fleet Node tests run separately with
+  `NOTICE.md`), not OSI-approved. Legacy catalog photos, `assets/media/*`, and
+  the legacy catalog generator were removed from the current tree;
+  `landing-hero.webp` is original procedural artwork. The LUMON B3 Beacon mark
+  and app icons remain excluded from public credits until their provenance and
+  trademark status are confirmed.
+- **Verification** — the root desktop test suite passes with `cargo test`
+  (live-network tests are ignored) and the Fleet workspace passes with
   `cargo test --manifest-path fleet/Cargo.toml`.
 
 ### Removed

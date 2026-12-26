@@ -377,11 +377,11 @@ mod tests {
 
     #[test]
     fn search_is_accent_insensitive_and_finds_nachos() {
-        let nachos = search_products("Nachos");
+        let nachos = search_products("Nachos de prueba");
         let nachos_idx = catalog::products()
             .iter()
-            .position(|product| product.name == "Nachos")
-            .expect("catalog includes Nachos");
+            .position(|product| product.name == "Nachos de prueba")
+            .expect("fixture includes Nachos de prueba");
         assert_eq!(nachos.first().copied(), Some(nachos_idx));
 
         let mut seen = vec![false; catalog::products().len()];
@@ -401,7 +401,7 @@ mod tests {
         assert!(
             panaderia
                 .iter()
-                .any(|&idx| catalog::products()[idx].business == "Panadería y cafetería BM")
+                .any(|&idx| catalog::products()[idx].business == "Panadería de prueba")
         );
 
         let pina = search_products("pina");
@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn search_ranks_names_before_category_and_business() {
         let tacos = search_products("tacos");
-        assert_eq!(catalog::products()[tacos[0]].name, "Tacos");
+        assert_eq!(catalog::products()[tacos[0]].name, "Tacos de prueba");
 
         let hits = search_products("pollo");
         assert!(!hits.is_empty());
@@ -433,7 +433,7 @@ mod tests {
                 .expect("expected match in search results")
         };
 
-        let name_hit = pos_of(|product| product.name == "10 piezas de pollo");
+        let name_hit = pos_of(|product| product.name == "Pollo asado de prueba");
         let category_only = pos_of(|product| {
             !fold(product.name).contains("pollo")
                 && fold(product.category).contains("pollo")
@@ -459,7 +459,7 @@ mod tests {
 
         let nachos_idx = catalog::products()
             .iter()
-            .position(|product| product.name == "Nachos")
+            .position(|product| product.name == "Nachos de prueba")
             .unwrap();
         let nachos_business = catalog::businesses()
             .iter()
