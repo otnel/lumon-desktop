@@ -3,9 +3,9 @@
 //
 // Build:
 //   UPDATE_SIGNING_KEY=<base64 PKCS8 Ed25519> node scripts/release_manifest.mjs build \
-//     --version 0.2.0 --tag v0.2.0 \
+//     --version 0.2.2 --tag v0.2.2 \
 //     --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe \
-//     --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.2.0 \
+//     --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.2.2 \
 //     --out dist/update
 //
 // Key generation (maintainers only; never commit the private key):

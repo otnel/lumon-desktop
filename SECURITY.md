@@ -7,10 +7,10 @@
 | 0.2.x | Yes |
 | Earlier versions, untagged commits, and modified or self-built builds | Best effort only; not guaranteed |
 
-Security fixes target the **0.2.x** line. No `v*` tag or public GitHub
-Release has been published yet; current 0.2.x builds are source builds. Older
-snapshots are not supported, and this table is not a commitment to backport
-every change.
+Security fixes target the **0.2.x** line. Official Windows x64 releases are
+published on GitHub Releases; the latest released version defines the current
+supported build. Older snapshots are not supported, and this table is not a
+commitment to backport every change.
 
 ## Reporting a vulnerability
 

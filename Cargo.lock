@@ -389,7 +389,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fleet-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "fleet-node",
  "reqwest",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-protocol"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.23.1",
  "qrcode",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-transport"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "opentunnel",
  "tokio",
@@ -981,7 +981,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lumon-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "embed-resource",
  "fleet-protocol",

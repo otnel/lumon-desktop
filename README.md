@@ -15,9 +15,9 @@ no webview and no JavaScript runtime.
 - **Repository:** `github.com/otnel/lumon-desktop`
 - **Download (Windows x64, single self-contained `.exe`):**
   [`lumon-desktop.exe`](https://github.com/otnel/lumon-desktop/releases/latest/download/lumon-desktop.exe)
-  from the [`v0.2.0` GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
+  from the [latest GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
   The executable includes the Fleet Node sidecar.
-- **Current version:** `0.2.0` (root `Cargo.toml`); release notes are in
+- **Current version:** `0.2.2` (root `Cargo.toml`); release notes are in
   [`CHANGELOG.md`](CHANGELOG.md) and [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Supported platform:** Windows x64 (Windows 10/11, MSVC toolchain). Linux
   and macOS builds are not supported release targets.
@@ -588,26 +588,23 @@ beside `lumon-desktop.exe`; see [`fleet/README.md`](fleet/README.md) and
 
 ## Release and updates
 
-`Cargo.toml` is the version source. Current state: `0.2.0`; no `v*` release
-tag or GitHub Release has been published yet (one older non-release tag exists
-in origin). Publishing a release:
+`Cargo.toml` is the version source. Current version: `0.2.2`; official releases
+(`v0.2.0`, `v0.2.1`) are published on GitHub Releases. Publishing a release:
 
-1. Bump `version` in `Cargo.toml` (and `Cargo.lock` if needed) and commit.
-2. One-time maintainer setup: generate an Ed25519 key with
-   `node scripts/release_manifest.mjs keygen`; embed `UPDATE_PUBLIC_KEY_HEX` in
-   `src/updater/verify.rs` (rotate only together with a new app release) and
-   store `PRIVATE_KEY_BASE64` as the GitHub Actions secret
-   `UPDATE_SIGNING_KEY`.
+1. Bump `version` in `Cargo.toml` and `Cargo.lock`, update the changelog and
+   release docs, and commit.
+2. Push `main` and wait for the `main` CI run for that exact commit to pass and
+   upload its `windows-release-assets` artifact.
 3. Push a tag matching the crate version, e.g.
-   `git tag v0.2.0 && git push origin v0.2.0`.
+   `git tag v0.2.2 && git push origin v0.2.2`.
 
-`.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, runs
-both test suites, checks legal/asset release gates, builds
-the desktop app and `fleet-node.exe`, computes SHA-256 and sizes, writes
-`manifest.json`, signs it into `manifest.sig` with the secret, stages the
-required legal notices, and publishes immutable assets to the GitHub Release.
-The workflow fails closed when the signing secret is missing. The app
-downloads from `releases/latest/download/manifest.json`, so no GitHub API
+`.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, checks
+the legal/asset release gates, downloads the verified same-commit `main` CI
+artifact, computes SHA-256 and sizes, writes `manifest.json`, signs it into
+`manifest.sig` with the `UPDATE_SIGNING_KEY` secret, stages the required legal
+notices, and publishes immutable assets to the GitHub Release. The workflow
+fails closed when the signing secret or verified CI artifact is missing. The
+app downloads from `releases/latest/download/manifest.json`, so no GitHub API
 token or rate-limited API call is needed. Full details and the pre-tag
 checklist are in [`docs/RELEASING.md`](docs/RELEASING.md).
 

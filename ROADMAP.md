@@ -8,8 +8,8 @@ with the usage restriction in [`NOTICE.md`](NOTICE.md). Third-party components
 remain under their own licenses ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
 
 This roadmap records what ships today and the next milestones. Dates are not
-promised; scope is. Current version: **`0.2.0`** in `Cargo.toml`. No `v*` tag
-or GitHub Release has been published yet; see [`docs/RELEASING.md`](docs/RELEASING.md).
+promised; scope is. Current version: **`0.2.2`** in `Cargo.toml`. Official
+releases are published on GitHub Releases; see [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Vision
 

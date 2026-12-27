@@ -10,6 +10,45 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Added
+
+- **Fleet courier deletion** - Courier admins can permanently delete a revoked
+  courier from the Fleet Node in Couriers and in the Panel detail after
+  confirmation. The node removes the member, shared profile, devices, sessions,
+  shifts and location trail while detaching incidents and retaining audit
+  records; the same courier can rejoin later with a fresh invitation.
+- **Explicit CPU-first rendering** - Rune's rendering policy is explicit:
+  default Auto starts on the CPU painter and hands over to a hardware GPU when
+  available, while **Ajustes → Rendimiento → Solo CPU** persists
+  `renderer=cpu` and launches with `CpuFirst::Only` on the next start. Settings
+  shows the actual CPU/GPU status, and the update transition falls back to an
+  instant cut when no GPU compositor is active.
+- **Preferences layout and font picker** - Ajustes is now a full-page
+  preferences surface with its own left navigation, search and grouped
+  sections rendered as label/description rows in a rounded card. The new font
+  picker lists bundled and installed system families with variant counts and a
+  preview strip for the active family, applies the choice immediately and
+  persists `font_family`. OpenMono (five variants) remains the default.
+- **Shared courier profile details** - Fleet profile sync now carries member
+  ID, vehicle plate and cédula alongside name, contact, vehicle and zone.
+  Profile updates are broadcast as `member.profile_updated`, the desktop
+  refreshes live and shows ID, plate and cédula for the selected courier; the
+  Fleet Node store migrates to schema v5.
+- **Opt-in frame profiling** - the `profile` Cargo feature enables Rune's
+  frame profiling and `RUNE_FRAME_LOG=<file>` diagnostics for release builds
+  used in performance measurements.
+
+### Changed
+
+- **Catalog image loading and memory** - catalog media is kept encoded in
+  memory and decoded lazily on first view at card (up to 512 px) or large (up
+  to 1024 px) display sizes instead of decoding every cached catalog image at
+  startup. Bounded LRU caches, idle-rest and memory-pressure trimming, and a
+  smaller map tile cache reduce startup and home memory, GPU dedicated usage
+  and CPU time substantially.
+
 ## [0.2.0] - 2026-12-26
 
 First public source-available release (`v0.2.0`). The published

@@ -40,7 +40,7 @@ a business, calm enough to live in all day.
   asset exclusion”).
 - Position: a native Rust + Rune window with no webview and no JavaScript; the
   UI must read as purpose-built software, never as a web template in a frame.
-- Current version is **0.2.0** (no `v*` release tag or GitHub Release published yet). Version copy is
+- Current version is **0.2.2**. Version copy is
   dynamic from `updater::current_version()` (crate version), never hardcoded in
   views. Windows is the supported first-class path; automatic updates are
   Windows-only.
@@ -207,7 +207,7 @@ existing overline labels (“EXPLORA”, “PARA TI”, “DESCUBRE”, “SEGUI
   32 px avatar disc + 9 px accent status dot, role label, account email when
   signed in, chevron) and the dynamic version line
   `v{version} Hecho para Limón y el mundo` (from `updater::current_version()`;
-  currently `0.2.0`). Signed-in accounts open an account popover with "Cerrar
+  currently `0.2.2`). Signed-in accounts open an account popover with "Cerrar
   sesión"; pre-auth/headless scenes keep the profile cycle. Collapsing hides it
   instantly; panels expand.
 - **Panels**: radius 18, 1 px hairline, padding 18, gap 12; panels row gap 10,

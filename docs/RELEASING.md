@@ -7,8 +7,8 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** no `v*` release tag has been pushed yet (origin contains one
-non-release tag), and the root `Cargo.toml` is `0.2.0`. The release workflow
+**Current state:** official `v0.2.0` and `v0.2.1` releases are published on
+GitHub Releases, and the root `Cargo.toml` is `0.2.2`. The release workflow
 currently stages the two executables, `manifest.json`, `manifest.sig`, and six
 legal documents under `dist/legal/`, verifies the manifest signature and
 artifact hashes, and publishes them with `--verify-tag`.
@@ -73,7 +73,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.2.0`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.2.2`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -331,9 +331,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- No `v*` release tag exists yet; only an older non-release tag exists in
-  origin at the time of writing.
-- The current root version is `0.2.0`.
+- Official `v0.2.0` and `v0.2.1` releases are published on GitHub Releases; the
+  current root version is `0.2.2`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes four
@@ -341,9 +340,9 @@ Before creating the first or any subsequent `v*` tag:
   pins all actions to full commit SHAs, verifies the manifest signature and
   artifact hashes before publishing, and fails closed when
   `UPDATE_SIGNING_KEY` is missing.
-- Asset clearance and the first tag/release remain pre-release work; the
-  workflow also runs both test suites and checks legal/asset gates before
-  publishing.
+- Main CI runs both test suites and checks the legal/asset gates before
+  uploading the artifact; the tag workflow verifies the tag/Cargo versions,
+  legal/asset gates, manifest signature and artifact hashes before publishing.
 
 See [docs/README.md](README.md) for the documentation index and privacy and
 security links. This repository is source-available under MIT (`LICENSE`) with

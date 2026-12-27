@@ -52,9 +52,9 @@ overview lives in the repository root.
   are verified with an embedded Ed25519 public key before artifacts are
   downloaded into staging under `%LOCALAPPDATA%\Lumon` and checked by SHA-256
   and exact size.
-- **Release state:** no `v*` release tag has been pushed yet. At the time of writing
-  `Cargo.toml` is `0.2.0`; see [Releasing](RELEASING.md) before creating the
-  first tag.
+- **Release state:** official GitHub Releases are published (`v0.2.0`,
+  `v0.2.1`); the current `Cargo.toml` version is `0.2.2`. See
+  [Releasing](RELEASING.md) for the release checklist.
 
 ## Privacy and security links
 
