@@ -998,6 +998,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "lumon-protocol"
+version = "0.2.2"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lumon-runtime"
+version = "0.2.2"
+dependencies = [
+ "lumon-protocol",
+ "rune",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lumon-shell"
+version = "0.2.2"
+dependencies = [
+ "lumon-protocol",
+ "rune",
+ "rune-window",
+ "serde_json",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

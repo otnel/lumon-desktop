@@ -10,6 +10,19 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 
 ## [Unreleased]
 
+### Added
+
+- **Native hot-swap Phase 1 spike** - new workspace crates `lumon-protocol`,
+  `lumon-shell` and `lumon-runtime` validate a persistent native Rust shell
+  (window owned for the full process lifetime, Rune attached through
+  `embed::LayerHost`) receiving RGBA8 frames from a windowless Rune runtime
+  (`HeadlessStepper`). A swap starts the next runtime, restores the UI
+  snapshot, plays the verbatim 1.7 s update lens in the shell, and switches to
+  the new generation without recreating the window. This is a development
+  spike; the shipped `lumon-desktop.exe` updater and manifest are unchanged
+  until the remaining production phases land (see `docs/HANDOFF_PROTOCOL.md`
+  and `docs/adr/0001-native-hot-swap-spike.md`).
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

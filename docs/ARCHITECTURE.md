@@ -93,6 +93,31 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
   runs the update-only 1.7 s Rune compositor lens sequence; normal navigation
   and theme changes never mask the UI.
 
+### Native hot-swap shell/runtime (Phase 1)
+
+A separate native-Rust path for updating without closing the window lives in
+three new workspace crates and is not yet wired into the shipped
+`lumon-desktop.exe` release:
+
+- `crates/lumon-protocol` — versioned IPC messages, snapshot envelope and
+  framed RGBA8 frames.
+- `crates/lumon-shell` — persistent native shell: owns the top-level window,
+  attaches Rune through `embed::LayerHost`, receives runtime frames, renders
+  them in its compositor and runs the update lens with the verbatim
+  `src/transition.rs` shader.
+- `crates/lumon-runtime` — versioned windowless Rune process rendered through
+  `rune::tooling::HeadlessStepper`; Phase 1 contains a demo view to validate
+  handshake, input, snapshot/restore, first-frame gating and swap.
+
+The spike swaps generations v1 → v2 in the same shell process/window and
+restores UI state before playing the lens. Design rationale is in
+[`adr/0001-native-hot-swap-spike.md`](adr/0001-native-hot-swap-spike.md) and
+the wire/lifecycle contract in
+[`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Production integration still
+requires moving the app modules into the runtime crate, shell-owned session
+vault, manifest/schema v2, version store/rollback and the full window/input/
+accessibility bridge.
+
 ### Module map (high level)
 
 | Area | Main files |

@@ -1,0 +1,19 @@
+[package]
+name = "lumon-shell"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "LUMON persistent native shell: window, update lens, runtime supervisor"
+
+[[bin]]
+name = "lumon-shell"
+path = "src/main.rs"
+
+[dependencies]
+lumon-protocol = { workspace = true }
+rune.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rune-window = { workspace = true, features = ["windows"] }

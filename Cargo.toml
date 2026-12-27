@@ -3,6 +3,9 @@
 [workspace]
 members = [
     ".",
+    "crates/lumon-protocol",
+    "crates/lumon-runtime",
+    "crates/lumon-shell",
     "fleet/crates/fleet-protocol",
     "fleet/crates/fleet-node",
     "fleet/crates/fleet-transport",
@@ -21,6 +24,9 @@ repository = "https://github.com/otnel/lumon-desktop"
 [workspace.dependencies]
 # Pre-release; pinned to an immutable dev commit of https://github.com/anomalyco/rune.
 rune = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
+# Raw windowing/host event loop for the persistent shell (same pinned Rune workspace).
+rune-window = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
+lumon-protocol = { path = "crates/lumon-protocol" }
 fleet-protocol = { path = "fleet/crates/fleet-protocol" }
 fleet-node = { path = "fleet/crates/fleet-node" }
 fleet-transport = { path = "fleet/crates/fleet-transport" }
