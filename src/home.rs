@@ -17,7 +17,7 @@
 //! come from `src/index.rs`.
 
 
-use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 
 use crate::catalog::{self, Business, Product};
 use crate::explore::{self, DiscoveryView, Matches, PAGE_SIZE};
@@ -27,6 +27,7 @@ use crate::icons::{
 };
 use crate::index;
 use crate::location;
+use crate::marketplace_ui;
 use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
@@ -89,10 +90,11 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         // Default discovery order: search → compact hero → categories →
         // bounded products (first full product card visible without scroll) →
         // businesses → picks → reorder → recent.
-        scroll
-            .child(top_row(s, t))
-            .child(hero(s, t))
-            .child(categories(s, t))
+        let mut discovery = scroll.child(top_row(s, t)).child(hero(s, t));
+        if matched.category_total() > 0 {
+            discovery = discovery.child(categories(s, &matched, t));
+        }
+        discovery
             .child(products_section(s, &matched, t))
             .child(businesses(s, t))
             .child(crate::deals::picks_section(s, t))
@@ -384,14 +386,13 @@ fn hero_arrow(
     )
 }
 
-/// Home shortcuts replace the business filter. An unchanged selection keeps
-/// the page the customer already loaded in Explore.
+/// Category shortcuts change only one filter. Keep the business, distance,
+/// price and favorites that determined the number on the shortcut.
 fn select_category(state: &mut State, category: usize) {
-    if state.category != category || state.business_filter.is_some() {
+    if state.category != category {
+        state.category = category;
         state.explore_limit = PAGE_SIZE;
     }
-    state.category = category;
-    state.business_filter = None;
 }
 
 fn show_results(state: &mut State) {
@@ -414,15 +415,13 @@ fn open_slide(state: &mut State, active: usize, idx: usize) {
     match active {
         0 => state.open_product(idx),
         1 if !index::categories().is_empty() => {
+            // The featured category describes the full catalog.
+            explore::reset_product_filters(state);
             select_category(state, 1);
             state.search.replace_text("");
         }
         1 => open_full_catalog(state),
-        _ => {
-            state.open_storefront(idx);
-            select_category(state, 0);
-            state.search.replace_text("");
-        }
+        _ => state.open_storefront(idx),
     }
 }
 
@@ -769,12 +768,12 @@ fn selected_category(s: &State) -> Option<String> {
     }
 }
 
-fn categories(s: &State, t: &Tokens) -> El {
+fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
     let listed = index::categories();
     let all_active = s.category == 0;
 
     let all_pill = interactive(
-        row()
+        marketplace_ui::filter_row(t, all_active, t.control)
             .key("cat-all")
             .role("button")
             .label("Todas las categorías")
@@ -786,18 +785,6 @@ fn categories(s: &State, t: &Tokens) -> El {
             .px(14.0)
             .gap(6.0)
             .radius(20.0)
-            .center_y()
-            .fill(if all_active { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if all_active {
-                t.accent_wash
-            } else {
-                t.control_strong
-            })
-            .press_fill(if all_active { t.accent_wash } else { t.press })
             .hover_group()
             .on_press(|state: &mut State| select_category(state, 0))
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
@@ -807,10 +794,11 @@ fn categories(s: &State, t: &Tokens) -> El {
             })),
     );
 
-    let hint = category_count_label(listed.len());
+    let hint = category_count_label(matches.category_total());
     let header = row()
         .key("category-header")
         .w_full()
+        .flex_wrap()
         .center_y()
         .justify_between()
         .gap(8.0)
@@ -824,9 +812,7 @@ fn categories(s: &State, t: &Tokens) -> El {
                     "categories-see-all",
                     "Ver todas",
                     t,
-                    |state: &mut State| {
-                        state.go_to(1);
-                    },
+                    |state, tx| explore::Picker::Categories.open(state, tx),
                 )),
         );
 
@@ -838,7 +824,10 @@ fn categories(s: &State, t: &Tokens) -> El {
         .scroll_edge_fade(28.0)
         .gap(8.0)
         .child(all_pill);
-    for (idx, info) in listed.iter().enumerate().take(16) {
+    let shortcuts = listed.iter().enumerate().filter_map(|(idx, info)| {
+        matches.category(info).map(|sample| (idx, sample))
+    });
+    for (idx, info) in shortcuts.take(16) {
         let (name, count, first_idx) = (info.name, info.count, info.first_idx);
         let selected = s.category == idx + 1;
         let fg = if selected { t.accent_text } else { t.text };
@@ -849,7 +838,7 @@ fn categories(s: &State, t: &Tokens) -> El {
         };
         let aria = format!("{name}, {count_label}");
         strip = strip.child(interactive(
-            row()
+            marketplace_ui::filter_row(t, selected, t.control)
                 .key(format!("cat-{}", idx + 1))
                 .role("button")
                 .label(aria)
@@ -862,18 +851,6 @@ fn categories(s: &State, t: &Tokens) -> El {
                 .pr(13.0)
                 .gap(8.0)
                 .radius(20.0)
-                .center_y()
-                .fill(if selected { t.accent_soft } else { t.control })
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .hover_fill(if selected {
-                    t.accent_wash
-                } else {
-                    t.control_strong
-                })
-                .press_fill(if selected { t.accent_wash } else { t.press })
                 .hover_group()
                 .on_press(move |state: &mut State| select_category(state, idx + 1))
                 .child(
@@ -941,7 +918,7 @@ fn see_all_action(
     key: &'static str,
     label: &'static str,
     t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     interactive(
         row()
@@ -1002,7 +979,7 @@ fn products_section(s: &State, matches: &Matches, t: &Tokens) -> El {
             "products-see-all",
             "Ver todos",
             t,
-            show_results,
+            |state, _| show_results(state),
         ));
     }
 
@@ -1065,7 +1042,7 @@ fn products_section(s: &State, matches: &Matches, t: &Tokens) -> El {
 fn sort_controls(s: &State, t: &Tokens) -> El {
     let fav_active = s.only_favorites;
     let fav_toggle = interactive(
-        row()
+        marketplace_ui::filter_row(t, fav_active, t.control)
             .key("products-fav-filter")
             .role("button")
             .label("Solo favoritos")
@@ -1077,13 +1054,6 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
             .px(10.0)
             .gap(5.0)
             .radius(14.0)
-            .center_y()
-            .fill(if fav_active { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(t.control_strong)
             .on_press(|state: &mut State| {
                 state.only_favorites = !state.only_favorites;
                 state.explore_limit = PAGE_SIZE;
@@ -1114,7 +1084,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let active = s.sort == idx;
         sort_pills = sort_pills.child(interactive(
-            row()
+            marketplace_ui::filter_row(t, active, t.control)
                 .key(format!("sort-{idx}"))
                 .role("button")
                 .label(*label)
@@ -1125,14 +1095,6 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 .h(32.0)
                 .px(12.0)
                 .radius(14.0)
-                .center_y()
-                .fill(if active { t.accent_soft } else { t.control })
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .hover_fill(t.control_strong)
-                .hover_border(t.panel_border)
                 .on_press(move |state: &mut State| {
                     if state.sort != idx {
                         state.sort = idx;
@@ -1244,8 +1206,8 @@ fn businesses(s: &State, t: &Tokens) -> El {
                 .flex_wrap()
                 .child(section_heading("DESCUBRE", title, t))
                 .child(row().center_y().gap(8.0).child(count_pill(count, t)).child(
-                    see_all_action("businesses-see-all", "Ver todos", t, |state: &mut State| {
-                        state.go_to(1)
+                    see_all_action("businesses-see-all", "Ver todos", t, |state, tx| {
+                        explore::Picker::Businesses.open(state, tx);
                     }),
                 )),
         )

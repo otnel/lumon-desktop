@@ -1,6 +1,6 @@
 //! Shared marketplace cards/pieces used by Home, Explorar, Storefront and Deals.
 
-use rune::{Align, El, SurfaceFit, Tx, col, el, icon, row, spacer, text, text_input};
+use rune::{Align, Color, El, SurfaceFit, Tx, col, el, icon, row, spacer, text, text_input};
 
 use crate::State;
 use crate::catalog::Product;
@@ -15,6 +15,29 @@ use crate::view::interactive;
 pub const PRODUCT_CARD_H: f32 = 228.0;
 pub const PRODUCT_CARD_W: f32 = 212.0;
 pub const PRODUCT_PHOTO_H: f32 = 124.0;
+
+/// Replacing the fill keeps hover and press overlays from accumulating
+/// on a selected filter. The border changes without moving the label.
+fn filter_fills(t: &Tokens, selected: bool, idle: Color) -> [Color; 3] {
+    if selected {
+        [t.accent_soft, t.accent_soft, t.panel]
+    } else {
+        [idle, t.control, t.panel]
+    }
+}
+
+pub(crate) fn filter_row(t: &Tokens, selected: bool, idle: Color) -> El {
+    let [rest, hover, press] = filter_fills(t, selected, idle);
+    row()
+        .center_y()
+        .fill(rest)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .hover_fill(hover)
+        .hover_border(t.text_secondary)
+        .press_fill(press)
+        .press_border(t.text)
+}
 
 /// Home and Explore share the query and keyboard behavior. Keep their
 /// focus targets and scroll handling local to each surface.
@@ -507,5 +530,43 @@ pub fn cover_photo(image: Option<&rune::Image>, t: &Tokens) -> El {
             .w_full()
             .h_full()
             .fill(t.control_strong),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ThemeStyle;
+
+    #[test]
+    fn discovery_filter_labels_keep_contrast_in_all_interaction_states() {
+        for style in [
+            ThemeStyle::Mono,
+            ThemeStyle::Color,
+            ThemeStyle::Emerald,
+            ThemeStyle::Sunset,
+            ThemeStyle::Violet,
+        ] {
+            for dark in [true, false] {
+                let t = theme::tokens(dark, style);
+                for (base, idle) in [
+                    (t.panel, t.control),
+                    (t.panel, t.panel),
+                    (t.control, t.panel),
+                    (t.control, Color::TRANSPARENT),
+                ] {
+                    for selected in [true, false] {
+                        let label = if selected { t.accent_text } else { t.text_secondary };
+                        for fill in filter_fills(&t, selected, idle) {
+                            // Rune colors store linear RGB with straight alpha.
+                            let bg = fill.luminance() * fill.a + base.luminance() * (1.0 - fill.a);
+                            let fg = label.luminance();
+                            let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                            assert!(ratio >= 4.5, "{style:?}, dark={dark}, selected={selected}: {ratio}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

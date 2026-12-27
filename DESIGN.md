@@ -259,8 +259,8 @@ non-blank queries and shortens the placeholder while chat is open.
 ### Categories
 Section heading = EYEBROW "EXPLORA" + SECTION_TITLE "Categorías"; trailing count
 ("N categorías") + tonal "Ver todas". Rail is a single horizontal row derived
-from the catalog only: categories with ≥1 product, sorted by product count,
-zero-product categories hidden, capped at 16. Pill tiles h 40, radius 20, 30 px
+from the catalog. Keep categories with at least one matching product in
+catalog popularity order, capped at 16. Pill tiles h 40, radius 20, 30 px
 product-photo thumb (radius 15), name TAB_LABEL, real count CHIP_SUB; "Todas"
 first. **Selected uses `accent_soft` fill + `accent_text` + hairline**, never a
 filled accent block.
@@ -1062,8 +1062,14 @@ followed by catalog order. All five sort choices apply to both surfaces.
   horizontal row shows removable category, business, price and distance
   filters, plus distance or rating when chosen as the sort. Favorites and the
   first three sort options already have controls. Filter edits restart paging.
-  “Ver todos” opens the same results. The hero's full catalog action removes
-  product filters and keeps the chosen sort and layout.
+  The product section’s “Ver todos” opens the same results. The hero's full
+  catalog action removes product filters and keeps the chosen sort and layout.
+- **Shortcuts** show only categories with matching products. The thumbnail
+  and count reflect the selected business, price, distance and favorites.
+  Changing category keeps those filters. “Ver todas” opens the category
+  selector. “Ver todos” under businesses clears the local business lookup and
+  focuses it. Both links expand the requested group. Opening a picker in split
+  view preserves the filter column preference for a wide window.
 - **Empty results** offer the actual product count available for the same
   query without filters. That action preserves the query, sort and layout.
   When the query has no catalog matches, “Limpiar búsqueda” clears just the
@@ -1125,6 +1131,9 @@ this view leaves the wide window's filter preference intact.
   and tooltips. Choose under ₡2.000, ₡2.000–₡5.000 inclusive or over ₡5.000,
   and up to 1 or 3 km. Offer location setup when distances are unavailable.
   Sort by relevance, increasing or decreasing price, distance or rating.
+- **Selection feedback** on Home and Explore uses a neutral border on hover
+  and the panel fill on press. Replacement fills avoid stacking translucent
+  overlays over the label background. Keep contrast at or above 4.5:1.
 - **Active filters** combine with the query. Changing them resets pagination
   and scrolls results to the top. Search alone keeps the grid in place while
   typing. With additional filters, show removable chips and keep the reset

@@ -29,7 +29,7 @@ use crate::icons::{
     TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::Flow;
-use crate::theme::{self, Appearance, ThemeStyle, Tokens};
+use crate::theme::{self, Appearance, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
 

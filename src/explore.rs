@@ -30,6 +30,7 @@ use crate::view::{interactive, panel_shell};
 const FILTER_COL_W: f32 = 236.0;
 const GRID_GAP: f32 = 12.0;
 const ROW_MIN_W: f32 = 300.0;
+const FILTER_BREAKPOINT: f32 = FILTER_COL_W + ROW_MIN_W + GRID_GAP;
 const ROW_H: f32 = 92.0;
 const THUMB: f32 = 64.0;
 pub(crate) const PAGE_SIZE: usize = 24;
@@ -151,7 +152,7 @@ impl ResultsCache {
 #[derive(Default)]
 struct CategoryCounts {
     total: usize,
-    by_name: HashMap<&'static str, usize>,
+    by_name: HashMap<&'static str, index::CategoryInfo>,
 }
 
 pub(crate) struct Matches {
@@ -162,6 +163,20 @@ pub(crate) struct Matches {
 }
 
 impl Matches {
+    pub(crate) fn category_total(&self) -> usize {
+        self.category_counts
+            .as_ref()
+            .map_or_else(|| index::categories().len(), |counts| counts.by_name.len())
+    }
+
+    /// The home thumbnail and count should describe the same available items.
+    pub(crate) fn category(&self, info: &index::CategoryInfo) -> Option<index::CategoryInfo> {
+        match &self.category_counts {
+            Some(counts) => counts.by_name.get(info.name).copied(),
+            None => Some(*info),
+        }
+    }
+
     pub(crate) fn count_label(&self, s: &State) -> String {
         let count = self.visible.len();
         if has_product_filters(s) || !s.search.text.trim().is_empty() {
@@ -258,7 +273,15 @@ fn collect_results(s: &State) -> Matches {
         }
         if let Some(counts) = &mut category_counts {
             counts.total += 1;
-            *counts.by_name.entry(product.category).or_default() += 1;
+            if !product.category.trim().is_empty() {
+                let info = counts.by_name.entry(product.category).or_insert(index::CategoryInfo {
+                    name: product.category,
+                    first_idx: idx,
+                    sector: product.sector,
+                    count: 0,
+                });
+                info.count += 1;
+            }
         }
         if invalid_category || selected_category_name.is_some_and(|name| product.category != name) {
             continue;
@@ -342,6 +365,39 @@ fn collect_businesses(s: &State) -> BusinessList {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Picker {
+    Categories,
+    Businesses,
+}
+
+impl Picker {
+    /// A Home shortcut reveals the requested group even if it was collapsed.
+    /// Read the outgoing panel before navigation commits, so opening a picker
+    /// with chat does not override the customer's wide-window preference.
+    pub(crate) fn open(self, state: &mut State, tx: &mut Tx) {
+        let (section, target) = match self {
+            Self::Categories => (0, "explore-cat-all"),
+            Self::Businesses => {
+                state.explore_biz_query.replace_text("");
+                (1, "explore-biz-query")
+            }
+        };
+        state.disclosure.filters[section] = false;
+        let ring = tx.focus_visible();
+        tx.read_layout("home-scroll", move |s: &mut State, rect, tx| {
+            if rect.is_some_and(|[_, _, w, _]| w < FILTER_BREAKPOINT) {
+                s.disclosure.narrow_filters = true;
+            } else {
+                s.explore_filters_open = true;
+            }
+            tx.focus_when_shown(target, ring);
+            tx.scroll_into_view(target);
+        });
+        state.go_to(1);
+    }
+}
+
 /// Full-page browsing workspace for Cliente.
 pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
     if catalog::products().is_empty() || catalog::businesses().is_empty() {
@@ -356,7 +412,7 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
     let active_control_count = DiscoveryView::Explore.control_count(s);
     let count_label = matches.count_label(s);
 
-    let narrow = width < FILTER_COL_W + ROW_MIN_W + GRID_GAP;
+    let narrow = width < FILTER_BREAKPOINT;
     let open = if narrow {
         s.disclosure.narrow_filters
     } else {
@@ -475,7 +531,7 @@ fn layout_picker(s: &State, t: &Tokens) -> El {
         (true, "explore-view-list", "Vista de lista", &LIST_ICON),
     ] {
         let selected = s.disclosure.explore_list == list;
-        let button = el()
+        let button = marketplace_ui::filter_row(t, selected, t.panel)
             .key(key)
             .role("radio")
             .label(label)
@@ -486,14 +542,7 @@ fn layout_picker(s: &State, t: &Tokens) -> El {
             .size(36.0, 32.0)
             .center()
             .radius(ui::CONTROL_RADIUS)
-            .fill(if selected { t.accent_soft } else { t.panel })
-            .border(
-                1.0,
-                if selected { t.panel_border } else { Color::TRANSPARENT },
-            )
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
+            .border(1.0, if selected { t.panel_border } else { Color::TRANSPARENT })
             .on_press(move |state: &mut State| state.disclosure.explore_list = list)
             .child(icon(glyph, 16.0).color(if selected {
                 t.accent_text
@@ -579,7 +628,7 @@ fn filter_column(
         ));
         if open {
             inner = inner.child(match i {
-                0 => categories_group(s, t, cats, matches.category_counts.as_ref()),
+                0 => categories_group(s, t, cats, matches),
                 1 => businesses_group(s, t, &s.results.businesses(s)),
                 2 => price_group(price_band, t),
                 3 if location::user_point(s).is_none() => crate::ui::quiet_action(
@@ -632,15 +681,12 @@ fn categories_group(
     s: &State,
     t: &Tokens,
     cats: &'static [index::CategoryInfo],
-    counts: Option<&CategoryCounts>,
+    matches: &Matches,
 ) -> El {
-    let count_for = |info: &index::CategoryInfo| -> usize {
-        match counts {
-            Some(counts) => counts.by_name.get(info.name).copied().unwrap_or(0),
-            None => info.count,
-        }
-    };
-    let all_count = counts.map_or_else(|| catalog::products().len(), |counts| counts.total);
+    let all_count = matches
+        .category_counts
+        .as_ref()
+        .map_or_else(|| catalog::products().len(), |counts| counts.total);
     let all_selected = s.category == 0;
 
     let mut list = col()
@@ -708,7 +754,7 @@ fn categories_group(
         }
         for (position, info) in items {
             let selected = s.category == position;
-            let count = count_for(info);
+            let count = matches.category(info).map_or(0, |category| category.count);
             list = list.child(category_row(
                 format!("explore-cat-{position}"),
                 info.name.to_string(),
@@ -1090,7 +1136,7 @@ fn filter_pill(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     interactive(
-        row()
+        marketplace_ui::filter_row(t, selected, t.panel)
             .key(key)
             .role("button")
             .label(description.clone())
@@ -1102,18 +1148,7 @@ fn filter_pill(
             .h(32.0)
             .px(4.0)
             .radius(14.0)
-            .center_y()
             .justify_center()
-            .fill(if selected { t.accent_soft } else { t.panel })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .hover_fill(if selected {
-                t.accent_soft
-            } else {
-                t.control_strong
-            })
-            .press(t.press)
             .on_press(change_filter(on_press))
             .child(
                 text(label)
@@ -1137,7 +1172,7 @@ fn selectable_base(
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    row()
+    marketplace_ui::filter_row(t, selected, Color::TRANSPARENT)
         .key(key)
         .role("button")
         .label(aria)
@@ -1150,24 +1185,8 @@ fn selectable_base(
         .pl(8.0)
         .pr(8.0)
         .radius(8.0)
-        .center_y()
         .gap(6.0)
-        .fill(if selected {
-            t.accent_soft
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(
-            1.0,
-            if selected {
-                t.panel_border
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .border_layout()
-        .hover(t.hover)
-        .press(t.press)
+        .border(1.0, if selected { t.panel_border } else { Color::TRANSPARENT })
         .on_press(change_filter(on_press))
         .child(el().w(2.0).h(14.0).radius(1.0).fill(if selected {
             t.accent
@@ -1184,7 +1203,7 @@ fn filters_toggle(open: bool, narrow: bool, active_count: usize, t: &Tokens) -> 
         (false, _) => ("Filtros".to_owned(), "Mostrar filtros"),
     };
     interactive(
-        row()
+        marketplace_ui::filter_row(t, open, t.control)
             .key("explore-filters-toggle")
             .role("button")
             .label(label)
@@ -1197,12 +1216,6 @@ fn filters_toggle(open: bool, narrow: bool, active_count: usize, t: &Tokens) -> 
             .px(12.0)
             .gap(6.0)
             .radius(ui::CONTROL_RADIUS)
-            .center_y()
-            .fill(if open { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
             .on_press(move |state: &mut State| {
                 if narrow {
                     state.disclosure.narrow_filters = !open;
@@ -1378,7 +1391,7 @@ impl DiscoveryView {
             (
                 &SEARCH_ICON,
                 "Sin productos que coincidan",
-                "Prueba con otro nombre de producto o negocio.",
+                "Prueba con otro producto o negocio.",
                 "Limpiar búsqueda".to_owned(),
             )
         } else {
@@ -1420,7 +1433,7 @@ fn active_chip(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     interactive(
-        row()
+        marketplace_ui::filter_row(t, true, t.control)
             .key(key)
             .role("button")
             .label(format!("Quitar filtro: {label}"))
@@ -1432,12 +1445,6 @@ fn active_chip(
             .px(10.0)
             .gap(4.0)
             .radius(14.0)
-            .center_y()
-            .fill(t.accent_soft)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
             .on_press(move |state: &mut State, tx: &mut Tx| {
                 on_press(state);
                 restart_results(state, tx);
@@ -1718,7 +1725,7 @@ mod tests {
             let counts = scoped.category_counts.unwrap();
             assert_eq!(counts.total, expected.total);
             assert_eq!(counts.by_name, expected.by_name);
-            let count = counts.by_name.get(category.name).copied().unwrap_or(0);
+            let count = counts.by_name.get(category.name).map_or(0, |info| info.count);
             assert_eq!(count, scoped.visible.len());
         }
     }
@@ -1748,7 +1755,7 @@ mod tests {
         for (i, category) in index::categories().iter().enumerate() {
             state.category = i + 1;
             let selected = state.results.products(&state);
-            let count = counts.by_name.get(category.name).copied().unwrap_or(0);
+            let count = counts.by_name.get(category.name).map_or(0, |info| info.count);
             assert_eq!(count, selected.visible.len());
             assert_eq!(selected.category_counts.as_ref().unwrap().total, 2);
         }
