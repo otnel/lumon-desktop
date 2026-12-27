@@ -20,6 +20,7 @@
 use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::catalog::{self, Business, Product};
+use crate::explore::PAGE_SIZE;
 use crate::icons::{
     ACTIVITY_ICON, ARROW_RIGHT_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
     HEART_ICON, MAP_PIN_ICON, STORE_ICON, X_ICON,
@@ -388,20 +389,45 @@ fn hero_arrow(
     )
 }
 
+/// Home shortcuts replace the business filter. An unchanged selection keeps
+/// the page the customer already loaded in Explore.
+fn select_category(state: &mut State, category: usize) {
+    if state.category != category || state.business_filter.is_some() {
+        state.explore_limit = PAGE_SIZE;
+    }
+    state.category = category;
+    state.business_filter = None;
+}
+
+fn show_results(state: &mut State) {
+    state.disclosure.narrow_filters = false;
+    state.go_to(1);
+}
+
+/// The hero offers the full catalog. “Ver todos” keeps the current filters.
+fn open_full_catalog(state: &mut State) {
+    select_category(state, 0);
+    if state.only_favorites || state.explore_price != 0 || state.explore_distance != 0 {
+        state.only_favorites = false;
+        state.explore_price = 0;
+        state.explore_distance = 0;
+        state.explore_limit = PAGE_SIZE;
+    }
+    show_results(state);
+}
+
 /// The seam card and the main button always open the same catalog item.
 fn open_slide(state: &mut State, active: usize, idx: usize) {
     match active {
         0 => state.open_product(idx),
         1 if !index::categories().is_empty() => {
-            state.category = 1;
-            state.business_filter = None;
+            select_category(state, 1);
             state.search.replace_text("");
         }
-        1 => state.go_to(1),
+        1 => open_full_catalog(state),
         _ => {
             state.open_storefront(idx);
-            state.business_filter = None;
-            state.category = 0;
+            select_category(state, 0);
             state.search.replace_text("");
         }
     }
@@ -456,7 +482,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .center_y()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| state.go_to(1))
+            .on_press(open_full_catalog)
             .child(text("Explorar").font(theme::BUTTON).color(t.text_secondary)),
     );
 
@@ -678,7 +704,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
         t,
         ["home-search", "home-search-input", "search-clear"],
         placeholder,
-        |state, _| state.explore_limit = crate::explore::PAGE_SIZE,
+        |state, _| state.explore_limit = PAGE_SIZE,
     )
     .min_w(178.0);
 
@@ -780,10 +806,7 @@ fn categories(s: &State, t: &Tokens) -> El {
             })
             .press_fill(if all_active { t.accent_wash } else { t.press })
             .hover_group()
-            .on_press(|state: &mut State| {
-                state.category = 0;
-                state.business_filter = None;
-            })
+            .on_press(|state: &mut State| select_category(state, 0))
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
                 t.accent_text
             } else {
@@ -859,10 +882,7 @@ fn categories(s: &State, t: &Tokens) -> El {
                 })
                 .press_fill(if selected { t.accent_wash } else { t.press })
                 .hover_group()
-                .on_press(move |state: &mut State| {
-                    state.category = idx + 1;
-                    state.business_filter = None;
-                })
+                .on_press(move |state: &mut State| select_category(state, idx + 1))
                 .child(
                     el().key("thumb")
                         .size(30.0, 30.0)
@@ -981,7 +1001,10 @@ fn filter_chip(
             .fill(t.accent_soft)
             .hover(t.hover)
             .press(t.press)
-            .on_press(on_press)
+            .on_press(move |state: &mut State| {
+                on_press(state);
+                state.explore_limit = PAGE_SIZE;
+            })
             .child(
                 text(label.clone())
                     .font(theme::CHIP_SUB)
@@ -1145,7 +1168,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
             "products-see-all",
             "Ver todos",
             t,
-            |state: &mut State| state.go_to(1),
+            show_results,
         ));
     }
 
@@ -1216,7 +1239,10 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
             .hover(t.hover)
             .press(t.press)
             .hover_fill(t.control_strong)
-            .on_press(|state: &mut State| state.only_favorites = !state.only_favorites)
+            .on_press(|state: &mut State| {
+                state.only_favorites = !state.only_favorites;
+                state.explore_limit = PAGE_SIZE;
+            })
             .child(icon(&HEART_ICON, 12.0).color(if fav_active {
                 t.accent_text
             } else {
@@ -1261,7 +1287,12 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 .press(t.press)
                 .hover_fill(t.control_strong)
                 .hover_border(t.panel_border)
-                .on_press(move |state: &mut State| state.sort = idx)
+                .on_press(move |state: &mut State| {
+                    if state.sort != idx {
+                        state.sort = idx;
+                        state.explore_limit = PAGE_SIZE;
+                    }
+                })
                 .child(
                     text(*label)
                         .font(theme::TAB_LABEL)
@@ -1274,6 +1305,15 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
         ));
     }
     sort_pills
+}
+
+fn clear_home_filters(state: &mut State) {
+    state.search.replace_text("");
+    state.category = 0;
+    state.business_filter = None;
+    state.sort = 0;
+    state.only_favorites = false;
+    state.explore_limit = PAGE_SIZE;
 }
 
 fn products_empty(searching: bool, t: &Tokens) -> El {
@@ -1319,13 +1359,7 @@ fn products_empty(searching: bool, t: &Tokens) -> El {
                 .fill(t.accent_soft)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(|state: &mut State| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                    state.only_favorites = false;
-                })
+                .on_press(clear_home_filters)
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
                     text("Limpiar filtros")
@@ -1686,13 +1720,7 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
                 .fill(t.accent_soft)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(|state: &mut State| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                    state.only_favorites = false;
-                })
+                .on_press(clear_home_filters)
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
                     text("Limpiar filtros")

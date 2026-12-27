@@ -2430,6 +2430,52 @@ mod tests {
     }
 
     #[test]
+    fn home_filter_changes_restart_explore_without_losing_the_layout() {
+        let state = State {
+            selected: 1,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-view-list");
+        press(&mut rt, "explore-more");
+        press(&mut rt, "nav-0");
+        assert_eq!(rt.state.explore_limit, 48);
+        press(&mut rt, "cat-1");
+        press(&mut rt, "products-see-all");
+        assert_eq!(rt.state.selected, 1);
+        assert_eq!(rt.state.category, 1);
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert!(rt.state.disclosure.explore_list);
+        assert!(rt.find("explore-active-cat").is_some());
+    }
+
+    #[test]
+    fn hero_opens_the_full_catalog_even_after_filtering_in_explore() {
+        let state = State {
+            category: 1,
+            business_filter: Some(0),
+            only_favorites: true,
+            explore_price: 2,
+            explore_distance: 1,
+            explore_limit: 48,
+            sort: 1,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "hero-secondary");
+        assert_eq!(rt.state.selected, 1);
+        assert_eq!(rt.state.category, 0);
+        assert_eq!(rt.state.business_filter, None);
+        assert!(!rt.state.only_favorites);
+        assert_eq!((rt.state.explore_price, rt.state.explore_distance), (0, 0));
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(rt.state.sort, 1);
+        assert!(rt.find("explore-grid").is_some());
+    }
+
+    #[test]
     fn explore_layout_switch_keeps_the_page_and_product_actions() {
         let state = State { selected: 1, ..State::default() };
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());

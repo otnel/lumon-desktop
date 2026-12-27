@@ -1054,6 +1054,9 @@ support browsing. A section must stay bounded as the catalog grows.
 A nonempty search replaces editorial sections with matching products, then
 matching businesses when available. Clearing restores discovery. The command
 palette keeps session search history. Home and Explore share query and filters.
+Changing a shared filter on Home restarts pagination in Explore. “Ver todos”
+in the products section opens the filtered results. The hero's full catalog
+action removes product filters and keeps the chosen sort and layout.
 Result caches invalidate on catalog revision, filters, query, sort, origin and
 changes to the saved set when filtering by favorites. Explore and storefronts
 mount virtual grid rows with overscan and keep explicit “Cargar más” controls.
