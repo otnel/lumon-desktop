@@ -310,6 +310,12 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         None => (0, &catalog::businesses()[0], String::from("cerca de ti")),
     };
 
+    let biz_availability = match biz.is_open {
+        Some(true) => " · Abierto",
+        Some(false) => " · Cerrado",
+        None => "",
+    };
+
     [
         HeroSlide {
             title: "Lo bueno, a la vuelta.".to_string(),
@@ -331,7 +337,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         },
         HeroSlide {
             title: biz.name.to_string(),
-            caption: format!("{} · {}", biz.category, biz_meta),
+            caption: format!("{} · {}{biz_availability}", biz.category, biz_meta),
             cta_label: format!("Ver {}", biz.name),
             card_title: biz.name.to_string(),
             card_meta: biz_meta,

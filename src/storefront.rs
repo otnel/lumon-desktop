@@ -334,6 +334,24 @@ fn identity_banner(
             ],
         );
 
+    let mut banner_pills = row()
+        .key("storefront-banner-pills")
+        .center_y()
+        .gap(6.0)
+        .child(icon(&STAR_ICON, 11.0).color(rune::Color::WHITE.alpha(0.88)))
+        .child(
+            text(format!("{} · {rating}", business.category))
+                .font(theme::CAPTION)
+                .color(rune::Color::WHITE.alpha(0.88)),
+        );
+    if let Some(open) = business.is_open {
+        banner_pills = banner_pills.child(crate::marketplace_ui::availability_badge(
+            "storefront-status".to_string(),
+            open,
+            t,
+        ));
+    }
+
     let overlay = col()
         .key("storefront-banner-overlay")
         .absolute(0.0, 0.0)
@@ -342,18 +360,7 @@ fn identity_banner(
         .padding(14.0)
         .gap(4.0)
         .justify_end()
-        .child(
-            row()
-                .key("storefront-banner-pills")
-                .center_y()
-                .gap(5.0)
-                .child(icon(&STAR_ICON, 11.0).color(rune::Color::WHITE.alpha(0.88)))
-                .child(
-                    text(format!("{} · {rating}", business.category))
-                        .font(theme::CAPTION)
-                        .color(rune::Color::WHITE.alpha(0.88)),
-                ),
-        )
+        .child(banner_pills)
         .child(
             text(business.name)
                 .font(theme::SECTION_TITLE)

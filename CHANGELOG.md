@@ -36,6 +36,12 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   Profile updates are broadcast as `member.profile_updated`, the desktop
   refreshes live and shows ID, plate and cédula for the selected courier; the
   Fleet Node store migrates to schema v5.
+- **Business availability** - the desktop reads the server-computed `isOpen`
+  flag from `businesses.list`, persists it with the cached catalog and shows
+  **Abierto** / **Cerrado** on Cliente business cards, the home hero business
+  slide, the Explorar **Negocios** list, the storefront banner and the product
+  window. Legacy cached catalogs without `isOpen` omit the status instead of
+  guessing, and local merchant businesses reflect their paused state.
 - **Opt-in frame profiling** - the `profile` Cargo feature enables Rune's
   frame profiling and `RUNE_FRAME_LOG=<file>` diagnostics for release builds
   used in performance measurements.

@@ -898,6 +898,11 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         business_index(product.business).map(|i| &catalog::businesses()[i]);
     let city = business.map(|b| b.city).unwrap_or("Limón");
     let prep = business.map(|b| b.prep_minutes).unwrap_or(25);
+    let availability = match business.and_then(|b| b.is_open) {
+        Some(true) => " · Abierto",
+        Some(false) => " · Cerrado",
+        None => "",
+    };
     let options_count: usize = product.options.iter().map(|g| g.choices.len()).sum();
 
     // Header pills: category + preparation time (+ option count if any).
@@ -1283,7 +1288,8 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                 .min_w(0.0)
                 .gap(5.0)
                 .child(
-                    text(format!("{} · {city}", product.business))
+                    text(format!("{} · {city}{availability}", product.business))
+                        .key("product-business")
                         .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .truncate(),

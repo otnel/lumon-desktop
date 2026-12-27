@@ -269,6 +269,32 @@ pub fn product_card(
     interactive(card)
 }
 
+/// Compact availability pill used by business cards and storefront headers.
+/// `open` is the server-computed `isOpen` fact (or local merchant pause state).
+pub fn availability_badge(key: String, open: bool, t: &Tokens) -> El {
+    row()
+        .key(key)
+        .h(22.0)
+        .px(8.0)
+        .radius(11.0)
+        .center_y()
+        .gap(4.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(if open { t.success } else { t.text_secondary }),
+        )
+        .child(
+            text(if open { "Abierto" } else { "Cerrado" })
+                .font(theme::CAPTION)
+                .color(t.text),
+        )
+}
+
 /// Shared business card for the home business strip.
 pub fn business_card(
     s: &State,
@@ -297,10 +323,43 @@ pub fn business_card(
     } else {
         b.address
     };
-    let card_label = format!(
-        "Ver {} — {} — {rating} — {meta} — {address}",
-        b.name, b.category
-    );
+    let card_label = match b.availability_label() {
+        Some(status) => format!(
+            "Ver {} - {} - {status} - {rating} - {meta} - {address}",
+            b.name, b.category
+        ),
+        None => format!(
+            "Ver {} - {} - {rating} - {meta} - {address}",
+            b.name, b.category
+        ),
+    };
+    let mut photo_el = el()
+        .key("business-photo")
+        .w_full()
+        .h(110.0)
+        .child(image_el(photo.as_ref(), t))
+        .child(photo_scrim(52.0, 58.0, t))
+        .child(
+            row()
+                .key("biz-distance")
+                .absolute(8.0, 8.0)
+                .h(22.0)
+                .px(8.0)
+                .radius(11.0)
+                .center_y()
+                .fill(t.panel)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text(dist).font(theme::CAPTION).color(t.accent_text),
+                ),
+        );
+    if let Some(open) = b.is_open {
+        photo_el = photo_el.child(
+            availability_badge(format!("business-status-{idx}"), open, t)
+                .pin(None, Some(8.0), Some(8.0), None),
+        );
+    }
 
     interactive(
         col()
@@ -322,28 +381,7 @@ pub fn business_card(
             .on_press(move |state: &mut State| {
                 state.open_storefront(idx);
             })
-            .child(
-                el().key("business-photo")
-                    .w_full()
-                    .h(110.0)
-                    .child(image_el(photo.as_ref(), t))
-                    .child(photo_scrim(52.0, 58.0, t))
-                    .child(
-                        row()
-                            .key("biz-distance")
-                            .absolute(8.0, 8.0)
-                            .h(22.0)
-                            .px(8.0)
-                            .radius(11.0)
-                            .center_y()
-                            .fill(t.panel)
-                            .border(1.0, t.panel_border)
-                            .border_layout()
-                            .child(
-                                text(dist).font(theme::CAPTION).color(t.accent_text),
-                            ),
-                    ),
-            )
+            .child(photo_el)
             .child(
                 col()
                     .w_full()

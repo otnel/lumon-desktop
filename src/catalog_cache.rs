@@ -98,6 +98,7 @@ fn business_json(business: &RemoteBusinessInput) -> Value {
         "lat": business.lat,
         "lng": business.lng,
         "imageUrl": business.image_url,
+        "isOpen": business.is_open,
     })
 }
 
@@ -161,6 +162,7 @@ fn business_from_json(row: &Value) -> Option<RemoteBusinessInput> {
         lat: row.get("lat").and_then(Value::as_f64).unwrap_or(0.0) as f32,
         lng: row.get("lng").and_then(Value::as_f64).unwrap_or(0.0) as f32,
         image_url: optional_text(row, "imageUrl"),
+        is_open: row.get("isOpen").and_then(Value::as_bool),
     })
 }
 
@@ -338,6 +340,7 @@ mod tests {
             lat: 9.99,
             lng: -83.03,
             image_url: Some("https://example.test/cover.webp".to_string()),
+            is_open: Some(true),
         }];
         let products = vec![RemoteProductInput {
             name: "demo".to_string(),
@@ -383,6 +386,7 @@ mod tests {
         assert_eq!(read_businesses[0].name, "Demo");
         assert_eq!(read_businesses[0].prep_minutes, 25);
         assert_eq!(read_businesses[0].image_url.as_deref(), Some("https://example.test/cover.webp"));
+        assert_eq!(read_businesses[0].is_open, Some(true));
         assert_eq!(read_products.len(), 1);
         assert_eq!(read_products[0].name, "demo");
         assert_eq!(read_products[0].price, 750);
@@ -391,6 +395,23 @@ mod tests {
         assert_eq!(read_products[0].options[0].choices[0].delta, 50);
         assert!(is_fresh(now_ms()));
         assert!(!is_fresh(0));
+    }
+
+    #[test]
+    fn legacy_cached_business_without_is_open_reads_as_unknown_availability() {
+        let row = json!({
+            "name": "Legacy",
+            "city": "Limón",
+            "category": "Comida",
+            "prepMinutes": 30,
+            "rating": 4.5,
+            "ratingCount": 3,
+            "address": "Limón",
+            "lat": 9.99,
+            "lng": -83.03,
+        });
+        let business = business_from_json(&row).expect("legacy business parses");
+        assert_eq!(business.is_open, None);
     }
 
     #[test]
@@ -412,6 +433,7 @@ mod tests {
             lat: 9.99,
             lng: -83.03,
             image_url: Some("https://api.example.test/files/cover".to_string()),
+            is_open: Some(false),
         }];
         let products = vec![RemoteProductInput {
             name: "Pan largo".to_string(),
@@ -428,6 +450,7 @@ mod tests {
         assert!(is_fresh(cached.saved_at));
         assert_eq!(cached.businesses.len(), 1);
         assert_eq!(cached.businesses[0].name, "Demo");
+        assert_eq!(cached.businesses[0].is_open, Some(false));
         assert_eq!(cached.products.len(), 1);
         assert_eq!(cached.products[0].price, 750);
         assert!(read("https://other.example.test").is_none());

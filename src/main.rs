@@ -3046,14 +3046,38 @@ mod tests {
         let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("business-0").is_some());
+        assert!(rt.find("business-status-0").is_some());
         scroll_home(&mut rt, -700.0);
         press(&mut rt, "business-0");
         assert_eq!(rt.state.business_view, Some(0));
         assert!(rt.find("storefront-scroll").is_some());
+        assert!(rt.find("storefront-status").is_some());
         assert!(rt.find("storefront-product-0").is_some());
         press(&mut rt, "storefront-back");
         assert!(rt.state.business_view.is_none());
         assert!(rt.find("home-scroll").is_some());
+    }
+
+    #[test]
+    fn explore_business_rows_and_product_window_expose_availability() {
+        let mut state = State::default();
+        apply_scene("explore", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("explore-biz-0").is_some());
+        assert!(rt.find("explore-biz-status-0").is_some());
+
+        let mut rt = Runtime::new(
+            State {
+                product_view: Some(ProductView::new(42)),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("product-business").is_some());
     }
 
     #[test]

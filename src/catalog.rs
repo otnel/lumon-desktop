@@ -17,6 +17,21 @@ pub struct Business {
     pub address: &'static str,
     pub lat: f32,
     pub lng: f32,
+    /// Server-computed availability (`isOpen` in `businesses.list`). `None`
+    /// when the catalog source did not include availability (legacy cache).
+    pub is_open: Option<bool>,
+}
+
+impl Business {
+    /// Spanish availability label for the current business, or `None` when
+    /// the catalog has no availability fact to show.
+    pub fn availability_label(&self) -> Option<&'static str> {
+        match self.is_open {
+            Some(true) => Some("Abierto"),
+            Some(false) => Some("Cerrado"),
+            None => None,
+        }
+    }
 }
 
 pub struct OptionChoice {
@@ -83,6 +98,8 @@ pub struct RemoteBusinessInput {
     pub lat: f32,
     pub lng: f32,
     pub image_url: Option<String>,
+    /// Server-computed `isOpen` from `businesses.list`.
+    pub is_open: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +125,7 @@ pub struct LocalBusinessInput {
     pub lat: f32,
     pub lng: f32,
     pub image_url: Option<String>,
+    pub is_open: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -157,6 +175,7 @@ fn fixture_businesses() -> &'static [Business] {
                     address: "Dirección de prueba",
                     lat: 9.99 + index as f32 * 0.001,
                     lng: -83.03 - index as f32 * 0.001,
+                    is_open: Some(true),
                 })
                 .collect()
         })
@@ -369,6 +388,7 @@ fn build_runtime_catalog(
                 address: leak(&b.address),
                 lat: b.lat,
                 lng: b.lng,
+                is_open: b.is_open,
             });
             business_images.push(b.image_url.clone().filter(|u| !u.trim().is_empty()));
         }
@@ -385,6 +405,7 @@ fn build_runtime_catalog(
                 address: b.address,
                 lat: b.lat,
                 lng: b.lng,
+                is_open: b.is_open,
             });
             business_images.push(None);
         }
@@ -401,6 +422,7 @@ fn build_runtime_catalog(
             address: leak(&b.address),
             lat: b.lat,
             lng: b.lng,
+            is_open: b.is_open,
         });
         business_images.push(b.image_url.clone().filter(|u| !u.trim().is_empty()));
     }

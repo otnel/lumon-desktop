@@ -35,9 +35,9 @@ const PAGE_SIZE: usize = 24;
 /// Bounded category list viewport: Todas + sector heading + first categories.
 const CAT_LIST_H: f32 = 94.0;
 /// Bounded business list viewport when no storefront action is shown.
-const BIZ_LIST_H: f32 = 102.0;
+const BIZ_LIST_H: f32 = 132.0;
 /// Bounded business list viewport while "Abrir tienda" occupies the gap.
-const BIZ_OPEN_LIST_H: f32 = 84.0;
+const BIZ_OPEN_LIST_H: f32 = 122.0;
 /// Maximum business rows rendered at once; the search capsule narrows the list.
 const BIZ_LIMIT: usize = 40;
 const SORT_LABELS: [&str; 5] = ["Relevancia", "Precio ↑", "Precio ↓", "Distancia", "Calificación"];
@@ -772,42 +772,64 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
         };
         let selected = s.business_filter == Some(idx);
         let name = business.name;
+        let availability = business.availability_label();
         let distance_label = format_distance(distance);
-        list = list.child(interactive(
-            selectable_base(
-                format!("explore-biz-{idx}"),
-                format!("{name}, {distance_label}"),
-                selected,
-                t,
-                move |state: &mut State| {
-                    if state.business_filter == Some(idx) {
-                        state.business_filter = None;
-                    } else {
-                        state.business_filter = Some(idx);
-                        state.category = 0;
-                        state.search.replace_text("");
-                    }
-                    state.explore_limit = PAGE_SIZE;
-                },
-            )
-            .child(
-                text(name)
-                    .font(theme::TAB_LABEL)
-                    .color(if selected { t.accent_text } else { t.text })
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                text(distance_label)
-                    .font(theme::CHIP_SUB)
-                    .color(if selected {
-                        t.accent_text
-                    } else {
-                        t.text_secondary
-                    }),
-            ),
-        ));
+        let has_status = business.is_open.is_some();
+        let mut row_el = selectable_base(
+            format!("explore-biz-{idx}"),
+            match availability {
+                Some(status) => format!("{name}, {status}, {distance_label}"),
+                None => format!("{name}, {distance_label}"),
+            },
+            selected,
+            t,
+            move |state: &mut State| {
+                if state.business_filter == Some(idx) {
+                    state.business_filter = None;
+                } else {
+                    state.business_filter = Some(idx);
+                    state.category = 0;
+                    state.search.replace_text("");
+                }
+                state.explore_limit = PAGE_SIZE;
+            },
+        )
+        .h(if has_status { 44.0 } else { 32.0 });
+        let mut label = col().grow(1.0).min_w(0.0).gap(1.0).child(
+            text(name)
+                .font(theme::TAB_LABEL)
+                .color(if selected { t.accent_text } else { t.text })
+                .truncate(),
+        );
+        if let Some(open) = business.is_open {
+            label = label.child(
+                row()
+                    .key(format!("explore-biz-status-{idx}"))
+                    .center_y()
+                    .gap(4.0)
+                    .child(
+                        el()
+                            .size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(if open { t.success } else { t.text_secondary }),
+                    )
+                    .child(
+                        text(if open { "Abierto" } else { "Cerrado" })
+                            .font(theme::CHIP_SUB)
+                            .color(if selected { t.accent_text } else { t.text_secondary }),
+                    ),
+            );
+        }
+        row_el = row_el.child(label).child(
+            text(distance_label)
+                .font(theme::CHIP_SUB)
+                .color(if selected {
+                    t.accent_text
+                } else {
+                    t.text_secondary
+                }),
+        );
+        list = list.child(interactive(row_el));
     }
     if businesses.is_empty() {
         list = list.child(

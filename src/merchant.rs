@@ -370,6 +370,7 @@ pub fn sync_catalog(state: &mut State) {
                 prep_minutes: b.prep_minutes,
                 rating_avg: b.rating_avg,
                 rating_count: b.rating_count,
+                is_open: Some(!b.paused),
                 image_url: if b.image_url.is_empty() {
                     None
                 } else {

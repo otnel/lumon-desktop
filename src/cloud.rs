@@ -2626,6 +2626,7 @@ struct LiveBusinessCard {
     lat: f32,
     lng: f32,
     image_url: Option<String>,
+    is_open: Option<bool>,
 }
 
 fn collect_live_product_page(
@@ -2735,6 +2736,7 @@ fn fetch_live_catalog(
             .get("ratingCount")
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32;
+        let is_open = card.get("isOpen").and_then(Value::as_bool);
         let lat = card.get("lat").and_then(Value::as_f64).unwrap_or(9.9907) as f32;
         let lng = card.get("lng").and_then(Value::as_f64).unwrap_or(-83.0359) as f32;
         pending_businesses.push(LiveBusinessCard {
@@ -2748,6 +2750,7 @@ fn fetch_live_catalog(
             lat,
             lng,
             image_url,
+            is_open,
         });
     }
 
@@ -2923,6 +2926,7 @@ fn fetch_live_catalog(
             lat: business.lat,
             lng: business.lng,
             image_url: business.image_url,
+            is_open: business.is_open,
         })
         .collect();
 
@@ -4707,6 +4711,7 @@ mod tests {
             lat: 9.99,
             lng: -83.03,
             image_url: None,
+            is_open: Some(name == "Demo"),
         };
         let product = |business: &str, name: &str| RemoteProductInput {
             name: name.to_string(),
@@ -4727,6 +4732,10 @@ mod tests {
         );
         assert!(live_loaded());
         assert_eq!(crate::catalog::businesses()[0].name, "Demo");
+        assert_eq!(crate::catalog::businesses()[0].is_open, Some(true));
+        assert_eq!(crate::catalog::businesses()[0].availability_label(), Some("Abierto"));
+        assert_eq!(crate::catalog::businesses()[1].is_open, Some(false));
+        assert_eq!(crate::catalog::businesses()[1].availability_label(), Some("Cerrado"));
         assert_eq!(crate::catalog::products()[0].name, "Pan largo");
         let new_biz_base = crate::catalog::business_base();
         let new_prod_base = crate::catalog::product_base();

@@ -155,6 +155,11 @@ with its own navigation, home, and content. Profile data never mixes.
 - **Storefronts:** dedicated business pages with banner, real metadata,
   storefront search, category chips, bounded product grid with load-more, and
   a back control restoring the previous view.
+- **Business availability:** the server-computed `isOpen` flag from
+  `businesses.list` is cached with the catalog and shown as **Abierto** /
+  **Cerrado** on home business cards, the home business hero slide, the
+  Explorar business list, storefront banners and the product window. A legacy
+  cache without the flag omits the status instead of guessing.
 - **Product window:** bundled photo, description, real option groups
   (required/optional, multi-select caps, price deltas), quantity stepper,
   favorites, and add-to-cart.
