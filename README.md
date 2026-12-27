@@ -151,8 +151,10 @@ with its own navigation, home, and content. Profile data never mixes.
   (max 6, deduplicated).
 - **Explorar:** always-visible catalog search, a photo grid with favorites and
   quick-add, and a compact list for comparing prices. Switching layouts keeps
-  the current filters and loaded page. The collapsible column offers categories, a
-  searchable business selector, price bands (`< ₡2.000`, `₡2.000–₡5.000`,
+  the current filters and loaded page. The business selector lets you search
+  or browse every match. Use Down from the search field, Home or End to move
+  through the list, and Enter to choose a business. The collapsible column
+  also offers categories, price bands (`< ₡2.000`, `₡2.000–₡5.000`,
   `> ₡5.000`), distance bands (`≤ 1 km`, `≤ 3 km`), and sort options
   (Relevancia, Precio ↑, Precio ↓, Distancia, Calificación). Remove active
   filters individually or together. “Cargar más” loads up to 24 more items.

@@ -2742,6 +2742,40 @@ mod tests {
     }
 
     #[test]
+    fn catalog_scroll_mounts_distant_products_on_demand_with_chat_open() {
+        for (store, list) in [(false, false), (false, true), (true, false)] {
+            let mut state = State {
+                selected: 1,
+                active_order: Some(ActiveOrder),
+                explore_limit: 48,
+                ..State::default()
+            };
+            state.disclosure.explore_list = list;
+            let (viewport, prefix, last) = if store {
+                state.open_storefront(0);
+                let last = *index::business_products(0).last().unwrap();
+                ("storefront-scroll", "storefront-product", last)
+            } else {
+                ("explore-results-scroll", "explore-product", 47)
+            };
+            let first_key = format!("{prefix}-0");
+            let last_key = format!("{prefix}-{last}");
+            let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+            rt.frame(0.0);
+            assert!(rt.find(&first_key).is_some());
+            assert!(rt.find(&last_key).is_none(), "{last_key} mounted at startup");
+            rt.update(move |_, tx| tx.scroll_to_bottom_instant(viewport));
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rt.find(&last_key).is_some(), "missing {last_key}, list={list}");
+            assert!(rt.find(&first_key).is_none(), "{first_key} still mounted");
+            press(&mut rt, &last_key);
+            assert_eq!(rt.state.product_view.as_ref().unwrap().idx, last);
+        }
+    }
+
+    #[test]
     fn explore_filters_combine_and_reset_without_changing_layout() {
         let mut state = State { selected: 1, ..State::default() };
         state.search.replace_text("prueba");

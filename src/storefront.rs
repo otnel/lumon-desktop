@@ -151,7 +151,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
                     product_card(state, idx, &catalog::products()[idx], &tokens)
                 },
             )
-            .virtual_overscan(480.0, 240.0);
+            .virtual_overscan(1.0, 0.5);
         let mut block = col().w_full().gap(10.0).child(grid);
         if visible.len() > limit {
             block = block.child(

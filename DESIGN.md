@@ -1080,7 +1080,8 @@ followed by catalog order. All five sort choices apply to both surfaces.
   has a separate search cache. Switching profiles, signing out or clearing
   session data clears transient catalog searches and selections.
 - **Pagination** in Explore and storefronts uses virtual grid rows with
-  overscan and explicit “Cargar más” controls.
+  one viewport of overscan on either side and explicit “Cargar más” controls.
+  Rune measures overscan in viewport multiples, independently of row height.
 
 ### Business storefront anatomy
 
@@ -1126,7 +1127,11 @@ this view leaves the wide window's filter preference intact.
   price, distance and sorting. Skip a sector heading that only repeats the
   category beneath it. Category counts in Explore apply the query, business,
   price, distance and favorites together before selecting a category. Keep
-  business search local to its picker.
+  business search local to its picker. Show all matching businesses in one
+  virtual list, nearest first if a location is set. Down from the field
+  focuses the first match. Arrow keys, Home and End move focus through the
+  list. Enter applies the option. Clearing this field preserves the chosen
+  business and the product search.
 - **Controls** show short price and distance ranges with full Spanish labels
   and tooltips. Choose under ₡2.000, ₡2.000–₡5.000 inclusive or over ₡5.000,
   and up to 1 or 3 km. Offer location setup when distances are unavailable.

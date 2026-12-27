@@ -12,7 +12,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text,
+    text_input,
+};
 
 use crate::State;
 use crate::catalog;
@@ -40,8 +43,9 @@ const CAT_LIST_H: f32 = 136.0;
 const BIZ_LIST_H: f32 = 102.0;
 /// Bounded business list viewport while "Abrir tienda" occupies the gap.
 const BIZ_OPEN_LIST_H: f32 = 84.0;
-/// Maximum business rows rendered at once; the search capsule narrows the list.
-const BIZ_LIMIT: usize = 40;
+/// A 32 px option and a 2 px gap, including the first "Todos" option.
+const BIZ_ROW_H: f32 = 32.0;
+const BIZ_GAP: f32 = 2.0;
 const SORT_LABELS: [&str; 5] = ["Relevancia", "Precio ↑", "Precio ↓", "Distancia", "Calificación"];
 const DISTANCE_LABELS: [&str; 3] = ["Todas", "Hasta 1 km", "Hasta 3 km"];
 
@@ -125,7 +129,8 @@ impl<T, K: PartialEq> Cached<T, K> {
 #[derive(Default)]
 pub struct ResultsCache {
     ranked: Cached<Vec<usize>, Lookup>,
-    picker: Cached<BusinessList, Lookup>,
+    directory: Cached<Vec<BusinessEntry>, Lookup>,
+    picker: Cached<Vec<(usize, f32)>, Lookup>,
     pub(crate) hero: Cached<[home::HeroSlide; home::HERO_SLIDES]>,
     pub(crate) nearby: Cached<Vec<(usize, &'static catalog::Business, f32)>>,
     pub(crate) storefront: Cached<crate::storefront::Listing>,
@@ -142,9 +147,39 @@ impl ResultsCache {
         self.products.get(s, || collect_results(s))
     }
 
-    fn businesses(&self, s: &State) -> Rc<BusinessList> {
-        self.picker.get_by(Lookup::new(s, &s.explore_biz_query.text), || {
-            collect_businesses(s)
+    // Reuse names and distance order while typing. The directory depends only
+    // on this catalog revision and the location chosen for discovery.
+    fn directory(&self, s: &State) -> Rc<Vec<BusinessEntry>> {
+        let key = Lookup::new(s, "");
+        let origin = key.origin;
+        self.directory.get_by(key, || {
+            let mut entries: Vec<_> = catalog::businesses()
+                .iter()
+                .enumerate()
+                .map(|(idx, business)| BusinessEntry {
+                    idx,
+                    distance: index::business_distance(origin, idx),
+                    name: index::fold(business.name),
+                })
+                .collect();
+            if origin.is_some() {
+                entries.sort_unstable_by(|a, b| {
+                    a.distance.total_cmp(&b.distance).then_with(|| a.idx.cmp(&b.idx))
+                });
+            }
+            entries
+        })
+    }
+
+    fn businesses(&self, s: &State) -> Rc<Vec<(usize, f32)>> {
+        let key = Lookup::new(s, &s.explore_biz_query.text);
+        self.picker.get_by(key, || {
+            let term = index::fold(s.explore_biz_query.text.trim());
+            self.directory(s)
+                .iter()
+                .filter(|entry| entry.name.contains(&term))
+                .map(|entry| (entry.idx, entry.distance))
+                .collect()
         })
     }
 }
@@ -333,36 +368,10 @@ fn collect_results(s: &State) -> Matches {
     }
 }
 
-struct BusinessList {
-    total: usize,
-    rows: Vec<(usize, f32)>,
-}
-
-fn collect_businesses(s: &State) -> BusinessList {
-    let folded_biz_query = index::fold(s.explore_biz_query.text.trim());
-    let mut businesses: Vec<(usize, f32)> = catalog::businesses()
-        .iter()
-        .enumerate()
-        .filter(|(_, business)| {
-            folded_biz_query.is_empty() || index::fold(business.name).contains(&folded_biz_query)
-        })
-        .map(|(idx, _)| (idx, index::business_distance(location::user_point(s), idx)))
-        .collect();
-    // Preserve the exact count while ranking only the rows the picker can show.
-    let nearest = |a: &(usize, f32), b: &(usize, f32)| {
-        a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))
-    };
-    if businesses.len() > BIZ_LIMIT {
-        businesses.select_nth_unstable_by(BIZ_LIMIT, nearest);
-    }
-    let total = businesses.len();
-    businesses.truncate(BIZ_LIMIT);
-    businesses.shrink_to_fit();
-    businesses.sort_unstable_by(nearest);
-    BusinessList {
-        total,
-        rows: businesses,
-    }
+struct BusinessEntry {
+    idx: usize,
+    distance: f32,
+    name: String,
 }
 
 #[derive(Clone, Copy)]
@@ -629,7 +638,7 @@ fn filter_column(
         if open {
             inner = inner.child(match i {
                 0 => categories_group(s, t, cats, matches),
-                1 => businesses_group(s, t, &s.results.businesses(s)),
+                1 => businesses_group(s, t),
                 2 => price_group(price_band, t),
                 3 if location::user_point(s).is_none() => crate::ui::quiet_action(
                     "explore-choose-location",
@@ -807,7 +816,9 @@ fn category_row(
     )
 }
 
-fn businesses_group(s: &State, t: &Tokens, businesses: &BusinessList) -> El {
+fn businesses_group(s: &State, t: &Tokens) -> El {
+    let businesses = s.results.businesses(s);
+    let total = businesses.len();
     let mut input = row()
         .key("explore-biz-search")
         .w_full()
@@ -868,106 +879,82 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &BusinessList) -> El {
     } else {
         BIZ_LIST_H
     };
-    let all_selected = s.business_filter.is_none();
-
+    // Include "Todos" in the same virtual list so keyboard navigation
+    // reaches every business, including options beyond the mounted window.
+    let catalog = catalog::businesses();
+    let keys = businesses.clone();
+    let labels = businesses.clone();
+    let first = businesses.first().map(|&(idx, _)| idx);
+    let tokens = *t;
+    let rows = col()
+        .key("explore-biz-options")
+        .role("listbox")
+        .label("Negocios")
+        .focus_group()
+        .focus_group_wrap(false)
+        .no_focus_follows()
+        .w_full()
+        .gap(BIZ_GAP)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            total + 1,
+            BIZ_ROW_H,
+            move |_: &State, i| {
+                if i == 0 {
+                    "explore-biz-all".into()
+                } else {
+                    format!("explore-biz-{}", keys[i - 1].0).into()
+                }
+            },
+            move |state: &State, i| {
+                let entry = i.checked_sub(1).map(|pos| {
+                    let (idx, distance) = businesses[pos];
+                    (idx, catalog[idx].name, distance)
+                });
+                business_option(state, &tokens, entry, total)
+            },
+        )
+        .virtual_row_labels(move |_: &State, i| {
+            if i == 0 {
+                "Todos".into()
+            } else {
+                catalog[labels[i - 1].0].name.into()
+            }
+        })
+        .virtual_overscan(1.0, 0.5);
+    let height = list_h.min(BIZ_ROW_H + total.max(1) as f32 * (BIZ_ROW_H + BIZ_GAP));
     let mut list = col()
         .key("explore-biz")
         .w_full()
-        .max_h(list_h)
-        .min_h(0.0)
+        .h(height)
         .scroll(ScrollSpec::default())
-        .gap(2.0)
-        .child(interactive(
-            selectable_base(
-                "explore-biz-all".to_string(),
-                "Todos los negocios".to_string(),
-                all_selected,
-                t,
-                |state: &mut State| {
-                    state.business_filter = None;
-                },
-            )
-            .child(
-                text("Todos")
-                    .font(theme::TAB_LABEL)
-                    .color(if all_selected { t.accent_text } else { t.text })
-                    .grow(1.0),
-            )
-            .child(
-                text(businesses.total.to_string())
-                    .font(theme::CHIP_SUB)
-                    .color(if all_selected {
-                        t.accent_text
-                    } else {
-                        t.text_secondary
-                    }),
-            ),
-        ));
-
-    for &(idx, distance) in &businesses.rows {
-        let Some(business) = catalog::businesses().get(idx) else {
-            continue;
-        };
-        let selected = s.business_filter == Some(idx);
-        let name = business.name;
-        let distance_label = format_distance(distance);
-        list = list.child(interactive(
-            selectable_base(
-                format!("explore-biz-{idx}"),
-                format!("{name}, {distance_label}"),
-                selected,
-                t,
-                move |state: &mut State| {
-                    if state.business_filter == Some(idx) {
-                        state.business_filter = None;
-                    } else {
-                        state.business_filter = Some(idx);
-                    }
-                },
-            )
-            .child(
-                text(name)
-                    .help_when_truncated(name)
-                    .font(theme::TAB_LABEL)
-                    .color(if selected { t.accent_text } else { t.text })
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                text(distance_label)
-                    .font(theme::CHIP_SUB)
-                    .color(if selected {
-                        t.accent_text
-                    } else {
-                        t.text_secondary
-                    }),
-            ),
-        ));
-    }
-    if businesses.total == 0 {
+        .child(rows);
+    if total == 0 {
         list = list.child(
-            row().w_full().pl(8.0).py(4.0).child(
-                text("Sin negocios que coincidan.")
+            row().key("explore-biz-empty").w_full().pl(8.0).py(4.0).child(
+                text("Sin coincidencias")
                     .font(theme::CHIP_SUB)
                     .color(t.text_secondary),
-            ),
-        );
-    } else if businesses.total > BIZ_LIMIT {
-        list = list.child(
-            row().w_full().pl(8.0).py(4.0).child(
-                text(format!(
-                    "Mostrando {BIZ_LIMIT} de {}. Escribe para filtrar.",
-                    businesses.total
-                ))
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
             ),
         );
     }
 
     let mut group = col()
         .key("explore-filter-biz")
+        .on_key_preview(move |_: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Down
+                && ev.mods == rune::Mods::default()
+                && tx.focused() == Some("explore-biz-query")
+                && let Some(idx) = first
+            {
+                tx.scroll_to_instant("explore-biz", 0.0, 0.0);
+                let key = format!("explore-biz-{idx}");
+                tx.focus_when_shown(key.clone(), true);
+                tx.scroll_into_view(key);
+                return true;
+            }
+            false
+        })
         .w_full()
         .gap(4.0)
         .child(input);
@@ -975,6 +962,58 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &BusinessList) -> El {
         group = group.child(open_storefront_button(idx, t));
     }
     group.child(list)
+}
+
+fn business_option(
+    s: &State,
+    t: &Tokens,
+    entry: Option<(usize, &'static str, f32)>,
+    total: usize,
+) -> El {
+    let idx = entry.map(|(idx, _, _)| idx);
+    let selected = s.business_filter == idx;
+    let (key, name, detail, label) = match entry {
+        Some((idx, name, km)) => {
+            let distance = format_distance(km);
+            let label = if km.is_finite() {
+                format!("{name}, {distance}")
+            } else {
+                name.to_owned()
+            };
+            (format!("explore-biz-{idx}"), name, distance, label)
+        }
+        None => (
+            "explore-biz-all".to_owned(),
+            "Todos",
+            total.to_string(),
+            format!("Todos los negocios, {total}"),
+        ),
+    };
+    interactive(
+        selectable_base(key, label, selected, t, move |state| {
+            state.business_filter = if state.business_filter == idx {
+                None
+            } else {
+                idx
+            };
+        })
+        .role("option")
+        .focus_selected(selected)
+        .child(
+            text(name)
+                .help_when_truncated(name)
+                .font(theme::TAB_LABEL)
+                .color(if selected { t.accent_text } else { t.text })
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            text(detail)
+                .font(theme::CHIP_SUB)
+                .color(if selected { t.accent_text } else { t.text_secondary }),
+        ),
+    )
 }
 
 fn open_storefront_button(idx: usize, t: &Tokens) -> El {
@@ -1500,7 +1539,6 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
     } else {
         (marketplace_ui::PRODUCT_CARD_W, marketplace_ui::PRODUCT_CARD_H)
     };
-    let stride = height + GRID_GAP;
     let grid = col()
         .key("explore-grid")
         .w_full()
@@ -1525,7 +1563,8 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
                 }
             },
         )
-        .virtual_overscan(2.0 * stride, stride);
+        // Rune takes viewport multiples, independent of card or row height.
+        .virtual_overscan(1.0, 0.5);
     scroller = scroller.child(grid);
 
     let total = visible.len();
@@ -1777,9 +1816,9 @@ mod tests {
         state.disclosure.explore_list = true;
         state.explore_biz_query.replace_text("PANADERIA");
         let picker = state.results.businesses(&state);
-        assert_eq!(picker.total, 1);
-        assert_eq!(picker.rows[0].0, 3);
-        assert!(all.total > picker.total);
+        assert_eq!(picker.len(), 1);
+        assert_eq!(picker[0].0, 3);
+        assert!(all.len() > picker.len());
         assert!(Rc::ptr_eq(&original, &state.results.products(&state)));
         state.explore_price = 2;
         let filtered = state.results.products(&state);
@@ -1787,6 +1826,99 @@ mod tests {
         assert!(Rc::ptr_eq(&picker, &state.results.businesses(&state)));
         let hits = state.results.home(&state, || panic!("ranked search was discarded"));
         assert_eq!(hits.len(), filtered.query_count);
+    }
+
+    #[test]
+    fn business_directory_reuses_distance_order_until_the_origin_changes() {
+        let mut state = State::default();
+        let all = state.results.directory(&state);
+        assert!(all.iter().enumerate().all(|(i, entry)| entry.idx == i));
+        state.explore_biz_query.replace_text("panaderia");
+        assert_eq!(state.results.businesses(&state)[0].0, 3);
+        assert!(Rc::ptr_eq(&all, &state.results.directory(&state)));
+
+        let nearest = &catalog::businesses()[4];
+        state.user_location = Some(location::UserLocation {
+            label: "Prueba".to_owned(),
+            lat: nearest.lat,
+            lng: nearest.lng,
+        });
+        state.explore_biz_query.replace_text("");
+        let ordered = state.results.businesses(&state);
+        assert_eq!(ordered[0], (4, 0.0));
+        assert!(ordered.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        assert!(!Rc::ptr_eq(&all, &state.results.directory(&state)));
+    }
+
+    #[test]
+    fn business_picker_reaches_the_last_unmounted_match_with_the_keyboard() {
+        // Exercise the picker in isolation from the shared product index.
+        fn picker(state: &State, _: &mut rune::Cx<State>) -> El {
+            businesses_group(state, &theme::tokens(true, state.theme_style))
+        }
+        let mut state = State {
+            selected: 1,
+            explore_limit: 48,
+            ..State::default()
+        };
+        state.search.replace_text("producto");
+        state.explore_biz_query.replace_text("cafeteria");
+        assert!(state.results.businesses(&state).is_empty());
+        let stores: Vec<_> = (0..120)
+            .map(|i| catalog::LocalBusinessInput {
+                name: format!("Cafetería {i}"),
+                category: "Prueba".into(),
+                address: String::new(),
+                prep_minutes: 0,
+                rating_avg: 0.0,
+                rating_count: 0,
+                lat: 9.99,
+                lng: -83.03,
+                image_url: None,
+            })
+            .collect();
+        catalog::set_local(&stores, &[]);
+        let first = catalog::business_base();
+        let last = first + stores.len() - 1;
+        let matches = state.results.businesses(&state);
+        assert_eq!(matches.len(), 120, "catalog updates invalidate the picker");
+        assert_eq!(matches.last().unwrap().0, last);
+        let env = rune::Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut rt = rune::Runtime::new(state, picker, (212.0, 240.0), env);
+        rt.frame(0.0);
+        let first_key = format!("explore-biz-{first}");
+        let last_key = format!("explore-biz-{last}");
+        assert!(rt.find(&first_key).is_some());
+        assert!(rt.find(&last_key).is_none());
+        rt.click("explore-biz-query");
+        for key in [Key::Down, Key::End] {
+            rt.key(KeyEvent::from(key));
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        assert!(rt.find(&last_key).is_some());
+        assert!(rt.find(&first_key).is_none());
+        assert_eq!(rt.state.business_filter, None, "navigation only moves focus");
+        assert_eq!(rt.state.explore_limit, 48);
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.key_up(KeyEvent::from(Key::Enter));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.business_filter, Some(last));
+        assert_eq!(rt.state.explore_limit, PAGE_SIZE);
+        assert_eq!(rt.state.search.text.as_str(), "producto");
+        rt.click("explore-biz-clear");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("explore-biz-0").is_some());
+        assert_eq!(rt.state.business_filter, Some(last));
+        rt.paste("sin coincidencias");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("explore-biz-empty").is_some());
+        assert_eq!(rt.state.business_filter, Some(last));
+        catalog::set_local(&[], &[]);
     }
 
     #[test]
