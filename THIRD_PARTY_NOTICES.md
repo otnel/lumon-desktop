@@ -112,8 +112,9 @@ Rune bundles `Inter-Regular.ttf`, `Inter-Medium.ttf`, and
 #### OpenMono (bundled app typeface)
 
 `src/main.rs` passes five upright OpenMono TTF files from
-`assets/fonts/` to Rune's `AppSpec::fonts` and names OpenMono for both the
-sans and mono slots, replacing Rune's built-in Inter faces at runtime.
+`assets/fonts/` to Rune's `AppSpec::fonts` and uses OpenMono as the default
+sans and mono interface family, replacing Rune's built-in Inter faces at
+runtime unless the user chooses another bundled or installed font in Ajustes.
 
 - **Copyright:** Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis,
   belleve@typeof.net); Copyright (c) 2025, Ahmed Hatem; Copyright (c) 2026,
@@ -130,7 +131,8 @@ sans and mono slots, replacing Rune's built-in Inter faces at runtime.
 The landing wordmark uses `Family::Named("Space Grotesk")` with the bundled
 variable TTF `assets/fonts/SpaceGrotesk.ttf` (obtained from
 `google/fonts` `ofl/spacegrotesk/SpaceGrotesk[wght].ttf` on 2026-12-26).
-No other text uses it; the rest of the app is OpenMono.
+It is also offered as an optional bundled interface font in Ajustes; the
+default interface typeface remains OpenMono.
 
 - **Copyright:** Copyright 2020 The Space Grotesk Project Authors
   (<https://github.com/floriankarsten/space-grotesk>).

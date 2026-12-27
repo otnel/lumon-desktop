@@ -17,8 +17,8 @@ open-source software; these acknowledgements do not change any license.
   `705c95710c6ed650dcb5888081542f3efbd27a1e`
   ([github.com/anomalyco/rune](https://github.com/anomalyco/rune)).
 - **Anomaly and the OpenMono contributors** - thank you for the OpenMono
-  typeface, the monospace family that sets LUMON Desktop under the SIL Open
-  Font License 1.1 (bundled in `assets/fonts/`, with its license text)
+  typeface, the monospace family that sets LUMON Desktop by default under the
+  SIL Open Font License 1.1 (bundled in `assets/fonts/`, with its license text)
   ([github.com/anomalyco/openmono](https://github.com/anomalyco/openmono)).
 - **The Space Grotesk Project Authors** - thank you for the Space Grotesk
   display typeface that sets the landing wordmark under the SIL Open Font

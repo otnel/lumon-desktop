@@ -320,6 +320,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(reset) = s.disclosure.confirmation {
         root = root.child(crate::settings::reset_dialog(reset, &t));
     }
+    if s.font_picker_open {
+        root = root.child(crate::settings::font_picker_dialog(s, &t, cx.window_height()));
+    }
     if s.command_open {
         root = root.child(palette::command_palette(s, &t));
     }

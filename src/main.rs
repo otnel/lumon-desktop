@@ -15,6 +15,7 @@ mod deals;
 mod dev_env;
 mod explore;
 mod fleet_node;
+mod fonts;
 mod home;
 mod icons;
 mod index;
@@ -160,6 +161,11 @@ pub struct State {
     pub reduce_motion: bool,
     /// Renderer preference for the next launch: automatic or CPU-only.
     pub renderer_mode: persistence::RendererMode,
+    /// Interface font family (OpenMono by default, or any bundled/installed family).
+    pub font_family: String,
+    /// Session-only font picker modal and its search draft.
+    pub font_picker_open: bool,
+    pub font_query: TextEdit,
     /// Most recently opened product indices (newest first, max 8, session-local).
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
@@ -264,6 +270,9 @@ impl Default for State {
             only_favorites: false,
             reduce_motion: false,
             renderer_mode: persistence::RendererMode::Auto,
+            font_family: fonts::DEFAULT_FONT_FAMILY.to_string(),
+            font_picker_open: false,
+            font_query: TextEdit::default(),
             recent: Vec::new(),
             business_view: None,
             chat_collapsed: false,
@@ -353,6 +362,8 @@ impl State {
         self.agency.role_view = agency_ops::FleetRole::Owner;
         agency_ops::close_all_modals(self);
         self.fleet.clear_secret();
+        self.font_picker_open = false;
+        self.font_query.replace_text("");
         self.search.replace_text("");
         self.draft.replace_text("");
     }
@@ -738,11 +749,19 @@ fn main() {
         }
     };
 
+    let startup_font = if rune::is_headless() {
+        fonts::DEFAULT_FONT_FAMILY.to_string()
+    } else {
+        persistence::startup_font_family()
+    };
+    let startup_family: &'static str =
+        Box::leak(fonts::css_family(&startup_font).into_boxed_str());
+
     let app = rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
         scenes: SCENES,
         fonts: BUNDLED_FONTS,
-        families: ("OpenMono", "OpenMono"),
+        families: (startup_family, startup_family),
         setup: Some(|s, waker| {
             s.photos = Some(Photos::load(waker));
             // Headless snapshots and scripted runs must start from a clean
@@ -1241,6 +1260,11 @@ mod tests {
         rt.click(key);
     }
 
+    fn scroll_settings(rt: &mut Runtime<State>, y: f32) {
+        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, y));
+        rt.frame(1.0 / 60.0);
+    }
+
     fn scroll_home(rt: &mut Runtime<State>, dy: f32) {
         rt.set_wheel_glide(false);
         rt.wheel(640.0, 400.0, dy);
@@ -1405,6 +1429,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        scroll_settings(&mut rt, 700.0);
         press(&mut rt, "settings-clear-session");
         assert!(rt.find("settings-reset-dialog").is_some());
         press(&mut rt, "settings-reset-cancel");
@@ -1448,6 +1473,7 @@ mod tests {
                 theme_style: theme::ThemeStyle::Color,
                 appearance: theme::Appearance::Dark,
                 reduce_motion: true,
+                font_family: "Inter".to_string(),
                 user_location: Some(location::UserLocation {
                     label: "Casa".to_string(),
                     lat: 9.9912,
@@ -1462,12 +1488,14 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        scroll_settings(&mut rt, 700.0);
         assert!(rt.find("settings-reset-prefs").is_some());
         press(&mut rt, "settings-reset-prefs");
         press(&mut rt, "settings-confirm-reset");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         assert_eq!(rt.state.appearance, theme::Appearance::System);
         assert!(!rt.state.reduce_motion);
+        assert_eq!(rt.state.font_family, fonts::DEFAULT_FONT_FAMILY);
         assert!(rt.state.user_location.is_none());
         assert_eq!(rt.state.sort, 0);
         assert!(rt.state.favorites.is_empty());
@@ -1541,6 +1569,54 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         press(&mut rt, "appearance-light");
         assert_eq!(rt.state.appearance, theme::Appearance::Light);
+    }
+
+    #[test]
+    fn settings_font_picker_lists_applies_filters_and_resets() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-font-row").is_some());
+        assert!(rt.find("settings-font-open").is_some());
+        assert_eq!(rt.state.font_family, fonts::DEFAULT_FONT_FAMILY);
+
+        press(&mut rt, "settings-font-open");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-font-dialog").is_some());
+        assert!(rt.find("settings-font-search").is_some());
+        assert!(rt.find("settings-font-option-0").is_some());
+        assert!(rt.find("settings-font-option-1").is_some());
+        press(&mut rt, "settings-font-option-1");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.font_family, "Inter");
+        assert!(!rt.state.font_picker_open);
+        assert!(rt.find("settings-font-dialog").is_none());
+
+        press(&mut rt, "settings-font-open");
+        rt.frame(1.0 / 60.0);
+        rt.update(|state, _| state.font_query.replace_text("fuente-que-no-existe"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-font-empty").is_some());
+        rt.update(|state, _| state.font_query.replace_text("Space Grotesk"));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "settings-font-option-0");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.font_family, "Space Grotesk");
+
+        press(&mut rt, "settings-font-open");
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "settings-font-default");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.font_family, fonts::DEFAULT_FONT_FAMILY);
+        assert!(!rt.state.font_picker_open);
+        assert!(rt.find("settings-font-dialog").is_none());
     }
 
     #[test]
@@ -4043,6 +4119,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        scroll_settings(&mut rt, 700.0);
         press(&mut rt, "settings-clear-session");
         press(&mut rt, "settings-confirm-reset");
         assert!(rt.state.agency.invite_modal.is_none());
@@ -4074,6 +4151,7 @@ mod tests {
             env_dark(),
         );
         prefs_rt.frame(0.0);
+        scroll_settings(&mut prefs_rt, 700.0);
         press(&mut prefs_rt, "settings-reset-prefs");
         press(&mut prefs_rt, "settings-confirm-reset");
         assert!(prefs_rt.state.agency.invites.is_empty());
@@ -4379,8 +4457,7 @@ mod tests {
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("settings-map-card").is_some());
-        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 420.0));
-        rt.frame(1.0 / 60.0);
+        scroll_settings(&mut rt, 1100.0);
 
         press(&mut rt, "settings-map-layer-streets");
         assert_eq!(rt.state.map_layer, map_tiles::MapLayer::Streets);
@@ -4611,6 +4688,7 @@ mod tests {
         };
         let mut rt = Runtime::new(preview, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
+        scroll_settings(&mut rt, 700.0);
         assert!(rt.find("settings-clear-session").is_some());
         press(&mut rt, "settings-clear-session");
         press(&mut rt, "settings-confirm-reset");
@@ -4631,8 +4709,7 @@ mod tests {
         );
         rt.frame(0.0);
         assert!(rt.find("settings-user-location").is_some());
-        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 520.0));
-        rt.frame(1.0 / 60.0);
+        scroll_settings(&mut rt, 1000.0);
         press(&mut rt, "user-location-change");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("location-dialog").is_some(), "modal mounted for Courier admin");

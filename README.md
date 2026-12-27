@@ -320,7 +320,11 @@ no sample fleet in product builds.
   `session.txt`, `email-outbox.txt`) with salted PBKDF2-HMAC-SHA-256 password
   digests and a local verification-code preview. It is not the interactive
   production auth path.
-- **Ajustes:** theme style, appearance, motion (Sistema/Reducido), map card
+- **Ajustes:** single stacked preferences column (full-width cards with
+  label/description rows + right-aligned controls and hairline dividers).
+  Theme card includes appearance, motion, **font picker** (OpenMono default;
+  searchable list of bundled + installed system fonts, applied instantly and
+  persisted as `font_family`), and style; map card
   (layer, follow mode, initial detail, refresh interval, user location),
   Rendimiento card (Automático / Solo CPU renderer preference and live
   CPU/GPU status from the active adapter, applied on restart), Updates card
@@ -333,9 +337,10 @@ no sample fleet in product builds.
   the CPU on GPU-less Windows machines (no WARP-only handover). "Solo CPU"
   forces `CpuFirst::Only` on the next launch (`renderer=cpu` in prefs); the
   update transition falls back to an instant cut when no GPU compositor runs.
-- **Persistence:** theme, appearance, motion, renderer preference, user location,
-  map layer/detail/auto-fit/refresh, sort, favorites, onboarding, auto-update,
-  local merchant records, and local Fleet console records persist in
+- **Persistence:** theme, appearance, motion, interface font family, renderer
+  preference, user location, map layer/detail/auto-fit/refresh, sort,
+  favorites, onboarding, auto-update, local merchant records, and local Fleet
+  console records persist in
   `%APPDATA%\lumon-desktop\prefs.txt` (sanitized and capped). Cart, checkout
   drafts, orders, chat messages, notifications, progress, and downloaded paths
   are session-local. Legacy manual courier/sample keys are ignored on load.
@@ -375,6 +380,10 @@ no sample fleet in product builds.
   **Ultramar** (`Color`, Electric Ultramarine), **Esmeralda**, **Atardecer**,
   and **Violeta**, each with dark and light appearance; **Apariencia**
   (Sistema / Claro / Oscuro) is a separate axis.
+- **Tipografía:** OpenMono (SIL OFL 1.1) is the default UI family; **Ajustes →
+  Tema → Fuente** opens a searchable picker with the bundled families
+  (OpenMono, Inter, Space Grotesk) and installed system fonts. Choosing one
+  applies it immediately and persists `font_family` for the next launch.
 - **Quiet Interface:** one page title, one section title, hierarchy from size
   and weight, one accent action per region, selected controls using
   `accent_soft` + `accent_text` + hairline, tonal depth with 1 px hairlines

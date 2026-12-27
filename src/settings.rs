@@ -1,17 +1,18 @@
-//! Ajustes (Cliente) — tema, perfil, sesión, atajos y datos.
+//! Ajustes — tema, perfil, sesión, atajos y datos.
 //!
-//! Compact two-column layout: every row is a title + action, no prose.
+//! Single stacked column: every section is a full-width card whose settings
+//! are label + description rows with the control aligned on the right,
+//! separated by hairlines (like a preferences page).
 
-use rune::{Color, El, Icon, ScrollSpec, col, el, icon, row, text};
+use rune::{Align, Color, El, Icon, ScrollSpec, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::location;
 use crate::icons::{
-    BAG_ICON, CHECK_ICON, COMMAND_ICON, COMPASS_ICON, INFO_ICON, LAYERS_ICON, MAP_PIN_ICON,
-    MONITOR_ICON, MOON_ICON, PALETTE_ICON, REPEAT_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
-    TRASH_ICON, USER_ICON,
+    CHECK_ICON, CHEVRON_DOWN_ICON, COMMAND_ICON, INFO_ICON, LAYERS_ICON, MONITOR_ICON, MOON_ICON,
+    PALETTE_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SUN_ICON, TRASH_ICON, USER_ICON,
 };
 use crate::map_tiles::{MapDetail, MapLayer};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
@@ -33,6 +34,12 @@ fn dismiss_reset(s: &mut State, tx: &mut rune::Tx) {
     tx.focus_when_shown(key, true);
 }
 
+fn close_font_picker(state: &mut State, tx: &mut rune::Tx) {
+    state.font_picker_open = false;
+    state.font_query.replace_text("");
+    tx.focus_when_shown("settings-font-open", true);
+}
+
 fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
     let Some(reset) = state.disclosure.confirmation.take() else {
         return;
@@ -43,6 +50,10 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.appearance = Appearance::System;
             state.reduce_motion = false;
             state.renderer_mode = crate::persistence::RendererMode::Auto;
+            state.font_family = crate::fonts::DEFAULT_FONT_FAMILY.to_string();
+            state.font_picker_open = false;
+            state.font_query.replace_text("");
+            crate::fonts::apply(tx, crate::fonts::DEFAULT_FONT_FAMILY);
             state.map_layer = MapLayer::Minimal;
             state.map_detail = MapDetail::Neighborhood;
             state.map_auto_fit = true;
@@ -105,6 +116,8 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.agency.incident_modal = None;
             state.agency.incident_detail = None;
             state.agency.confirm_modal = None;
+            state.font_picker_open = false;
+            state.font_query.replace_text("");
             state.command_query.replace_text("");
             state.toasts.clear();
             toasts::push(
@@ -188,6 +201,227 @@ pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
         .child(dialog)
 }
 
+fn font_option_row(
+    index: usize,
+    option: &crate::fonts::FontOption,
+    current: &str,
+    t: &Tokens,
+) -> El {
+    let selected = current.eq_ignore_ascii_case(&option.name);
+    let name = option.name.clone();
+    let meta = if option.bundled {
+        "Incluida"
+    } else if option.monospace {
+        "Sistema · Monoespaciada"
+    } else {
+        "Sistema"
+    };
+    let mut row_el = row()
+        .key(format!("settings-font-option-{index}"))
+        .role("radio")
+        .label(format!("Usar fuente {}", option.name))
+        .checked(selected)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, t.focus)
+        .w_full()
+        .min_w(0.0)
+        .h(42.0)
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(10.0)
+        .fill(if selected { t.accent_soft } else { t.panel })
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .hover(t.hover)
+        .press(t.press)
+        .hover_fill(if selected { t.accent_wash } else { t.control_strong })
+        .press_fill(if selected { t.accent_wash } else { t.control_strong })
+        .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+            crate::fonts::apply(tx, &name);
+            state.font_family = name.clone();
+            close_font_picker(state, tx);
+        })
+        .child(
+            text(option.name.clone())
+                .font(theme::CARD_TITLE)
+                .color(t.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            text(meta)
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        );
+    if selected {
+        row_el = row_el.child(icon(&CHECK_ICON, 14.0).color(t.accent_text));
+    } else {
+        row_el = row_el.child(el().size(14.0, 14.0));
+    }
+    interactive(row_el)
+}
+
+/// Font picker modal: searchable list of bundled and installed system families.
+/// Choosing a row applies the family immediately and closes the modal.
+pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
+    use crate::ui::{ButtonSize, ButtonTone, button_tx};
+
+    let query = s.font_query.text.trim().to_lowercase();
+    let matches: Vec<&crate::fonts::FontOption> = crate::fonts::available_fonts()
+        .iter()
+        .filter(|option| query.is_empty() || option.name.to_lowercase().contains(&query))
+        .collect();
+    let total = matches.len();
+    let mut list = col()
+        .key("settings-font-list")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(4.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(12.0);
+    if matches.is_empty() {
+        list = list.child(
+            text(format!(
+                "Sin fuentes para \"{}\".",
+                s.font_query.text.trim()
+            ))
+            .key("settings-font-empty")
+            .font(theme::CAPTION)
+            .color(t.text_secondary)
+            .wrap()
+            .py(18.0),
+        );
+    } else {
+        for (idx, option) in matches.iter().enumerate() {
+            list = list.child(font_option_row(idx, option, &s.font_family, t));
+        }
+    }
+
+    let default_active = s
+        .font_family
+        .eq_ignore_ascii_case(crate::fonts::DEFAULT_FONT_FAMILY);
+    let reset = button_tx(
+        "settings-font-default",
+        format!("Usar {}", crate::fonts::DEFAULT_FONT_FAMILY),
+        Some(&REPEAT_ICON),
+        ButtonTone::Secondary,
+        ButtonSize::Compact,
+        default_active.then_some("Ya usas OpenMono"),
+        t,
+        |state: &mut State, tx: &mut rune::Tx| {
+            crate::fonts::apply(tx, crate::fonts::DEFAULT_FONT_FAMILY);
+            state.font_family = crate::fonts::DEFAULT_FONT_FAMILY.to_string();
+            close_font_picker(state, tx);
+        },
+    );
+    let close = button_tx(
+        "settings-font-close",
+        "Cerrar",
+        None,
+        ButtonTone::Quiet,
+        ButtonSize::Compact,
+        None,
+        t,
+        close_font_picker,
+    );
+    let dialog_height = (window_h - 40.0).clamp(360.0, 620.0);
+    let dialog = col()
+        .key("settings-font-dialog")
+        .role("dialog")
+        .label("Elegir fuente")
+        .w(560.0)
+        .h(dialog_height)
+        .radius(crate::ui::DIALOG_RADIUS)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
+        .modal_tx(true, close_font_picker)
+        .on_escape(close_font_picker)
+        .padding(20.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text("Fuente de la interfaz")
+                                .font(theme::SECTION_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text(format!("Actual: {}", s.font_family))
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary)
+                                .truncate(),
+                        ),
+                )
+                .child(close),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(42.0)
+                .px(12.0)
+                .gap(8.0)
+                .center_y()
+                .radius(crate::ui::CONTROL_RADIUS)
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(icon(&SEARCH_ICON, 15.0).color(t.text_secondary))
+                .child(
+                    text_input(&s.font_query, theme::BODY)
+                        .key("settings-font-search")
+                        .label("Buscar fuente")
+                        .placeholder("Buscar fuente…", t.text_secondary)
+                        .color(t.text)
+                        .align_y(Align::Center)
+                        .single_line()
+                        .autofocus()
+                        .focus_ring(1.5, 1.0, t.focus)
+                        .grow(1.0)
+                        .shrink()
+                        .h(38.0)
+                        .on_edit(|state: &mut State| &mut state.font_query),
+                ),
+        )
+        .child(list)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(
+                    text(format!("{total} fuentes"))
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary),
+                )
+                .child(reset),
+        );
+
+    row()
+        .key("settings-font-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(t.scrim)
+        .child(dialog)
+}
+
 fn style_label(style: ThemeStyle) -> &'static str {
     match style {
         ThemeStyle::Mono => "Monocromo",
@@ -241,40 +475,14 @@ pub fn settings_panel(
                 ),
         )
         .child(theme_card(s, t))
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .min_w(320.0)
-                .gap(12.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(300.0)
-                        .gap(12.0)
-                        .child(update_card(s, t))
-                        .child(profile_card(s, t)),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(300.0)
-                        .gap(12.0)
-                        .child(security_card(s, t))
-                        .child(session_card(s, t)),
-                ),
-        )
+        .child(update_card(s, t))
+        .child(profile_card(s, t))
+        .child(security_card(s, t))
+        .child(session_card(s, t))
         .child(map_card(s, t))
         .child(renderer_card(s, adapter, t))
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .min_w(320.0)
-                .gap(12.0)
-                .child(shortcuts_card(t).grow(1.0))
-                .child(data_card(s, t).grow(1.0)),
-        );
+        .child(shortcuts_card(t))
+        .child(data_card(s, t));
 
     panel_shell("panel-left", t).child(scroll)
 }
@@ -285,7 +493,7 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .w_full()
         .min_w(0.0)
         .padding(14.0)
-        .gap(8.0)
+        .gap(0.0)
         .radius(14.0)
         .fill(t.control)
         .border(1.0, t.panel_border)
@@ -298,12 +506,69 @@ fn card_header(key: &'static str, glyph: &'static Icon, title: &'static str, t: 
         .w_full()
         .center_y()
         .gap(8.0)
+        .pb(6.0)
         .child(icon(glyph, 15.0).color(t.text_secondary))
         .child(text(title).font(theme::PANEL_TITLE).color(t.text))
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
-    el().key(key).w_full().h(1.0).fill(t.divider)
+    el().key(key).w_full().h(1.0).fill(t.panel_border)
+}
+
+/// A preferences row: label + description on the left, control on the right.
+fn setting_row_el(
+    key: &'static str,
+    title: impl Into<String>,
+    description: El,
+    control: El,
+    t: &Tokens,
+) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .gap(18.0)
+        .py(8.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(title.into())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text),
+                )
+                .child(description),
+        )
+        .child(control)
+}
+
+fn setting_desc(description: impl Into<String>, t: &Tokens) -> El {
+    text(description.into())
+        .font(theme::CAPTION)
+        .color(t.text_secondary)
+        .wrap()
+}
+
+fn setting_row(
+    key: &'static str,
+    title: impl Into<String>,
+    description: impl Into<String>,
+    control: El,
+    t: &Tokens,
+) -> El {
+    setting_row_el(key, title, setting_desc(description, t), control, t)
+}
+
+fn setting_value(value: String, t: &Tokens) -> El {
+    text(value.clone())
+        .font(theme::CARD_TITLE)
+        .color(t.text)
+        .truncate()
+        .help_when_truncated(value)
 }
 
 fn pill(
@@ -517,7 +782,7 @@ fn theme_swatch(
         .press_on_return()
         .focus_ring(2.0, 2.0, t.focus)
         .grow(1.0)
-        .min_w(120.0)
+        .min_w(112.0)
         .gap(7.0)
         .padding(8.0)
         .radius(12.0)
@@ -554,21 +819,6 @@ fn theme_swatch(
                 )
                 .child(mark),
         )
-}
-
-fn map_cell(key: &'static str, title: &'static str, control: El, t: &Tokens) -> El {
-    col()
-        .key(key)
-        .grow(1.0)
-        .min_w(280.0)
-        .gap(8.0)
-        .padding(10.0)
-        .radius(12.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .child(text(title).font(theme::CARD_TITLE).color(t.text).truncate())
-        .child(control)
 }
 
 fn map_layer_key(layer: MapLayer) -> &'static str {
@@ -619,7 +869,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w_full();
+    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w(480.0);
 
     let detail_pills = MapDetail::ALL
         .iter()
@@ -646,7 +896,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w_full();
+    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w(360.0);
 
     let follow_control = segmented_track(
         "map-follow-pills",
@@ -686,7 +936,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
         ],
         t,
     )
-    .w_full();
+    .w(380.0);
 
     let sync_pills = [(5u8, "5 s"), (8, "8 s"), (20, "20 s"), (0, "Solo con Actualizar")]
         .into_iter()
@@ -706,7 +956,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w_full();
+    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w(480.0);
 
     let advanced = pill(
         "settings-map-advanced",
@@ -726,54 +976,102 @@ fn map_card(s: &State, t: &Tokens) -> El {
             state.map_advanced_open = !state.map_advanced_open;
         },
     );
-    let mut card_col = card("settings-map-card", t)
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(0.0)
+        .child(setting_row(
+            "settings-map-layer",
+            "Estilo del mapa",
+            "Aspecto visual del mapa y sus etiquetas.",
+            layer_control,
+            t,
+        ));
+    if s.role == crate::Role::CourierAdmin {
+        body = body
+            .child(hairline("settings-map-divider-layer", t))
+            .child(setting_row(
+                "settings-map-follow",
+                "Seguir a los couriers",
+                "Ajusta la vista para mostrar a todo el equipo o muévete libremente.",
+                follow_control,
+                t,
+            ))
+            .child(hairline("settings-map-divider-follow", t))
+            .child(setting_row(
+                "settings-map-advanced-row",
+                "Opciones del mapa",
+                "Vista inicial, frecuencia de actualización y tu ubicación.",
+                advanced,
+                t,
+            ));
+        if s.map_advanced_open {
+            body = body
+                .child(hairline("settings-map-divider-advanced", t))
+                .child(setting_row(
+                    "settings-map-detail",
+                    "Vista inicial",
+                    "Zoom automático al abrir el mapa.",
+                    detail_control,
+                    t,
+                ))
+                .child(hairline("settings-map-divider-detail", t))
+                .child(setting_row(
+                    "settings-map-sync",
+                    "Actualizar posiciones",
+                    "Cada cuánto se refresca la ubicación de los couriers.",
+                    sync_control,
+                    t,
+                ));
+        }
+    }
+    let has_location = s.user_location.is_some();
+    let location_action = interactive(
+        row()
+            .key("user-location-change")
+            .role("button")
+            .label("Cambiar ubicación")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
+            .px(12.0)
+            .radius(crate::ui::CONTROL_RADIUS)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State| location::open_modal(state))
+            .child(
+                text(if has_location { "Cambiar" } else { "Definir" })
+                    .font(theme::TAB_LABEL)
+                    .color(t.text),
+            ),
+    );
+    let location_label = text(location::user_label(s))
+        .key("user-location-label")
+        .font(theme::CAPTION)
+        .color(t.text_secondary)
+        .truncate();
+
+    card("settings-map-card", t)
         .child(card_header(
             "settings-map-head",
             &LAYERS_ICON,
             "Mapa",
             t,
         ))
-        .child(map_cell(
-            "settings-map-layer",
-            "Estilo del mapa",
-            layer_control,
-            t,
-        ));
-    if s.role == crate::Role::CourierAdmin {
-        card_col = card_col
-            .child(map_cell(
-                "settings-map-follow",
-                "Seguir a los couriers",
-                follow_control,
-                t,
-            ))
-            .child(row().w_full().justify_end().child(advanced));
-        if s.map_advanced_open {
-            card_col = card_col
-                .child(map_cell(
-                    "settings-map-detail",
-                    "Vista inicial",
-                    detail_control,
-                    t,
-                ))
-                .child(map_cell(
-                    "settings-map-sync",
-                    "Actualizar posiciones",
-                    sync_control,
-                    t,
-                ));
-        }
-    }
-    card_col
+        .child(body)
         .child(hairline("settings-map-divider", t))
-        .child(
-            col()
-                .key("settings-user-location")
-                .w_full()
-                .gap(6.0)
-                .child(text("Tu ubicación").font(theme::CARD_TITLE).color(t.text))
-                .child(location::user_location_row(s, t)),
-        )
+        .child(setting_row_el(
+            "settings-user-location",
+            "Tu ubicación",
+            location_label,
+            location_action,
+            t,
+        ))
 }
 
 fn theme_card(s: &State, t: &Tokens) -> El {
@@ -873,6 +1171,88 @@ fn theme_card(s: &State, t: &Tokens) -> El {
     )
     .w(220.0);
 
+    let swatches = row()
+        .key("theme-style-pills")
+        .w(620.0)
+        .flex_wrap()
+        .justify_end()
+        .gap(8.0)
+        .child(theme_swatch(
+            "theme-mono",
+            "Monocromo",
+            ThemeStyle::Mono,
+            s.theme_style == ThemeStyle::Mono,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
+        ))
+        .child(theme_swatch(
+            "theme-color",
+            "Ultramar",
+            ThemeStyle::Color,
+            s.theme_style == ThemeStyle::Color,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Color),
+        ))
+        .child(theme_swatch(
+            "theme-emerald",
+            "Esmeralda",
+            ThemeStyle::Emerald,
+            s.theme_style == ThemeStyle::Emerald,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
+        ))
+        .child(theme_swatch(
+            "theme-sunset",
+            "Atardecer",
+            ThemeStyle::Sunset,
+            s.theme_style == ThemeStyle::Sunset,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
+        ))
+        .child(theme_swatch(
+            "theme-violet",
+            "Violeta",
+            ThemeStyle::Violet,
+            s.theme_style == ThemeStyle::Violet,
+            t,
+            |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
+        ));
+
+    let font_button = interactive(
+        row()
+            .key("settings-font-open")
+            .role("button")
+            .label("Cambiar fuente")
+            .help("Elegir fuente de la interfaz")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w(220.0)
+            .h(32.0)
+            .px(12.0)
+            .gap(8.0)
+            .center_y()
+            .radius(crate::ui::CONTROL_RADIUS)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(|state: &mut State, _tx: &mut rune::Tx| {
+                state.font_picker_open = true;
+                state.font_query.replace_text("");
+            })
+            .child(
+                text(s.font_family.clone())
+                    .font(theme::TAB_LABEL)
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(icon(&CHEVRON_DOWN_ICON, 13.0).color(t.text_secondary)),
+    );
+
     card("settings-theme-card", t)
         .child(
             row()
@@ -881,6 +1261,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .justify_between()
                 .gap(8.0)
+                .pb(6.0)
                 .child(
                     row()
                         .center_y()
@@ -890,75 +1271,37 @@ fn theme_card(s: &State, t: &Tokens) -> El {
                 )
                 .child(reset),
         )
-        .child(
-            row()
-                .key("settings-appearance-row")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .child(text("Apariencia").font(theme::CARD_TITLE).color(t.text))
-                .child(appearance),
-        )
+        .child(setting_row(
+            "settings-appearance-row",
+            "Apariencia",
+            "Claro, oscuro o según tu sistema.",
+            appearance,
+            t,
+        ))
         .child(hairline("settings-theme-divider-1", t))
-        .child(
-            row()
-                .key("settings-motion-row")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .child(text("Movimiento").font(theme::CARD_TITLE).color(t.text))
-                .child(motion),
-        )
+        .child(setting_row(
+            "settings-motion-row",
+            "Movimiento",
+            "Reduce las animaciones de la interfaz.",
+            motion,
+            t,
+        ))
         .child(hairline("settings-theme-divider-2", t))
-        .child(
-            row()
-                .key("theme-style-pills")
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(theme_swatch(
-                    "theme-mono",
-                    "Monocromo",
-                    ThemeStyle::Mono,
-                    s.theme_style == ThemeStyle::Mono,
-                    t,
-                    |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
-                ))
-                .child(theme_swatch(
-                    "theme-color",
-                    "Ultramar",
-                    ThemeStyle::Color,
-                    s.theme_style == ThemeStyle::Color,
-                    t,
-                    |state: &mut State| state.set_theme_style(ThemeStyle::Color),
-                ))
-                .child(theme_swatch(
-                    "theme-emerald",
-                    "Esmeralda",
-                    ThemeStyle::Emerald,
-                    s.theme_style == ThemeStyle::Emerald,
-                    t,
-                    |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
-                ))
-                .child(theme_swatch(
-                    "theme-sunset",
-                    "Atardecer",
-                    ThemeStyle::Sunset,
-                    s.theme_style == ThemeStyle::Sunset,
-                    t,
-                    |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
-                ))
-                .child(theme_swatch(
-                    "theme-violet",
-                    "Violeta",
-                    ThemeStyle::Violet,
-                    s.theme_style == ThemeStyle::Violet,
-                    t,
-                    |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
-                )),
-        )
+        .child(setting_row(
+            "settings-font-row",
+            "Fuente",
+            "Tipografía de la interfaz; se aplica al instante.",
+            font_button,
+            t,
+        ))
+        .child(hairline("settings-theme-divider-3", t))
+        .child(setting_row(
+            "theme-style-row",
+            "Estilo",
+            "Paleta de colores de la aplicación.",
+            swatches,
+            t,
+        ))
 }
 
 fn update_card(s: &State, t: &Tokens) -> El {
@@ -993,6 +1336,14 @@ fn update_card(s: &State, t: &Tokens) -> El {
             |state: &mut State, tx: &mut rune::Tx| crate::updater::check_now(state, tx),
         )
     };
+    let status_desc = text(status)
+        .font(theme::CAPTION)
+        .color(if s.updater.status == crate::updater::UpdaterStatus::Error {
+            t.danger
+        } else {
+            t.text_secondary
+        })
+        .wrap();
     let mut card = card("settings-update-card", t)
         .child(card_header(
             "settings-update-head",
@@ -1000,43 +1351,21 @@ fn update_card(s: &State, t: &Tokens) -> El {
             "Actualizaciones",
             t,
         ))
-        .child(meta_row(
+        .child(setting_row(
             "settings-update-current",
-            &INFO_ICON,
             "Versión actual",
-            format!("v{}", crate::updater::current_version()),
+            "Versión instalada de LUMON Desktop.",
+            setting_value(format!("v{}", crate::updater::current_version()), t),
             t,
         ))
-        .child(
-            row()
-                .key("settings-update-status-row")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(
-                            text("Estado")
-                                .font(theme::CARD_TITLE)
-                                .color(t.text),
-                        )
-                        .child(
-                            text(status)
-                                .font(theme::CHIP_SUB)
-                                .color(if s.updater.status == crate::updater::UpdaterStatus::Error {
-                                    t.danger
-                                } else {
-                                    t.text_secondary
-                                })
-                                .wrap(),
-                        ),
-                )
-                .child(action),
-        );
+        .child(hairline("settings-update-divider-1", t))
+        .child(setting_row_el(
+            "settings-update-status-row",
+            "Estado",
+            status_desc,
+            action,
+            t,
+        ));
     if s.updater.status == crate::updater::UpdaterStatus::Downloading {
         let fraction = s.updater.progress_fraction().clamp(0.01, 0.99);
         card = card.child(
@@ -1044,6 +1373,7 @@ fn update_card(s: &State, t: &Tokens) -> El {
                 .key("settings-update-progress")
                 .w_full()
                 .h(6.0)
+                .my(8.0)
                 .radius(3.0)
                 .fill(t.control_strong)
                 .child(el().h_full().grow(fraction).radius(3.0).fill(t.accent))
@@ -1055,18 +1385,25 @@ fn update_card(s: &State, t: &Tokens) -> El {
             text(error.to_string())
                 .font(theme::CHIP_SUB)
                 .color(t.danger)
-                .wrap(),
+                .wrap()
+                .py(6.0),
         );
     }
-    card.child(crate::merchant_ui::toggle_row(
-        "settings-auto-update",
-        "Actualizaciones automáticas",
-        "Al iniciar y cada 6 horas; solo versiones firmadas.",
-        s.updater.auto_check,
-        false,
-        t,
-        |state: &mut State| state.updater.auto_check = !state.updater.auto_check,
-    ))
+    card.child(hairline("settings-update-divider-2", t))
+        .child(setting_row(
+            "settings-auto-update-row",
+            "Actualizaciones automáticas",
+            "Al iniciar y cada 6 horas; solo versiones firmadas.",
+            crate::merchant_ui::toggle_switch(
+                "settings-auto-update",
+                "Actualizaciones automáticas",
+                s.updater.auto_check,
+                false,
+                t,
+                |state: &mut State| state.updater.auto_check = !state.updater.auto_check,
+            ),
+            t,
+        ))
 }
 
 fn security_card(s: &State, t: &Tokens) -> El {
@@ -1121,44 +1458,13 @@ fn security_card(s: &State, t: &Tokens) -> El {
             "Seguridad",
             t,
         ))
-        .child(
-            row()
-                .key("settings-security-passkeys-row")
-                .w_full()
-                .min_w(0.0)
-                .padding(10.0)
-                .radius(12.0)
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .center_y()
-                .gap(10.0)
-                .child(
-                    el().size(34.0, 34.0)
-                        .radius(10.0)
-                        .fill(t.control)
-                        .center()
-                        .child(icon(&SHIELD_ICON, 16.0).color(t.text_secondary)),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(
-                            text("Passkeys y seguridad")
-                                .font(theme::CARD_TITLE)
-                                .color(t.text),
-                        )
-                        .child(
-                            text(detail)
-                                .font(theme::CAPTION)
-                                .color(t.text_secondary)
-                                .wrap(),
-                        ),
-                )
-                .child(action),
-        )
+        .child(setting_row(
+            "settings-security-passkeys-row",
+            "Passkeys y seguridad",
+            detail,
+            action,
+            t,
+        ))
 }
 
 fn profile_card(s: &State, t: &Tokens) -> El {
@@ -1211,93 +1517,34 @@ fn profile_card(s: &State, t: &Tokens) -> El {
             "Perfil",
             t,
         ))
-        .child(
-            row()
-                .key("settings-profile-row")
-                .w_full()
-                .grow(1.0)
-                .center_y()
-                .gap(10.0)
-                .child(
-                    el().key("settings-avatar")
-                        .size(40.0, 40.0)
-                        .radius(20.0)
-                        .fill(t.accent_soft)
-                        .center()
-                        .child(icon(&USER_ICON, 18.0).color(t.accent_text)),
-                )
-                .child(
-                    text(identity)
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .clip_x(),
-                )
-                .child(el().grow(1.0))
-                .child(action),
-        )
+        .child(setting_row(
+            "settings-profile-row",
+            "Cuenta",
+            identity,
+            action,
+            t,
+        ))
         .child(hairline("settings-profile-divider", t))
-        .child(
-            row()
-                .key("settings-onboarding-row")
-                .w_full()
-                .grow(1.0)
-                .center_y()
-                .gap(10.0)
-                .child(
-                    el().size(40.0, 40.0)
-                        .radius(10.0)
-                        .fill(t.control_strong)
-                        .center()
-                        .child(icon(&COMPASS_ICON, 18.0).color(t.text_secondary)),
-                )
-                .child(text("Introducción").font(theme::CARD_TITLE).color(t.text))
-                .child(el().grow(1.0))
-                .child(pill(
-                    "settings-onboarding",
-                    "Ver",
-                    "Ver introducción",
-                    None,
-                    t.text,
-                    false,
-                    true,
-                    None,
-                    t,
-                    |state: &mut State, _tx: &mut rune::Tx| {
-                        state.onboarding = true;
-                    },
-                )),
-        )
-}
-
-fn session_row(
-    key: &'static str,
-    glyph: &'static Icon,
-    title: &'static str,
-    destructive: bool,
-    enabled: bool,
-    action: El,
-    t: &Tokens,
-) -> El {
-    let (fg, tile) = if destructive && enabled {
-        (t.danger, t.danger_soft)
-    } else {
-        (t.text_secondary, t.control_strong)
-    };
-    row()
-        .key(key)
-        .w_full()
-        .center_y()
-        .gap(10.0)
-        .child(
-            el().size(34.0, 34.0)
-                .radius(10.0)
-                .fill(tile)
-                .center()
-                .child(icon(glyph, 16.0).color(fg)),
-        )
-        .child(text(title).font(theme::CARD_TITLE).color(t.text))
-        .child(el().grow(1.0))
-        .child(action)
+        .child(setting_row(
+            "settings-onboarding-row",
+            "Introducción",
+            "Vuelve a ver el recorrido inicial de LUMON.",
+            pill(
+                "settings-onboarding",
+                "Ver",
+                "Ver introducción",
+                None,
+                t.text,
+                false,
+                true,
+                None,
+                t,
+                |state: &mut State, _tx: &mut rune::Tx| {
+                    state.onboarding = true;
+                },
+            ),
+            t,
+        ))
 }
 
 fn session_card(s: &State, t: &Tokens) -> El {
@@ -1313,6 +1560,8 @@ fn session_card(s: &State, t: &Tokens) -> El {
     let prefs_dirty = s.theme_style != ThemeStyle::Mono
         || s.appearance != Appearance::System
         || s.reduce_motion
+        || s.renderer_mode != crate::persistence::RendererMode::Auto
+        || s.font_family != crate::fonts::DEFAULT_FONT_FAMILY
         || s.map_layer != MapLayer::Minimal
         || s.map_detail != MapDetail::Neighborhood
         || !s.map_auto_fit
@@ -1362,16 +1611,14 @@ fn session_card(s: &State, t: &Tokens) -> El {
     card("settings-session-card", t)
         .child(card_header(
             "settings-session-head",
-            &SHIELD_ICON,
+            &REPEAT_ICON,
             "Sesión",
             t,
         ))
-        .child(session_row(
+        .child(setting_row(
             "settings-session-filters",
-            &SLIDERS_ICON,
             "Restablecer filtros",
-            false,
-            filters_dirty,
+            "Limpia búsqueda, categoría, orden y filtros activos.",
             pill(
                 "settings-reset-filters",
                 "Restablecer",
@@ -1401,12 +1648,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
             t,
         ))
         .child(hairline("settings-session-divider-1", t))
-        .child(session_row(
+        .child(setting_row(
             "settings-session-cart",
-            &BAG_ICON,
             "Limpiar carrito",
-            false,
-            cart_dirty,
+            "Quita los productos del carrito actual.",
             pill(
                 "settings-clear-cart",
                 "Limpiar",
@@ -1425,12 +1670,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
             t,
         ))
         .child(hairline("settings-session-divider-prefs", t))
-        .child(session_row(
+        .child(setting_row(
             "settings-session-prefs",
-            &REPEAT_ICON,
             "Restablecer preferencias",
-            true,
-            prefs_dirty,
+            "Vuelve a los valores por defecto y borra datos locales de negocio y agencia.",
             pill(
                 "settings-reset-prefs",
                 "Restablecer",
@@ -1449,12 +1692,10 @@ fn session_card(s: &State, t: &Tokens) -> El {
             t,
         ))
         .child(hairline("settings-session-divider-2", t))
-        .child(session_row(
+        .child(setting_row(
             "settings-session-data",
-            &TRASH_ICON,
             "Borrar datos de sesión",
-            true,
-            session_dirty,
+            "Elimina carrito, pedidos, favoritos, avisos, historial y chat.",
             pill(
                 "settings-clear-session",
                 "Borrar",
@@ -1488,20 +1729,18 @@ fn keycap(label: &'static str, t: &Tokens) -> El {
         .child(text(label).font(theme::CHIP_SUB).color(t.text))
 }
 
-fn shortcut_row(label: &'static str, keys: &[&'static str], t: &Tokens) -> El {
+fn shortcut_row(
+    key: &'static str,
+    label: &'static str,
+    description: &'static str,
+    keys: &[&'static str],
+    t: &Tokens,
+) -> El {
     let mut keycaps = row().key("shortcut-keys").center_y().gap(4.0);
     for key in keys {
         keycaps = keycaps.child(keycap(key, t));
     }
-    row()
-        .key(format!("shortcut-{label}"))
-        .w_full()
-        .h(30.0)
-        .center_y()
-        .justify_between()
-        .gap(10.0)
-        .child(text(label).font(theme::CARD_TITLE).color(t.text))
-        .child(keycaps)
+    setting_row(key, label, description, keycaps, t)
 }
 
 fn shortcuts_card(t: &Tokens) -> El {
@@ -1512,41 +1751,47 @@ fn shortcuts_card(t: &Tokens) -> El {
             "Atajos",
             t,
         ))
-        .child(shortcut_row("Buscar y comandos", &["Ctrl", "K"], t))
-        .child(shortcut_row("Cerrar ventanas", &["Esc"], t))
-        .child(shortcut_row("Navegar", &["Tab"], t))
-        .child(shortcut_row("Activar", &["Enter"], t))
+        .child(shortcut_row(
+            "shortcut-search",
+            "Buscar y comandos",
+            "Abre la paleta de comandos.",
+            &["Ctrl", "K"],
+            t,
+        ))
+        .child(hairline("settings-shortcuts-divider-1", t))
+        .child(shortcut_row(
+            "shortcut-close",
+            "Cerrar ventanas",
+            "Cierra diálogos y paneles abiertos.",
+            &["Esc"],
+            t,
+        ))
+        .child(hairline("settings-shortcuts-divider-2", t))
+        .child(shortcut_row(
+            "shortcut-nav",
+            "Navegar",
+            "Recorre los controles de la pantalla.",
+            &["Tab"],
+            t,
+        ))
+        .child(hairline("settings-shortcuts-divider-3", t))
+        .child(shortcut_row(
+            "shortcut-enter",
+            "Activar",
+            "Confirma el control enfocado.",
+            &["Enter"],
+            t,
+        ))
 }
 
 fn meta_row(
     key: &'static str,
-    glyph: &'static Icon,
     label: &'static str,
+    description: &'static str,
     value: String,
     t: &Tokens,
 ) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(30.0)
-        .center_y()
-        .gap(10.0)
-        .child(
-            el().size(30.0, 30.0)
-                .radius(10.0)
-                .fill(t.control_strong)
-                .center()
-                .child(icon(glyph, 15.0).color(t.text_secondary)),
-        )
-        .child(text(label).font(theme::CARD_TITLE).color(t.text))
-        .child(el().grow(1.0))
-        .child(
-            text(&value)
-                .font(theme::CAPTION)
-                .color(t.text)
-                .truncate()
-                .help_when_truncated(value),
-        )
+    setting_row(key, label, description, setting_value(value, t), t)
 }
 
 /// Human-readable current renderer from Rune's live adapter identity:
@@ -1608,47 +1853,21 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
             "Rendimiento",
             t,
         ))
-        .child(
-            row()
-                .key("settings-renderer-row")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .child(
-                    text("Motor gr\u{00e1}fico")
-                        .font(theme::CARD_TITLE)
-                        .color(t.text),
-                )
-                .child(mode),
-        )
-        .child(
-            row()
-                .key("settings-renderer-status")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(
-                    text("Renderizado actual")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary),
-                )
-                .child(
-                    text(runtime.clone())
-                        .font(theme::CHIP_SUB)
-                        .color(t.text)
-                        .truncate()
-                        .help_when_truncated(runtime),
-                ),
-        )
-        .child(
-            text("Autom\u{00e1}tico usa la GPU si existe; si no, la CPU. El cambio se aplica al reiniciar LUMON.")
-                .key("settings-renderer-note")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary)
-                .wrap(),
-        )
+        .child(setting_row(
+            "settings-renderer-row",
+            "Motor gr\u{00e1}fico",
+            "Autom\u{00e1}tico usa la GPU si existe; si no, la CPU. El cambio se aplica al reiniciar LUMON.",
+            mode,
+            t,
+        ))
+        .child(hairline("settings-renderer-divider", t))
+        .child(setting_row(
+            "settings-renderer-status",
+            "Renderizado actual",
+            "Motor en uso en esta sesi\u{00f3}n.",
+            setting_value(runtime, t),
+            t,
+        ))
 }
 
 fn data_card(s: &State, t: &Tokens) -> El {
@@ -1656,46 +1875,50 @@ fn data_card(s: &State, t: &Tokens) -> El {
         .child(card_header("settings-data-head", &INFO_ICON, "Datos", t));
     if s.role == crate::Role::Cliente {
         data = data
-        .child(meta_row(
-            "settings-data-catalog",
-            &LAYERS_ICON,
-            "Catálogo",
-            format!(
-                "{} productos · {} categorías · {} negocios",
-                catalog::products().len(),
-                home::product_categories().len(),
-                catalog::businesses().len()
-            ),
-            t,
-        ));
+            .child(meta_row(
+                "settings-data-catalog",
+                "Cat\u{00e1}logo",
+                "Productos, categor\u{00ed}as y negocios del cat\u{00e1}logo local.",
+                format!(
+                    "{} productos \u{00b7} {} categor\u{00ed}as \u{00b7} {} negocios",
+                    catalog::products().len(),
+                    home::product_categories().len(),
+                    catalog::businesses().len()
+                ),
+                t,
+            ))
+            .child(hairline("settings-data-divider-catalog", t));
     }
-    data
-        .child(meta_row(
-            "settings-data-map",
-            &MAP_PIN_ICON,
-            "Mapa",
-            s.map_layer.attribution().to_string(),
-            t,
-        ))
-        .child(meta_row(
-            "settings-data-version",
-            &INFO_ICON,
-            "Versión",
-            format!("v{} · Rune", crate::updater::current_version()),
-            t,
-        ))
-        .child(meta_row(
-            "settings-data-license",
-            &SHIELD_ICON,
-            "Licencia",
-            "MIT + NOTICE · código disponible".to_string(),
-            t,
-        ))
-        .child(
-            text("Gracias a Rune, Anomaly, Inter, Lucide, OpenStreetMap, Esri y al ecosistema Rust. Créditos completos en ACKNOWLEDGEMENTS.md y THIRD_PARTY_NOTICES.md.")
-                .key("settings-data-credits")
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .wrap(),
-        )
+    data.child(meta_row(
+        "settings-data-map",
+        "Mapa",
+        "Atribuci\u{00f3}n de la capa de mapa actual.",
+        s.map_layer.attribution().to_string(),
+        t,
+    ))
+    .child(hairline("settings-data-divider-map", t))
+    .child(meta_row(
+        "settings-data-version",
+        "Versi\u{00f3}n",
+        "Versi\u{00f3}n instalada y motor de interfaz.",
+        format!("v{} \u{00b7} Rune", crate::updater::current_version()),
+        t,
+    ))
+    .child(hairline("settings-data-divider-version", t))
+    .child(meta_row(
+        "settings-data-license",
+        "Licencia",
+        "C\u{00f3}digo abierto con avisos de terceros.",
+        "MIT + NOTICE \u{00b7} c\u{00f3}digo disponible".to_string(),
+        t,
+    ))
+    .child(hairline("settings-data-divider-license", t))
+    .child(
+        text("Gracias a Rune, Anomaly, Inter, Lucide, OpenStreetMap, Esri y al ecosistema Rust. Cr\u{00e9}ditos completos en ACKNOWLEDGEMENTS.md y THIRD_PARTY_NOTICES.md.")
+            .key("settings-data-credits")
+            .font(theme::CAPTION)
+            .color(t.text_secondary)
+            .wrap()
+            .py(8.0),
+    )
 }

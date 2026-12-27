@@ -64,6 +64,28 @@ pub fn startup_renderer_mode() -> RendererMode {
         .unwrap_or_default()
 }
 
+fn decode_font_family(value: &str) -> Option<String> {
+    let value = value.trim();
+    let decoded = hex_decode(value).unwrap_or_else(|| value.to_string());
+    let clean = safe_text(&decoded, crate::fonts::FONT_FAMILY_MAX_CHARS);
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn font_family_in(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("font_family="))
+        .find_map(decode_font_family)
+}
+
+/// Interface font family read before the Rune app is built so the first frame
+/// uses the saved face. Missing or empty prefs fall back to OpenMono.
+pub fn startup_font_family() -> String {
+    prefs_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| font_family_in(&text))
+        .unwrap_or_else(|| crate::fonts::DEFAULT_FONT_FAMILY.to_string())
+}
+
 fn hex_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len() * 2);
     for byte in value.as_bytes() {
@@ -189,6 +211,7 @@ pub fn encode(s: &State) -> String {
         if s.reduce_motion { "reduced" } else { "system" }
     ));
     out.push_str(&format!("renderer={}\n", s.renderer_mode.key()));
+    out.push_str(&format!("font_family={}\n", hex_encode(&s.font_family)));
     out.push_str(&format!("map_layer={}\n", s.map_layer.key()));
     out.push_str(&format!("map_detail={}\n", s.map_detail.key()));
     out.push_str(&format!(
@@ -426,6 +449,11 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
             "renderer" => {
                 if let Some(mode) = parse_renderer_mode(&lower) {
                     state.renderer_mode = mode;
+                }
+            }
+            "font_family" => {
+                if let Some(family) = decode_font_family(value) {
+                    state.font_family = family;
                 }
             }
             "map_layer" => {
@@ -1213,6 +1241,36 @@ mod tests {
         };
         apply_text(&mut bogus, "renderer=warp\n");
         assert_eq!(bogus.renderer_mode, RendererMode::CpuOnly, "invalid ignored");
+    }
+
+    #[test]
+    fn font_family_preference_round_trips_and_parses_at_startup() {
+        let mut state = State::default();
+        state.font_family = "Segoe UI".to_string();
+        let encoded = encode(&state);
+        assert!(encoded.contains("font_family="));
+        let mut restored = State::default();
+        apply_text(&mut restored, &encoded);
+        assert_eq!(restored.font_family, "Segoe UI");
+
+        // Plain legacy-style values and whitespace are tolerated on read.
+        assert_eq!(
+            font_family_in("font_family=Consolas\n").as_deref(),
+            Some("Consolas")
+        );
+        let hex = hex_encode("Cascadia Mono");
+        assert_eq!(
+            font_family_in(&format!("font_family={hex}\n")).as_deref(),
+            Some("Cascadia Mono")
+        );
+        assert_eq!(font_family_in("font_family=   \n"), None);
+
+        let mut bad = State {
+            font_family: "Inter".to_string(),
+            ..State::default()
+        };
+        apply_text(&mut bad, "font_family=\n");
+        assert_eq!(bad.font_family, "Inter", "empty value ignored");
     }
 
     #[test]
