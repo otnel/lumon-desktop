@@ -2408,6 +2408,130 @@ mod tests {
     }
 
     #[test]
+    fn explore_layout_switch_keeps_the_page_and_product_actions() {
+        let state = State { selected: 1, ..State::default() };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-more");
+        press(&mut rt, "fav-0");
+        assert!(rt.state.favorites.contains(&0));
+        assert!(rt.state.product_view.is_none());
+        press(&mut rt, "explore-view-list");
+        assert!(rt.state.disclosure.explore_list);
+        assert_eq!(rt.state.explore_limit, 48);
+        assert!(rt.find("explore-product-0").is_some());
+        assert!(rt.find("quick-add-0").is_none());
+        press(&mut rt, "explore-view-grid");
+        assert_eq!(rt.state.explore_limit, 48);
+        press(&mut rt, "quick-add-0");
+        assert_eq!(rt.state.cart.len(), 1);
+        assert_eq!(rt.state.cart[0].product_idx, 0);
+        assert!(rt.state.product_view.is_none());
+
+        // A configurable item must open its picker without adding a line.
+        press(&mut rt, "explore-search-input");
+        rt.paste("producto con opciones");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.explore_limit, 24);
+        press(&mut rt, "quick-add-42");
+        assert_eq!(rt.state.product_view.as_ref().unwrap().idx, 42);
+        assert_eq!(rt.state.cart.len(), 1);
+    }
+
+    #[test]
+    fn explore_filters_combine_and_reset_without_changing_layout() {
+        let mut state = State { selected: 1, ..State::default() };
+        state.search.replace_text("prueba");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-view-list");
+        press(&mut rt, "explore-cat-1");
+        press(&mut rt, "explore-biz-0");
+        assert_eq!(rt.state.search.text.as_str(), "prueba");
+        assert_eq!(rt.state.category, 1);
+        assert_eq!(rt.state.business_filter, Some(0));
+        press(&mut rt, "explore-cat-all");
+        press(&mut rt, "explore-cat-1");
+        assert_eq!(rt.state.business_filter, Some(0));
+        press(&mut rt, "explore-filters-toggle");
+        press(&mut rt, "explore-clear-active");
+        assert!(rt.state.search.text.is_empty());
+        assert_eq!(rt.state.category, 0);
+        assert_eq!(rt.state.business_filter, None);
+        assert!(rt.state.disclosure.explore_list);
+        assert!(rt.find("explore-active-filters").is_none());
+        press(&mut rt, "explore-product-0");
+        assert_eq!(rt.state.product_view.as_ref().unwrap().idx, 0);
+    }
+
+    #[test]
+    fn explore_chat_keeps_search_and_clear_accessible_in_both_panes() {
+        let state = State {
+            selected: 1,
+            active_order: Some(ActiveOrder),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-search-input");
+        rt.paste("sin-coincidencias-de-prueba");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("explore-empty").is_some());
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-layout").is_none());
+        press(&mut rt, "explore-search-clear");
+        assert!(rt.state.search.text.is_empty());
+        press(&mut rt, "explore-fav-filter");
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-empty").is_some());
+        press(&mut rt, "explore-clear");
+        assert!(!rt.state.only_favorites);
+        assert!(rt.find("explore-grid").is_some());
+    }
+
+    #[test]
+    fn discovery_geometry_fits_the_minimum_window_in_all_themes() {
+        let mut rt = Runtime::new(State::default(), view::view, (960.0, 600.0), env_dark());
+        for &font in BUNDLED_FONTS {
+            let _ = rt.add_static_font(font);
+        }
+        rt.set_font_families("OpenMono", "OpenMono");
+        rt.frame(0.0);
+        let dot_x = |rt: &Runtime<State>| {
+            ["hero-dot-0", "hero-dot-1", "hero-dot-2"].map(|key| rt.find(key).unwrap().0)
+        };
+        let initial = dot_x(&rt);
+        assert!(initial.windows(2).all(|pair| pair[1] - pair[0] >= 27.0));
+        press(&mut rt, "hero-dot-1");
+        assert_eq!(rt.state.hero_slide, 1);
+        assert_eq!(dot_x(&rt), initial);
+        let [x, _, w, _] = rt.presented("hero-secondary").unwrap().0;
+        assert!(x + w <= rt.presented("hero-featured").unwrap().0[0]);
+        press(&mut rt, "hero-secondary");
+        for style in [
+            theme::ThemeStyle::Mono,
+            theme::ThemeStyle::Color,
+            theme::ThemeStyle::Emerald,
+            theme::ThemeStyle::Sunset,
+            theme::ThemeStyle::Violet,
+        ] {
+            for appearance in [theme::Appearance::Light, theme::Appearance::Dark] {
+                rt.update(|state, _| {
+                    state.set_theme_style(style);
+                    state.set_appearance(appearance);
+                });
+                rt.frame(1.0 / 60.0);
+                let [x, _, w, _] = rt.presented("explore-search").unwrap().0;
+                assert!(w >= 180.0);
+                assert!(x + w <= rt.presented("explore-filters-toggle").unwrap().0[0]);
+                let [x, y, w, _] = rt.presented("explore-product-0").unwrap().0;
+                let [next_x, next_y, ..] = rt.presented("explore-product-1").unwrap().0;
+                assert!(w >= 210.0 && x + w <= next_x && (next_y - y).abs() < 1.0);
+            }
+        }
+    }
+
+    #[test]
     fn onboarding_scene_opens_and_start_closes() {
         let mut state = State::default();
         apply_scene("onboarding", &mut state);

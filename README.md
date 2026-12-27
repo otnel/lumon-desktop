@@ -146,12 +146,13 @@ with its own navigation, home, and content. Profile data never mixes.
   prefix → contains → category → business → sector) backed by a shared catalog
   index, with session-local recent searches (max 6, deduplicated) and an
   explicit empty state.
-- **Explorar:** collapsible filter column with hierarchical categories, a
+- **Explorar:** always-visible catalog search, a photo grid with favorites and
+  quick-add, and a compact list for comparing prices. Switching layouts keeps
+  the current filters and loaded page. The collapsible column offers categories, a
   searchable business selector, price bands (`< ₡2.000`, `₡2.000–₡5.000`,
   `> ₡5.000`), distance bands (`≤ 1 km`, `≤ 3 km`), and sort options
-  (Relevancia, Precio ↑, Precio ↓, Distancia, Calificación); removable
-  active-filter chips, honest "N de M productos" counts, and incremental
-  "Cargar más" pagination in steps of 24.
+  (Relevancia, Precio ↑, Precio ↓, Distancia, Calificación). Remove active
+  filters individually or together. “Cargar más” loads up to 24 more items.
 - **Storefronts:** dedicated business pages with banner, real metadata,
   storefront search, category chips, bounded product grid with load-more, and
   a back control restoring the previous view.

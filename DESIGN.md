@@ -229,25 +229,23 @@ existing overline labels (“EXPLORA”, “PARA TI”, “DESCUBRE”, “SEGUI
 ## 5. Components
 
 ### Hero (Cliente home)
-Compact editorial banner, 144 px, radius 18, `panel` fill + hairline, 3-slide
-carousel (featured product with options, top category by count, nearest
-business by haversine distance from the user-entered location). Left copy:
-DISPLAY truncated title (compact variant: 22 px wrapped max 2 lines), one-line
-caption with live catalog counts, primary CTA (40 px, radius 14, accent fill,
-BUTTON `on_accent` label `Ver {producto}` / `Ver {categoría}` / `Ver {negocio}`
-+ ARROW_RIGHT 14) and a quiet secondary "Explorar" text action. Right 38% photo
-pane: per-slide real photo (brand hero, category product, business), 64 px top
-scrim + bottom scrim, 172 px `panel` overlay card straddling the seam at −64 px
-with title, meta and price (interactive — pressing it runs the same action as
-the primary CTA); controls over the photo — top-right `n / 3` capsule + 28 px
-prev/next circles (`hero-prev`, `hero-next`), bottom-right dots (7 px inactive /
-18×7 px active, `hero-dot-{i}`). Effects: a single inert accent wash
-(`hero-wash`, clipped to the card) + hairline; **no radial glow, no conic
-sheen, no gradient button, no shadow**. When the temporary chat panel is open
-(`active_order`), the left panel halves: the hero switches to the compact
-variant without the photo pane or overlay card, caption and secondary action
-hidden, 104 px right padding reserved for controls, primary CTA and controls
-legible and untruncated at 960 px minimum width.
+The 144 px banner has an 18 px radius, a single inert tonal wash and a hairline.
+The three slides feature a product, the largest category and a business ranked
+by distance when a location is available. The 38% photo pane uses catalog media.
+A 172 px card extends 64 px across the seam. It separates name, price or rating
+and metadata. Reserve 80 px on the right of the copy column to clear the card.
+
+Use a short DISPLAY heading, a single line of catalog information, a 40 px
+primary button with 10 px corners and a quiet “Explorar” action. The primary
+button reads “Ver producto”, “Ver categoría” or “Ver negocio”. Its accessible
+name identifies the item. The card and button open the same destination.
+Place 32 px previous/next controls at the top right and a tonal track at the
+bottom right. Indicators change width from 7 to 18 px within fixed 28×28
+targets so the next slide never shifts the hit areas.
+
+With chat open, omit the photo, card, caption and secondary action. The actual
+item name becomes the 22 px title (two lines). Reserve 104 px on the right for
+the controls at the 960 px minimum window width.
 
 ### Top row
 Search capsule 40 px radius 10 (`SEARCH` 17, input, X clear 32 px when
@@ -268,10 +266,11 @@ filled accent block.
 212×228, radius 14, `control` fill, hairline. Photo 124 px with subtle bottom
 scrim (`panel` 55% → 0%). Overlays: favorite heart 32 px top-right (`panel` +
 hairline; CHECK when saved / HEART otherwise), quick-add 32 px bottom-right
-(accent fill, PLUS 14 `on_accent` — the only accent overlay on a photo). No
+(accent fill, 15 px PLUS for a direct add or SLIDERS for the options picker
+in `on_accent` — the only accent overlay on a photo). No
 promo badge, no price on the photo. Body pads 10, gap 2: name CARD_TITLE clamp 2,
-sentence-case business caption (category appended only when it does not repeat
-the name), spacer, **price** PRICE bottom-left and an options-count CAPTION
+sentence-case business caption (omit an empty category or one that repeats
+the item or business name), spacer, **price** PRICE bottom-left and an options-count CAPTION
 bottom-right when the product has options. Click opens the product window;
 quick-add adds directly when there are no options (toast) or opens the window
 when options exist. Sort pills, a `Favoritos` heart toggle and the active "Solo
@@ -282,7 +281,7 @@ toggle too.
 252 wide, radius 14, sorted by real haversine distance from the user-entered
 location. Photo 110 + 52→58 px scrim with distance pill top-left ("1,2 km",
 CAPTION, `panel` + hairline). Body pads 12, gap 5: name CARD_TITLE + STAR 11
-(`warning`) rating "5,0 (12)" or "Nuevo"; category · prep minutes · distance
+(`warning`) rating "5,0 (12)" or "Nuevo"; category · prep minutes
 CAPTION; address + ARROW_RIGHT 14. Click opens the business storefront
 (`State::business_view`); it is not a filter toggle.
 
@@ -308,12 +307,9 @@ reopens the product window and moves it to the front. "Vuelve a pedir"
 (`reorder_section`) reuses placed orders when available.
 
 ### Explore browser
-See §15 “Explore filter column” and “Visual hierarchy rules” — adaptive product
-grid with stable product keys and virtual rows, bounded first paint, “Cargar
-más”, removable active-filter chips and honest counts. Filter column is 236–260
-px, radius 14, `control`; sort options: Relevancia, Precio ↑, Precio ↓,
-Distancia, Calificación. Empty state: X 34, "Sin resultados", explanation,
-"Limpiar filtros" quiet action.
+See §15 “Explore filter column” for the fixed toolbar, split view, filter
+groups, photo grid, compact list and pagination. A single empty block explains
+when there are no matches or no saved items and offers “Limpiar filtros”.
 
 ### Product window
 780×540, radius 20; photo 42% / info 58%. Header 56 px: uppercase category
@@ -1091,34 +1087,32 @@ only for Cliente — Negocio and Courier admin never mount them.
 
 ### Explore filter column
 
-Explorar becomes a two-column workspace:
+Keep the heading, result count, catalog search and filter toggle above the
+scrolling body. Align search with the results at 640 px of content width and
+above. Below that, place search and the toggle on a second line. At less than
+548 px of content width, default to results. Opening the filters temporarily
+uses the whole body and “Ver resultados” returns to the catalog.
 
-- **Filter column** (left, 236–260 px, radius 14, `control` fill, 12 px pad,
-  hidden when `explore_filters_open == false`): independently collapsible
-  groups with compact gaps and 1 px hairline separators. A tonal "Filtros"
-  toggle in the header shows the active filter count when collapsed.
-  - **Categorías** — hierarchical sector headings (CAPTION secondary) with
-    their categories indented beneath, each row showing name + real product
-    count; selected row uses `accent_soft` fill and `accent_text` with a 2 px
-    accent indicator.
-  - **Negocios** — search capsule (`explore_biz_query`) that filters the
-    distance-sorted business list with accent folding; rows show name and
-    distance; selecting toggles the single business filter.
-  - **Precio** — four rows: Todos (₡0), Menos de ₡2.000, ₡2.000 a ₡5.000,
-    Más de ₡5.000.
-  - **Distancia** — three rows: Todas, Hasta 1 km, Hasta 3 km relative to the
-    user-entered location.
-  - **Ordenar** — Relevancia, Precio ↑, Precio ↓, Distancia, Calificación.
-    Keep Favoritos immediately below the search input. Offer location setup when
-    distances are unavailable. Show removable active filters when collapsed.
-- **Results column** (right, grows): header with "Explorar", "N de M
-  productos", active-filter chips (each removable) and "Limpiar filtros"; then
-  the product grid in adaptive columns. Results start at `explore_limit` (24)
-  and append in the same step through "Cargar más", which disables with
-  `text_secondary` once the filtered set is exhausted.
-- All filters combine; changing a filter resets the visible limit to the first
-  page so the user always sees the top of the new result set. Zero results show
-  the full-width empty block with "Limpiar filtros".
+- **Filters** use 236 px beside the results, 12 px padding and a 14 px radius.
+  Favorites and five independent disclosures cover categories, businesses,
+  price, distance and sorting. Skip a sector heading that only repeats the
+  category beneath it. Keep business search local to its picker.
+- **Controls** show short price and distance ranges with full Spanish labels
+  and tooltips. Choose under ₡2.000, ₡2.000–₡5.000 inclusive or over ₡5.000,
+  and up to 1 or 3 km. Offer location setup when distances are unavailable.
+  Sort by relevance, increasing or decreasing price, distance or rating.
+- **Active filters** combine with the query. Changing them resets pagination
+  and scrolls results to the top. Search alone keeps the grid in place while
+  typing. With additional filters, show removable chips and keep the reset
+  action outside the chip scroller. Empty results carry their own reset.
+- **Layouts** use the same virtual grid, stable product keys and a 12 px gap.
+  Default to the shared 212×228 minimum photo card with favorite and quick
+  actions. The optional compact layout uses 300×92 minimum rows with a 64 px
+  thumbnail, name, merchant, price and options. Switching layout keeps the
+  filters and loaded page. The preference resets at profile boundaries.
+- **Counts** show total matches in the header. When more results are available,
+  show loaded versus matching products beside “Cargar más”. A page adds up to
+  24 products.
 
 ### Visual hierarchy rules (v0.2)
 

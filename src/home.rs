@@ -259,11 +259,8 @@ fn photo_top_scrim(height: f32, t: &Tokens) -> El {
 pub(crate) const HERO_SLIDES: usize = 3;
 /// Compact hero height: an editorial banner, not a full landing block.
 const HERO_H: f32 = 144.0;
-/// Visible gap between hero dot pills.
-const HERO_DOT_GAP: f32 = 5.5;
-/// Padding around each dot pill that turns it into a >=24x28 hit target. The
-/// dots row overlaps these targets so the visible gap above stays unchanged.
-const HERO_DOT_HIT_PAD: f32 = 8.5;
+/// Fixed hit areas keep pointer and keyboard targets still as slides change.
+const HERO_DOT_TARGET: f32 = 28.0;
 /// Overlay card width on the hero photo seam.
 const HERO_OVERLAY_W: f32 = 172.0;
 
@@ -273,7 +270,7 @@ const HERO_OVERLAY_W: f32 = 172.0;
 pub(crate) struct HeroSlide {
     title: String,
     caption: String,
-    cta_label: String,
+    action: &'static str,
     card_title: String,
     card_meta: String,
     card_price: String,
@@ -294,7 +291,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         .enumerate()
         .find(|(_, p)| !p.options.is_empty())
         .unwrap_or((0, &catalog::products()[0]));
-    let featured_options: usize = featured.options.iter().map(|g| g.choices.len()).sum();
+    let featured_options = crate::marketplace_ui::options_label(featured).unwrap_or_default();
 
     let (biz_idx, biz, biz_meta) = match nearest {
         Some(idx) => {
@@ -312,27 +309,31 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
 
     [
         HeroSlide {
-            title: "Lo bueno, a la vuelta.".to_string(),
-            caption: format!("{} productos en Limón.", catalog::products().len()),
-            cta_label: format!("Ver {}", featured.name),
+            title: "A la vuelta.".to_string(),
+            caption: format!(
+                "{} · {}",
+                product_count_label(catalog::products().len()),
+                business_count_label(catalog::businesses().len()),
+            ),
+            action: "Ver producto",
             card_title: featured.name.to_string(),
-            card_meta: format!("{featured_options} opciones"),
+            card_meta: featured_options,
             card_price: format_price(featured.price),
             slide_idx: featured_idx,
         },
         HeroSlide {
-            title: cat_name.clone(),
-            caption: format!("{cat_count} productos listos para pedir."),
-            cta_label: format!("Ver {cat_name}"),
-            card_title: cat_name.clone(),
+            title: "Por categoría".to_string(),
+            caption: product_count_label(catalog::products().len()),
+            action: "Ver categoría",
+            card_title: cat_name,
             card_meta: product_count_label(cat_count),
             card_price: String::new(),
             slide_idx: cat_first,
         },
         HeroSlide {
-            title: biz.name.to_string(),
-            caption: format!("{} · {}", biz.category, biz_meta),
-            cta_label: format!("Ver {}", biz.name),
+            title: "Del barrio".to_string(),
+            caption: biz.category.to_string(),
+            action: "Ver negocio",
             card_title: biz.name.to_string(),
             card_meta: biz_meta,
             card_price: format_rating(biz.rating, biz.rating_count),
@@ -366,7 +367,7 @@ fn hero_arrow(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .size(32.0, 32.0)
-            .radius(13.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center()
             .fill(t.panel)
             .border(1.0, t.panel_border)
@@ -379,20 +380,39 @@ fn hero_arrow(
     )
 }
 
-/// Compact editorial hero banner: headline + optional photo pane, accent wash,
-/// soft accent glow, slowly turning conic light, top hairline, a single
-/// primary CTA and slide controls (arrows + dots). Keeps the carousel keys.
+/// The seam card and the main button always open the same catalog item.
+fn open_slide(state: &mut State, active: usize, idx: usize) {
+    match active {
+        0 => state.open_product(idx),
+        1 if !index::categories().is_empty() => {
+            state.category = 1;
+            state.business_filter = None;
+            state.search.replace_text("");
+        }
+        1 => state.go_to(1),
+        _ => {
+            state.open_storefront(idx);
+            state.business_filter = None;
+            state.category = 0;
+            state.search.replace_text("");
+        }
+    }
+}
+
 fn hero(s: &State, t: &Tokens) -> El {
     let slides = s.results.hero.get(s, || hero_slides(s));
     let active = s.hero_slide % HERO_SLIDES;
     let slide = &slides[active];
     let slide_idx = slide.slide_idx;
+    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    let action_label = format!("Ver {}", slide.card_title);
 
     let cta = interactive(
         row()
             .key("hero-cta")
             .role("button")
-            .label(slide.cta_label.clone())
+            .label(action_label.clone())
+            .help(action_label.clone())
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
@@ -401,7 +421,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .h(40.0)
             .px(14.0)
             .gap(6.0)
-            .radius(14.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.accent)
             .border(1.0, t.accent)
@@ -409,27 +429,8 @@ fn hero(s: &State, t: &Tokens) -> El {
             .hover_fill(t.accent_hover)
             .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
-            .on_press(move |state: &mut State| match active {
-                0 => state.open_product(slide_idx),
-                1 => {
-                    state.category = 1;
-                    state.business_filter = None;
-                    state.search.replace_text("");
-                }
-                _ => {
-                    state.open_storefront(slide_idx);
-                    state.business_filter = None;
-                    state.category = 0;
-                    state.search.replace_text("");
-                }
-            })
-            .child(
-                text(slide.cta_label.clone())
-                    .font(theme::BUTTON)
-                    .color(t.on_accent)
-                    .truncate()
-                    .help_when_truncated(slide.cta_label.clone()),
-            )
+            .on_press(move |state: &mut State| open_slide(state, active, slide_idx))
+            .child(text(slide.action).font(theme::BUTTON).color(t.on_accent))
             .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.on_accent)),
     );
 
@@ -451,22 +452,17 @@ fn hero(s: &State, t: &Tokens) -> El {
             .child(text("Explorar").font(theme::BUTTON).color(t.text_secondary)),
     );
 
-    // A collapsed chat restores full width, so the photo pane returns; with
-    // the split chat open the hero swaps to a compact, untruncated variant.
-    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    // Without the photo and its caption the title is the only place naming
+    // the product, business or category. Keep the action short in both modes.
     let title_el = if compact {
-        text(slide.title.clone())
+        text(slide.card_title.clone())
             .font(theme::PRODUCT_TITLE)
             .color(t.text)
             .wrap()
             .max_lines(2)
-            .help_when_truncated(slide.title.clone())
+            .help_when_truncated(slide.card_title.clone())
     } else {
-        text(slide.title.clone())
-            .font(theme::DISPLAY)
-            .color(t.text)
-            .truncate()
-            .help_when_truncated(slide.title.clone())
+        text(slide.title.clone()).font(theme::DISPLAY).color(t.text)
     };
     let mut copy = col()
         .key("hero-copy")
@@ -474,7 +470,8 @@ fn hero(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .h_full()
         .pl(20.0)
-        .pr(if compact { 104.0 } else { 20.0 })
+        // The full-size card extends 64 pt into the copy column.
+        .pr(if compact { 104.0 } else { 80.0 })
         .py(6.0)
         .gap(2.0)
         .justify_center()
@@ -484,7 +481,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             text(slide.caption.clone())
                 .font(theme::BODY)
                 .color(t.text_secondary)
-                .max_w(420.0)
+                .w_full()
                 .truncate()
                 .help_when_truncated(slide.caption.clone()),
         );
@@ -499,12 +496,15 @@ fn hero(s: &State, t: &Tokens) -> El {
         col()
             .key("hero-featured")
             .role("button")
-            .label(format!("{} — {}", slide.card_title, slide.card_meta))
+            .label(action_label)
+            .help(slide.card_title.clone())
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .absolute(-64.0, 24.0)
+            .absolute(-64.0, 20.0)
             .w(HERO_OVERLAY_W)
+            .h(102.0)
+            .justify_center()
             .padding(10.0)
             .gap(2.0)
             .radius(14.0)
@@ -523,42 +523,33 @@ fn hero(s: &State, t: &Tokens) -> El {
                     .help_when_truncated(slide.card_title.clone()),
             )
             .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .justify_between()
-                    .child(
-                        text(slide.card_price.clone())
-                            .font(theme::PRICE)
-                            .color(t.text),
-                    )
-                    .child(
-                        text(slide.card_meta.clone())
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary),
-                    ),
+                text(slide.card_price.clone())
+                    .font(theme::PRICE)
+                    .color(t.text)
+                    .truncate()
+                    .hidden(slide.card_price.is_empty()),
+            )
+            .child(
+                text(slide.card_meta.clone())
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .truncate()
+                    .help_when_truncated(slide.card_meta.clone())
+                    .hidden(slide.card_meta.is_empty()),
             ),
     )
-    .on_press(move |state: &mut State| match active {
-        0 => state.open_product(slide_idx),
-        1 => {
-            state.category = 1;
-            state.business_filter = None;
-            state.search.replace_text("");
-        }
-        _ => {
-            state.open_storefront(slide_idx);
-            state.business_filter = None;
-            state.category = 0;
-            state.search.replace_text("");
-        }
-    });
+    .on_press(move |state: &mut State| open_slide(state, active, slide_idx));
 
-    let mut dots = row().center_y().gap(HERO_DOT_GAP - HERO_DOT_HIT_PAD * 2.0);
+    let mut dots = row()
+        .key("hero-pages")
+        .center_y()
+        .radius(14.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout();
     for i in 0..HERO_SLIDES {
         let on = i == active;
         let pill_w = if on { 18.0 } else { 7.0 };
-        let hit_w = pill_w + HERO_DOT_HIT_PAD * 2.0;
         dots = dots.child(interactive(
             el().key(format!("hero-dot-{i}"))
                 .role("button")
@@ -567,8 +558,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .checked(on)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .size(hit_w, 28.0)
+                .focus_ring(2.0, -2.0, t.focus)
+                .size(HERO_DOT_TARGET, HERO_DOT_TARGET)
                 .radius(12.0)
                 .center()
                 .hover(t.hover)
@@ -639,7 +630,17 @@ fn hero(s: &State, t: &Tokens) -> El {
                 _ => false,
             },
         )
-        .child(el().key("hero-wash").inert().absolute(0.0, 0.0).w_full().h_full().fill(t.panel));
+        .child(
+            el().key("hero-wash")
+                .inert()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .linear_gradient(
+                    std::f32::consts::FRAC_PI_2,
+                    [(0.0, t.hero_from), (1.0, t.hero_to)],
+                ),
+        );
     hero = if compact {
         hero.child(copy).child(controls)
     } else {

@@ -5,7 +5,7 @@ use rune::{El, SurfaceFit, col, el, icon, row, spacer, text};
 use crate::State;
 use crate::catalog::Product;
 use crate::home::{format_price, image_el};
-use crate::icons::{HEART_ICON, PLUS_ICON};
+use crate::icons::{HEART_ICON, PLUS_ICON, SLIDERS_ICON};
 use crate::notifications::{self, NoticeKind};
 use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
@@ -77,6 +77,31 @@ fn photo_key(prefix: &'static str) -> &'static str {
     }
 }
 
+pub(crate) fn options_label(p: &Product) -> Option<String> {
+    match p.options.iter().map(|group| group.choices.len()).sum::<usize>() {
+        0 => None,
+        1 => Some("1 opción".to_owned()),
+        n => Some(format!("{n} opciones")),
+    }
+}
+
+pub(crate) fn product_caption(p: &Product, show_category: bool) -> String {
+    let category = p.category.trim();
+    let business = p.business.trim();
+    if show_category
+        && !category.is_empty()
+        && !category.eq_ignore_ascii_case(p.name.trim())
+        && !category.eq_ignore_ascii_case(business)
+    {
+        if business.is_empty() {
+            return category.to_owned();
+        }
+        format!("{business} · {category}")
+    } else {
+        business.to_owned()
+    }
+}
+
 /// Quiet product card: photo, name, business, price, optional options count.
 /// Keeps `fav-{idx}` and `quick-add-{idx}` controls; no repeated promo/options
 /// overlays on the photo.
@@ -91,7 +116,7 @@ pub fn product_card(
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
     let favorite = s.favorites.contains(&idx);
     let has_options = !p.options.is_empty();
-    let option_count: usize = p.options.iter().map(|group| group.choices.len()).sum();
+    let option_label = options_label(p);
     let quick_price = p.price;
 
     let fav_label = if favorite {
@@ -181,19 +206,18 @@ pub fn product_card(
                     toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
                 }
             })
-            .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
+            .child(
+                icon(if has_options { &SLIDERS_ICON } else { &PLUS_ICON }, 15.0)
+                    .color(t.on_accent),
+            ),
     );
 
     let mut card_label = format!("{} — {} — {}", p.name, p.business, price);
-    if has_options {
-        card_label.push_str(&format!(" — {option_count} opciones"));
+    if let Some(label) = &option_label {
+        card_label.push_str(&format!(" — {label}"));
     }
 
-    let caption = if options.show_category && !p.category.eq_ignore_ascii_case(p.name) {
-        format!("{} · {}", p.business, p.category)
-    } else {
-        p.business.to_owned()
-    };
+    let caption = product_caption(p, options.show_category);
     let mut meta = col()
         .w_full()
         .grow(1.0)
@@ -222,11 +246,13 @@ pub fn product_card(
         .justify_between()
         .gap(6.0)
         .child(text(price.clone()).font(theme::PRICE).color(t.text));
-    if has_options {
+    if let Some(label) = option_label {
         price_row = price_row.child(
-            text(format!("{option_count} opciones"))
+            text(label)
                 .font(theme::CAPTION)
-                .color(t.text_secondary),
+                .color(t.text_secondary)
+                .shrink()
+                .truncate(),
         );
     }
     meta = meta.child(price_row);
@@ -283,7 +309,7 @@ pub fn business_card(
     } else {
         "Sin ubicación".to_string()
     };
-    let meta = format!("{} min · {dist}", b.prep_minutes);
+    let meta = format!("{} · {} min", b.category, b.prep_minutes);
     let rating = {
         if b.rating_count == 0 {
             "Nuevo".to_string()
@@ -297,10 +323,7 @@ pub fn business_card(
     } else {
         b.address
     };
-    let card_label = format!(
-        "Ver {} — {} — {rating} — {meta} — {address}",
-        b.name, b.category
-    );
+    let card_label = format!("Ver {} — {rating} — {meta} · {dist} — {address}", b.name);
 
     interactive(
         col()
@@ -359,6 +382,8 @@ pub fn business_card(
                                 text(b.name)
                                     .font(theme::CARD_TITLE)
                                     .color(t.text)
+                                    .min_w(0.0)
+                                    .shrink()
                                     .truncate()
                                     .help_when_truncated(b.name),
                             )
@@ -373,11 +398,11 @@ pub fn business_card(
                             ),
                     )
                     .child(
-                        text(format!("{} · {meta}", b.category))
+                        text(meta.clone())
                             .font(theme::CAPTION)
                             .color(t.text_secondary)
                             .truncate()
-                            .help_when_truncated(format!("{} · {meta}", b.category)),
+                            .help_when_truncated(meta),
                     )
                     .child(
                         row()
@@ -389,6 +414,8 @@ pub fn business_card(
                                 text(address)
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
+                                    .min_w(0.0)
+                                    .shrink()
                                     .truncate()
                                     .help_when_truncated(address),
                             )
