@@ -453,87 +453,106 @@ auto-expanded when an extra theme is active) and **Apariencia** (Sistema / Claro
 button. Reopen from Ajustes → Introducción or palette "Ver introducción".
 
 ### Settings — Ajustes
-Single stacked column (`settings-scroll`, gap 14): every section is a full-width
-card (pad 14, radius 14, gap 0) in this order: **Tema → Actualizaciones → Perfil
-→ Seguridad → Sesión → Mapa → Rendimiento → Atajos → Datos**. Each card starts
-with an icon + title header (pb 6). Every setting is a full-width row
-(`setting_row`: title + short description on the left, control right-aligned,
-py 8) separated by visible hairlines (`panel_border`), like a preferences page
-(no two-column card grids). No prose paragraphs beyond one-line descriptions.
+Full-page preferences layout replacing the workspace/sidebar while open:
+two columns on the page canvas (`settings-page`, px 28, pt/pb 18, gap 28).
+Left **settings navigation** (`settings-nav`, w 252): `settings-back`
+("‹ Volver a la app", returns to `selected = 0` and restores the regular
+sidebar/panels), search field (`settings-search`, bound to
+`State::settings_query`, filters sections by label/title/subtitle/keywords),
+and a scrollable list of grouped category rows (`settings-nav-0..8`,
+icon + label, active `control_strong` pill, hover `hover`, `new_group` gap):
+**Preferencias, Mapa, Rendimiento**, then **Actualizaciones, Seguridad**, then
+**Perfil, Sesión**, then **Atajos, Datos**. Typing in search filters the list
+and shows the first matching section (or a "Sin resultados" empty state).
 
-1. **Header**: SECTION_TITLE "Ajustes" + right caption with current style and
-   appearance ("Monocromo · Sistema").
-2. **Tema** card: PALETTE + "Tema" + reset pill (resets to
-   Monocromo/Sistema/motion; info toast "Tema restablecido"). Stacked rows:
-   - **Apariencia** — "Claro, oscuro o según tu sistema." + 3-way track
-     (Sistema/Claro/Oscuro, `appearance-*`, 300 px).
-   - **Movimiento** — "Reduce las animaciones de la interfaz." + 2-way track
-     (Sistema/Reducido; Reducido calls `cx.reduced_motion(true)` and persists
-     `motion=reduced`, 220 px).
-   - **Fuente** — "Tipografía de la interfaz; se aplica al instante." +
-     dropdown-style button `settings-font-open` showing the current family and
-     a chevron. Opens **font picker modal** (`settings-font-scrim` /
-     `settings-font-dialog`, 560 px wide, height `clamp(window_h - 40, 360,
-     620)`): title + "Actual: {family}", search input
-     `settings-font-search` (autofocus, filters case-insensitively), scrollable
-     list `settings-font-list` of bundled families first (`OpenMono`, `Inter`,
-     `Space Grotesk`, tagged "Incluida") then installed system families from
-     `rune::text::installed_families()` (tagged "Sistema" or
-     "Sistema · Monoespaciada"), deduplicated case-insensitively; rows are
-     `settings-font-option-N` radio rows with check on the current family.
-     Footer shows match count + `settings-font-default` "Usar OpenMono"
-     (disabled while already default). Selecting a row calls
-     `Tx::set_font_families(css_family(name), css_family(name))`, closes the
-     modal, and persists `font_family=<hex>` in prefs; startup reads it before
-     building Rune and passes the CSS-quoted family to both
-     `AppSpec::families` slots so the first frame already uses it. Default is
-     OpenMono (`DEFAULT_FONT_FAMILY`); Reset preferencias restores OpenMono and
-     applies it immediately.
-   - **Estilo** — "Paleta de colores de la aplicación." + five equal-width
-     swatch cards (`theme-mono`, `theme-color`, `theme-emerald`,
-     `theme-sunset`, `theme-violet`, min 112 px) in one wrapping row with
-     real-token dark/light mini panels and a check mark.
-3. **Actualizaciones** card: rows for current `v{version}` value, status +
-   Buscar/Reiniciar button, progress bar/error when present, and
+Right **settings content** (`settings-content`) keeps a fixed header
+(`settings-header`: page title + subtitle left, current
+"Monocromo · Sistema" caption right) above a per-page scroll
+(`settings-scroll`) containing the section's group title
+(`settings-group-title`, e.g. "General") and one full-width rounded group card
+(`panel` fill, 12 px radius, `panel_border` hairline, px 16/py 4, gap 0).
+Each setting is a `setting_row` (title 14/600 + muted 12/500 description left,
+control right-aligned, py 12) separated by visible `panel_border` hairlines;
+wide controls use `setting_block` (label/description above the full-width
+control, e.g. theme swatches). One section card is mounted at a time, keyed
+`settings-{theme,map,renderer,update,security,profile,session,shortcuts,data}-card`.
+
+1. **Preferencias** (`settings_section = 0`, default; group "General",
+   `settings-theme-card`): Apariencia 3-way track (Sistema/Claro/Oscuro, 300 px);
+   Movimiento 2-way track (Sistema/Reducido, 220 px, persists
+   `motion=reduced`); Fuente row (dropdown-style `settings-font-open` showing
+   the current family; description lists its available variants; opens the
+   font picker below); Estilo block with five equal-width swatch cards
+   (`theme-mono`, `theme-color`, `theme-emerald`, `theme-sunset`,
+   `theme-violet`, min 112 px) in one wrapping row with real-token dark/light
+   mini panels and a check mark. When non-default, a trailing "Restablecer tema"
+   row (`settings-reset-theme` pill) resets Monocromo/Sistema/motion with the
+   info toast "Tema restablecido".
+2. **Mapa** (`settings-map-card`): rows "Estilo del mapa" 4-way track (Mínimo /
+   Oscuro / Calles / OpenStreetMap, 440 px); for Courier admin only "Seguir a
+   los couriers" 2-way track (340 px), "Opciones del mapa" disclosure pill
+   (`settings-map-advanced`) revealing "Vista inicial" (Amplia / Barrio /
+   Cercana, 330 px) and "Actualizar posiciones" (5 s / 8 s / 20 s / Solo con
+   Actualizar, 440 px); then "Tu ubicación" row (current label +
+   Cambiar/Definir action opening the location modal). Radio semantics and
+   `settings-map-*` keys.
+3. **Rendimiento** (`settings-renderer-card`): "Motor gráfico" row (Automático /
+   Solo CPU track, 240 px; `settings-render-auto` / `settings-render-cpu`)
+   toggling `State::renderer_mode`; persisted `renderer=auto|cpu`, read before
+   launch (`CpuFirst::Auto` / `CpuFirst::Only`). "Renderizado actual" row shows
+   live `Cx::gpu_adapter_info()`: `None` → "CPU (sin GPU)",
+   `DeviceType::Cpu` → "GPU software · …", hardware → "GPU · …". Description
+   notes the restart requirement.
+4. **Actualizaciones** (`settings-update-card`): rows current `v{version}`
+   (`settings-update-current`), status + Buscar/Reiniciar
+   (`settings-update-status-row`), progress bar/error when present, and
    "Actualizaciones automáticas" switch (`settings-auto-update`) with
    "Al iniciar y cada 6 horas; solo versiones firmadas.".
-4. **Perfil** card: "Cuenta" row (identity + Salir/Cambiar) and "Introducción"
-   row + Ver.
-5. **Seguridad** card: "Passkeys y seguridad" row + Abrir (browser passkey
-   management when the server supports it, honest disabled/unavailable copy
+5. **Seguridad** (`settings-security-card`): "Passkeys y seguridad" row +
+   Abrir (browser passkey management when supported, honest unavailable copy
    otherwise).
-6. **Sesión** card: rows Restablecer filtros / Limpiar carrito / Restablecer
-   preferencias / Borrar datos de sesión with one-line descriptions; action
-   pills disable with `text_secondary` when a no-op. **Reset confirmations**:
+6. **Perfil** (`settings-profile-card`): "Cuenta" row (identity + Salir/Cambiar)
+   and "Introducción" row + Ver.
+7. **Sesión** (`settings-session-card`): rows Restablecer filtros / Limpiar
+   carrito / Restablecer preferencias / Borrar datos de sesión with one-line
+   descriptions; pills disable when a no-op. **Reset confirmations**:
    "Restablecer preferencias" and "Borrar datos de sesión" open a 440 px
    confirmation dialog (`settings-reset-dialog`) with Cancelar + destructive
-   action; focus starts on Cancelar; Escape/outside click cancels without
-   erasing; destructive action resets state, clears persisted prefs where
-   applicable and shows an info toast.
-7. **Mapa** card: rows for "Estilo del mapa" 4-way track (Mínimo / Oscuro /
-   Calles / OpenStreetMap, 480 px). For Courier admin only: "Seguir a los
-   couriers" 2-way track (Seguir a los couriers / Mover libremente, 380 px),
-   "Opciones del mapa" row with disclosure pill `settings-map-advanced`
-   revealing "Vista inicial" (Amplia / Barrio / Cercana, 360 px) and
-   "Actualizar posiciones" (5 s / 8 s / 20 s / Solo con Actualizar, 480 px).
-   Then "Tu ubicación" row (current label + Cambiar/Definir action opening the
-   location modal). Every control is an equal-width segmented track with radio
-   semantics and `settings-map-*` keys.
-8. **Rendimiento** card: header with `MONITOR_ICON`. "Motor gráfico" row:
-   `settings-render-auto` Automático / `settings-render-cpu` Solo CPU track
-   (240 px) toggling `State::renderer_mode`; preferred persists as
-   `renderer=auto|cpu` and is read before Rune starts, mapping Auto to
-   `CpuFirst::Auto` and Solo CPU to `CpuFirst::Only` on the next launch.
-   "Renderizado actual" row shows live `Cx::gpu_adapter_info()`: `None` →
-   "CPU (sin GPU)", `DeviceType::Cpu` → "GPU software · …", hardware →
-   "GPU · …". Engine description notes the restart requirement.
-9. **Atajos** card: rows Buscar y comandos (Ctrl K), Cerrar ventanas (Esc),
-   Navegar (Tab), Activar (Enter), each with one-line description and keycaps.
-10. **Datos** card: rows Catálogo (Cliente only, counts), Mapa (layer
-    attribution), Versión (`v{version} · Rune`), Licencia
-    ("MIT + NOTICE · código disponible"), then credits line pointing to
-    `ACKNOWLEDGEMENTS.md` / `THIRD_PARTY_NOTICES.md`. Current version comes
-    from `updater::current_version()`.
+   action; focus starts on Cancelar; Escape/outside click cancels; destructive
+   action resets state, clears persisted prefs where applicable and shows an
+   info toast. Reset preferencias restores OpenMono immediately.
+8. **Atajos** (`settings-shortcuts-card`): rows Buscar y comandos (Ctrl K),
+   Cerrar ventanas (Esc), Navegar (Tab), Activar (Enter), each with one-line
+   description and keycaps.
+9. **Datos** (`settings-data-card`): rows Catálogo (Cliente only, counts), Mapa
+   (layer attribution), Versión (`v{version} · Rune`), Licencia
+   ("MIT + NOTICE · código disponible"), then the credits line pointing to
+   `ACKNOWLEDGEMENTS.md` / `THIRD_PARTY_NOTICES.md`.
+
+#### Font picker modal
+`settings-font-open` opens `settings-font-scrim` / `settings-font-dialog`
+(560 px wide, height `clamp(window_h - 40, 360, 620)`): title "Fuente de la
+interfaz" + "Actual: {family}" + Cerrar (`settings-font-close`), autofocused
+search input `settings-font-search`, a current-font **variants strip**
+(`settings-font-variants`: one chip per weight rendered at that weight, e.g.
+OpenMono `Regular · Medium · SemiBold · Bold · ExtraBold`; caption notes the
+weights are chosen automatically by each text style), scrollable list
+`settings-font-list`, and footer with match count + `settings-font-default`
+("Usar OpenMono", disabled at default). Each row `settings-font-option-N` is a
+radio row showing the family name, right-side metadata ("Incluida · N
+variantes" for bundled OpenMono / Inter / Space Grotesk, or "Sistema · N
+variantes" / "Sistema · Mono · N variantes" for installed system families from
+`rune::text::installed_families()`), and a check on the active family. Rows are
+deduplicated case-insensitively, bundled families first, then installed fonts
+sorted. Choosing a row calls
+`Tx::set_font_families(css_family(name), css_family(name))`, closes the modal,
+and persists `font_family=<hex>` in prefs; startup reads it before building
+Rune and passes the CSS-quoted family to both `AppSpec::families` slots so the
+first frame already uses it. Default is OpenMono (`DEFAULT_FONT_FAMILY`).
+"Restablecer preferencias" and the modal's default button restore
+OpenMono and apply it immediately; all available family weights are used
+automatically per text style (body Regular, labels Medium, titles
+SemiBold/Bold).
 
 ### Role panels (Negocio, Courier admin)
 - **Negocio**: merchant screens share `src/merchant_ui.rs`: 22 px page rhythm,

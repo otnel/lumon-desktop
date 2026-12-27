@@ -26,7 +26,6 @@ use crate::notifications;
 use crate::onboarding;
 use crate::palette;
 use crate::roles;
-use crate::settings;
 use crate::shop;
 use crate::theme::{self, Tokens};
 use crate::toasts;
@@ -237,10 +236,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
         .pr(OUTER_PAD)
         .pb(OUTER_PAD)
-        .child(left_panel(s, &t, content_width, renderer_adapter.as_ref()));
+        .child(left_panel(s, &t, content_width));
     if chat_open {
         panels = panels.child(chat::panel(s, &t));
     }
+
+    let settings_open = match s.role {
+        Role::Cliente => s.selected == 4 && s.business_view.is_none(),
+        Role::CourierAdmin => s.selected == 7,
+        Role::Negocio => s.selected == 9,
+    };
+    let workspace = if settings_open {
+        crate::settings::settings_page(s, &t, renderer_adapter.as_ref())
+    } else {
+        row()
+            .key("workspace")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .fill(t.canvas)
+            .child(sidebar(s, &t, sidebar_w))
+            .child(panels)
+    };
 
     let mut root = col()
         .key("window")
@@ -254,16 +271,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             false
         })
         .child(titlebar(s, &t, insets.leading, insets.trailing))
-        .child(
-            row()
-                .key("workspace")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .fill(t.canvas)
-                .child(sidebar(s, &t, sidebar_w))
-                .child(panels),
-        );
+        .child(workspace);
     // Modal mounting order (bottom → top): Cliente commerce/location flows,
     // order tracking, command palette, onboarding, notifications, toasts last.
     // Cliente commerce/location modals only exist in the Cliente shell.
@@ -955,12 +963,7 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .gap(12.0)
 }
 
-fn left_panel(
-    s: &State,
-    t: &Tokens,
-    width: f32,
-    renderer_adapter: Option<&rune::AdapterInfo>,
-) -> El {
+fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
     // A Cliente business storefront takes over the left panel while the
     // sidebar keeps its current selection; the storefront's own back control
     // clears `business_view` to return to the underlying section.
@@ -970,9 +973,6 @@ fn left_panel(
         return crate::storefront::panel(s, t, biz, width);
     }
     if s.role == Role::Negocio {
-        if s.selected == 9 {
-            return settings::settings_panel(s, t, renderer_adapter);
-        }
         if crate::merchant::owned_business_index(s).is_none() {
             return crate::merchant::business_setup_panel(s, t);
         }
@@ -986,7 +986,6 @@ fn left_panel(
             6 => crate::merchant::locations_panel(s, t),
             7 => crate::merchant::team_panel(s, t),
             8 => crate::merchant::analytics_panel(s, t),
-            9 => settings::settings_panel(s, t, renderer_adapter),
             _ => roles::negocio_panel(s, t),
         };
     }
@@ -999,7 +998,6 @@ fn left_panel(
             4 => crate::agency_ops::incidents_panel(s, t),
             5 => crate::agency_ops::reports_panel(s, t),
             6 => crate::agency_ops::administration_panel(s, t),
-            7 => settings::settings_panel(s, t, renderer_adapter),
             _ => crate::agency::dashboard_panel(s, t),
         };
     }
@@ -1018,9 +1016,6 @@ fn left_panel(
     }
     if s.role == Role::Cliente && s.selected == 3 {
         return home::favorites_panel(s, t);
-    }
-    if s.role == Role::Cliente && s.selected == 4 {
-        return settings::settings_panel(s, t, renderer_adapter);
     }
 
     let nav_items = nav_for(s.role);

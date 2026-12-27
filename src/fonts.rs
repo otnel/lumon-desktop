@@ -13,6 +13,8 @@ pub struct FontOption {
     pub name: String,
     pub bundled: bool,
     pub monospace: bool,
+    /// Available weights (100..=900) for the family, sorted ascending.
+    pub weights: Vec<u16>,
 }
 
 /// Default UI typeface bundled with LUMON Desktop.
@@ -21,11 +23,29 @@ pub const DEFAULT_FONT_FAMILY: &str = "OpenMono";
 pub const FONT_FAMILY_MAX_CHARS: usize = 80;
 
 /// Families shipped or embedded with the app, offered before system fonts.
-const BUNDLED_FAMILIES: &[(&str, bool)] = &[
-    ("OpenMono", true),
-    ("Inter", false),
-    ("Space Grotesk", false),
+/// Weights mirror the bundled files: OpenMono has five static faces, Inter has
+/// three inside Rune, and Space Grotesk's variable TTF spans 300-700.
+const BUNDLED_FAMILIES: &[(&str, bool, &[u16])] = &[
+    ("OpenMono", true, &[400, 500, 600, 700, 800]),
+    ("Inter", false, &[400, 500, 600]),
+    ("Space Grotesk", false, &[300, 400, 500, 600, 700]),
 ];
+
+/// Human label for a CSS/OpenType weight.
+pub fn weight_label(weight: u16) -> String {
+    match weight {
+        100 => "Thin".to_string(),
+        200 => "ExtraLight".to_string(),
+        300 => "Light".to_string(),
+        400 => "Regular".to_string(),
+        500 => "Medium".to_string(),
+        600 => "SemiBold".to_string(),
+        700 => "Bold".to_string(),
+        800 => "ExtraBold".to_string(),
+        900 => "Black".to_string(),
+        other => format!("Peso {other}"),
+    }
+}
 
 /// CSS family list for one concrete family name. Rune accepts CSS family lists
 /// in `AppSpec::families` and `Tx::set_font_families`; quoting keeps names with
@@ -50,10 +70,11 @@ pub fn available_fonts() -> &'static [FontOption] {
     OPTIONS.get_or_init(|| {
         let mut options: Vec<FontOption> = BUNDLED_FAMILIES
             .iter()
-            .map(|&(name, monospace)| FontOption {
+            .map(|&(name, monospace, weights)| FontOption {
                 name: name.to_string(),
                 bundled: true,
                 monospace,
+                weights: weights.to_vec(),
             })
             .collect();
         let mut seen: HashSet<String> = options
@@ -70,6 +91,7 @@ pub fn available_fonts() -> &'static [FontOption] {
                     name: name.to_string(),
                     bundled: false,
                     monospace: family.monospace(),
+                    weights: family.weights().to_vec(),
                 });
             }
         }
@@ -94,8 +116,12 @@ mod tests {
         let fonts = available_fonts();
         assert_eq!(fonts[0].name, DEFAULT_FONT_FAMILY);
         assert!(fonts[0].bundled);
+        assert_eq!(fonts[0].weights, vec![400, 500, 600, 700, 800]);
         assert!(fonts.iter().any(|font| font.name == "Inter"));
         let unique: HashSet<String> = fonts.iter().map(|f| f.name.to_lowercase()).collect();
         assert_eq!(unique.len(), fonts.len());
+        assert_eq!(weight_label(400), "Regular");
+        assert_eq!(weight_label(600), "SemiBold");
+        assert_eq!(weight_label(800), "ExtraBold");
     }
 }

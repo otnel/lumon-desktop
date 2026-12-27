@@ -166,6 +166,9 @@ pub struct State {
     /// Session-only font picker modal and its search draft.
     pub font_picker_open: bool,
     pub font_query: TextEdit,
+    /// Active Ajustes page (inner settings navigation) and search filter.
+    pub settings_section: usize,
+    pub settings_query: TextEdit,
     /// Most recently opened product indices (newest first, max 8, session-local).
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
@@ -273,6 +276,8 @@ impl Default for State {
             font_family: fonts::DEFAULT_FONT_FAMILY.to_string(),
             font_picker_open: false,
             font_query: TextEdit::default(),
+            settings_section: 0,
+            settings_query: TextEdit::default(),
             recent: Vec::new(),
             business_view: None,
             chat_collapsed: false,
@@ -364,6 +369,8 @@ impl State {
         self.fleet.clear_secret();
         self.font_picker_open = false;
         self.font_query.replace_text("");
+        self.settings_section = 0;
+        self.settings_query.replace_text("");
         self.search.replace_text("");
         self.draft.replace_text("");
     }
@@ -1239,6 +1246,10 @@ mod tests {
         press(&mut rt, "nav-7");
         assert_eq!(rt.state.selected, 7);
         assert!(rt.find("settings-scroll").is_some(), "Ajustes is slot 7");
+        assert!(rt.find("settings-page").is_some());
+        assert!(rt.find("profile-chip").is_none(), "settings has its own nav");
+        press(&mut rt, "settings-back");
+        assert_eq!(rt.state.selected, 0, "back returns to the app");
 
         let (x, y) = rt.find("profile-chip").expect("profile chip rendered");
         rt.pointer_down(x, y);
@@ -1260,8 +1271,8 @@ mod tests {
         rt.click(key);
     }
 
-    fn scroll_settings(rt: &mut Runtime<State>, y: f32) {
-        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, y));
+    fn open_settings_section(rt: &mut Runtime<State>, idx: usize) {
+        rt.click(&format!("settings-nav-{idx}"));
         rt.frame(1.0 / 60.0);
     }
 
@@ -1429,7 +1440,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        scroll_settings(&mut rt, 700.0);
+        open_settings_section(&mut rt, 6);
         press(&mut rt, "settings-clear-session");
         assert!(rt.find("settings-reset-dialog").is_some());
         press(&mut rt, "settings-reset-cancel");
@@ -1488,7 +1499,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        scroll_settings(&mut rt, 700.0);
+        open_settings_section(&mut rt, 6);
         assert!(rt.find("settings-reset-prefs").is_some());
         press(&mut rt, "settings-reset-prefs");
         press(&mut rt, "settings-confirm-reset");
@@ -1591,6 +1602,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.find("settings-font-dialog").is_some());
         assert!(rt.find("settings-font-search").is_some());
+        assert!(rt.find("settings-font-variants").is_some());
         assert!(rt.find("settings-font-option-0").is_some());
         assert!(rt.find("settings-font-option-1").is_some());
         press(&mut rt, "settings-font-option-1");
@@ -1620,6 +1632,64 @@ mod tests {
     }
 
     #[test]
+    fn settings_page_has_inner_nav_sections_search_and_back() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-page").is_some());
+        assert!(rt.find("settings-nav").is_some());
+        assert!(rt.find("settings-back").is_some());
+        assert!(rt.find("settings-search").is_some());
+        assert!(rt.find("settings-theme-card").is_some());
+        assert!(rt.find("settings-map-card").is_none());
+        for idx in 0..9 {
+            assert!(
+                rt.find(&format!("settings-nav-{idx}")).is_some(),
+                "settings nav {idx}"
+            );
+        }
+
+        press(&mut rt, "settings-nav-1");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.settings_section, 1);
+        assert!(rt.find("settings-map-card").is_some());
+        assert!(rt.find("settings-theme-card").is_none());
+
+        press(&mut rt, "settings-nav-4");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-security-card").is_some());
+
+        rt.update(|state, _| state.settings_query.replace_text("passkeys"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-security-card").is_some());
+        assert!(rt.find("settings-nav-1").is_none());
+
+        rt.update(|state, _| state.settings_query.replace_text("zzzz-no-existe"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-empty").is_some());
+        assert!(rt.find("settings-nav-empty").is_some());
+
+        rt.update(|state, _| state.settings_query.replace_text(""));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "settings-nav-0");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-theme-card").is_some());
+
+        press(&mut rt, "settings-back");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, 0);
+        assert!(rt.find("settings-page").is_none());
+        assert!(rt.find("nav-4").is_some(), "global sidebar returns");
+    }
+
+    #[test]
     fn settings_renderer_card_switches_auto_and_cpu_only() {
         let mut rt = Runtime::new(
             State {
@@ -1631,13 +1701,12 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        open_settings_section(&mut rt, 2);
         assert!(rt.find("settings-renderer-card").is_some());
         assert!(rt.find("settings-renderer-status").is_some());
         assert!(rt.find("settings-render-auto").is_some());
         assert!(rt.find("settings-render-cpu").is_some());
         assert_eq!(rt.state.renderer_mode, persistence::RendererMode::Auto);
-        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 900.0));
-        rt.frame(1.0 / 60.0);
 
         press(&mut rt, "settings-render-cpu");
         assert_eq!(rt.state.renderer_mode, persistence::RendererMode::CpuOnly);
@@ -1673,6 +1742,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        open_settings_section(&mut rt, 3);
         assert!(rt.find("settings-update-card").is_some());
         assert!(rt.find("settings-check-updates").is_some());
         assert!(rt.find("settings-auto-update").is_some());
@@ -3582,8 +3652,9 @@ mod tests {
         assert!(rt.find("agency-admin-scroll").is_some());
         press(&mut rt, "nav-7");
         assert!(rt.find("settings-scroll").is_some());
+        assert!(rt.find("settings-page").is_some());
         assert!(rt.find("nav-8").is_none());
-        press(&mut rt, "nav-0");
+        press(&mut rt, "settings-back");
         assert!(rt.find("agency-scroll").is_some());
     }
 
@@ -4119,7 +4190,7 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        scroll_settings(&mut rt, 700.0);
+        open_settings_section(&mut rt, 6);
         press(&mut rt, "settings-clear-session");
         press(&mut rt, "settings-confirm-reset");
         assert!(rt.state.agency.invite_modal.is_none());
@@ -4151,7 +4222,7 @@ mod tests {
             env_dark(),
         );
         prefs_rt.frame(0.0);
-        scroll_settings(&mut prefs_rt, 700.0);
+        open_settings_section(&mut prefs_rt, 6);
         press(&mut prefs_rt, "settings-reset-prefs");
         press(&mut prefs_rt, "settings-confirm-reset");
         assert!(prefs_rt.state.agency.invites.is_empty());
@@ -4456,8 +4527,8 @@ mod tests {
         state.left_tab = 7;
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
+        open_settings_section(&mut rt, 1);
         assert!(rt.find("settings-map-card").is_some());
-        scroll_settings(&mut rt, 1100.0);
 
         press(&mut rt, "settings-map-layer-streets");
         assert_eq!(rt.state.map_layer, map_tiles::MapLayer::Streets);
@@ -4688,7 +4759,7 @@ mod tests {
         };
         let mut rt = Runtime::new(preview, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
-        scroll_settings(&mut rt, 700.0);
+        open_settings_section(&mut rt, 6);
         assert!(rt.find("settings-clear-session").is_some());
         press(&mut rt, "settings-clear-session");
         press(&mut rt, "settings-confirm-reset");
@@ -4708,8 +4779,8 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        open_settings_section(&mut rt, 1);
         assert!(rt.find("settings-user-location").is_some());
-        scroll_settings(&mut rt, 1000.0);
         press(&mut rt, "user-location-change");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("location-dialog").is_some(), "modal mounted for Courier admin");

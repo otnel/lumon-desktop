@@ -320,18 +320,22 @@ no sample fleet in product builds.
   `session.txt`, `email-outbox.txt`) with salted PBKDF2-HMAC-SHA-256 password
   digests and a local verification-code preview. It is not the interactive
   production auth path.
-- **Ajustes:** single stacked preferences column (full-width cards with
-  label/description rows + right-aligned controls and hairline dividers).
-  Theme card includes appearance, motion, **font picker** (OpenMono default;
-  searchable list of bundled + installed system fonts, applied instantly and
-  persisted as `font_family`), and style; map card
+- **Ajustes:** full-page preferences layout with an inner left navigation
+  (Volver a la app, search, grouped sections: Preferencias, Mapa, Rendimiento,
+  Actualizaciones, Seguridad, Perfil, Sesión, Atajos, Datos) and a right
+  content pane showing the active section as a group title plus one rounded
+  card of label/description rows with right-aligned controls and hairline
+  dividers. Preferencias includes appearance, motion, **font picker**
+  (OpenMono default; searchable list of bundled + installed system fonts with
+  variant counts and a per-weight preview strip for the active family, applied
+  instantly and persisted as `font_family`), and style; Mapa
   (layer, follow mode, initial detail, refresh interval, user location),
-  Rendimiento card (Automático / Solo CPU renderer preference and live
-  CPU/GPU status from the active adapter, applied on restart), Updates card
-  (current version, check, progress, auto-update toggle), Security card,
-  profile/sign-out, session actions (reset filters, clear cart, and explicit
-  confirmation dialogs for resetting preferences and clearing session data),
-  shortcuts, and data attribution/credits.
+  Rendimiento (Automático / Solo CPU renderer preference and live CPU/GPU
+  status from the active adapter, applied on restart), Actualizaciones
+  (current version, check, progress, auto-update toggle), Seguridad,
+  perfil/sign-out, sesión (reset filters, clear cart, and explicit confirmation
+  dialogs for resetting preferences and clearing session data), atajos, and
+  datos/credits.
 - **Rendering:** Rune's CPU-first policy is used explicitly: the app opens on
   the CPU painter, hands over to a hardware GPU when available, and stays on
   the CPU on GPU-less Windows machines (no WARP-only handover). "Solo CPU"
@@ -380,10 +384,13 @@ no sample fleet in product builds.
   **Ultramar** (`Color`, Electric Ultramarine), **Esmeralda**, **Atardecer**,
   and **Violeta**, each with dark and light appearance; **Apariencia**
   (Sistema / Claro / Oscuro) is a separate axis.
-- **Tipografía:** OpenMono (SIL OFL 1.1) is the default UI family; **Ajustes →
-  Tema → Fuente** opens a searchable picker with the bundled families
-  (OpenMono, Inter, Space Grotesk) and installed system fonts. Choosing one
-  applies it immediately and persists `font_family` for the next launch.
+- **Tipografía:** OpenMono (SIL OFL 1.1) is the default UI family with five
+  variants (Regular, Medium, SemiBold, Bold, ExtraBold). **Ajustes →
+  Preferencias → Fuente** opens a searchable picker with the bundled families
+  (OpenMono, Inter, Space Grotesk) and installed system fonts, showing each
+  family's available variants and previewing the active family's weights.
+  Choosing a family applies it immediately and persists `font_family` for the
+  next launch; each text style picks the matching weight automatically.
 - **Quiet Interface:** one page title, one section title, hierarchy from size
   and weight, one accent action per region, selected controls using
   `accent_soft` + `accent_text` + hairline, tonal depth with 1 px hairlines

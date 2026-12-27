@@ -4,20 +4,21 @@
 //! are label + description rows with the control aligned on the right,
 //! separated by hairlines (like a preferences page).
 
-use rune::{Align, Color, El, Icon, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::location;
 use crate::icons::{
-    CHECK_ICON, CHEVRON_DOWN_ICON, COMMAND_ICON, INFO_ICON, LAYERS_ICON, MONITOR_ICON, MOON_ICON,
-    PALETTE_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SUN_ICON, TRASH_ICON, USER_ICON,
+    CHECK_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, COMMAND_ICON, INFO_ICON, LAYERS_ICON,
+    MONITOR_ICON, MOON_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
+    TRASH_ICON, USER_ICON,
 };
 use crate::map_tiles::{MapDetail, MapLayer};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::toasts;
-use crate::view::{interactive, panel_shell};
+use crate::view::interactive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reset {
@@ -209,12 +210,22 @@ fn font_option_row(
 ) -> El {
     let selected = current.eq_ignore_ascii_case(&option.name);
     let name = option.name.clone();
-    let meta = if option.bundled {
+    let kind = if option.bundled {
         "Incluida"
     } else if option.monospace {
-        "Sistema · Monoespaciada"
+        "Sistema · Mono"
     } else {
         "Sistema"
+    };
+    let variants = match option.weights.len() {
+        0 => String::new(),
+        1 => "1 variante".to_string(),
+        count => format!("{count} variantes"),
+    };
+    let meta = if variants.is_empty() {
+        kind.to_string()
+    } else {
+        format!("{kind} · {variants}")
     };
     let mut row_el = row()
         .key(format!("settings-font-option-{index}"))
@@ -300,6 +311,52 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
             list = list.child(font_option_row(idx, option, &s.font_family, t));
         }
     }
+
+    let current_option = crate::fonts::available_fonts()
+        .iter()
+        .find(|option| option.name.eq_ignore_ascii_case(&s.font_family));
+    let variants_block = current_option.map(|option| {
+        let mut chips = row().w_full().flex_wrap().gap(6.0);
+        if option.weights.is_empty() {
+            chips = chips.child(
+                text("Sin variantes detectadas")
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary),
+            );
+        } else {
+            for &weight in &option.weights {
+                chips = chips.child(
+                    row()
+                        .h(26.0)
+                        .px(9.0)
+                        .center()
+                        .radius(7.0)
+                        .fill(t.control)
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(
+                            text(crate::fonts::weight_label(weight))
+                                .font(TextStyle::new(12.0, weight as f32).lh(16.0))
+                                .color(t.text),
+                        ),
+                );
+            }
+        }
+        col()
+            .key("settings-font-variants")
+            .w_full()
+            .gap(6.0)
+            .child(
+                text(format!(
+                    "Variantes de {} · se aplican automáticamente según el peso de cada texto",
+                    option.name
+                ))
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+            )
+            .child(chips)
+    });
 
     let default_active = s
         .font_family
@@ -396,7 +453,12 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
                         .h(38.0)
                         .on_edit(|state: &mut State| &mut state.font_query),
                 ),
-        )
+        );
+    let mut dialog = dialog;
+    if let Some(variants) = variants_block {
+        dialog = dialog.child(variants);
+    }
+    let dialog = dialog
         .child(list)
         .child(
             row()
@@ -440,16 +502,370 @@ fn appearance_label(appearance: Appearance) -> &'static str {
     }
 }
 
-pub fn settings_panel(
+struct SettingsSection {
+    label: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    group: &'static str,
+    keywords: &'static str,
+    new_group: bool,
+}
+
+const SETTINGS_SECTIONS: &[SettingsSection] = &[
+    SettingsSection {
+        label: "Preferencias",
+        title: "Ajustes",
+        subtitle: "Personaliza la apariencia, el mapa y el comportamiento de LUMON.",
+        group: "General",
+        keywords: "preferencias tema apariencia claro oscuro sistema movimiento animaciones fuente tipografia openmono inter space grotesk variantes estilo paleta color monocromo ultramar esmeralda atardecer violeta restablecer",
+        new_group: false,
+    },
+    SettingsSection {
+        label: "Mapa",
+        title: "Mapa",
+        subtitle: "Configura el estilo, seguimiento y ubicación del mapa.",
+        group: "Mapa",
+        keywords: "mapa estilo oscuro calles openstreetmap minimo seguir couriers mover libremente vista inicial amplia barrio cercana actualizar posiciones sincronizacion ubicacion",
+        new_group: false,
+    },
+    SettingsSection {
+        label: "Rendimiento",
+        title: "Rendimiento",
+        subtitle: "Elige cómo LUMON renderiza la interfaz.",
+        group: "Gráficos",
+        keywords: "rendimiento motor grafico renderizado actual gpu cpu automatico solo cpu nvidia",
+        new_group: false,
+    },
+    SettingsSection {
+        label: "Actualizaciones",
+        title: "Actualizaciones",
+        subtitle: "Mantén LUMON al día con versiones firmadas.",
+        group: "Actualizaciones",
+        keywords: "actualizaciones version estado buscar reiniciar instalar automaticas",
+        new_group: true,
+    },
+    SettingsSection {
+        label: "Seguridad",
+        title: "Seguridad",
+        subtitle: "Gestiona passkeys y el acceso a tu cuenta.",
+        group: "Seguridad",
+        keywords: "seguridad passkeys passkey abrir navegador cuenta acceso",
+        new_group: false,
+    },
+    SettingsSection {
+        label: "Perfil",
+        title: "Perfil",
+        subtitle: "Tu cuenta, cierre de sesión e introducción.",
+        group: "Perfil",
+        keywords: "perfil cuenta salir cerrar sesion cambiar introduccion ver",
+        new_group: true,
+    },
+    SettingsSection {
+        label: "Sesión",
+        title: "Sesión",
+        subtitle: "Restablece filtros, carrito y datos locales.",
+        group: "Sesión",
+        keywords: "sesion restablecer filtros limpiar carrito preferencias borrar datos",
+        new_group: false,
+    },
+    SettingsSection {
+        label: "Atajos",
+        title: "Atajos",
+        subtitle: "Atajos de teclado para moverte más rápido.",
+        group: "Atajos",
+        keywords: "atajos teclado ctrl k esc tab enter buscar comandos cerrar ventanas navegar activar",
+        new_group: true,
+    },
+    SettingsSection {
+        label: "Datos",
+        title: "Datos",
+        subtitle: "Versión, licencias y créditos de LUMON Desktop.",
+        group: "Datos",
+        keywords: "datos version licencia creditos catalogo mapa rune openstreetmap esri",
+        new_group: false,
+    },
+];
+
+fn section_icon(section: usize) -> &'static Icon {
+    match section {
+        0 => &SLIDERS_ICON,
+        1 => &LAYERS_ICON,
+        2 => &MONITOR_ICON,
+        3 => &REPEAT_ICON,
+        4 => &SHIELD_ICON,
+        5 => &USER_ICON,
+        6 => &TRASH_ICON,
+        7 => &COMMAND_ICON,
+        _ => &INFO_ICON,
+    }
+}
+
+fn settings_back_button(t: &Tokens) -> El {
+    interactive(
+        row()
+            .key("settings-back")
+            .role("button")
+            .label("Volver a la app")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w_full()
+            .h(36.0)
+            .px(10.0)
+            .gap(8.0)
+            .center_y()
+            .radius(9.0)
+            .fill(t.canvas)
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(t.control)
+            .press_fill(t.control_strong)
+            .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                state.selected = 0;
+                state.left_tab = 0;
+                state.business_view = None;
+                state.font_picker_open = false;
+                state.font_query.replace_text("");
+                state.settings_query.replace_text("");
+                tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
+            })
+            .child(icon(&CHEVRON_LEFT_ICON, 15.0).color(t.text_secondary))
+            .child(
+                text("Volver a la app")
+                    .font(theme::TAB_LABEL)
+                    .color(t.text_secondary),
+            ),
+    )
+}
+
+fn settings_search_field(s: &State, t: &Tokens) -> El {
+    row()
+        .key("settings-search-row")
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(9.0)
+        .fill(t.canvas)
+        .focus_within_ring(1.5, 0.0, t.focus)
+        .child(icon(&SEARCH_ICON, 15.0).color(t.text_secondary))
+        .child(
+            text_input(&s.settings_query, theme::BODY)
+                .key("settings-search")
+                .label("Buscar ajustes")
+                .placeholder("Buscar", t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .single_line()
+                .grow(1.0)
+                .shrink()
+                .h(32.0)
+                .on_edit(|state: &mut State| &mut state.settings_query),
+        )
+}
+
+fn settings_nav_item(idx: usize, active: bool, t: &Tokens) -> El {
+    let section = &SETTINGS_SECTIONS[idx];
+    interactive(
+        row()
+            .key(format!("settings-nav-{idx}"))
+            .role("button")
+            .label(format!("Abrir ajustes de {}", section.label))
+            .checked(active)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w_full()
+            .h(36.0)
+            .px(10.0)
+            .gap(10.0)
+            .center_y()
+            .radius(9.0)
+            .fill(if active { t.control_strong } else { t.canvas })
+            .hover(t.hover)
+            .press(t.press)
+            .hover_fill(if active {
+                t.control_strong
+            } else {
+                t.hover
+            })
+            .press_fill(t.control_strong)
+            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+                state.settings_section = idx;
+                state.settings_query.replace_text("");
+                tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
+            })
+            .child(
+                icon(section_icon(idx), 16.0).color(if active {
+                    t.text
+                } else {
+                    t.text_secondary
+                }),
+            )
+            .child(
+                text(section.label)
+                    .font(theme::NAV_LABEL)
+                    .color(if active { t.text } else { t.text_secondary })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            ),
+    )
+    .pt(if section.new_group { 10.0 } else { 0.0 })
+}
+
+fn settings_section_body(
+    s: &State,
+    t: &Tokens,
+    adapter: Option<&rune::AdapterInfo>,
+    active: Option<usize>,
+) -> El {
+    let Some(idx) = active else {
+        return col()
+            .key("settings-empty")
+            .w_full()
+            .max_w(820.0)
+            .gap(8.0)
+            .child(
+                text("Sin ajustes que coincidan")
+                    .font(theme::CARD_TITLE)
+                    .color(t.text),
+            )
+            .child(
+                text("Prueba con otra palabra o borra la búsqueda.")
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary)
+                    .wrap(),
+            );
+    };
+    let section = &SETTINGS_SECTIONS[idx];
+    let card_el = match idx {
+        0 => theme_card(s, t),
+        1 => map_card(s, t),
+        2 => renderer_card(s, adapter, t),
+        3 => update_card(s, t),
+        4 => security_card(s, t),
+        5 => profile_card(s, t),
+        6 => session_card(s, t),
+        7 => shortcuts_card(t),
+        _ => data_card(s, t),
+    };
+    col()
+        .key("settings-group")
+        .w_full()
+        .max_w(820.0)
+        .gap(8.0)
+        .child(
+            text(section.group)
+                .key("settings-group-title")
+                .font(theme::CARD_TITLE)
+                .color(t.text),
+        )
+        .child(card_el)
+}
+
+/// Full-page Ajustes layout: inner settings navigation on the left (Back to
+/// app, search, grouped categories) and one section card on the right.
+pub fn settings_page(
     s: &State,
     t: &Tokens,
     adapter: Option<&rune::AdapterInfo>,
 ) -> El {
+    let query = s.settings_query.text.trim().to_lowercase();
+    let matches: Vec<usize> = (0..SETTINGS_SECTIONS.len())
+        .filter(|&idx| {
+            if query.is_empty() {
+                return true;
+            }
+            let section = &SETTINGS_SECTIONS[idx];
+            section.label.to_lowercase().contains(&query)
+                || section.title.to_lowercase().contains(&query)
+                || section.subtitle.to_lowercase().contains(&query)
+                || section.keywords.contains(&query)
+        })
+        .collect();
+    let current = s.settings_section.min(SETTINGS_SECTIONS.len() - 1);
+    let active = if query.is_empty() || matches.contains(&current) {
+        Some(current)
+    } else {
+        matches.first().copied()
+    };
+
+    let mut nav_list = col()
+        .key("settings-nav-list")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(2.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(12.0);
+    if matches.is_empty() {
+        nav_list = nav_list.child(
+            text("Sin resultados")
+                .key("settings-nav-empty")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .px(10.0)
+                .py(8.0),
+        );
+    } else {
+        for &idx in &matches {
+            nav_list = nav_list.child(settings_nav_item(idx, Some(idx) == active, t));
+        }
+    }
+    let nav = col()
+        .key("settings-nav")
+        .w(252.0)
+        .h_full()
+        .shrink()
+        .min_h(0.0)
+        .gap(6.0)
+        .child(settings_back_button(t))
+        .child(settings_search_field(s, t))
+        .child(nav_list);
+
     let summary = format!(
         "{} · {}",
         style_label(s.theme_style),
         appearance_label(s.appearance)
     );
+    let (title, subtitle) = match active {
+        Some(idx) => {
+            let section = &SETTINGS_SECTIONS[idx];
+            (section.title, section.subtitle)
+        }
+        None => (
+            "Ajustes",
+            "No hay ajustes que coincidan con la búsqueda.",
+        ),
+    };
+    let header = row()
+        .key("settings-header")
+        .w_full()
+        .max_w(820.0)
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(title).font(theme::SECTION_TITLE).color(t.text))
+                .child(
+                    text(subtitle)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        )
+        .child(
+            text(summary)
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .truncate(),
+        );
     let scroll = col()
         .key("settings-scroll")
         .grow(1.0)
@@ -459,32 +875,28 @@ pub fn settings_panel(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
         .gap(14.0)
-        .child(
-            row()
-                .key("settings-header")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .child(text("Ajustes").font(theme::SECTION_TITLE).color(t.text))
-                .child(
-                    text(summary)
-                        .font(theme::CAPTION)
-                        .color(t.text_secondary)
-                        .truncate(),
-                ),
-        )
-        .child(theme_card(s, t))
-        .child(update_card(s, t))
-        .child(profile_card(s, t))
-        .child(security_card(s, t))
-        .child(session_card(s, t))
-        .child(map_card(s, t))
-        .child(renderer_card(s, adapter, t))
-        .child(shortcuts_card(t))
-        .child(data_card(s, t));
+        .child(settings_section_body(s, t, adapter, active));
+    let content = col()
+        .key("settings-content")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(16.0)
+        .child(header)
+        .child(scroll);
 
-    panel_shell("panel-left", t).child(scroll)
+    row()
+        .key("settings-page")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(t.canvas)
+        .px(28.0)
+        .pt(18.0)
+        .pb(18.0)
+        .gap(28.0)
+        .child(nav)
+        .child(content)
 }
 
 fn card(key: &'static str, t: &Tokens) -> El {
@@ -492,23 +904,13 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .key(key)
         .w_full()
         .min_w(0.0)
-        .padding(14.0)
+        .px(16.0)
+        .py(4.0)
         .gap(0.0)
-        .radius(14.0)
-        .fill(t.control)
+        .radius(12.0)
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-}
-
-fn card_header(key: &'static str, glyph: &'static Icon, title: &'static str, t: &Tokens) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .pb(6.0)
-        .child(icon(glyph, 15.0).color(t.text_secondary))
-        .child(text(title).font(theme::PANEL_TITLE).color(t.text))
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
@@ -530,12 +932,12 @@ fn setting_row_el(
         .center_y()
         .justify_between()
         .gap(18.0)
-        .py(8.0)
+        .py(12.0)
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
+                .gap(3.0)
                 .child(
                     text(title.into())
                         .font(theme::CARD_TITLE)
@@ -563,10 +965,40 @@ fn setting_row(
     setting_row_el(key, title, setting_desc(description, t), control, t)
 }
 
+/// A stacked block row used when the control needs the full card width.
+fn setting_block(
+    key: &'static str,
+    title: impl Into<String>,
+    description: impl Into<String>,
+    control: El,
+    t: &Tokens,
+) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .py(12.0)
+        .child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text(title.into())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text),
+                )
+                .child(setting_desc(description, t)),
+        )
+        .child(control)
+}
+
 fn setting_value(value: String, t: &Tokens) -> El {
     text(value.clone())
         .font(theme::CARD_TITLE)
         .color(t.text)
+        .max_w(360.0)
         .truncate()
         .help_when_truncated(value)
 }
@@ -869,7 +1301,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w(480.0);
+    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w(440.0);
 
     let detail_pills = MapDetail::ALL
         .iter()
@@ -896,7 +1328,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w(360.0);
+    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w(330.0);
 
     let follow_control = segmented_track(
         "map-follow-pills",
@@ -936,7 +1368,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
         ],
         t,
     )
-    .w(380.0);
+    .w(340.0);
 
     let sync_pills = [(5u8, "5 s"), (8, "8 s"), (20, "20 s"), (0, "Solo con Actualizar")]
         .into_iter()
@@ -956,7 +1388,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w(480.0);
+    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w(440.0);
 
     let advanced = pill(
         "settings-map-advanced",
@@ -1057,12 +1489,6 @@ fn map_card(s: &State, t: &Tokens) -> El {
         .truncate();
 
     card("settings-map-card", t)
-        .child(card_header(
-            "settings-map-head",
-            &LAYERS_ICON,
-            "Mapa",
-            t,
-        ))
         .child(body)
         .child(hairline("settings-map-divider", t))
         .child(setting_row_el(
@@ -1078,32 +1504,28 @@ fn theme_card(s: &State, t: &Tokens) -> El {
     let default_theme = s.theme_style == ThemeStyle::Mono
         && s.appearance == Appearance::System
         && !s.reduce_motion;
-    let reset = if default_theme {
-        el().key("settings-reset-theme").hidden(true)
-    } else {
-        pill(
-            "settings-reset-theme",
-            "Restablecer",
-            "Restablecer tema y apariencia",
-            Some(&REPEAT_ICON),
-            t.text_secondary,
-            false,
-            true,
-            None,
-            t,
-            |state: &mut State, tx: &mut rune::Tx| {
-                state.theme_style = ThemeStyle::Mono;
-                state.appearance = Appearance::System;
-                state.reduce_motion = false;
-                toasts::push(
-                    state,
-                    tx,
-                    "Tema restablecido",
-                    toasts::ToastKind::Info,
-                );
-            },
-        )
-    };
+    let reset = pill(
+        "settings-reset-theme",
+        "Restablecer",
+        "Restablecer tema y apariencia",
+        Some(&REPEAT_ICON),
+        t.text_secondary,
+        false,
+        true,
+        None,
+        t,
+        |state: &mut State, tx: &mut rune::Tx| {
+            state.theme_style = ThemeStyle::Mono;
+            state.appearance = Appearance::System;
+            state.reduce_motion = false;
+            toasts::push(
+                state,
+                tx,
+                "Tema restablecido",
+                toasts::ToastKind::Info,
+            );
+        },
+    );
 
     let appearance = segmented_track(
         "appearance-pills",
@@ -1173,9 +1595,8 @@ fn theme_card(s: &State, t: &Tokens) -> El {
 
     let swatches = row()
         .key("theme-style-pills")
-        .w(620.0)
+        .w_full()
         .flex_wrap()
-        .justify_end()
         .gap(8.0)
         .child(theme_swatch(
             "theme-mono",
@@ -1227,50 +1648,40 @@ fn theme_card(s: &State, t: &Tokens) -> El {
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .w(220.0)
+            .w(240.0)
             .h(32.0)
-            .px(12.0)
-            .gap(8.0)
+            .px(8.0)
+            .gap(6.0)
             .center_y()
-            .radius(crate::ui::CONTROL_RADIUS)
-            .fill(t.control)
-            .border(1.0, t.panel_border)
-            .border_layout()
+            .justify_end()
+            .radius(8.0)
+            .fill(t.panel)
             .hover(t.hover)
             .press(t.press)
+            .hover_fill(t.control_strong)
+            .press_fill(t.control_strong)
             .on_press(|state: &mut State, _tx: &mut rune::Tx| {
                 state.font_picker_open = true;
                 state.font_query.replace_text("");
             })
             .child(
                 text(s.font_family.clone())
-                    .font(theme::TAB_LABEL)
+                    .font(theme::CARD_TITLE)
                     .color(t.text)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
+                    .max_w(200.0)
+                    .truncate()
+                    .help_when_truncated(s.font_family.clone()),
             )
             .child(icon(&CHEVRON_DOWN_ICON, 13.0).color(t.text_secondary)),
     );
+    let font_desc = match font_variants_text(&s.font_family) {
+        Some(variants) => format!(
+            "Tipografía de la interfaz · {variants}. Se aplica al instante."
+        ),
+        None => "Tipografía de la interfaz; se aplica al instante.".to_string(),
+    };
 
-    card("settings-theme-card", t)
-        .child(
-            row()
-                .key("settings-theme-head")
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(8.0)
-                .pb(6.0)
-                .child(
-                    row()
-                        .center_y()
-                        .gap(8.0)
-                        .child(icon(&PALETTE_ICON, 15.0).color(t.text_secondary))
-                        .child(text("Tema").font(theme::PANEL_TITLE).color(t.text)),
-                )
-                .child(reset),
-        )
+    let mut card_el = card("settings-theme-card", t)
         .child(setting_row(
             "settings-appearance-row",
             "Apariencia",
@@ -1290,18 +1701,44 @@ fn theme_card(s: &State, t: &Tokens) -> El {
         .child(setting_row(
             "settings-font-row",
             "Fuente",
-            "Tipografía de la interfaz; se aplica al instante.",
+            font_desc,
             font_button,
             t,
         ))
         .child(hairline("settings-theme-divider-3", t))
-        .child(setting_row(
+        .child(setting_block(
             "theme-style-row",
             "Estilo",
             "Paleta de colores de la aplicación.",
             swatches,
             t,
-        ))
+        ));
+    if !default_theme {
+        card_el = card_el
+            .child(hairline("settings-theme-divider-reset", t))
+            .child(setting_row(
+                "settings-reset-theme-row",
+                "Restablecer tema",
+                "Vuelve a Monocromo, Sistema y movimiento normal.",
+                reset,
+                t,
+            ));
+    }
+    card_el
+}
+
+fn font_variants_text(name: &str) -> Option<String> {
+    let option = crate::fonts::available_fonts()
+        .iter()
+        .find(|font| font.name.eq_ignore_ascii_case(name))?;
+    Some(
+        option
+            .weights
+            .iter()
+            .map(|&weight| crate::fonts::weight_label(weight))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 fn update_card(s: &State, t: &Tokens) -> El {
@@ -1345,12 +1782,6 @@ fn update_card(s: &State, t: &Tokens) -> El {
         })
         .wrap();
     let mut card = card("settings-update-card", t)
-        .child(card_header(
-            "settings-update-head",
-            &REPEAT_ICON,
-            "Actualizaciones",
-            t,
-        ))
         .child(setting_row(
             "settings-update-current",
             "Versión actual",
@@ -1451,20 +1882,13 @@ fn security_card(s: &State, t: &Tokens) -> El {
             |_state: &mut State, _tx: &mut rune::Tx| {},
         )
     };
-    card("settings-security-card", t)
-        .child(card_header(
-            "settings-security-head",
-            &SHIELD_ICON,
-            "Seguridad",
-            t,
-        ))
-        .child(setting_row(
-            "settings-security-passkeys-row",
-            "Passkeys y seguridad",
-            detail,
-            action,
-            t,
-        ))
+    card("settings-security-card", t).child(setting_row(
+        "settings-security-passkeys-row",
+        "Passkeys y seguridad",
+        detail,
+        action,
+        t,
+    ))
 }
 
 fn profile_card(s: &State, t: &Tokens) -> El {
@@ -1511,12 +1935,6 @@ fn profile_card(s: &State, t: &Tokens) -> El {
         )
     };
     card("settings-profile-card", t)
-        .child(card_header(
-            "settings-profile-head",
-            &USER_ICON,
-            "Perfil",
-            t,
-        ))
         .child(setting_row(
             "settings-profile-row",
             "Cuenta",
@@ -1609,12 +2027,6 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.agency.confirm_modal.is_some()
         || !s.command_query.text.trim().is_empty();
     card("settings-session-card", t)
-        .child(card_header(
-            "settings-session-head",
-            &REPEAT_ICON,
-            "Sesión",
-            t,
-        ))
         .child(setting_row(
             "settings-session-filters",
             "Restablecer filtros",
@@ -1745,12 +2157,6 @@ fn shortcut_row(
 
 fn shortcuts_card(t: &Tokens) -> El {
     card("settings-shortcuts-card", t)
-        .child(card_header(
-            "settings-shortcuts-head",
-            &COMMAND_ICON,
-            "Atajos",
-            t,
-        ))
         .child(shortcut_row(
             "shortcut-search",
             "Buscar y comandos",
@@ -1847,12 +2253,6 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
     .w(240.0);
 
     card("settings-renderer-card", t)
-        .child(card_header(
-            "settings-renderer-head",
-            &MONITOR_ICON,
-            "Rendimiento",
-            t,
-        ))
         .child(setting_row(
             "settings-renderer-row",
             "Motor gr\u{00e1}fico",
@@ -1871,8 +2271,7 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
 }
 
 fn data_card(s: &State, t: &Tokens) -> El {
-    let mut data = card("settings-data-card", t)
-        .child(card_header("settings-data-head", &INFO_ICON, "Datos", t));
+    let mut data = card("settings-data-card", t);
     if s.role == crate::Role::Cliente {
         data = data
             .child(meta_row(
