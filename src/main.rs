@@ -2491,6 +2491,7 @@ mod tests {
         let state = State {
             selected: 1,
             active_order: Some(ActiveOrder),
+            chat_collapsed: true,
             ..State::default()
         };
         let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
@@ -2498,6 +2499,11 @@ mod tests {
         press(&mut rt, "explore-search-input");
         rt.paste("sin-coincidencias-de-prueba");
         rt.frame(1.0 / 60.0);
+        press(&mut rt, "chat-expand");
+        assert!(!rt.state.chat_collapsed);
+        assert_eq!(rt.state.search.text.as_str(), "sin-coincidencias-de-prueba");
+        assert!(rt.find("explore-search-input").is_some());
+        assert!(rt.find("explore-search-clear").is_some());
         assert!(rt.find("explore-empty").is_some());
         press(&mut rt, "explore-filters-toggle");
         assert!(rt.find("explore-layout").is_none());
