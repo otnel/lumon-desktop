@@ -728,7 +728,7 @@ fn preview_product_card(s: &State, product: &MerchantProduct, t: &Tokens) -> El 
                 .clip_rounded(10.0)
                 .fill(t.control_strong)
                 .shrink()
-                .child(image_el(photo, t.control_strong)),
+                .child(image_el(photo.as_ref(), t.control_strong)),
         )
         .child(
             col()
@@ -1018,7 +1018,7 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
 }
 
 fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
-    let photo = s.photos.as_ref().and_then(|photos| photos.business(idx));
+    let photo = s.photos.as_ref().and_then(|photos| photos.business_large(idx));
     let address = if b.address.trim().is_empty() {
         b.city
     } else {

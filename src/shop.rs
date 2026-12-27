@@ -879,7 +879,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         return el().key("product-modal-none");
     };
     let product = &catalog::products()[view.idx];
-    let photo = s.photos.as_ref().and_then(|p| p.product(view.idx));
+    let photo = s.photos.as_ref().and_then(|p| p.product_large(view.idx));
     let unit = view.unit_price(product);
     let valid = view.valid(product);
     let missing_group = product

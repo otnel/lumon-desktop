@@ -2302,7 +2302,7 @@ pub fn locations_panel(s: &State, t: &Tokens) -> El {
         t,
     ));
 
-    let cover = match s.photos.as_ref().and_then(|photos| photos.business(business_idx)) {
+    let cover = match s.photos.as_ref().and_then(|photos| photos.business_large(business_idx)) {
         Some(photo) => el()
             .w_full()
             .h(116.0)

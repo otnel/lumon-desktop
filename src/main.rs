@@ -815,6 +815,18 @@ fn main() {
     })
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .rest_after(Duration::from_secs(60))
+    .on_rest(|s, _tx| {
+        if let Some(photos) = s.photos.as_mut() {
+            photos.trim_idle();
+        }
+        false
+    })
+    .on_memory_warning(|s, _tx| {
+        if let Some(photos) = s.photos.as_mut() {
+            photos.trim_all();
+        }
+        false
+    })
     .titlebar(Titlebar::new(view::TITLEBAR_H))
     .cpu_first(cpu_first)
     .compositor(transition::HotSwapCompositor::new())

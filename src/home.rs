@@ -344,9 +344,9 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
 fn hero_slide_photo(s: &State, slide: usize, slide_idx: usize) -> Option<rune::Image> {
     let photos = s.photos.as_ref()?;
     if slide == 2 {
-        photos.business(slide_idx)
+        photos.business_large(slide_idx)
     } else {
-        photos.product(slide_idx)
+        photos.product_large(slide_idx)
     }
 }
 

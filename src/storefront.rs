@@ -301,7 +301,7 @@ fn identity_banner(
     let photo = s
         .photos
         .as_ref()
-        .and_then(|photos| photos.business(biz_idx));
+        .and_then(|photos| photos.business_large(biz_idx));
     let distance = if distance_km.is_finite() {
         format!("{distance_km:.1} km").replace('.', ",")
     } else {

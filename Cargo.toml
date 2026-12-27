@@ -60,6 +60,8 @@ publish = false
 [features]
 hot = ["rune/hot"]
 bundled-sidecar = []
+# Opt-in frame timing diagnostics via RUNE_FRAME_LOG=<file>.
+profile = ["rune/frame-profile"]
 
 [dependencies]
 rune.workspace = true
