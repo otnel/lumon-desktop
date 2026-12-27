@@ -185,6 +185,10 @@ impl From<StoreError> for ApiError {
                 ApiError::conflict("invite_consumed", "consumed invites cannot be revoked")
             }
             MemberNotFound => ApiError::not_found("member_not_found", "courier not found"),
+            MemberActive => ApiError::conflict(
+                "member_active",
+                "revoke the courier before deleting the member record",
+            ),
             MembershipRequired => ApiError::forbidden(
                 "membership_required",
                 "no active agency membership exists for this credential",

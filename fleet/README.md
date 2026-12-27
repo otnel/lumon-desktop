@@ -239,7 +239,9 @@ DPoP: <fresh proof with ath = hash(sessionToken) optional>
 The session is bound to the device key thumbprint; a proof from another key
 is rejected (`dpop_binding_mismatch`). Opening a new session for a device
 revokes the previous active session. Revoking a courier revokes sessions and
-devices immediately.
+devices immediately. Deleting a revoked courier removes its member record,
+devices, sessions, shifts, location trail and shared profile; incidents and
+audit remain.
 
 ### Admin
 
@@ -457,6 +459,7 @@ token is unset they return `503 admin_not_configured`.
 | `GET` | `/fleet/v1/admin/couriers` | Roster: member (including optional shared profile), devices, active shift, latest location, active sessions |
 | `GET` | `/fleet/v1/admin/couriers/{id}/trail` | Rolling ten-minute GPS trail for the agency map (older samples are purged) |
 | `POST` | `/fleet/v1/admin/couriers/{id}/revoke` (aliases `PATCH` / `DELETE .../couriers/{id}`) | Revoke member, devices, sessions, shift and latest position |
+| `POST` | `/fleet/v1/admin/couriers/{id}/delete` | Permanently delete a revoked courier record and its devices, sessions, shifts, location trail and shared profile |
 | `GET` | `/fleet/v1/admin/metrics` | Aggregates (shifts, active minutes, duration p50/p95, incidents, freshness, queue depth) |
 | `GET` | `/fleet/v1/admin/incidents?status=&limit=` | List/filter incidents |
 | `POST` | `/fleet/v1/admin/incidents` | Create incident (optional `memberId`/`shiftId`) |
@@ -467,6 +470,14 @@ token is unset they return `503 admin_not_configured`.
 | `GET` | `/fleet/v1/admin/live` | Admin WebSocket (upgrade) |
 
 `PATCH /fleet/v1/admin/couriers/{id}` accepts `{"status":"revoked","reason":"..."}`.
+`POST /fleet/v1/admin/couriers/{id}/delete` accepts an optional `reason` and
+permanently removes a **revoked** courier (`409 member_active` while active;
+`404 member_not_found` when absent). Cascading deletes remove devices,
+sessions, shifts, latest location, the ten-minute trail and the shared profile;
+incidents and consumed invites are kept with their member/shift references
+cleared, and `member.deleted` is recorded in the audit and event feeds. The
+pairwise-subject unique binding is removed too, so the same courier can join
+again with a fresh invitation.
 Incident states: `open → acknowledged|in_progress|resolved|dismissed`,
 `acknowledged → in_progress|resolved|dismissed`, `in_progress →
 resolved|dismissed`, `resolved|dismissed → open` (reopen). Invalid transitions
@@ -596,6 +607,7 @@ cargo run -p fleet-cli -- invite list
 cargo run -p fleet-cli -- invite revoke <invite-id> --reason "rotation"
 cargo run -p fleet-cli -- couriers
 cargo run -p fleet-cli -- courier revoke <member-id> --reason "policy"
+cargo run -p fleet-cli -- courier delete <member-id> --reason "cleanup"
 cargo run -p fleet-cli -- metrics
 cargo run -p fleet-cli -- incidents list --status open
 cargo run -p fleet-cli -- incidents create --severity high --category safety --description "Need assistance"

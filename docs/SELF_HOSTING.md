@@ -394,6 +394,11 @@ immediate and irreversible; take a backup first if the data is still needed.
 
 The node also enforces the rolling ten-minute trail on every accepted location
 batch and clears latest/trail data when a shift ends or a courier is revoked.
+An administrator can then permanently delete a revoked courier record with
+`POST /fleet/v1/admin/couriers/{id}/delete` (after
+`POST .../couriers/{id}/revoke`); the member row and its dependent devices,
+sessions, shifts, location trail and shared profile are removed, incidents and
+consumed invites are detached, and the `member.deleted` audit/event is kept.
 Core report retention (default 90 days, configurable per node 7–365 days) is
 separate from the node's SQLite sweep; the node does not retain raw GPS for
 Core.

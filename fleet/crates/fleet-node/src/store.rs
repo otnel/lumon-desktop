@@ -69,6 +69,7 @@ pub enum StoreError {
     InviteConsumed,
     InviteAlreadyConsumed,
     MemberNotFound,
+    MemberActive,
     MembershipRequired,
     MemberRevoked,
     DeviceNotLinked,
@@ -443,6 +444,13 @@ pub struct InviteDeleteOutcome {
 #[derive(Debug)]
 pub struct CourierRevokeOutcome {
     pub courier: CourierSummary,
+    pub events: Vec<FleetEvent>,
+}
+
+/// Result of permanently deleting a revoked courier record.
+#[derive(Debug)]
+pub struct CourierDeleteOutcome {
+    pub member_id: String,
     pub events: Vec<FleetEvent>,
 }
 
@@ -2161,6 +2169,54 @@ impl Store {
             let courier = courier_summary_conn(&tx, member_after, now_ms)?;
             tx.commit()?;
             Ok(CourierRevokeOutcome { courier, events })
+        })
+    }
+
+    /// Permanently delete a revoked courier record from the node.
+    ///
+    /// Only a revoked membership may be deleted: an active courier must be
+    /// revoked first, which closes its devices, sessions and active shift and
+    /// publishes `member.revoked`. Deletion then removes the member and every
+    /// child row bound to it (`ON DELETE CASCADE`: devices, sessions, shifts,
+    /// latest location, 10-minute trail and shared profile). Incidents keep
+    /// their record with `member_id`/`shift_id` cleared, consumed invites lose
+    /// `consumed_by_member_id`, and the audit trail records `member.deleted`.
+    /// Removing the pairwise-sub row lets the same courier join again later
+    /// with a fresh invitation.
+    pub fn delete_courier(
+        &self,
+        member_id: &str,
+        admin_actor: &str,
+        reason: Option<&str>,
+        now_ms: i64,
+    ) -> StoreResult<CourierDeleteOutcome> {
+        let reason = reason.map(|r| r.chars().take(MAX_NOTE_LEN).collect::<String>());
+        self.with_write(|conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let member = query_member(&tx, member_id)?.ok_or(StoreError::MemberNotFound)?;
+            if member.status != "revoked" {
+                return Err(StoreError::MemberActive);
+            }
+            tx.execute("DELETE FROM members WHERE id = ?1", params![member_id])?;
+            insert_audit(
+                &tx,
+                admin_actor,
+                "member.deleted",
+                Some(member_id),
+                reason.as_deref(),
+                now_ms,
+            )?;
+            let event = insert_event(
+                &tx,
+                "member.deleted",
+                &json!({"memberId": member_id, "deletedAt": now_ms}),
+                now_ms,
+            )?;
+            tx.commit()?;
+            Ok(CourierDeleteOutcome {
+                member_id: member_id.to_string(),
+                events: vec![event],
+            })
         })
     }
 

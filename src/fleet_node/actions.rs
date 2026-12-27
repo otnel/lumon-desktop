@@ -4,9 +4,9 @@ use std::thread;
 use std::time::Duration;
 
 use fleet_protocol::types::{
-    CourierRevokeResponse, FleetProfileResponse, Incident, InviteCreateRequest, InviteCreated,
-    InviteDeleteResponse, InviteRevokeResponse, InviteSummary, LocationTrailResponse,
-    RetentionReport,
+    CourierDeleteResponse, CourierRevokeResponse, FleetProfileResponse, Incident,
+    InviteCreateRequest, InviteCreated, InviteDeleteResponse, InviteRevokeResponse,
+    InviteSummary, LocationTrailResponse, RetentionReport,
 };
 
 use super::client::{get_json, http_client, send_json, spawn_rest_fetch, spawn_ws_worker};
@@ -151,6 +151,21 @@ pub fn revoke_courier(s: &mut State, member_id: String, reason: String) -> Resul
             &serde_json::json!({ "reason": reason }),
         )?;
         Ok(FleetEvent::CourierRevoked(Box::new(response)))
+    })
+}
+
+/// Permanently delete a revoked Fleet Node courier record and its child data.
+pub fn delete_courier(s: &mut State, member_id: String, reason: String) -> Result<(), String> {
+    spawn_action(s, ActionKind::CourierDelete, move |config| {
+        let client = http_client()?;
+        let response = send_json::<CourierDeleteResponse>(
+            &client,
+            config,
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/couriers/{}/delete", encode_path(&member_id)),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(FleetEvent::CourierDeleted(Box::new(response)))
     })
 }
 
@@ -595,6 +610,38 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
             crate::toasts::push(
                 s,
                 tx,
+                "Acceso del courier revocado en el Fleet Node",
+                crate::toasts::ToastKind::Success,
+            );
+        }
+        FleetEvent::CourierDeleted(response) => {
+            s.fleet.action_pending = None;
+            s.fleet.live_revision = s.fleet.live_revision.wrapping_add(1);
+            let member_id = response.member_id.clone();
+            s.fleet
+                .couriers
+                .retain(|courier| courier.member.id != member_id);
+            if s.fleet.selected_member.as_deref() == Some(member_id.as_str()) {
+                s.fleet.selected_member = None;
+            }
+            s.fleet.trails.remove(&member_id);
+            if s.fleet.trail_member.as_deref() == Some(member_id.as_str()) {
+                s.fleet.trail_member = None;
+                s.fleet.trail_last_ms = None;
+            }
+            if let Some(crate::agency_ops::IncidentModal::New(draft)) =
+                s.agency.incident_modal.as_mut()
+                && draft.courier_member.as_deref() == Some(member_id.as_str())
+            {
+                draft.courier_member = None;
+            }
+            s.agency.confirm_modal = None;
+            s.fleet.action_error = None;
+            s.fleet.needs_refresh = true;
+            s.fleet.last_auto_refresh_ms = 0;
+            crate::toasts::push(
+                s,
+                tx,
                 "Courier eliminado del Fleet Node",
                 crate::toasts::ToastKind::Success,
             );
@@ -703,7 +750,8 @@ pub(super) fn handle_event(s: &mut State, event: FleetEvent, tx: &mut rune::Tx) 
                 ActionKind::Retention
                 | ActionKind::InviteRevoke
                 | ActionKind::InviteDelete
-                | ActionKind::CourierRevoke => {
+                | ActionKind::CourierRevoke
+                | ActionKind::CourierDelete => {
                     if let Some(draft) = s.agency.confirm_modal.as_mut() {
                         draft.error = Some(message.clone());
                     }

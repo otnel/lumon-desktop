@@ -597,12 +597,16 @@ Compact scroll (`settings-scroll`, gap 14), no prose. Order:
     memory (never persisted/logged). A read-only invite detail sheet
     (`agency-invite-detail`) shows status, created/expiry, consumption/member,
     revocation and creator metadata; revoke/delete require a confirmation with a
-    reason and never show the token. Couriers can be confirmed for removal via
-    the shared confirmation modal (`agency-confirm-form`), which calls the
-    node's courier revoke (`POST /fleet/v1/admin/couriers/{id}/revoke`, also
-    reachable through `PATCH` with `status: "revoked"`): revoke membership,
-    devices and sessions and end the active shift, or remove a local record; the
-    node preserves audit.
+    reason and never show the token. Active couriers can be revoked via the
+    shared confirmation modal (`agency-confirm-form`), which calls the node's
+    courier revoke (`POST /fleet/v1/admin/couriers/{id}/revoke`, also reachable
+    through `PATCH` with `status: "revoked"`): revoke membership, devices and
+    sessions and end the active shift. Revoked couriers stay visible in the
+    roster and picker with a permanent delete action
+    (`POST /fleet/v1/admin/couriers/{id}/delete`), confirmed with a reason; it
+    removes the member, devices, sessions, shifts, location trail and shared
+    profile while preserving incidents (detached) and audit, and allows a fresh
+    invitation to re-link the same courier.
     Without a Fleet Node the panel shows "Sin servicio" with no local
     pre-invitation form; references stay ≤40 chars and reject email/phone-looking
     values.

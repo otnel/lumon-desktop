@@ -723,3 +723,146 @@ async fn courier_revocation_blocks_sessions_rejoin_and_clears_location() {
         .await;
     assert_eq!(resp.status(), 400);
 }
+
+#[tokio::test]
+async fn courier_delete_requires_revocation_and_removes_record_and_children() {
+    let env = TestEnv::start().await;
+    let sess = env.login("delete").await;
+    let shift = env.start_shift(&sess).await;
+
+    // An incident tied to the member and shift must survive deletion with its
+    // member and shift references cleared (ON DELETE SET NULL).
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            "/fleet/v1/admin/incidents",
+            Some(json!({
+                "shiftId": shift.id,
+                "severity": "low",
+                "category": "followup",
+                "description": "preserved after courier delete"
+            })),
+        )
+        .await;
+    assert_eq!(resp.status(), 201);
+    let incident: Incident = resp.json().await.unwrap();
+    assert_eq!(incident.member_id.as_deref(), Some(sess.join.member_id.as_str()));
+
+    let delete_path = format!(
+        "/fleet/v1/admin/couriers/{}/delete",
+        sess.join.member_id
+    );
+    // An active courier cannot be deleted without revoking first.
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &delete_path,
+            Some(json!({"reason": "cleanup"})),
+        )
+        .await;
+    assert_eq!(resp.status(), 409);
+    assert_eq!(error_code(&json_value(resp).await), "member_active");
+
+    // Revoke closes access; deletion then removes the record permanently.
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &format!("/fleet/v1/admin/couriers/{}/revoke", sess.join.member_id),
+            Some(json!({"reason": "policy"})),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &delete_path,
+            Some(json!({"reason": "cleanup"})),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let deleted: CourierDeleteResponse = resp.json().await.unwrap();
+    assert_eq!(deleted.member_id, sess.join.member_id);
+    assert!(deleted.server_time > 0);
+
+    // The roster and metrics no longer count the deleted courier or its data.
+    let roster: CourierListResponse = env
+        .admin(reqwest::Method::GET, "/fleet/v1/admin/couriers", None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(roster.couriers.is_empty());
+    let metrics: Metrics = env
+        .admin(reqwest::Method::GET, "/fleet/v1/admin/metrics", None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(metrics.couriers_total, 0);
+    assert_eq!(metrics.couriers_active, 0);
+    assert_eq!(metrics.couriers_revoked, 0);
+    assert_eq!(metrics.active_shifts, 0);
+
+    // Deleting a missing record is a 404, not a silent success.
+    let resp = env
+        .admin(
+            reqwest::Method::POST,
+            &delete_path,
+            Some(json!({"reason": "again"})),
+        )
+        .await;
+    assert_eq!(resp.status(), 404);
+    assert_eq!(error_code(&json_value(resp).await), "member_not_found");
+
+    // Incident history remains, detached from the removed member and shift.
+    let incidents: IncidentListResponse = env
+        .admin(reqwest::Method::GET, "/fleet/v1/admin/incidents", None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let kept = incidents
+        .incidents
+        .iter()
+        .find(|item| item.id == incident.id)
+        .expect("incident preserved");
+    assert_eq!(kept.description, "preserved after courier delete");
+    assert!(kept.member_id.is_none());
+    assert!(kept.shift_id.is_none());
+
+    // Audit and durable event feed record the permanent deletion with reason.
+    let audit: AuditListResponse = env
+        .admin(reqwest::Method::GET, "/fleet/v1/admin/audit?limit=500", None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let audit_row = audit
+        .events
+        .iter()
+        .find(|event| event.action == "member.deleted")
+        .expect("member.deleted audit row");
+    assert_eq!(audit_row.target_id.as_deref(), Some(sess.join.member_id.as_str()));
+    assert_eq!(audit_row.reason.as_deref(), Some("cleanup"));
+    let events: EventsResponse = env
+        .admin(
+            reqwest::Method::GET,
+            "/fleet/v1/admin/events?types=member.deleted",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(events.events.len(), 1);
+    assert_eq!(events.events[0].kind, "member.deleted");
+
+    // Removing the pairwise-sub record lets the same courier rejoin with a
+    // fresh invitation; revocation alone kept the membership permanently shut.
+    let fresh = env.create_invite(json!({})).await;
+    let resp = env.join_actor(&sess.actor, &fresh.token).await;
+    assert_eq!(resp.status(), 200);
+    let rejoined: JoinResponse = resp.json().await.unwrap();
+    assert_ne!(rejoined.member_id, sess.join.member_id);
+}

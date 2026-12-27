@@ -678,6 +678,14 @@ pub struct CourierRevokeResponse {
     pub server_time: i64,
 }
 
+/// Response of permanently deleting a revoked courier record from the node.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CourierDeleteResponse {
+    pub member_id: String,
+    pub server_time: i64,
+}
+
 /// Aggregated operational metrics. No GPS trail or courier PII is included.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

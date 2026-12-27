@@ -119,10 +119,13 @@ Read before changing code or UI:
   stored only in the user config dir (never in the repo/prefs); env-supplied
   remote tokens stay in memory. Reports copy CSV to the clipboard with
   formula-injection mitigation (no disk CSV export; fleet CSV excludes lat/lng;
-  the GPS trail is never included in CSV). Revoking/removing a courier (the
-  node's courier revoke endpoint, which also closes devices/sessions and ends
-  the active shift) and revoking/deleting an invite require confirmation (with
-  reason where applicable) and preserve audit; incident consult sheets are
+  the GPS trail is never included in CSV). Revoking a courier (the node's
+  courier revoke endpoint, which also closes devices/sessions and ends the
+  active shift), permanently deleting a revoked courier record (the node's
+  courier delete endpoint, which removes member/device/session/shift/location/
+  shared-profile data while detaching incidents and keeping audit), and
+  revoking/deleting an invite require confirmation (with reason where
+  applicable) and preserve audit; incident consult sheets are
   read-only until the admin chooses a management action. Administración is simplified with
   disclosures: service/connection diagnostics, privacy-and-data cleanup with
   toggle-scoped manual retention deletion, a virtualized audit log, and a

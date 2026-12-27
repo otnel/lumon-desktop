@@ -503,6 +503,7 @@ pub enum ConfirmKind {
     DeleteNodeInvite(String),
     RemoveCourier(u32),
     RemoveNodeCourier(String),
+    DeleteNodeCourier(String),
     ApplyRetention,
 }
 
@@ -2190,6 +2191,27 @@ pub fn open_confirm_remove_node_courier(s: &mut State, member_id: &str) {
     )));
 }
 
+/// Open the permanent-delete confirmation for an already revoked courier.
+pub fn open_confirm_delete_node_courier(s: &mut State, member_id: &str) {
+    if !can(s.agency.role_view, FleetAction::ManageCouriers) {
+        return;
+    }
+    let Some(courier) = s
+        .fleet
+        .couriers
+        .iter()
+        .find(|courier| courier.member.id == member_id)
+    else {
+        return;
+    };
+    if courier.member.status != "revoked" {
+        return;
+    }
+    s.agency.confirm_modal = Some(ConfirmDraft::new(ConfirmKind::DeleteNodeCourier(
+        member_id.to_string(),
+    )));
+}
+
 pub fn open_confirm_retention(s: &mut State) {
     if !can(s.agency.role_view, FleetAction::ApplyRetention) {
         return;
@@ -2231,6 +2253,7 @@ pub fn save_confirm(s: &mut State) -> bool {
             ConfirmKind::RevokeNodeInvite(_)
                 | ConfirmKind::DeleteNodeInvite(_)
                 | ConfirmKind::RemoveNodeCourier(_)
+                | ConfirmKind::DeleteNodeCourier(_)
                 | ConfirmKind::ApplyRetention
         );
     let ok = match kind {
@@ -2303,11 +2326,29 @@ pub fn save_confirm(s: &mut State) -> bool {
         ConfirmKind::RemoveNodeCourier(id) => {
             if !can(s.agency.role_view, FleetAction::ManageCouriers) {
                 if let Some(draft) = s.agency.confirm_modal.as_mut() {
-                    draft.error = Some("Sin permiso para eliminar couriers.".to_string());
+                    draft.error = Some("Sin permiso para revocar couriers.".to_string());
                 }
                 false
             } else {
                 match fleet_node::revoke_courier(s, id, reason.clone()) {
+                    Ok(()) => true,
+                    Err(message) => {
+                        if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                            draft.error = Some(message);
+                        }
+                        false
+                    }
+                }
+            }
+        }
+        ConfirmKind::DeleteNodeCourier(id) => {
+            if !can(s.agency.role_view, FleetAction::ManageCouriers) {
+                if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                    draft.error = Some("Sin permiso para eliminar couriers.".to_string());
+                }
+                false
+            } else {
+                match fleet_node::delete_courier(s, id, reason.clone()) {
                     Ok(()) => true,
                     Err(message) => {
                         if let Some(draft) = s.agency.confirm_modal.as_mut() {
@@ -5248,7 +5289,8 @@ fn audit_action_copy(code: &str) -> String {
         "invite.created" => "Invitación creada".to_string(),
         "invite.revoked" => "Invitación revocada".to_string(),
         "invite.deleted" => "Invitación eliminada".to_string(),
-        "courier.revoked" => "Courier eliminado".to_string(),
+        "courier.revoked" | "member.revoked" => "Acceso del courier revocado".to_string(),
+        "member.deleted" => "Courier eliminado del Fleet Node".to_string(),
         "shift.started" => "Turno iniciado".to_string(),
         "shift.ended" => "Turno finalizado".to_string(),
         "retention.applied" => "Limpieza aplicada".to_string(),
@@ -6073,10 +6115,26 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
                 .map(fleet_node::courier_label)
                 .unwrap_or_else(|| format!("Courier {}", fleet_node::short_id(&id)));
             (
-                "Eliminar courier",
+                "Revocar acceso del courier",
+                "Revocar",
+                format!(
+                    "Courier: {name}. Se revoca su acceso, se cierran sus dispositivos y sesiones y se termina su turno activo. El Fleet Node conserva el registro de auditoría; después podrás eliminar definitivamente su registro."
+                ),
+            )
+        }
+        ConfirmKind::DeleteNodeCourier(id) => {
+            let name = s
+                .fleet
+                .couriers
+                .iter()
+                .find(|courier| courier.member.id == id)
+                .map(fleet_node::courier_label)
+                .unwrap_or_else(|| format!("Courier {}", fleet_node::short_id(&id)));
+            (
+                "Eliminar courier del Fleet Node",
                 "Eliminar",
                 format!(
-                    "Courier: {name}. Se revoca su acceso, se cierran sus dispositivos y sesiones y se termina su turno activo. El Fleet Node conserva el registro de auditoría."
+                    "Courier: {name}. Se borrará definitivamente su registro del Fleet Node junto con dispositivos, sesiones, turnos, perfil compartido y recorrido. Los incidentes y la auditoría se conservan; podrá volver a vincularse con una invitación nueva."
                 ),
             )
         }
@@ -6156,6 +6214,9 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
         }
         ConfirmKind::RemoveNodeCourier(_) => {
             s.fleet.action_pending == Some(fleet_node::ActionKind::CourierRevoke)
+        }
+        ConfirmKind::DeleteNodeCourier(_) => {
+            s.fleet.action_pending == Some(fleet_node::ActionKind::CourierDelete)
         }
         ConfirmKind::ApplyRetention => {
             s.fleet.configured()
@@ -6390,6 +6451,44 @@ mod tests {
         }
         assert_eq!(FleetRole::from_code("root"), None);
         assert_eq!(IncidentSeverity::from_code("warp"), None);
+    }
+
+    #[test]
+    fn node_courier_delete_confirmation_only_opens_for_revoked_managers() {
+        let now = 1_700_000_000_000;
+        let mut s = courier_state();
+        s.fleet.couriers.push(fleet_protocol::types::CourierSummary {
+            member: fleet_protocol::types::MemberSummary {
+                id: "member-delete".into(),
+                pairwise_sub: "pairwise-delete".into(),
+                status: "revoked".into(),
+                verification_epoch: 1,
+                joined_at: now,
+                revoked_at: Some(now + 1),
+                profile: None,
+            },
+            devices: Vec::new(),
+            active_shift: None,
+            latest_location: None,
+            active_session_count: 0,
+        });
+        // Analyst cannot manage couriers.
+        s.agency.role_view = FleetRole::Analyst;
+        open_confirm_delete_node_courier(&mut s, "member-delete");
+        assert!(s.agency.confirm_modal.is_none());
+        // Owner can open the confirmation for a revoked record only.
+        s.agency.role_view = FleetRole::Owner;
+        open_confirm_delete_node_courier(&mut s, "missing");
+        assert!(s.agency.confirm_modal.is_none());
+        s.fleet.couriers[0].member.status = "active".into();
+        open_confirm_delete_node_courier(&mut s, "member-delete");
+        assert!(s.agency.confirm_modal.is_none());
+        s.fleet.couriers[0].member.status = "revoked".into();
+        open_confirm_delete_node_courier(&mut s, "member-delete");
+        assert!(matches!(
+            s.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(ConfirmKind::DeleteNodeCourier(id)) if id == "member-delete"
+        ));
     }
 
     #[test]

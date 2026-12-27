@@ -4255,6 +4255,40 @@ mod tests {
     }
 
     #[test]
+    fn revoked_courier_delete_opens_confirmation_from_roster_and_panel_detail() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.fleet.couriers[0].member.status = "revoked".into();
+        state.selected = 1;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-node-courier-0").is_none());
+        assert!(rt.find("agency-node-revoked-card-0").is_some());
+        press(&mut rt, "agency-node-delete-revoked-0");
+        assert!(rt.find("agency-confirm-form").is_some());
+        assert!(matches!(
+            rt.state.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(crate::agency_ops::ConfirmKind::DeleteNodeCourier(id))
+                if id == "member-12345678"
+        ));
+
+        // Panel: selecting the revoked chip reveals the permanent delete action
+        // in the selected-courier detail.
+        rt.update(|state, _tx| {
+            state.agency.confirm_modal = None;
+            state.selected = 0;
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-node-picker-0").is_some());
+        assert!(rt.find("agency-node-detail-delete").is_some());
+        press(&mut rt, "agency-node-detail-delete");
+        assert!(matches!(
+            rt.state.agency.confirm_modal.as_ref().map(|draft| &draft.kind),
+            Some(crate::agency_ops::ConfirmKind::DeleteNodeCourier(id))
+                if id == "member-12345678"
+        ));
+    }
+
+    #[test]
     fn agency_map_never_falls_back_to_another_raster_while_panning() {
         let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
         state.selected = 0;

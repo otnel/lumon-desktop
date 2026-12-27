@@ -16,7 +16,8 @@ use crate::agency_ops;
 use crate::fleet_node::{self, CourierFix, FleetStatus};
 use crate::icons::{
     ACTIVITY_ICON, CHECK_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOADER_ICON, LOCATE_ICON, LOCK_ICON,
-    MAP_PIN_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON, SHIELD_ICON, STAR_ICON, TRUCK_ICON, X_ICON,
+    MAP_PIN_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON, SHIELD_ICON, STAR_ICON, TRASH_ICON,
+    TRUCK_ICON, X_ICON,
 };
 use crate::location;
 use crate::merchant_ui;
@@ -1221,7 +1222,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
                         None,
                         t,
                     ))
-                    .child(node_courier_detail(courier, fix, online, now, t)),
+                    .child(node_courier_detail(s, courier, fix, online, now, t)),
             );
         }
     }
@@ -2094,6 +2095,7 @@ fn compact_shift(started_at_ms: i64, now_ms: i64) -> String {
 }
 
 fn node_courier_detail(
+    s: &State,
     courier: &fleet_protocol::types::CourierSummary,
     fix: CourierFix,
     _online: bool,
@@ -2228,6 +2230,25 @@ fn node_courier_detail(
                 ),
         );
     }
+    if courier.member.status != "active"
+        && agency_ops::can(s.agency.role_view, agency_ops::FleetAction::ManageCouriers)
+    {
+        let member_id = courier.member.id.clone();
+        detail = detail.child(
+            row().w_full().justify_end().child(crate::ui::button(
+                "agency-node-detail-delete",
+                "Eliminar del Fleet Node",
+                Some(&TRASH_ICON),
+                crate::ui::ButtonTone::Danger,
+                crate::ui::ButtonSize::Compact,
+                None,
+                t,
+                move |state: &mut State| {
+                    agency_ops::open_confirm_delete_node_courier(state, &member_id);
+                },
+            )),
+        );
+    }
     col()
         .key("agency-node-detail-section")
         .w_full()
@@ -2244,15 +2265,21 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         s.agency.role_view,
         agency_ops::FleetAction::ManageInvites,
     );
-    let total = s
+    let active_count = s
         .fleet
         .couriers
         .iter()
         .filter(|courier| courier.member.status == "active")
         .count();
-    let count = match total {
-        1 => "1 courier activo".to_string(),
-        n => format!("{n} couriers activos"),
+    let revoked_count = s.fleet.couriers.len().saturating_sub(active_count);
+    let count = match (active_count, revoked_count) {
+        (active, 0) => plural_text(active, "courier activo", "couriers activos"),
+        (0, revoked) => plural_text(revoked, "courier revocado", "couriers revocados"),
+        (active, revoked) => format!(
+            "{} · {}",
+            plural_text(active, "courier activo", "couriers activos"),
+            plural_text(revoked, "revocado", "revocados")
+        ),
     };
     let can_manage = agency_ops::can(
         s.agency.role_view,
@@ -2303,7 +2330,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                 "agency-node-roster-loading"
             }),
         )
-    } else if total == 0 {
+    } else if s.fleet.couriers.is_empty() {
         let action = if can_invite {
             Some(pill_button(
                 "agency-node-roster-invite-empty".to_string(),
@@ -2442,7 +2469,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                         .justify_end()
                         .child(crate::ui::button(
                             format!("agency-node-remove-{idx}"),
-                            "Eliminar",
+                            "Revocar acceso",
                             Some(&X_ICON),
                             crate::ui::ButtonTone::Danger,
                             crate::ui::ButtonSize::Compact,
@@ -2452,6 +2479,100 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                                 agency_ops::open_confirm_remove_node_courier(
                                     state,
                                     &remove_id,
+                                );
+                            },
+                        )),
+                );
+            }
+            list = list.child(card);
+        }
+        let revoked: Vec<_> = s
+            .fleet
+            .couriers
+            .iter()
+            .filter(|courier| courier.member.status != "active")
+            .collect();
+        for (idx, courier) in revoked.into_iter().enumerate() {
+            let label = fleet_node::courier_label(courier);
+            let shared = fleet_node::courier_shared_summary(courier);
+            let delete_id = courier.member.id.clone();
+            let mut card = col()
+                .key(format!("agency-node-revoked-card-{idx}"))
+                .w_full()
+                .padding(12.0)
+                .gap(6.0)
+                .radius(14.0)
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    row()
+                        .key(format!("agency-node-revoked-{idx}"))
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            el().size(38.0, 38.0)
+                                .radius(12.0)
+                                .center()
+                                .fill(t.panel)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
+                                .child(icon(&CUSTOMERS_ICON, 17.0).color(t.text_secondary)),
+                        )
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(
+                                    text(label.clone())
+                                        .font(theme::CARD_TITLE)
+                                        .color(t.text)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(format!(
+                                        "Revocado · {} · {}{}",
+                                        plural_text(
+                                            courier.devices.len(),
+                                            "dispositivo",
+                                            "dispositivos"
+                                        ),
+                                        plural_text(
+                                            courier.active_session_count.max(0) as usize,
+                                            "sesión",
+                                            "sesiones"
+                                        ),
+                                        shared
+                                            .as_deref()
+                                            .map(|value| format!(" · {value}"))
+                                            .unwrap_or_default()
+                                    ))
+                                    .font(theme::CHIP_SUB)
+                                    .color(t.text_secondary)
+                                    .truncate(),
+                                ),
+                        )
+                        .child(badge("Revocado".to_string(), t)),
+                );
+            if can_manage {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .child(crate::ui::button(
+                            format!("agency-node-delete-revoked-{idx}"),
+                            "Eliminar del Fleet Node",
+                            Some(&TRASH_ICON),
+                            crate::ui::ButtonTone::Danger,
+                            crate::ui::ButtonSize::Compact,
+                            None,
+                            t,
+                            move |state: &mut State| {
+                                agency_ops::open_confirm_delete_node_courier(
+                                    state,
+                                    &delete_id,
                                 );
                             },
                         )),

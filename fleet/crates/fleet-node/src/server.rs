@@ -57,6 +57,10 @@ pub fn build_router(state: AppState) -> Router {
             post(admin::revoke_courier),
         )
         .route(
+            "/fleet/v1/admin/couriers/{id}/delete",
+            post(admin::delete_courier),
+        )
+        .route(
             "/fleet/v1/admin/couriers/{id}",
             patch(admin::patch_courier).delete(admin::revoke_courier),
         )

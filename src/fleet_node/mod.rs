@@ -18,8 +18,9 @@ mod managed;
 mod model;
 
 pub use actions::{
-    create_incident, create_invite, delete_invite, patch_incident, poll, request_refresh,
-    request_retention, revoke_courier, revoke_invite, startup, sync_fleet_identity,
+    create_incident, create_invite, delete_courier, delete_invite, patch_incident, poll,
+    request_refresh, request_retention, revoke_courier, revoke_invite, startup,
+    sync_fleet_identity,
 };
 pub use config::{FleetConfig, FUTURE_SKEW_MS, LAST_KNOWN_AFTER_MS, STALE_AFTER_MS};
 pub use managed::activate_local;

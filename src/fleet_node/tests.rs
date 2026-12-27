@@ -601,6 +601,37 @@
     }
 
     #[test]
+    fn courier_deleted_event_removes_record_and_selection() {
+        let now = 1_700_000_000_000;
+        let mut state = crate::State {
+            role: crate::Role::CourierAdmin,
+            ..Default::default()
+        };
+        state.fleet.couriers = vec![courier(now, now)];
+        state.fleet.selected_member = Some("12345678-aaaa-bbbb-cccc-000000000001".into());
+        state.fleet.trail_member = Some("12345678-aaaa-bbbb-cccc-000000000001".into());
+        state.fleet.action_pending = Some(ActionKind::CourierDelete);
+        let mut tx = rune::Tx::default();
+        super::actions::handle_event(
+            &mut state,
+            FleetEvent::CourierDeleted(Box::new(fleet_protocol::types::CourierDeleteResponse {
+                member_id: "12345678-aaaa-bbbb-cccc-000000000001".into(),
+                server_time: now,
+            })),
+            &mut tx,
+        );
+        assert!(state.fleet.couriers.is_empty());
+        assert!(state.fleet.selected_member.is_none());
+        assert!(state.fleet.trail_member.is_none());
+        assert!(state.fleet.action_pending.is_none());
+        assert!(state.fleet.needs_refresh);
+        assert_eq!(
+            state.toasts.last().map(|toast| toast.text.as_str()),
+            Some("Courier eliminado del Fleet Node")
+        );
+    }
+
+    #[test]
     fn shared_profile_names_courier_and_surfaces_metrics() {
         let now = 1_700_000_000_000;
         let mut c = courier(now, now);

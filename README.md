@@ -231,6 +231,13 @@ no sample fleet in product builds.
   within the 10-minute window and stale positions never pull the map.
 - **Couriers:** node roster with shared courier profile summaries, active
   shifts, latest position state, device sessions, and selection for the map.
+  Active couriers can be revoked (closing access, devices, sessions and the
+  active shift with a confirmation and reason); revoked couriers stay listed
+  with a permanent **Eliminar del Fleet Node** action, also available from the
+  selected-courier detail in Panel. Deletion removes the member, shared
+  profile, devices, sessions, shifts and location trail from the node while
+  keeping incidents (detached) and the audit record, and lets the same courier
+  join again with a fresh invitation.
   **Entregas:** express deliveries from the current session with tracking
   access and an honest empty state; no fabricated shift deliveries.
 - **Invitaciones:** one-time 256-bit invite tokens with QR grid/join URL/code

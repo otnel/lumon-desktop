@@ -251,6 +251,10 @@ You can control local data in several ways:
 - **Fleet Administration:** use retention sweeps and the scoped manual delete
   controls to remove selected retained datasets (locations, sessions, invites,
   events, audit, incidents) on the connected Fleet Node or local console store.
+  A revoked courier can also be permanently deleted from the Fleet Node roster
+  (or from the selected-courier detail); this removes the member record,
+  shared profile, devices, sessions, shifts and location trail while keeping
+  incidents detached and preserving the audit log.
   Deleting `fleet-node.sqlite3` removes the managed node's local data; deleting
   `fleet-node.json` removes its local admin/report credentials and configuration
   and may leave an orphaned node process or database.

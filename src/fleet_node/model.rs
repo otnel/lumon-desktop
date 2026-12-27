@@ -3,8 +3,8 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use fleet_protocol::types::{
-    AuditEvent, AuditListResponse, Capabilities, CourierListResponse, CourierRevokeResponse,
-    CourierSummary, Incident,
+    AuditEvent, AuditListResponse, Capabilities, CourierDeleteResponse, CourierListResponse,
+    CourierRevokeResponse, CourierSummary, Incident,
     IncidentListResponse, InviteCreated, InviteDeleteResponse, InviteListResponse,
     InviteRevokeResponse, InviteSummary,
     LiveDelta, LiveHeartbeat, LiveSnapshot, LocationSample, LocationTrailResponse, Metrics,
@@ -196,6 +196,7 @@ pub enum ActionKind {
     IncidentTriage,
     Retention,
     CourierRevoke,
+    CourierDelete,
 }
 
 pub enum FleetEvent {
@@ -209,6 +210,7 @@ pub enum FleetEvent {
     InviteRevoked(Box<InviteRevokeResponse>),
     InviteDeleted(Box<InviteDeleteResponse>),
     CourierRevoked(Box<CourierRevokeResponse>),
+    CourierDeleted(Box<CourierDeleteResponse>),
     IncidentUpdated(Box<Incident>),
     RetentionApplied(RetentionReport),
     OrderMetricsLoaded(Result<Box<OrderMetricsEnvelope>, String>),

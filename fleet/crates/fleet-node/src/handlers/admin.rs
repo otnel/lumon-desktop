@@ -290,7 +290,38 @@ pub async fn revoke_courier(
     json_response(StatusCode::OK, &req_id, uri.path(), result)
 }
 
-/// `PATCH /fleet/v1/admin/couriers/{id}` — currently accepts
+/// `POST /fleet/v1/admin/couriers/{id}/delete` - permanently remove a revoked
+/// courier record and its device, session, shift, location and profile data.
+pub async fn delete_courier(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+    Path(member_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let result: Result<CourierDeleteResponse, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        validate_id(&member_id, "member id")?;
+        let reason: ReasonBody = parse_optional_json(&body, 2 * 1024, "courier delete request")?;
+        let note = reason.text()?.map(ToOwned::to_owned);
+        let (_, now_ms) = now_pair();
+        let store = state.store.clone();
+        let outcome = blocking_store(move || {
+            store.delete_courier(&member_id, ADMIN_ACTOR, note.as_deref(), now_ms)
+        })
+        .await?;
+        state.publish(outcome.events);
+        Ok(CourierDeleteResponse {
+            member_id: outcome.member_id,
+            server_time: now_ms,
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}
+
+/// `PATCH /fleet/v1/admin/couriers/{id}` - currently accepts
 /// `{"status":"revoked"}` and applies the same revocation as the revoke route.
 pub async fn patch_courier(
     State(state): State<AppState>,

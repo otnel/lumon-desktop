@@ -20,6 +20,7 @@ Commands:\n\
   invite revoke <id> [--reason TEXT]\n\
   couriers                               List linked couriers\n\
   courier revoke <id> [--reason TEXT]\n\
+  courier delete <id> [--reason TEXT]\n\
   metrics                                Show operational aggregates\n\
   incidents list [--status STATUS]\n\
   incidents create --severity S --category C --description TEXT [--member ID] [--shift ID] [--lat N --lng N --accuracy N]\n\
@@ -261,17 +262,17 @@ fn run_admin_command(base: &str, token: Option<&str>, args: &[String]) -> Result
             client.call(reqwest::Method::GET, "/fleet/v1/admin/couriers", true, None)
         }
         "courier" => {
-            if args.is_empty() || args[0] != "revoke" {
-                return Err("courier requires revoke <id>".into());
+            if args.is_empty() || !matches!(args[0].as_str(), "revoke" | "delete") {
+                return Err("courier requires revoke <id> or delete <id>".into());
             }
-            args.remove(0);
+            let action = args.remove(0);
             if args.is_empty() {
-                return Err("courier revoke requires a courier id".into());
+                return Err(format!("courier {action} requires a courier id"));
             }
             let id = args.remove(0);
             let reason = take_flag(&mut args, "--reason")?;
             if !args.is_empty() {
-                return Err("unexpected arguments for courier revoke".into());
+                return Err(format!("unexpected arguments for courier {action}"));
             }
             let body = match reason {
                 Some(reason) => json!({ "reason": reason }),
@@ -279,7 +280,7 @@ fn run_admin_command(base: &str, token: Option<&str>, args: &[String]) -> Result
             };
             client.call(
                 reqwest::Method::POST,
-                &format!("/fleet/v1/admin/couriers/{}/revoke", encode_path(&id)),
+                &format!("/fleet/v1/admin/couriers/{}/{}", encode_path(&id), action),
                 true,
                 Some(&body),
             )
