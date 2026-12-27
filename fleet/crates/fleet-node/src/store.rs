@@ -318,6 +318,9 @@ ALTER TABLE member_profiles ADD COLUMN deliveries_total INTEGER;
 ALTER TABLE member_profiles ADD COLUMN deliveries_last_30_days INTEGER;
 ALTER TABLE member_profiles ADD COLUMN rating_average REAL;
 ALTER TABLE member_profiles ADD COLUMN rating_count INTEGER;
+"#,
+r#"
+ALTER TABLE member_profiles ADD COLUMN cedula TEXT;
 "#];
 
 /// Rolling agency trail window. Points older than this are purged; no GPS
@@ -444,6 +447,13 @@ pub struct InviteDeleteOutcome {
 #[derive(Debug)]
 pub struct CourierRevokeOutcome {
     pub courier: CourierSummary,
+    pub events: Vec<FleetEvent>,
+}
+
+/// Result of sharing or withdrawing a courier's profile.
+#[derive(Debug)]
+pub struct MemberProfileOutcome {
+    pub profile: Option<MemberProfile>,
     pub events: Vec<FleetEvent>,
 }
 
@@ -693,7 +703,7 @@ impl Store {
         auth: &AuthContext,
         input: Option<&SharedProfileInput>,
         now_ms: i64,
-    ) -> StoreResult<Option<MemberProfile>> {
+    ) -> StoreResult<MemberProfileOutcome> {
         let profile = match input {
             Some(value) => Some(sanitize_member_profile(value, now_ms)?),
             None => None,
@@ -714,13 +724,14 @@ impl Store {
                 Some(value) => {
                     let metrics = value.metrics.as_ref();
                     tx.execute(
-                        "INSERT INTO member_profiles(member_id, display_name, email, phone,
+                        "INSERT INTO member_profiles(member_id, display_name, cedula, email, phone,
                                                      vehicle_name, vehicle_plate, service_area, shared_at,
                                                      deliveries_total, deliveries_last_30_days,
                                                      rating_average, rating_count)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                          ON CONFLICT(member_id) DO UPDATE SET
                            display_name = excluded.display_name,
+                           cedula = excluded.cedula,
                            email = excluded.email,
                            phone = excluded.phone,
                            vehicle_name = excluded.vehicle_name,
@@ -734,6 +745,7 @@ impl Store {
                         params![
                             auth.member_id,
                             value.display_name,
+                            value.cedula,
                             value.email,
                             value.phone,
                             value.vehicle_name,
@@ -754,8 +766,22 @@ impl Store {
                     )?;
                 }
             }
+            // Notify connected admin consoles (LUMON Desktop live WebSocket) so
+            // the roster label switches between name and Courier ID without
+            // waiting for a manual refresh. Kept in the durable event feed for
+            // reconnecting admins; no outbox row because Core reports do not
+            // carry shared profile data.
+            let event = insert_event(
+                &tx,
+                "member.profile_updated",
+                &json!({"memberId": auth.member_id, "profile": &profile}),
+                now_ms,
+            )?;
             tx.commit()?;
-            Ok(profile)
+            Ok(MemberProfileOutcome {
+                profile,
+                events: vec![event],
+            })
         })
     }
 
@@ -2693,25 +2719,26 @@ fn query_member_profile(
 ) -> StoreResult<Option<MemberProfile>> {
     Ok(conn
         .query_row(
-            "SELECT display_name, email, phone, vehicle_name, vehicle_plate, service_area, shared_at,
+            "SELECT display_name, cedula, email, phone, vehicle_name, vehicle_plate, service_area, shared_at,
                     deliveries_total, deliveries_last_30_days, rating_average, rating_count
              FROM member_profiles WHERE member_id = ?1",
             params![member_id],
             |r| {
                 let metrics = SharedMetrics {
-                    deliveries_total: r.get(7)?,
-                    deliveries_last_30_days: r.get(8)?,
-                    rating_average: r.get(9)?,
-                    rating_count: r.get(10)?,
+                    deliveries_total: r.get(8)?,
+                    deliveries_last_30_days: r.get(9)?,
+                    rating_average: r.get(10)?,
+                    rating_count: r.get(11)?,
                 };
                 Ok(MemberProfile {
                     display_name: r.get(0)?,
-                    email: r.get(1)?,
-                    phone: r.get(2)?,
-                    vehicle_name: r.get(3)?,
-                    vehicle_plate: r.get(4)?,
-                    service_area: r.get(5)?,
-                    shared_at: r.get(6)?,
+                    cedula: r.get(1)?,
+                    email: r.get(2)?,
+                    phone: r.get(3)?,
+                    vehicle_name: r.get(4)?,
+                    vehicle_plate: r.get(5)?,
+                    service_area: r.get(6)?,
+                    shared_at: r.get(7)?,
                     metrics: (!metrics.is_empty()).then_some(metrics),
                 })
             },
@@ -2795,6 +2822,7 @@ fn sanitize_member_profile(
     });
     Ok(MemberProfile {
         display_name,
+        cedula: clean_profile_text(input.cedula.clone()),
         email: clean_profile_text(input.email.clone()),
         phone: clean_profile_text(input.phone.clone()),
         vehicle_name: clean_profile_text(input.vehicle_name.clone()),

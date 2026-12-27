@@ -343,12 +343,13 @@ pub async fn update_profile(
         let auth = authenticate(&state, &method, &uri, &headers, now_secs, now_ms)?;
         let store = state.store.clone();
         let input = req.profile;
-        let profile = blocking_store(move || {
+        let outcome = blocking_store(move || {
             store.update_member_profile(&auth, input.as_ref(), now_ms)
         })
         .await?;
+        state.publish(outcome.events);
         Ok(ProfileUpdateResponse {
-            profile,
+            profile: outcome.profile,
             server_time: now_ms,
         })
     }

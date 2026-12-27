@@ -143,6 +143,8 @@ impl SharedMetrics {
 pub struct MemberProfile {
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cedula: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone: Option<String>,
@@ -171,6 +173,8 @@ pub struct ProfileUpdateRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SharedProfileInput {
     pub display_name: String,
+    #[serde(default)]
+    pub cedula: Option<String>,
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]

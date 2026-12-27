@@ -470,6 +470,35 @@ impl FleetState {
                 }
                 self.needs_refresh = true;
             }
+            "member.profile_updated" => {
+                // Apply the shared profile immediately so the roster label
+                // switches from the Courier ID to the name without waiting for
+                // the REST reconciliation below.
+                let Some(member_id) = delta.event.payload.get("memberId").and_then(Value::as_str)
+                else {
+                    self.needs_refresh = true;
+                    return;
+                };
+                if let Some(courier) = self
+                    .couriers
+                    .iter_mut()
+                    .find(|courier| courier.member.id == member_id)
+                {
+                    let value = delta
+                        .event
+                        .payload
+                        .get("profile")
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    if let Ok(profile) = serde_json::from_value::<
+                        Option<fleet_protocol::types::MemberProfile>,
+                    >(value)
+                    {
+                        courier.member.profile = profile;
+                    }
+                }
+                self.needs_refresh = true;
+            }
             _ => {
                 self.needs_refresh = true;
             }
@@ -621,19 +650,43 @@ pub fn courier_label(courier: &CourierSummary) -> String {
     format!("Courier {}", short_id(&courier.member.id))
 }
 
-/// Secondary roster line: shared vehicle/zone, or nothing when not shared.
+/// Secondary roster line: shared vehicle, plate, ID document and zone, or
+/// nothing when the courier has not shared a profile.
 pub fn courier_shared_summary(courier: &CourierSummary) -> Option<String> {
     let profile = courier.member.profile.as_ref()?;
-    let parts: Vec<&str> = [
-        profile.service_area.as_deref(),
-        profile.vehicle_name.as_deref(),
-        profile.vehicle_plate.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::trim)
-    .filter(|part| !part.is_empty())
-    .collect();
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(area) = profile
+        .service_area
+        .as_deref()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        parts.push(area.to_string());
+    }
+    if let Some(vehicle) = profile
+        .vehicle_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        parts.push(vehicle.to_string());
+    }
+    if let Some(plate) = profile
+        .vehicle_plate
+        .as_deref()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        parts.push(format!("Placa {plate}"));
+    }
+    if let Some(cedula) = profile
+        .cedula
+        .as_deref()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        parts.push(format!("Cédula {cedula}"));
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -665,24 +718,31 @@ pub fn courier_shared_contact_lines(courier: &CourierSummary) -> Vec<String> {
         return Vec::new();
     };
     let mut lines = Vec::new();
+    match profile.cedula.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(cedula) => lines.push(format!("Cédula: {cedula}")),
+        None => lines.push("Cédula: no compartida".to_string()),
+    }
     if let Some(email) = profile.email.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         lines.push(format!("Correo: {email}"));
     }
     if let Some(phone) = profile.phone.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         lines.push(format!("Teléfono: {phone}"));
     }
-    let vehicle = [
-        profile.vehicle_name.as_deref(),
-        profile.vehicle_plate.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::trim)
-    .filter(|v| !v.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ");
-    if !vehicle.is_empty() {
+    if let Some(vehicle) = profile
+        .vehicle_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         lines.push(format!("Vehículo: {vehicle}"));
+    }
+    if let Some(plate) = profile
+        .vehicle_plate
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        lines.push(format!("Placa: {plate}"));
     }
     if let Some(area) = profile
         .service_area

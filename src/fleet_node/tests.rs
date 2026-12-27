@@ -415,6 +415,49 @@
         assert_eq!(fleet.incidents.len(), 1);
         assert_eq!(fleet.incidents[0].status, "resolved");
 
+        // Shared-profile deltas update the roster label immediately and
+        // request a REST reconciliation.
+        fleet.needs_refresh = false;
+        let delta = LiveDelta {
+            frame_type: "delta".into(),
+            cursor: 10,
+            server_time: now + 2100,
+            event: fleet_protocol::types::FleetEvent {
+                id: 10,
+                kind: "member.profile_updated".into(),
+                payload: serde_json::json!({
+                    "memberId": "12345678-aaaa-bbbb-cccc-000000000001",
+                    "profile": { "displayName": "Ana Rojas", "sharedAt": now + 2100 }
+                }),
+                created_at: now + 2100,
+            },
+        };
+        fleet.apply_delta(delta);
+        assert_eq!(super::courier_label(&fleet.couriers[0]), "Ana Rojas");
+        assert!(fleet.needs_refresh);
+
+        fleet.needs_refresh = false;
+        let delta = LiveDelta {
+            frame_type: "delta".into(),
+            cursor: 11,
+            server_time: now + 2200,
+            event: fleet_protocol::types::FleetEvent {
+                id: 11,
+                kind: "member.profile_updated".into(),
+                payload: serde_json::json!({
+                    "memberId": "12345678-aaaa-bbbb-cccc-000000000001",
+                    "profile": null
+                }),
+                created_at: now + 2200,
+            },
+        };
+        fleet.apply_delta(delta);
+        assert_eq!(
+            super::courier_label(&fleet.couriers[0]),
+            "Courier 12345678"
+        );
+        assert!(fleet.couriers[0].member.profile.is_none());
+
         let heartbeat = LiveHeartbeat {
             frame_type: "heartbeat".into(),
             cursor: 9,
@@ -640,6 +683,7 @@
         assert!(super::courier_metrics_summary(&c).is_none());
         c.member.profile = Some(fleet_protocol::types::MemberProfile {
             display_name: "Ana Rojas".into(),
+            cedula: Some("1-0260-0953".into()),
             email: Some("ana@example.test".into()),
             phone: None,
             vehicle_name: Some("Motocicleta".into()),
@@ -656,10 +700,18 @@
         assert_eq!(super::courier_label(&c), "Ana Rojas");
         assert_eq!(
             super::courier_shared_summary(&c).as_deref(),
-            Some("San José centro · Motocicleta · ABC123")
+            Some("San José centro · Motocicleta · Placa ABC123 · Cédula 1-0260-0953")
         );
         let lines = super::courier_shared_contact_lines(&c);
         assert!(lines.iter().any(|line| line.contains("ana@example.test")));
+        assert!(lines.iter().any(|line| line == "Placa: ABC123"));
+        assert!(lines.iter().any(|line| line == "Cédula: 1-0260-0953"));
+        c.member.profile.as_mut().unwrap().cedula = None;
+        assert!(
+            super::courier_shared_contact_lines(&c)
+                .iter()
+                .any(|line| line == "Cédula: no compartida")
+        );
         assert_eq!(
             super::courier_metrics_summary(&c).as_deref(),
             Some("184 entregas · 37 en 30 días · ★ 4.8 (51)")

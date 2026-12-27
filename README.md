@@ -229,7 +229,8 @@ no sample fleet in product builds.
   selected courier. GPS older than 120 s or from a disconnected courier is
   marked "Sin señal" with its timestamp; last-known positions are drawable only
   within the 10-minute window and stale positions never pull the map.
-- **Couriers:** node roster with shared courier profile summaries, active
+- **Couriers:** node roster with shared courier profile summaries (name, member
+  ID, cédula, vehicle and plate when shared), active
   shifts, latest position state, device sessions, and selection for the map.
   Active couriers can be revoked (closing access, devices, sessions and the
   active shift with a confirmation and reason); revoked couriers stay listed
@@ -264,7 +265,9 @@ no sample fleet in product builds.
 - **Profiles and identity sync:** the agency name/owner is published to the
   node's public fleet profile (`PUT /fleet/v1/admin/profile`, exposed through
   `GET /fleet/v1/capabilities`), and couriers can share or withdraw their
-  contact, vehicle, service area, and metrics via `PUT /fleet/v1/me/profile`.
+  identity document (cédula), contact, vehicle/plate, service area, and metrics
+  via `PUT /fleet/v1/me/profile`. Profile updates are broadcast as
+  `member.profile_updated` events so the console refreshes live.
 - **Core reporting:** when registered/configured, the node replicates
   structured reports and aggregated metrics from a durable SQLite outbox to
   `POST /fleet/v1/ingest`, publishes its public origin to

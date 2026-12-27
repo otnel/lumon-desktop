@@ -2105,7 +2105,7 @@ fn node_courier_detail(
     let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
     let label = fleet_node::courier_label(courier);
     let shared_lines = fleet_node::courier_shared_contact_lines(courier);
-    let courier_code = format!("Courier {}", fleet_node::short_id(&courier.member.id));
+    let courier_id = format!("ID: {}", courier.member.id);
     let status = if courier.member.status == "active" {
         "Miembro activo"
     } else {
@@ -2181,10 +2181,10 @@ fn node_courier_detail(
                                 .truncate(),
                         )
                         .child(
-                            text(courier_code)
+                            text(courier_id)
                                 .font(theme::CAPTION)
                                 .color(t.text_secondary)
-                                .truncate(),
+                                .wrap(),
                         ),
                 ),
         )
@@ -2199,7 +2199,7 @@ fn node_courier_detail(
         detail = detail
             .child(merchant_ui::divider(t))
             .child(
-                text("Contacto compartido")
+                text("Datos compartidos")
                     .font(theme::CAPTION)
                     .color(t.text_secondary),
             );
@@ -2375,6 +2375,48 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                 ),
                 None => "Sin turno activo".to_string(),
             };
+            let courier_short = fleet_node::short_id(&courier.member.id);
+            let mut identity = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(label.clone())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "ID {courier_short} · {} · {} · {}",
+                        if courier.member.status == "active" {
+                            "Activo"
+                        } else {
+                            "Revocado"
+                        },
+                        plural_text(
+                            courier.devices.len(),
+                            "dispositivo",
+                            "dispositivos"
+                        ),
+                        plural_text(
+                            courier.active_session_count.max(0) as usize,
+                            "sesión",
+                            "sesiones"
+                        ),
+                    ))
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .truncate(),
+                );
+            if let Some(shared) = &shared {
+                identity = identity.child(
+                    text(shared.clone())
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                );
+            }
             let mut card = col()
                 .key(format!("agency-node-courier-card-{idx}"))
                 .w_full()
@@ -2411,41 +2453,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                             .border_layout()
                             .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
                     )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(1.0)
-                            .child(
-                                text(label.clone())
-                                    .font(theme::CARD_TITLE)
-                                    .color(t.text)
-                                    .truncate(),
-                            )
-                            .child(
-                                text(format!(
-                                    "{} · {} · {}{}",
-                                    if courier.member.status == "active" {
-                                        "Activo"
-                                    } else {
-                                        "Revocado"
-                                    },
-                                    courier.devices.len(),
-                                    plural_text(
-                                        courier.active_session_count.max(0) as usize,
-                                        "sesión",
-                                        "sesiones"
-                                    ),
-                                    shared
-                                        .as_deref()
-                                        .map(|value| format!(" · {value}"))
-                                        .unwrap_or_default()
-                                ))
-                                .font(theme::CHIP_SUB)
-                                .color(t.text_secondary)
-                                .truncate(),
-                            ),
-                    )
+                    .child(identity)
                     .child(badge(fix_short.to_string(), t)),
             );
             card = card
@@ -2496,6 +2504,43 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
             let label = fleet_node::courier_label(courier);
             let shared = fleet_node::courier_shared_summary(courier);
             let delete_id = courier.member.id.clone();
+            let courier_short = fleet_node::short_id(&courier.member.id);
+            let mut identity = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(label.clone())
+                        .font(theme::CARD_TITLE)
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "ID {courier_short} · Revocado · {} · {}",
+                        plural_text(
+                            courier.devices.len(),
+                            "dispositivo",
+                            "dispositivos"
+                        ),
+                        plural_text(
+                            courier.active_session_count.max(0) as usize,
+                            "sesión",
+                            "sesiones"
+                        ),
+                    ))
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .truncate(),
+                );
+            if let Some(shared) = &shared {
+                identity = identity.child(
+                    text(shared.clone())
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary)
+                        .wrap(),
+                );
+            }
             let mut card = col()
                 .key(format!("agency-node-revoked-card-{idx}"))
                 .w_full()
@@ -2520,40 +2565,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                                 .border_layout()
                                 .child(icon(&CUSTOMERS_ICON, 17.0).color(t.text_secondary)),
                         )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(1.0)
-                                .child(
-                                    text(label.clone())
-                                        .font(theme::CARD_TITLE)
-                                        .color(t.text)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(format!(
-                                        "Revocado · {} · {}{}",
-                                        plural_text(
-                                            courier.devices.len(),
-                                            "dispositivo",
-                                            "dispositivos"
-                                        ),
-                                        plural_text(
-                                            courier.active_session_count.max(0) as usize,
-                                            "sesión",
-                                            "sesiones"
-                                        ),
-                                        shared
-                                            .as_deref()
-                                            .map(|value| format!(" · {value}"))
-                                            .unwrap_or_default()
-                                    ))
-                                    .font(theme::CHIP_SUB)
-                                    .color(t.text_secondary)
-                                    .truncate(),
-                                ),
-                        )
+                        .child(identity)
                         .child(badge("Revocado".to_string(), t)),
                 );
             if can_manage {

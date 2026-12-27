@@ -115,6 +115,7 @@ async fn courier_shares_and_withdraws_profile_for_desktop() {
             Some(json!({
                 "profile": {
                     "displayName": "Ana Rojas",
+                    "cedula": "1-0260-0953",
                     "email": "ana@example.test",
                     "vehicleName": "Motocicleta Honda",
                     "vehiclePlate": "ABC123",
@@ -133,6 +134,7 @@ async fn courier_shares_and_withdraws_profile_for_desktop() {
     let updated: ProfileUpdateResponse = resp.json().await.unwrap();
     let profile = updated.profile.expect("shared profile returned");
     assert_eq!(profile.display_name, "Ana Rojas");
+    assert_eq!(profile.cedula.as_deref(), Some("1-0260-0953"));
     assert_eq!(profile.email.as_deref(), Some("ana@example.test"));
     assert_eq!(profile.vehicle_plate.as_deref(), Some("ABC123"));
     let metrics = profile.metrics.as_ref().expect("shared metrics");
@@ -156,10 +158,32 @@ async fn courier_shares_and_withdraws_profile_for_desktop() {
         .expect("courier in roster");
     let shared = courier.member.profile.as_ref().expect("shared profile");
     assert_eq!(shared.display_name, "Ana Rojas");
+    assert_eq!(shared.cedula.as_deref(), Some("1-0260-0953"));
     assert_eq!(shared.service_area.as_deref(), Some("San José centro"));
     let roster_metrics = shared.metrics.as_ref().expect("roster metrics");
     assert_eq!(roster_metrics.deliveries_total, Some(184));
     assert_eq!(roster_metrics.rating_average, Some(4.8));
+
+    // The profile change is published to the durable event feed / live
+    // WebSocket so the desktop roster updates without a manual refresh.
+    let events: EventsResponse = env
+        .admin(
+            reqwest::Method::GET,
+            "/fleet/v1/admin/events?types=member.profile_updated",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let event = events.events.last().expect("profile update event");
+    assert_eq!(event.kind, "member.profile_updated");
+    assert_eq!(
+        event.payload["memberId"].as_str(),
+        Some(sess.join.member_id.as_str())
+    );
+    assert_eq!(event.payload["profile"]["displayName"], "Ana Rojas");
+    assert_eq!(event.payload["profile"]["cedula"], "1-0260-0953");
 
     // `/me` also reports the profile to the owner.
     let resp = env
@@ -212,4 +236,19 @@ async fn courier_shares_and_withdraws_profile_for_desktop() {
         .find(|c| c.member.id == sess.join.member_id)
         .expect("courier in roster");
     assert!(courier.member.profile.is_none());
+
+    // Withdrawing also publishes a delta carrying a null profile.
+    let events: EventsResponse = env
+        .admin(
+            reqwest::Method::GET,
+            "/fleet/v1/admin/events?types=member.profile_updated",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let event = events.events.last().expect("profile withdraw event");
+    assert_eq!(event.kind, "member.profile_updated");
+    assert!(event.payload["profile"].is_null());
 }

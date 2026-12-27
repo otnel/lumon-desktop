@@ -312,6 +312,7 @@ session, never from the body:
 {
   "profile": {
     "displayName": "Ana Rojas",
+    "cedula": "1-0260-0953",
     "email": "ana@example.test",
     "phone": "+506 0000 0000",
     "vehicleName": "Motocicleta",
@@ -328,12 +329,17 @@ session, never from the body:
 ```
 
 `displayName` is required; every provided field is length-checked, and
-optional contact/vehicle/metrics fields may be omitted. Metrics are clamped to
-non-negative values and ratings to 0–5. Send `{"profile": null}` to withdraw
-the shared profile. Stored data appears on `GET /fleet/v1/admin/couriers` (and
-the courier's own `/me`) as `member.profile` with `sharedAt`; the desktop
-renders it in the selected courier detail. Profiles are voluntary display data
-and never participate in authentication or authorization.
+optional identity/contact/vehicle/metrics fields (`cedula`, `email`, `phone`,
+`vehicleName`, `vehiclePlate`, `serviceArea`, `metrics`) may be omitted. Metrics
+are clamped to non-negative values and ratings to 0–5. Send `{"profile": null}`
+to withdraw the shared profile. Stored data appears on
+`GET /fleet/v1/admin/couriers` (and the courier's own `/me`) as
+`member.profile` with `sharedAt`; the desktop renders name, member ID, cédula,
+plate, contact, zone and metrics in the roster and selected courier detail.
+Each update also records a `member.profile_updated` event and broadcasts it to
+connected admin WebSockets so the desktop updates without a manual refresh.
+Profiles are voluntary display data and never participate in authentication or
+authorization.
 
 ### Join and invitations
 

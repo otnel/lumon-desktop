@@ -561,7 +561,10 @@ Compact scroll (`settings-scroll`, gap 14), no prose. Order:
   signal counts, the live map, trail + markers + legend + attribution caption)
   beside the selected-courier detail column (grow 1, min 320; "Courier
   seleccionado" section bar and node courier detail with shift/session/device
-  facts, contact/profile facts shared by the courier, and trail status). Map
+  facts, explicit member `ID`, and shared profile facts (cédula, plate,
+  vehicle/contact, zone, metrics) when the courier opted in, plus trail status.
+  Roster cards show the shared name, short member ID, plate and cédula summary
+  (falling back to `Courier <id>` when no profile is shared). Map
   section/pins require `ViewFleetMap`; courier detail requires `ViewRoster`.
   No manual add, no sample fleet and no invented metrics exist in product
   builds. Without a configured node the view shows an honest "Sin servicio" /

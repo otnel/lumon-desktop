@@ -160,7 +160,12 @@ or connects to a configured Fleet Node.
   latest location, a rolling ten-minute GPS trail for the agency map, incident
   reports (description, category, severity, status, optional explicit location
   and resolution notes), audit events, and aggregated operational metrics.
-  Stale or disconnected GPS is marked "Sin señal" rather than shown as current.
+  If a courier explicitly opts in to sharing their profile with the agency's
+  desktop console, the node also stores the shared display name, cédula
+  (national ID number from the courier's own account), email, phone, vehicle
+  and plate, service area, and delivery metrics; withdrawing sharing deletes
+  that shared profile. Stale or disconnected GPS is marked "Sin señal" rather
+  than shown as current.
 - **Local storage:** a managed node stores its operational data in
   `fleet-node.sqlite3` (with SQLite WAL/SHM files) in the user configuration
   directory. The node keeps only the last ten minutes of GPS samples and purges
