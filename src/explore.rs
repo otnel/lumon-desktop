@@ -8,7 +8,9 @@
 //! `sort`, `only_favorites`, `explore_price`, `explore_distance`,
 //! `explore_biz_query`, `explore_limit`, `explore_filters_open`).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 
@@ -42,15 +44,12 @@ const BIZ_LIMIT: usize = 40;
 const SORT_LABELS: [&str; 5] = ["Relevancia", "Precio ↑", "Precio ↓", "Distancia", "Calificación"];
 const DISTANCE_LABELS: [&str; 3] = ["Todas", "Hasta 1 km", "Hasta 3 km"];
 
-use std::{cell::RefCell, rc::Rc};
-
 /// A single entry per surface. Scrolling, opening a dialog or changing
 /// appearance can reuse the result without retaining a history of queries.
 #[derive(PartialEq)]
-struct Query {
+pub(crate) struct Query {
     revision: u64,
     term: String,
-    business_term: String,
     storefront: (Option<usize>, usize, String),
     category: usize,
     business: Option<usize>,
@@ -61,9 +60,27 @@ struct Query {
     favorites: Option<Vec<usize>>,
 }
 
-pub(crate) struct Cached<T>(RefCell<Option<(Query, Rc<T>)>>);
+/// Typing in the business picker must not invalidate ranked product results.
+#[derive(PartialEq)]
+struct Lookup {
+    revision: u64,
+    term: String,
+    origin: Option<(f32, f32)>,
+}
 
-impl<T> Default for Cached<T> {
+impl Lookup {
+    fn new(s: &State, term: &str) -> Self {
+        Self {
+            revision: catalog::revision(),
+            term: term.trim().to_owned(),
+            origin: location::user_point(s),
+        }
+    }
+}
+
+pub(crate) struct Cached<T, K = Query>(RefCell<Option<(K, Rc<T>)>>);
+
+impl<T, K> Default for Cached<T, K> {
     fn default() -> Self {
         Self(RefCell::new(None))
     }
@@ -79,7 +96,6 @@ impl<T> Cached<T> {
                 s.storefront_query.text.trim().to_owned(),
             ),
             term: s.search.text.trim().to_owned(),
-            business_term: s.explore_biz_query.text.trim().to_owned(),
             category: s.category,
             business: s.business_filter,
             sort: s.sort,
@@ -88,6 +104,12 @@ impl<T> Cached<T> {
             origin: location::user_point(s),
             favorites: s.only_favorites.then(|| s.favorites.clone()),
         };
+        self.get_by(key, compute)
+    }
+}
+
+impl<T, K: PartialEq> Cached<T, K> {
+    fn get_by(&self, key: K, compute: impl FnOnce() -> T) -> Rc<T> {
         if let Some((old, value)) = self.0.borrow().as_ref()
             && old == &key
         {
@@ -101,16 +123,28 @@ impl<T> Cached<T> {
 
 #[derive(Default)]
 pub struct ResultsCache {
-    home: Cached<Vec<usize>>,
+    ranked: Cached<Vec<usize>, Lookup>,
+    picker: Cached<BusinessList, Lookup>,
     pub(crate) hero: Cached<[home::HeroSlide; home::HERO_SLIDES]>,
     pub(crate) nearby: Cached<Vec<(usize, &'static catalog::Business, f32)>>,
     pub(crate) storefront: Cached<crate::storefront::Listing>,
-    explore: Cached<Matches>,
+    products: Cached<Matches>,
 }
 
 impl ResultsCache {
+    /// Unfiltered home search hits, also reused by Explore across filter edits.
     pub fn home(&self, s: &State, find: impl FnOnce() -> Vec<usize>) -> Rc<Vec<usize>> {
-        self.home.get(s, find)
+        self.ranked.get_by(Lookup::new(s, &s.search.text), find)
+    }
+
+    pub(crate) fn products(&self, s: &State) -> Rc<Matches> {
+        self.products.get(s, || collect_results(s))
+    }
+
+    fn businesses(&self, s: &State) -> Rc<BusinessList> {
+        self.picker.get_by(Lookup::new(s, &s.explore_biz_query.text), || {
+            collect_businesses(s)
+        })
     }
 }
 
@@ -120,23 +154,50 @@ struct CategoryCounts {
     by_name: HashMap<&'static str, usize>,
 }
 
-struct Matches {
-    visible: Vec<(usize, f32)>,
-    businesses: Vec<(usize, f32)>,
+pub(crate) struct Matches {
+    pub(crate) visible: Vec<(usize, f32)>,
+    /// Before applying any product filters, for recovery from an empty search.
+    query_count: usize,
     category_counts: Option<CategoryCounts>,
 }
 
+impl Matches {
+    pub(crate) fn count_label(&self, s: &State) -> String {
+        let count = self.visible.len();
+        if has_product_filters(s) || !s.search.text.trim().is_empty() {
+            format!("{count} de {}", product_count_label(catalog::products().len()))
+        } else {
+            product_count_label(count)
+        }
+    }
+}
+
+pub(crate) fn has_product_filters(s: &State) -> bool {
+    s.category != 0
+        || s.business_filter.is_some()
+        || s.explore_price != 0
+        || s.explore_distance != 0
+        || s.only_favorites
+}
+
 fn collect_results(s: &State) -> Matches {
-    let trimmed_query = s.search.text.trim();
-    let query_active = !trimmed_query.is_empty();
-    let search_hits = if query_active {
-        Some(index::search_products(trimmed_query))
-    } else {
-        None
-    };
-    // Reuse the catalog index unless a query or business narrows the categories.
-    let mut category_counts =
-        (query_active || s.business_filter.is_some()).then(CategoryCounts::default);
+    let products = catalog::products();
+    let origin = location::user_point(s);
+    let term = s.search.text.trim();
+    let search_hits = (!term.is_empty()).then(|| {
+        s.results.home(s, || match origin {
+            Some(_) => index::search_products_near(term, origin),
+            None => index::search_products(term),
+        })
+    });
+    let query_count = search_hits.as_ref().map_or(products.len(), |hits| hits.len());
+    // Count prospective categories with every other filter still in force.
+    let recount = search_hits.is_some()
+        || s.business_filter.is_some()
+        || s.only_favorites
+        || s.explore_price != 0
+        || s.explore_distance != 0;
+    let mut category_counts = recount.then(CategoryCounts::default);
 
     let cats = index::categories();
     let selected_category_name = if s.category == 0 {
@@ -156,16 +217,18 @@ fn collect_results(s: &State) -> Matches {
     let sort = s.sort.min(SORT_LABELS.len() - 1);
     let need_distance = distance_band != 0 || sort == 3;
 
-    let candidates: Vec<usize> = if invalid_category || invalid_business {
-        Vec::new()
-    } else if let Some(hits) = search_hits {
-        hits
+    // Borrow an indexed bucket whenever possible. When recounting, a category
+    // must not hide the alternatives that the customer could switch to.
+    let candidates: Box<dyn Iterator<Item = usize> + '_> = if invalid_business {
+        Box::new(std::iter::empty())
+    } else if let Some(hits) = &search_hits {
+        Box::new(hits.iter().copied())
     } else if let Some(idx) = s.business_filter {
-        index::business_products(idx).to_vec()
-    } else if s.category != 0 {
-        index::category_products(s.category).to_vec()
+        Box::new(index::business_products(idx).iter().copied())
+    } else if s.category != 0 && !recount {
+        Box::new(index::category_products(s.category).iter().copied())
     } else {
-        (0..catalog::products().len()).collect()
+        Box::new(0..products.len())
     };
 
     let favorites = s
@@ -173,18 +236,10 @@ fn collect_results(s: &State) -> Matches {
         .then(|| s.favorites.iter().copied().collect::<HashSet<_>>());
     let mut visible: Vec<(usize, f32)> = Vec::new();
     for idx in candidates {
-        let Some(product) = catalog::products().get(idx) else {
+        let Some(product) = products.get(idx) else {
             continue;
         };
         if selected_business_name.is_some_and(|name| product.business != name) {
-            continue;
-        }
-        // Count alternatives before applying the selected category.
-        if let Some(counts) = &mut category_counts {
-            counts.total += 1;
-            *counts.by_name.entry(product.category).or_default() += 1;
-        }
-        if selected_category_name.is_some_and(|name| product.category != name) {
             continue;
         }
         if favorites.as_ref().is_some_and(|set| !set.contains(&idx)) {
@@ -194,11 +249,18 @@ fn collect_results(s: &State) -> Matches {
             continue;
         }
         let distance = if need_distance {
-            index::product_distance(location::user_point(s), idx)
+            index::product_distance(origin, idx)
         } else {
             0.0
         };
         if !distance_matches(distance_band, distance) {
+            continue;
+        }
+        if let Some(counts) = &mut category_counts {
+            counts.total += 1;
+            *counts.by_name.entry(product.category).or_default() += 1;
+        }
+        if invalid_category || selected_category_name.is_some_and(|name| product.category != name) {
             continue;
         }
         visible.push((idx, distance));
@@ -206,15 +268,15 @@ fn collect_results(s: &State) -> Matches {
 
     match sort {
         1 => visible.sort_by(|a, b| {
-            catalog::products()[a.0]
+            products[a.0]
                 .price
-                .cmp(&catalog::products()[b.0].price)
+                .cmp(&products[b.0].price)
                 .then_with(|| a.0.cmp(&b.0))
         }),
         2 => visible.sort_by(|a, b| {
-            catalog::products()[b.0]
+            products[b.0]
                 .price
-                .cmp(&catalog::products()[a.0].price)
+                .cmp(&products[a.0].price)
                 .then_with(|| a.0.cmp(&b.0))
         }),
         3 => visible.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))),
@@ -225,11 +287,11 @@ fn collect_results(s: &State) -> Matches {
                 .collect();
             visible.sort_by(|a, b| {
                 let (rating_a, count_a) = ratings
-                    .get(catalog::products()[a.0].business)
+                    .get(products[a.0].business)
                     .copied()
                     .unwrap_or((0.0, 0));
                 let (rating_b, count_b) = ratings
-                    .get(catalog::products()[b.0].business)
+                    .get(products[b.0].business)
                     .copied()
                     .unwrap_or((0.0, 0));
                 rating_b
@@ -241,6 +303,19 @@ fn collect_results(s: &State) -> Matches {
         _ => {}
     }
 
+    Matches {
+        visible,
+        query_count,
+        category_counts,
+    }
+}
+
+struct BusinessList {
+    total: usize,
+    rows: Vec<(usize, f32)>,
+}
+
+fn collect_businesses(s: &State) -> BusinessList {
     let folded_biz_query = index::fold(s.explore_biz_query.text.trim());
     let mut businesses: Vec<(usize, f32)> = catalog::businesses()
         .iter()
@@ -257,13 +332,13 @@ fn collect_results(s: &State) -> Matches {
     if businesses.len() > BIZ_LIMIT {
         businesses.select_nth_unstable_by(BIZ_LIMIT, nearest);
     }
-    let shown = BIZ_LIMIT.min(businesses.len());
-    businesses[..shown].sort_unstable_by(nearest);
-
-    Matches {
-        visible,
-        businesses,
-        category_counts,
+    let total = businesses.len();
+    businesses.truncate(BIZ_LIMIT);
+    businesses.shrink_to_fit();
+    businesses.sort_unstable_by(nearest);
+    BusinessList {
+        total,
+        rows: businesses,
     }
 }
 
@@ -272,44 +347,14 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
     if catalog::products().is_empty() || catalog::businesses().is_empty() {
         return panel_shell("panel-left", t).child(crate::home::catalog_wait_panel(s, t));
     }
-    let trimmed_query = s.search.text.trim();
-    let query_active = !trimmed_query.is_empty();
     let cats = index::categories();
     let price_band = s.explore_price.min(3);
     let distance_band = s.explore_distance.min(2);
     let sort = s.sort.min(SORT_LABELS.len() - 1);
-    let matches = s.results.explore.get(s, || collect_results(s));
+    let matches = s.results.products(s);
     let visible_count = matches.visible.len();
-    let total_products = catalog::products().len();
-    let result_filters_active = query_active
-        || s.category != 0
-        || s.business_filter.is_some()
-        || price_band != 0
-        || distance_band != 0
-        || s.only_favorites;
-    let sort_active = sort != 0;
-    // A query has its own visible field, even when all filter groups are hidden.
-    let active_control_count = (s.category != 0) as usize
-        + s.business_filter.is_some() as usize
-        + (price_band != 0) as usize
-        + (distance_band != 0) as usize
-        + s.only_favorites as usize
-        + sort_active as usize;
-
-    let count_label = if result_filters_active {
-        format!(
-            "{} de {} {}",
-            visible_count,
-            total_products,
-            if total_products == 1 {
-                "producto"
-            } else {
-                "productos"
-            }
-        )
-    } else {
-        product_count_label(visible_count)
-    };
+    let active_control_count = DiscoveryView::Explore.control_count(s);
+    let count_label = matches.count_label(s);
 
     let narrow = width < FILTER_COL_W + ROW_MIN_W + GRID_GAP;
     let open = if narrow {
@@ -336,13 +381,9 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
         .gap(12.0)
         .child(header);
     if active_control_count > 0 {
-        content = content.child(active_filters_row(
+        content = content.child(DiscoveryView::Explore.active_filters(
             s,
             t,
-            cats,
-            price_band,
-            distance_band,
-            sort,
             filters_only || visible_count > 0,
         ));
     }
@@ -466,7 +507,9 @@ fn layout_picker(s: &State, t: &Tokens) -> El {
 
 fn restart_results(state: &mut State, tx: &mut Tx) {
     state.explore_limit = PAGE_SIZE;
-    tx.scroll_to_instant("explore-results-scroll", 0.0, 0.0);
+    if state.selected == 1 {
+        tx.scroll_to_instant("explore-results-scroll", 0.0, 0.0);
+    }
 }
 
 fn change_filter(update: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &mut Tx) {
@@ -537,7 +580,7 @@ fn filter_column(
         if open {
             inner = inner.child(match i {
                 0 => categories_group(s, t, cats, matches.category_counts.as_ref()),
-                1 => businesses_group(s, t, &matches.businesses),
+                1 => businesses_group(s, t, &s.results.businesses(s)),
                 2 => price_group(price_band, t),
                 3 if location::user_point(s).is_none() => crate::ui::quiet_action(
                     "explore-choose-location",
@@ -718,7 +761,7 @@ fn category_row(
     )
 }
 
-fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
+fn businesses_group(s: &State, t: &Tokens, businesses: &BusinessList) -> El {
     let mut input = row()
         .key("explore-biz-search")
         .w_full()
@@ -805,7 +848,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                     .grow(1.0),
             )
             .child(
-                text(businesses.len().to_string())
+                text(businesses.total.to_string())
                     .font(theme::CHIP_SUB)
                     .color(if all_selected {
                         t.accent_text
@@ -815,7 +858,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
             ),
         ));
 
-    for &(idx, distance) in businesses.iter().take(BIZ_LIMIT) {
+    for &(idx, distance) in &businesses.rows {
         let Some(business) = catalog::businesses().get(idx) else {
             continue;
         };
@@ -856,7 +899,7 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
             ),
         ));
     }
-    if businesses.is_empty() {
+    if businesses.total == 0 {
         list = list.child(
             row().w_full().pl(8.0).py(4.0).child(
                 text("Sin negocios que coincidan.")
@@ -864,12 +907,12 @@ fn businesses_group(s: &State, t: &Tokens, businesses: &[(usize, f32)]) -> El {
                     .color(t.text_secondary),
             ),
         );
-    } else if businesses.len() > BIZ_LIMIT {
+    } else if businesses.total > BIZ_LIMIT {
         list = list.child(
             row().w_full().pl(8.0).py(4.0).child(
                 text(format!(
                     "Mostrando {BIZ_LIMIT} de {}. Escribe para filtrar.",
-                    businesses.len()
+                    businesses.total
                 ))
                 .font(theme::CHIP_SUB)
                 .color(t.text_secondary),
@@ -1180,130 +1223,194 @@ fn filters_toggle(open: bool, narrow: bool, active_count: usize, t: &Tokens) -> 
     )
 }
 
-fn active_filters_row(
-    s: &State,
-    t: &Tokens,
-    cats: &'static [index::CategoryInfo],
-    price_band: usize,
-    distance_band: usize,
-    sort: usize,
-    show_clear: bool,
-) -> El {
-    let mut chips = row()
-        .key("explore-active-filters")
-        .grow(1.0)
-        .min_w(0.0)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(10.0)
-        .gap(6.0);
+/// The same filter actions on both surfaces. Home already exposes the
+/// favorites toggle and the first three sort choices beside the product grid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiscoveryView {
+    Home,
+    Explore,
+}
 
-    let trimmed = s.search.text.trim();
-    if !trimmed.is_empty() {
-        chips = chips.child(active_chip(
-            "explore-search-chip",
-            format!("Buscando: {trimmed}"),
-            t,
-            |state: &mut State| {
-                state.search.replace_text("");
-            },
-        ));
+impl DiscoveryView {
+    pub(crate) fn control_count(self, s: &State) -> usize {
+        let explore = self == Self::Explore;
+        (s.category != 0) as usize
+            + s.business_filter.is_some() as usize
+            + (s.explore_price != 0) as usize
+            + (s.explore_distance != 0) as usize
+            + (explore && s.only_favorites) as usize
+            + (s.sort != 0 && (explore || s.sort >= 3)) as usize
     }
-    if s.category != 0 {
-        if let Some(info) = cats.get(s.category - 1) {
+
+    fn search_input(self) -> &'static str {
+        match self {
+            Self::Home => "home-search-input",
+            Self::Explore => "explore-search-input",
+        }
+    }
+
+    pub(crate) fn active_filters(self, s: &State, t: &Tokens, show_clear: bool) -> El {
+        let home = self == Self::Home;
+        let mut chips = row()
+            .key(if home { "home-active-filters" } else { "explore-active-filters" })
+            .grow(1.0)
+            .min_w(0.0)
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .scroll_edge_fade(10.0)
+            .gap(6.0);
+
+        if s.category != 0 {
+            let name = index::categories()
+                .get(s.category - 1)
+                .map_or("No disponible", |info| info.name);
             chips = chips.child(active_chip(
-                "explore-active-cat",
-                format!("Categoría: {}", info.name),
+                if home { "clear-category-filter" } else { "explore-active-cat" },
+                format!("Categoría: {name}"),
                 t,
-                |state: &mut State| {
-                    state.category = 0;
+                |state| state.category = 0,
+            ));
+        }
+        if let Some(idx) = s.business_filter {
+            let name = catalog::businesses()
+                .get(idx)
+                .map_or("No disponible", |business| business.name);
+            chips = chips.child(active_chip(
+                if home { "clear-business-filter" } else { "explore-active-biz" },
+                format!("Negocio: {name}"),
+                t,
+                |state| state.business_filter = None,
+            ));
+        }
+        if s.explore_price != 0 {
+            let label = match s.explore_price {
+                1 => format!("Menos de {}", home::format_price(2000)),
+                2 => format!("{} a {}", home::format_price(2000), home::format_price(5000)),
+                _ => format!("Más de {}", home::format_price(5000)),
+            };
+            chips = chips.child(active_chip(
+                if home { "home-active-price" } else { "explore-active-price" },
+                label,
+                t,
+                |state| state.explore_price = 0,
+            ));
+        }
+        if s.explore_distance != 0 {
+            chips = chips.child(active_chip(
+                if home { "home-active-distance" } else { "explore-active-distance" },
+                DISTANCE_LABELS[s.explore_distance.min(2)].to_owned(),
+                t,
+                |state| state.explore_distance = 0,
+            ));
+        }
+        if !home && s.only_favorites {
+            chips = chips.child(active_chip(
+                "explore-active-fav",
+                "Solo favoritos".to_owned(),
+                t,
+                |state| state.only_favorites = false,
+            ));
+        }
+        let sort = s.sort.min(SORT_LABELS.len() - 1);
+        if sort != 0 && (!home || sort >= 3) {
+            chips = chips.child(active_chip(
+                if home { "home-active-sort" } else { "explore-active-sort" },
+                format!("Orden: {}", SORT_LABELS[sort]),
+                t,
+                |state| state.sort = 0,
+            ));
+        }
+
+        let trimmed = s.search.text.trim();
+        if !home && !trimmed.is_empty() {
+            chips = chips.child(active_chip(
+                "explore-search-chip",
+                format!("Buscando: {trimmed}"),
+                t,
+                |state| state.search.replace_text(""),
+            ));
+        }
+        // Keep reset reachable even if a long business name fills the rail.
+        let mut strip = row().w_full().center_y().gap(8.0).child(chips);
+        if show_clear {
+            strip = strip.child(ui::button_tx(
+                if home { "home-clear-active" } else { "explore-clear-active" },
+                "Limpiar todo",
+                None,
+                ButtonTone::Secondary,
+                ButtonSize::Compact,
+                None,
+                t,
+                move |state, tx| {
+                    clear_filters(state);
+                    restart_results(state, tx);
+                    tx.focus(self.search_input(), false);
                 },
             ));
         }
-    }
-    if let Some(business) = s
-        .business_filter
-        .and_then(|idx| catalog::businesses().get(idx))
-    {
-        chips = chips.child(active_chip(
-            "explore-active-biz",
-            format!("Negocio: {}", business.name),
-            t,
-            |state: &mut State| {
-                state.business_filter = None;
-            },
-        ));
-    }
-    if price_band != 0 {
-        let label = match price_band {
-            1 => format!("Precio: menos de {}", home::format_price(2000)),
-            2 => format!(
-                "Precio: {} a {}",
-                home::format_price(2000),
-                home::format_price(5000)
-            ),
-            _ => format!("Precio: más de {}", home::format_price(5000)),
-        };
-        chips = chips.child(active_chip(
-            "explore-active-price",
-            label,
-            t,
-            |state: &mut State| {
-                state.explore_price = 0;
-            },
-        ));
-    }
-    if distance_band != 0 {
-        let label = if distance_band == 1 {
-            "Distancia: hasta 1 km"
-        } else {
-            "Distancia: hasta 3 km"
-        };
-        chips = chips.child(active_chip(
-            "explore-active-distance",
-            label.to_string(),
-            t,
-            |state: &mut State| {
-                state.explore_distance = 0;
-            },
-        ));
-    }
-    if s.only_favorites {
-        chips = chips.child(active_chip(
-            "explore-active-fav",
-            "Solo favoritos".to_string(),
-            t,
-            |state: &mut State| {
-                state.only_favorites = false;
-            },
-        ));
-    }
-    if sort != 0 {
-        chips = chips.child(active_chip(
-            "explore-active-sort",
-            format!("Orden: {}", SORT_LABELS[sort]),
-            t,
-            |state: &mut State| {
-                state.sort = 0;
-            },
-        ));
+        strip
     }
 
-    // Keep reset reachable even if a long business name fills the chip rail.
-    let mut strip = row().w_full().center_y().gap(8.0).child(chips);
-    if show_clear {
-        strip = strip.child(ui::button_tx(
-            "explore-clear-active",
-            "Limpiar todo",
+    pub(crate) fn empty(self, s: &State, matches: &Matches, t: &Tokens) -> El {
+        let (key, action_key) = match self {
+            Self::Home => ("products-empty", "clear-filters"),
+            Self::Explore => ("explore-empty", "explore-clear"),
+        };
+        // The exact count comes from the original query, before any facets.
+        // Never suggest clearing filters if the query itself has no hits.
+        let no_query_hits = matches.query_count == 0;
+        let recover_query = !s.search.text.trim().is_empty() && !no_query_hits;
+        let (glyph, title, hint, action) = if recover_query {
+            (
+                &SEARCH_ICON,
+                "Sin resultados con estos filtros",
+                "Quita los filtros y conserva la búsqueda.",
+                format!("Ver {}", product_count_label(matches.query_count)),
+            )
+        } else if s.only_favorites && s.favorites.is_empty() && s.search.text.trim().is_empty() {
+            (
+                &HEART_ICON,
+                "Sin favoritos todavía",
+                "Usa el corazón para guardar productos.",
+                "Ver catálogo".to_owned(),
+            )
+        } else if no_query_hits {
+            (
+                &SEARCH_ICON,
+                "Sin productos que coincidan",
+                "Prueba con otro nombre de producto o negocio.",
+                "Limpiar búsqueda".to_owned(),
+            )
+        } else {
+            (
+                &SEARCH_ICON,
+                "Sin productos con estos filtros",
+                "Quita un filtro o vuelve al catálogo.",
+                "Limpiar filtros".to_owned(),
+            )
+        };
+        let clear = ui::button_tx(
+            action_key,
+            action,
             None,
             ButtonTone::Secondary,
             ButtonSize::Compact,
             None,
             t,
-            change_filter(clear_filters),
-        ));
+            move |state, tx| {
+                if recover_query {
+                    reset_product_filters(state);
+                } else if no_query_hits {
+                    state.search.replace_text("");
+                } else {
+                    clear_filters(state);
+                }
+                restart_results(state, tx);
+                tx.focus(self.search_input(), false);
+            },
+        );
+        ui::empty_block(key, glyph, title, hint, Some(clear), t)
     }
-    strip
 }
 
 fn active_chip(
@@ -1331,13 +1438,22 @@ fn active_chip(
             .border_layout()
             .hover(t.hover)
             .press(t.press)
-            .on_press(change_filter(on_press))
+            .on_press(move |state: &mut State, tx: &mut Tx| {
+                on_press(state);
+                restart_results(state, tx);
+                // The chip is about to disappear. Keep a visible focus target.
+                if state.selected == 1 {
+                    tx.focus("explore-search-input", false);
+                } else {
+                    tx.focus("products-fav-filter", false);
+                }
+            })
             .child(
                 text(label)
                     .font(theme::CHIP_SUB)
                     .color(t.accent_text)
                     .truncate()
-                    .max_w(220.0),
+                    .max_w(148.0),
             )
             .child(icon(&X_ICON, 11.0).color(t.accent_text)),
     )
@@ -1362,7 +1478,7 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
         .gap(10.0);
 
     if visible.is_empty() {
-        scroller = scroller.child(empty_state(s, t));
+        scroller = scroller.child(DiscoveryView::Explore.empty(s, &matches, t));
         return results.child(scroller);
     }
 
@@ -1513,25 +1629,6 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
     )
 }
 
-fn empty_state(s: &State, t: &Tokens) -> El {
-    let (glyph, title, hint) = if s.only_favorites && s.favorites.is_empty() {
-        (&HEART_ICON, "Sin favoritos todavía", "Usa el corazón para guardar productos.")
-    } else {
-        (&SEARCH_ICON, "Sin resultados", "Ajusta la búsqueda o quita un filtro.")
-    };
-    let clear = ui::button_tx(
-        "explore-clear",
-        "Limpiar filtros",
-        None,
-        ButtonTone::Secondary,
-        ButtonSize::Compact,
-        None,
-        t,
-        change_filter(clear_filters),
-    );
-    ui::empty_block("explore-empty", glyph, title, hint, Some(clear), t)
-}
-
 fn price_matches(band: usize, price: i64) -> bool {
     match band {
         1 => price < 2000,
@@ -1564,16 +1661,35 @@ fn format_distance(km: f32) -> String {
     }
 }
 
-/// Restores every browsing control to its neutral state and the first page.
-fn clear_filters(state: &mut State) {
-    state.search.replace_text("");
+/// Leave the search, chosen ordering and layout intact.
+pub(crate) fn reset_product_filters(state: &mut State) {
     state.category = 0;
     state.business_filter = None;
-    state.sort = 0;
     state.only_favorites = false;
     state.explore_price = 0;
     state.explore_distance = 0;
     state.explore_biz_query.replace_text("");
+    state.explore_limit = PAGE_SIZE;
+}
+
+pub(crate) fn clear_filters(state: &mut State) {
+    reset_product_filters(state);
+    state.search.replace_text("");
+    state.sort = 0;
+}
+
+/// Discard transient catalog text and selections at a profile boundary.
+/// Keep the saved sort preference separate from the customer's searches.
+pub(crate) fn clear_browsing_session(state: &mut State) {
+    reset_product_filters(state);
+    state.search.replace_text("");
+    state.storefront_query.replace_text("");
+    state.storefront_category = 0;
+    state.storefront_limit = PAGE_SIZE;
+    state.command_query.replace_text("");
+    state.recent_searches.clear();
+    state.disclosure.narrow_filters = false;
+    state.results = Default::default();
 }
 
 #[cfg(test)]
@@ -1605,5 +1721,77 @@ mod tests {
             let count = counts.by_name.get(category.name).copied().unwrap_or(0);
             assert_eq!(count, scoped.visible.len());
         }
+    }
+
+    #[test]
+    fn category_counts_apply_price_distance_and_saved_items_together() {
+        let business = &catalog::businesses()[0];
+        let mut state = State {
+            only_favorites: true,
+            favorites: vec![1, 11, 12, 18, 42],
+            explore_price: 2,
+            explore_distance: 1,
+            user_location: Some(location::UserLocation {
+                label: "Prueba".to_owned(),
+                lat: business.lat - 0.006,
+                lng: business.lng,
+            }),
+            ..State::default()
+        };
+        state.search.replace_text("producto");
+        let all = state.results.products(&state);
+        let ids: Vec<_> = all.visible.iter().map(|hit| hit.0).collect();
+        // 1 and 42 are outside the price band. 11 is outside the radius.
+        assert_eq!(ids, vec![12, 18]);
+        let counts = all.category_counts.as_ref().unwrap();
+        assert_eq!(counts.total, 2);
+        for (i, category) in index::categories().iter().enumerate() {
+            state.category = i + 1;
+            let selected = state.results.products(&state);
+            let count = counts.by_name.get(category.name).copied().unwrap_or(0);
+            assert_eq!(count, selected.visible.len());
+            assert_eq!(selected.category_counts.as_ref().unwrap().total, 2);
+        }
+        state.category = 0;
+        state.favorites.retain(|&id| id != 12);
+        assert_eq!(state.results.products(&state).visible.len(), 1);
+        state.user_location = None;
+        assert!(state.results.products(&state).visible.is_empty());
+    }
+
+    #[test]
+    fn business_search_and_pagination_do_not_rebuild_the_product_list() {
+        let mut state = State::default();
+        state.search.replace_text("producto");
+        let original = state.results.products(&state);
+        let all = state.results.businesses(&state);
+        state.go_to(1);
+        state.explore_limit += PAGE_SIZE;
+        state.disclosure.explore_list = true;
+        state.explore_biz_query.replace_text("PANADERIA");
+        let picker = state.results.businesses(&state);
+        assert_eq!(picker.total, 1);
+        assert_eq!(picker.rows[0].0, 3);
+        assert!(all.total > picker.total);
+        assert!(Rc::ptr_eq(&original, &state.results.products(&state)));
+        state.explore_price = 2;
+        let filtered = state.results.products(&state);
+        assert!(!Rc::ptr_eq(&original, &filtered));
+        assert!(Rc::ptr_eq(&picker, &state.results.businesses(&state)));
+        let hits = state.results.home(&state, || panic!("ranked search was discarded"));
+        assert_eq!(hits.len(), filtered.query_count);
+    }
+
+    #[test]
+    fn prices_and_distances_have_unambiguous_inclusive_boundaries() {
+        for (price, expected) in [(1999, 1), (2000, 2), (5000, 2), (5001, 3)] {
+            let bands: Vec<_> = (1..=3).filter(|&b| price_matches(b, price)).collect();
+            assert_eq!(bands, vec![expected]);
+        }
+        assert!(distance_matches(1, 1.0));
+        assert!(!distance_matches(1, 1.001));
+        assert!(distance_matches(2, 3.0));
+        assert!(!distance_matches(2, 3.001));
+        assert!(!distance_matches(2, f32::INFINITY));
     }
 }

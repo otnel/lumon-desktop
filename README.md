@@ -144,8 +144,11 @@ with its own navigation, home, and content. Profile data never mixes.
   quick-add, each section handing off to Explorar or a storefront.
 - **Global search:** accent-folded scored ranking (`name` → name prefix → word
   prefix → contains → category → business → sector) backed by a shared catalog
-  index, with session-local recent searches (max 6, deduplicated) and an
-  explicit empty state.
+  index. Inicio and Explorar share product counts, filters and ordering.
+  Within each relevance rank, closer businesses come first when a location
+  is set. If filters hide every match, remove them in one step while keeping
+  the search text, sort and layout. Recent searches are session-local
+  (max 6, deduplicated).
 - **Explorar:** always-visible catalog search, a photo grid with favorites and
   quick-add, and a compact list for comparing prices. Switching layouts keeps
   the current filters and loaded page. The collapsible column offers categories, a

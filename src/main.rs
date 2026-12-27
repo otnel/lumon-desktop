@@ -121,7 +121,7 @@ pub struct State {
     pub flow: Option<Flow>,
     pub orders: Vec<PlacedOrder>,
     pub order_seq: u32,
-    /// Product sort order on the Cliente home: 0 relevance, 1 price ↑, 2 price ↓.
+    /// Shared catalog sort: relevance, ascending/descending price, distance, rating.
     pub sort: usize,
     pub command_open: bool,
     pub command_query: TextEdit,
@@ -152,7 +152,7 @@ pub struct State {
     pub order_tracking: Option<String>,
     /// Temporary customer↔courier chat messages; never persisted.
     pub chat_messages: Vec<chat::ChatMessage>,
-    /// Only show favorited products in the Cliente home grid.
+    /// Only show favorites in the Home and Explore product results.
     pub only_favorites: bool,
     /// Active slide of the home hero carousel (0..HERO_SLIDES).
     pub hero_slide: usize,
@@ -168,7 +168,7 @@ pub struct State {
     pub explore_filters_open: bool,
     /// Explorar price interval (0 all, 1 <2000, 2 2000-5000, 3 >5000).
     pub explore_price: usize,
-    /// Explorar max distance from zone in km (0 all, 1 <=1, 2 <=3).
+    /// Maximum distance from the selected location in km (0 all, 1 <=1, 2 <=3).
     pub explore_distance: usize,
     /// Explorar business selector search.
     pub explore_biz_query: TextEdit,
@@ -341,7 +341,7 @@ impl State {
         }
         merchant::clear_workspace(self);
         self.disclosure = Default::default();
-        self.results = Default::default();
+        explore::clear_browsing_session(self);
         self.role = role;
         self.selected = 0;
         self.left_tab = 0;
@@ -350,7 +350,6 @@ impl State {
         self.agency.role_view = agency_ops::FleetRole::Owner;
         agency_ops::close_all_modals(self);
         self.fleet.clear_secret();
-        self.search.replace_text("");
         self.draft.replace_text("");
     }
 
@@ -1436,6 +1435,7 @@ mod tests {
                     lng: -83.0341,
                 }),
                 sort: 1,
+                explore_distance: 2,
                 favorites: vec![4],
                 ..State::default()
             },
@@ -1451,6 +1451,7 @@ mod tests {
         assert_eq!(rt.state.appearance, theme::Appearance::System);
         assert!(!rt.state.reduce_motion);
         assert!(rt.state.user_location.is_none());
+        assert_eq!(rt.state.explore_distance, 0);
         assert_eq!(rt.state.sort, 0);
         assert!(rt.state.favorites.is_empty());
     }
@@ -2451,6 +2452,131 @@ mod tests {
     }
 
     #[test]
+    fn home_and_explore_keep_the_same_products_and_distance_order() {
+        let origin = &catalog::businesses()[3];
+        let mut state = State {
+            selected: 1,
+            explore_price: 2,
+            explore_distance: 1,
+            sort: 3,
+            user_location: Some(location::UserLocation {
+                label: "Prueba".to_owned(),
+                lat: origin.lat,
+                lng: origin.lng,
+            }),
+            ..State::default()
+        };
+        state.search.replace_text("producto");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        let matches = rt.state.results.products(&rt.state);
+        assert_eq!(matches.visible[0].0, 15);
+        assert!(rt.find("explore-product-15").is_some());
+        press(&mut rt, "nav-0");
+        assert!(rt.find("product-15").is_some());
+        assert!(rt.find("product-9").is_none(), "below the selected price");
+        assert!(rt.find("home-active-price").is_some());
+        assert!(rt.find("home-active-distance").is_some());
+        assert!(rt.find("home-active-sort").is_some());
+        press(&mut rt, "products-see-all");
+        assert!(std::rc::Rc::ptr_eq(&matches, &rt.state.results.products(&rt.state)));
+        assert!(rt.find("explore-product-15").is_some());
+        press(&mut rt, "nav-0");
+        press(&mut rt, "home-active-price");
+        assert_eq!(rt.state.explore_price, 0);
+        assert_eq!((rt.state.explore_distance, rt.state.sort), (1, 3));
+        assert_eq!(rt.state.results.products(&rt.state).visible[0].0, 9);
+        assert!(rt.find("product-9").is_some());
+    }
+
+    #[test]
+    fn blocked_search_recovers_the_query_in_both_views_with_chat() {
+        for selected in [0, 1] {
+            let mut state = State {
+                selected,
+                active_order: Some(ActiveOrder),
+                explore_price: 3,
+                explore_limit: 48,
+                sort: 2,
+                only_favorites: true,
+                ..State::default()
+            };
+            state.disclosure.explore_list = true;
+            state.search.replace_text("nachos");
+            let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+            rt.frame(0.0);
+            let (empty, clear, item) = if selected == 0 {
+                ("products-empty", "clear-filters", "product-2")
+            } else {
+                ("explore-empty", "explore-clear", "explore-product-2")
+            };
+            assert!(rt.find(empty).is_some());
+            assert!(rt.find(item).is_none());
+            press(&mut rt, clear);
+            assert!(rt.find(item).is_some());
+            assert!(rt.find(empty).is_none());
+            assert_eq!(rt.state.search.text.as_str(), "nachos");
+            assert!(!explore::has_product_filters(&rt.state));
+            assert_eq!(rt.state.sort, 2);
+            assert!(rt.state.disclosure.explore_list);
+            assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+            assert!(rt.find("composer").is_some());
+        }
+    }
+
+    #[test]
+    fn unmatched_search_clears_only_text_and_returns_keyboard_focus() {
+        let mut state = State {
+            selected: 1,
+            explore_price: 1,
+            business_filter: Some(4),
+            ..State::default()
+        };
+        state.search.replace_text("zzzinexistente");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-clear");
+        assert!(rt.state.search.text.is_empty());
+        assert_eq!(rt.state.explore_price, 1);
+        assert_eq!(rt.state.business_filter, Some(4));
+        rt.paste("nachos");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text.as_str(), "nachos");
+        assert!(rt.find("explore-product-2").is_some());
+    }
+
+    #[test]
+    fn profile_change_drops_transient_discovery_filters_and_text() {
+        let mut state = State {
+            category: 1,
+            business_filter: Some(4),
+            explore_price: 1,
+            explore_distance: 2,
+            only_favorites: true,
+            explore_limit: 48,
+            sort: 2,
+            ..State::default()
+        };
+        state.search.replace_text("nachos");
+        state.explore_biz_query.replace_text("negocio");
+        state.command_query.replace_text("tacos");
+        state.storefront_query.replace_text("pollo");
+        palette::record_search(&mut state, "nachos");
+        state.disclosure.explore_list = true;
+        state.set_role(Role::Negocio);
+        state.set_role(Role::Cliente);
+        assert!(!explore::has_product_filters(&state));
+        assert!(state.recent_searches.is_empty());
+        assert!(state.search.text.is_empty());
+        assert!(state.command_query.text.is_empty());
+        assert!(state.storefront_query.text.is_empty());
+        assert!(state.explore_biz_query.text.is_empty());
+        assert_eq!(state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(state.sort, 2);
+        assert!(!state.disclosure.explore_list);
+    }
+
+    #[test]
     fn hero_opens_the_full_catalog_even_after_filtering_in_explore() {
         let state = State {
             category: 1,
@@ -3170,6 +3296,9 @@ mod tests {
     #[test]
     fn palette_records_and_reuses_recent_search() {
         let mut state = State::default();
+        state.disclosure.narrow_filters = true;
+        state.explore_price = 3;
+        state.explore_limit = 48;
         palette::record_search(&mut state, "pollo");
         assert_eq!(state.recent_searches.first().map(String::as_str), Some("pollo"));
         let mut rt = Runtime::new(
@@ -3186,6 +3315,9 @@ mod tests {
         press(&mut rt, "cmd-0");
         assert_eq!(rt.state.search.text.trim(), "pollo");
         assert_eq!(rt.state.selected, 1, "recent search opens Explorar");
+        assert!(!rt.state.disclosure.narrow_filters);
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(rt.state.explore_price, 0);
         assert!(rt.state.business_view.is_none());
     }
 
@@ -3271,7 +3403,13 @@ mod tests {
 
         state.favorites = vec![0, 2];
         state.search.replace_text("nachos");
+        state.explore_biz_query.replace_text("negocio");
+        state.storefront_query.replace_text("pollo");
+        state.explore_price = 3;
         auth::sign_out_in(&mut state, &store);
+        assert!(state.explore_biz_query.text.is_empty());
+        assert!(state.storefront_query.text.is_empty());
+        assert!(!explore::has_product_filters(&state));
         assert!(state.account.is_none());
         assert!(state.auth.open);
         assert_eq!(state.auth.screen, auth::Screen::SignIn);

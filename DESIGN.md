@@ -311,8 +311,8 @@ reopens the product window and moves it to the front. "Vuelve a pedir"
 
 ### Explore browser
 See §15 “Explore filter column” for the fixed toolbar, split view, filter
-groups, photo grid, compact list and pagination. A single empty block explains
-when there are no matches or no saved items and offers “Limpiar filtros”.
+groups, photo grid, compact list and pagination. One empty block offers a
+recovery based on the query and the active filters, as described in §15.
 
 ### Product window
 780×540, radius 20; photo 42% / info 58%. Header 56 px: uppercase category
@@ -1053,13 +1053,28 @@ support browsing. A section must stay bounded as the catalog grows.
 
 A nonempty search replaces editorial sections with matching products, then
 matching businesses when available. Clearing restores discovery. The command
-palette keeps session search history. Home and Explore share query and filters.
-Changing a shared filter on Home restarts pagination in Explore. “Ver todos”
-in the products section opens the filtered results. The hero's full catalog
-action removes product filters and keeps the chosen sort and layout.
-Result caches invalidate on catalog revision, filters, query, sort, origin and
-changes to the saved set when filtering by favorites. Explore and storefronts
-mount virtual grid rows with overscan and keep explicit “Cargar más” controls.
+palette keeps session search history. Home and Explore share the same ordered
+product results and count. Relevance ranks names above category, business and
+sector matches. A chosen location breaks ties by distance within each rank,
+followed by catalog order. All five sort choices apply to both surfaces.
+
+- **Home** keeps the section count and “Ver todos” together. A separate
+  horizontal row shows removable category, business, price and distance
+  filters, plus distance or rating when chosen as the sort. Favorites and the
+  first three sort options already have controls. Filter edits restart paging.
+  “Ver todos” opens the same results. The hero's full catalog action removes
+  product filters and keeps the chosen sort and layout.
+- **Empty results** offer the actual product count available for the same
+  query without filters. That action preserves the query, sort and layout.
+  When the query has no catalog matches, “Limpiar búsqueda” clears just the
+  text. Both actions return focus to the search field. “Limpiar todo” also
+  resets the sort and filters.
+- **Data reuse** follows catalog revision, query, location, filters, sort and
+  changes to favorites when filtering by saved products. The business picker
+  has a separate search cache. Switching profiles, signing out or clearing
+  session data clears transient catalog searches and selections.
+- **Pagination** in Explore and storefronts uses virtual grid rows with
+  overscan and explicit “Cargar más” controls.
 
 ### Business storefront anatomy
 
@@ -1103,8 +1118,9 @@ this view leaves the wide window's filter preference intact.
 - **Filters** use 236 px beside the results, 12 px padding and a 14 px radius.
   Favorites and five independent disclosures cover categories, businesses,
   price, distance and sorting. Skip a sector heading that only repeats the
-  category beneath it. Category counts reflect the catalog query and selected
-  business before choosing a category. Keep business search local to its picker.
+  category beneath it. Category counts in Explore apply the query, business,
+  price, distance and favorites together before selecting a category. Keep
+  business search local to its picker.
 - **Controls** show short price and distance ranges with full Spanish labels
   and tooltips. Choose under ₡2.000, ₡2.000–₡5.000 inclusive or over ₡5.000,
   and up to 1 or 3 km. Offer location setup when distances are unavailable.

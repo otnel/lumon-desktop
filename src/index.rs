@@ -214,7 +214,7 @@ struct ProductKey {
 
 /// Lower ranks sort first: exact name, name prefix, name word-prefix, name
 /// substring, then category, business and sector substring.
-fn search_rank(key: &ProductKey, query: &str) -> Option<u8> {
+fn search_rank(key: &ProductKey, query: &str, tokens: &[&str]) -> Option<u8> {
     if key.name == query {
         return Some(0);
     }
@@ -237,21 +237,17 @@ fn search_rank(key: &ProductKey, query: &str) -> Option<u8> {
         return Some(6);
     }
     // Multi-token fallback: every token must match the same field.
-    let tokens: Vec<&str> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect();
     if tokens.len() > 1 {
-        if field_has_all(&key.name, &tokens) {
+        if field_has_all(&key.name, tokens) {
             return Some(3);
         }
-        if field_has_all(&key.category, &tokens) {
+        if field_has_all(&key.category, tokens) {
             return Some(4);
         }
-        if field_has_all(&key.business, &tokens) {
+        if field_has_all(&key.business, tokens) {
             return Some(5);
         }
-        if field_has_all(&key.sector, &tokens) {
+        if field_has_all(&key.sector, tokens) {
             return Some(6);
         }
     }
@@ -259,12 +255,7 @@ fn search_rank(key: &ProductKey, query: &str) -> Option<u8> {
 }
 
 fn field_has_all(field: &str, tokens: &[&str]) -> bool {
-    tokens.iter().all(|token| {
-        field.contains(*token)
-            || field
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| !word.is_empty() && word.starts_with(*token))
-    })
+    tokens.iter().all(|token| field.contains(*token))
 }
 
 /// Accent-insensitive product search. Returns matching catalog indices ranked
@@ -272,20 +263,44 @@ fn field_has_all(field: &str, tokens: &[&str]) -> bool {
 /// sector, ties broken by original catalog index. Empty or blank queries
 /// return no results.
 pub fn search_products(query: &str) -> Vec<usize> {
+    search_products_near(query, None)
+}
+
+/// Use the same indexed ranks on both discovery screens. With a location,
+/// distance breaks ties within a rank, never ahead of a better name match.
+pub(crate) fn search_products_near(query: &str, origin: Option<(f32, f32)>) -> Vec<usize> {
     let folded = fold(query.trim());
     if folded.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<(u8, usize)> = with_index(|index| {
-        index
-            .search
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, key)| search_rank(key, &folded).map(|rank| (rank, idx)))
-            .collect()
+    let tokens: Vec<_> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    // Take the immutable slices together, then release the index lock before
+    // searching. Compute each matching business's distance at most once.
+    let (keys, owners) = with_index(|index| (index.search, index.product_business));
+    let mut distances = HashMap::new();
+    let mut hits: Vec<_> = keys
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, key)| {
+            let rank = search_rank(key, &folded, &tokens)?;
+            let km = match (origin, owners[idx]) {
+                (Some(_), Some(biz)) => *distances
+                    .entry(biz)
+                    .or_insert_with(|| business_distance(origin, biz)),
+                _ => f32::INFINITY,
+            };
+            Some((rank, km, idx))
+        })
+        .collect();
+    hits.sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
     });
-    hits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    hits.into_iter().map(|(_, idx)| idx).collect()
+    hits.into_iter().map(|(_, _, idx)| idx).collect()
 }
 
 /// Distance in kilometres (haversine) from the user's location to a business.
@@ -482,5 +497,19 @@ mod tests {
                 product_distance(Some(origin), nachos_idx)
             );
         }
+    }
+
+    #[test]
+    fn relevance_uses_proximity_only_within_the_same_indexed_rank() {
+        let business = &catalog::businesses()[3];
+        let origin = Some((business.lat, business.lng));
+        let nearest = search_products_near("producto", origin);
+        assert_eq!(nearest[0], 9, "first name prefix sold by this business");
+        assert_eq!(search_products("producto")[0], 1);
+        assert_eq!(search_products_near("prueba asado", origin), vec![0]);
+
+        let closer = &catalog::businesses()[4];
+        let hits = search_products_near("pollo", Some((closer.lat, closer.lng)));
+        assert_eq!(hits[0], 0, "name beats the nearby business-name match");
     }
 }
