@@ -62,6 +62,7 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.cloud.map_tile_key = None;
             state.updater.auto_check = true;
             state.user_location = None;
+            state.explore_distance = 0;
             state.location_draft = Default::default();
             state.sort = 0;
             state.favorites.clear();
@@ -85,24 +86,15 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.favorites.clear();
             state.orders.clear();
             state.recent.clear();
-            state.recent_searches.clear();
+            crate::explore::clear_browsing_session(state);
             state.draft.replace_text("");
-            state.search.replace_text("");
             state.pickup_address.replace_text("");
-            state.results = Default::default();
             state.chat_messages.clear();
             state.notifications.clear();
             state.notice_seq = 0;
             state.active_order = None;
             state.chat_collapsed = false;
             state.business_view = None;
-            state.explore_price = 0;
-            state.explore_distance = 0;
-            state.explore_biz_query.replace_text("");
-            state.explore_limit = 24;
-            state.storefront_query.replace_text("");
-            state.storefront_category = 0;
-            state.storefront_limit = 24;
             state.product_view = None;
             state.flow = None;
             state.location_modal = false;
@@ -1967,11 +1959,8 @@ fn profile_card(s: &State, t: &Tokens) -> El {
 
 fn session_card(s: &State, t: &Tokens) -> El {
     let filters_dirty = !s.search.text.trim().is_empty()
-        || s.category != 0
-        || s.business_filter.is_some()
+        || crate::explore::has_product_filters(s)
         || s.sort != 0
-        || s.only_favorites
-        || s.explore_distance != 0 || s.explore_price != 0
         || !s.explore_biz_query.text.trim().is_empty()
         || !s.storefront_query.text.trim().is_empty() || s.storefront_category != 0;
     let cart_dirty = !s.cart.is_empty();
@@ -2042,18 +2031,11 @@ fn session_card(s: &State, t: &Tokens) -> El {
                 Some("No hay filtros activos"),
                 t,
                 |state: &mut State, tx: &mut rune::Tx| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                    state.only_favorites = false;
+                    crate::explore::clear_filters(state);
                     state.business_view = None;
                     state.storefront_query.replace_text("");
                     state.storefront_category = 0;
-                    state.explore_price = 0;
-                    state.explore_distance = 0;
-                    state.explore_biz_query.replace_text("");
-                    state.explore_limit = 24;
+                    state.storefront_limit = crate::explore::PAGE_SIZE;
                     toasts::push(state, tx, "Filtros restablecidos", toasts::ToastKind::Info);
                 },
             ),

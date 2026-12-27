@@ -144,14 +144,20 @@ with its own navigation, home, and content. Profile data never mixes.
   quick-add, each section handing off to Explorar or a storefront.
 - **Global search:** accent-folded scored ranking (`name` → name prefix → word
   prefix → contains → category → business → sector) backed by a shared catalog
-  index, with session-local recent searches (max 6, deduplicated) and an
-  explicit empty state.
-- **Explorar:** collapsible filter column with hierarchical categories, a
-  searchable business selector, price bands (`< ₡2.000`, `₡2.000–₡5.000`,
+  index. Inicio and Explorar share product counts, filters and ordering.
+  Within each relevance rank, closer businesses come first when a location
+  is set. If filters hide every match, remove them in one step while keeping
+  the search text, sort and layout. Recent searches are session-local
+  (max 6, deduplicated).
+- **Explorar:** always-visible catalog search, a photo grid with favorites and
+  quick-add, and a compact list for comparing prices. Switching layouts keeps
+  the current filters and loaded page. The business selector lets you search
+  or browse every match. Use Down from the search field, Home or End to move
+  through the list, and Enter to choose a business. The collapsible column
+  also offers categories, price bands (`< ₡2.000`, `₡2.000–₡5.000`,
   `> ₡5.000`), distance bands (`≤ 1 km`, `≤ 3 km`), and sort options
-  (Relevancia, Precio ↑, Precio ↓, Distancia, Calificación); removable
-  active-filter chips, honest "N de M productos" counts, and incremental
-  "Cargar más" pagination in steps of 24.
+  (Relevancia, Precio ↑, Precio ↓, Distancia, Calificación). Remove active
+  filters individually or together. “Cargar más” loads up to 24 more items.
 - **Storefronts:** dedicated business pages with banner, real metadata,
   storefront search, category chips, bounded product grid with load-more, and
   a back control restoring the previous view.

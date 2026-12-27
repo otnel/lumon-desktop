@@ -29,7 +29,7 @@ use crate::icons::{
     TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::Flow;
-use crate::theme::{self, Appearance, ThemeStyle, Tokens};
+use crate::theme::{self, Appearance, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
 
@@ -444,8 +444,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 "Inicio · filtro de productos",
                 |state: &mut State| {
                     state.go_to(0);
-                    state.category = 0;
-                    state.business_filter = None;
+                    crate::explore::reset_product_filters(state);
                     state.search.replace_text("");
                     state.only_favorites = true;
                 },
@@ -509,14 +508,9 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             "Ver resultados en Explorar",
             "Todas las coincidencias",
             move |state: &mut State| {
+                crate::explore::reset_product_filters(state);
                 state.search.replace_text(term.clone());
-                state.category = 0;
-                state.business_filter = None;
-                state.only_favorites = false;
-                state.explore_price = 0;
-                state.explore_distance = 0;
-                state.explore_biz_query.replace_text("");
-                state.explore_limit = 24;
+                state.disclosure.narrow_filters = false;
                 state.go_to(1);
             },
         );
@@ -638,8 +632,9 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 caption,
                 move |state: &mut State| {
                     state.go_to(0);
+                    crate::explore::reset_product_filters(state);
+                    state.search.replace_text("");
                     state.category = idx + 1;
-                    state.business_filter = None;
                 },
             );
         }
@@ -709,14 +704,9 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 label,
                 "Búsqueda reciente",
                 move |state: &mut State| {
+                    crate::explore::reset_product_filters(state);
                     state.search.replace_text(term.clone());
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.only_favorites = false;
-                    state.explore_price = 0;
-                    state.explore_distance = 0;
-                    state.explore_biz_query.replace_text("");
-                    state.explore_limit = 24;
+                    state.disclosure.narrow_filters = false;
                     state.go_to(1);
                 },
             );

@@ -1,11 +1,11 @@
 //! Shared marketplace cards/pieces used by Home, Explorar, Storefront and Deals.
 
-use rune::{El, SurfaceFit, col, el, icon, row, spacer, text};
+use rune::{Align, Color, El, SurfaceFit, Tx, col, el, icon, row, spacer, text, text_input};
 
 use crate::State;
 use crate::catalog::Product;
 use crate::home::{format_price, image_el};
-use crate::icons::{HEART_ICON, PLUS_ICON};
+use crate::icons::{HEART_ICON, PLUS_ICON, SEARCH_ICON, SLIDERS_ICON, X_ICON};
 use crate::notifications::{self, NoticeKind};
 use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
@@ -15,6 +15,98 @@ use crate::view::interactive;
 pub const PRODUCT_CARD_H: f32 = 228.0;
 pub const PRODUCT_CARD_W: f32 = 212.0;
 pub const PRODUCT_PHOTO_H: f32 = 124.0;
+
+/// Replacing the fill keeps hover and press overlays from accumulating
+/// on a selected filter. The border changes without moving the label.
+fn filter_fills(t: &Tokens, selected: bool, idle: Color) -> [Color; 3] {
+    if selected {
+        [t.accent_soft, t.accent_soft, t.panel]
+    } else {
+        [idle, t.control, t.panel]
+    }
+}
+
+pub(crate) fn filter_row(t: &Tokens, selected: bool, idle: Color) -> El {
+    let [rest, hover, press] = filter_fills(t, selected, idle);
+    row()
+        .center_y()
+        .fill(rest)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .hover_fill(hover)
+        .hover_border(t.text_secondary)
+        .press_fill(press)
+        .press_border(t.text)
+}
+
+/// Home and Explore share the query and keyboard behavior. Keep their
+/// focus targets and scroll handling local to each surface.
+pub(crate) fn catalog_search(
+    s: &State,
+    t: &Tokens,
+    [field_key, input_key, clear_key]: [&'static str; 3],
+    placeholder: &'static str,
+    reset: fn(&mut State, &mut Tx),
+) -> El {
+    let mut field = row()
+        .key(field_key)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .focus_within_ring(1.5, 0.0, t.focus)
+        .focus_within_ring_except(clear_key)
+        .pl(12.0)
+        .pr(4.0)
+        .gap(8.0)
+        .center_y()
+        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
+        .child(
+            text_input(&s.search, theme::BODY)
+                .key(input_key)
+                .label("Buscar productos o negocios")
+                .placeholder(placeholder, t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .h(32.0)
+                .on_input_change(reset)
+                .on_submit(move |state: &mut State, tx: &mut Tx| {
+                    let query = state.search.text.trim().to_owned();
+                    crate::palette::record_search(state, &query);
+                    reset(state, tx);
+                })
+                .on_edit(|state: &mut State| &mut state.search),
+        );
+    if !s.search.text.is_empty() {
+        field = field.child(interactive(
+            el().key(clear_key)
+                .role("button")
+                .label("Limpiar búsqueda")
+                .help("Limpiar búsqueda")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.focus)
+                .size(32.0, 32.0)
+                .radius(crate::ui::CONTROL_RADIUS)
+                .center()
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(move |state: &mut State, tx: &mut Tx| {
+                    state.search.replace_text("");
+                    reset(state, tx);
+                    tx.focus(input_key, false);
+                })
+                .child(icon(&X_ICON, 14.0).color(t.text_secondary)),
+        ));
+    }
+    field
+}
 
 pub struct ProductCardOptions {
     /// `product` → `product-{idx}` / `product-photo`; `storefront-product` →
@@ -77,6 +169,31 @@ fn photo_key(prefix: &'static str) -> &'static str {
     }
 }
 
+pub(crate) fn options_label(p: &Product) -> Option<String> {
+    match p.options.iter().map(|group| group.choices.len()).sum::<usize>() {
+        0 => None,
+        1 => Some("1 opción".to_owned()),
+        n => Some(format!("{n} opciones")),
+    }
+}
+
+pub(crate) fn product_caption(p: &Product, show_category: bool) -> String {
+    let category = p.category.trim();
+    let business = p.business.trim();
+    if show_category
+        && !category.is_empty()
+        && !category.eq_ignore_ascii_case(p.name.trim())
+        && !category.eq_ignore_ascii_case(business)
+    {
+        if business.is_empty() {
+            return category.to_owned();
+        }
+        format!("{business} · {category}")
+    } else {
+        business.to_owned()
+    }
+}
+
 /// Quiet product card: photo, name, business, price, optional options count.
 /// Keeps `fav-{idx}` and `quick-add-{idx}` controls; no repeated promo/options
 /// overlays on the photo.
@@ -91,7 +208,7 @@ pub fn product_card(
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
     let favorite = s.favorites.contains(&idx);
     let has_options = !p.options.is_empty();
-    let option_count: usize = p.options.iter().map(|group| group.choices.len()).sum();
+    let option_label = options_label(p);
     let quick_price = p.price;
 
     let fav_label = if favorite {
@@ -181,19 +298,18 @@ pub fn product_card(
                     toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
                 }
             })
-            .child(icon(&PLUS_ICON, 14.0).color(t.on_accent)),
+            .child(
+                icon(if has_options { &SLIDERS_ICON } else { &PLUS_ICON }, 15.0)
+                    .color(t.on_accent),
+            ),
     );
 
     let mut card_label = format!("{} — {} — {}", p.name, p.business, price);
-    if has_options {
-        card_label.push_str(&format!(" — {option_count} opciones"));
+    if let Some(label) = &option_label {
+        card_label.push_str(&format!(" — {label}"));
     }
 
-    let caption = if options.show_category && !p.category.eq_ignore_ascii_case(p.name) {
-        format!("{} · {}", p.business, p.category)
-    } else {
-        p.business.to_owned()
-    };
+    let caption = product_caption(p, options.show_category);
     let mut meta = col()
         .w_full()
         .grow(1.0)
@@ -222,11 +338,13 @@ pub fn product_card(
         .justify_between()
         .gap(6.0)
         .child(text(price.clone()).font(theme::PRICE).color(t.text));
-    if has_options {
+    if let Some(label) = option_label {
         price_row = price_row.child(
-            text(format!("{option_count} opciones"))
+            text(label)
                 .font(theme::CAPTION)
-                .color(t.text_secondary),
+                .color(t.text_secondary)
+                .shrink()
+                .truncate(),
         );
     }
     meta = meta.child(price_row);
@@ -309,7 +427,7 @@ pub fn business_card(
     } else {
         "Sin ubicación".to_string()
     };
-    let meta = format!("{} min · {dist}", b.prep_minutes);
+    let meta = format!("{} · {} min", b.category, b.prep_minutes);
     let rating = {
         if b.rating_count == 0 {
             "Nuevo".to_string()
@@ -325,13 +443,10 @@ pub fn business_card(
     };
     let card_label = match b.availability_label() {
         Some(status) => format!(
-            "Ver {} - {} - {status} - {rating} - {meta} - {address}",
-            b.name, b.category
+            "Ver {} — {status} — {rating} — {meta} · {dist} — {address}",
+            b.name
         ),
-        None => format!(
-            "Ver {} - {} - {rating} - {meta} - {address}",
-            b.name, b.category
-        ),
+        None => format!("Ver {} — {rating} — {meta} · {dist} — {address}", b.name),
     };
     let mut photo_el = el()
         .key("business-photo")
@@ -397,6 +512,8 @@ pub fn business_card(
                                 text(b.name)
                                     .font(theme::CARD_TITLE)
                                     .color(t.text)
+                                    .min_w(0.0)
+                                    .shrink()
                                     .truncate()
                                     .help_when_truncated(b.name),
                             )
@@ -411,11 +528,11 @@ pub fn business_card(
                             ),
                     )
                     .child(
-                        text(format!("{} · {meta}", b.category))
+                        text(meta.clone())
                             .font(theme::CAPTION)
                             .color(t.text_secondary)
                             .truncate()
-                            .help_when_truncated(format!("{} · {meta}", b.category)),
+                            .help_when_truncated(meta),
                     )
                     .child(
                         row()
@@ -427,6 +544,8 @@ pub fn business_card(
                                 text(address)
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
+                                    .min_w(0.0)
+                                    .shrink()
                                     .truncate()
                                     .help_when_truncated(address),
                             )
@@ -449,5 +568,43 @@ pub fn cover_photo(image: Option<&rune::Image>, t: &Tokens) -> El {
             .w_full()
             .h_full()
             .fill(t.control_strong),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ThemeStyle;
+
+    #[test]
+    fn discovery_filter_labels_keep_contrast_in_all_interaction_states() {
+        for style in [
+            ThemeStyle::Mono,
+            ThemeStyle::Color,
+            ThemeStyle::Emerald,
+            ThemeStyle::Sunset,
+            ThemeStyle::Violet,
+        ] {
+            for dark in [true, false] {
+                let t = theme::tokens(dark, style);
+                for (base, idle) in [
+                    (t.panel, t.control),
+                    (t.panel, t.panel),
+                    (t.control, t.panel),
+                    (t.control, Color::TRANSPARENT),
+                ] {
+                    for selected in [true, false] {
+                        let label = if selected { t.accent_text } else { t.text_secondary };
+                        for fill in filter_fills(&t, selected, idle) {
+                            // Rune colors store linear RGB with straight alpha.
+                            let bg = fill.luminance() * fill.a + base.luminance() * (1.0 - fill.a);
+                            let fg = label.luminance();
+                            let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                            assert!(ratio >= 4.5, "{style:?}, dark={dark}, selected={selected}: {ratio}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

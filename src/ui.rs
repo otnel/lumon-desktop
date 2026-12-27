@@ -14,6 +14,8 @@ use crate::view::interactive;
 pub struct Disclosure {
     pub filters: [bool; 5],
     pub narrow_filters: bool,
+    /// Compact Explorar rows instead of the default photo grid.
+    pub explore_list: bool,
     pub categories: bool,
     pub product_query: rune::TextEdit,
     pub product_page: Option<(String, usize)>,

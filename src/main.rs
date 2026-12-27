@@ -122,7 +122,7 @@ pub struct State {
     pub flow: Option<Flow>,
     pub orders: Vec<PlacedOrder>,
     pub order_seq: u32,
-    /// Product sort order on the Cliente home: 0 relevance, 1 price ↑, 2 price ↓.
+    /// Shared catalog sort: relevance, ascending/descending price, distance, rating.
     pub sort: usize,
     pub command_open: bool,
     pub command_query: TextEdit,
@@ -153,7 +153,7 @@ pub struct State {
     pub order_tracking: Option<String>,
     /// Temporary customer↔courier chat messages; never persisted.
     pub chat_messages: Vec<chat::ChatMessage>,
-    /// Only show favorited products in the Cliente home grid.
+    /// Only show favorites in the Home and Explore product results.
     pub only_favorites: bool,
     /// Active slide of the home hero carousel (0..HERO_SLIDES).
     pub hero_slide: usize,
@@ -179,7 +179,7 @@ pub struct State {
     pub explore_filters_open: bool,
     /// Explorar price interval (0 all, 1 <2000, 2 2000-5000, 3 >5000).
     pub explore_price: usize,
-    /// Explorar max distance from zone in km (0 all, 1 <=1, 2 <=3).
+    /// Maximum distance from the selected location in km (0 all, 1 <=1, 2 <=3).
     pub explore_distance: usize,
     /// Explorar business selector search.
     pub explore_biz_query: TextEdit,
@@ -285,7 +285,7 @@ impl Default for State {
             explore_price: 0,
             explore_distance: 0,
             explore_biz_query: TextEdit::default(),
-            explore_limit: 24,
+            explore_limit: explore::PAGE_SIZE,
             storefront_query: TextEdit::default(),
             storefront_category: 0,
             storefront_limit: 24,
@@ -358,7 +358,7 @@ impl State {
         }
         merchant::clear_workspace(self);
         self.disclosure = Default::default();
-        self.results = Default::default();
+        explore::clear_browsing_session(self);
         self.role = role;
         self.selected = 0;
         self.left_tab = 0;
@@ -371,7 +371,6 @@ impl State {
         self.font_query.replace_text("");
         self.settings_section = 0;
         self.settings_query.replace_text("");
-        self.search.replace_text("");
         self.draft.replace_text("");
     }
 
@@ -1503,6 +1502,7 @@ mod tests {
                     lng: -83.0341,
                 }),
                 sort: 1,
+                explore_distance: 2,
                 favorites: vec![4],
                 ..State::default()
             },
@@ -1520,6 +1520,7 @@ mod tests {
         assert!(!rt.state.reduce_motion);
         assert_eq!(rt.state.font_family, fonts::DEFAULT_FONT_FAMILY);
         assert!(rt.state.user_location.is_none());
+        assert_eq!(rt.state.explore_distance, 0);
         assert_eq!(rt.state.sort, 0);
         assert!(rt.state.favorites.is_empty());
     }
@@ -2626,6 +2627,476 @@ mod tests {
     }
 
     #[test]
+    fn home_search_resets_the_catalog_page_and_refocuses_after_clear() {
+        let state = State {
+            active_order: Some(ActiveOrder),
+            explore_limit: 48,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "home-search-input");
+        rt.paste("nachos");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.explore_limit, 24);
+        assert!(rt.find("hero-cta").is_none());
+        press(&mut rt, "search-clear");
+        assert!(rt.state.search.text.is_empty());
+        assert!(rt.find("hero-cta").is_some());
+        rt.paste("pollo");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text.as_str(), "pollo");
+    }
+
+    #[test]
+    fn home_filter_changes_restart_explore_without_losing_the_layout() {
+        let state = State {
+            selected: 1,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-view-list");
+        press(&mut rt, "explore-more");
+        press(&mut rt, "nav-0");
+        assert_eq!(rt.state.explore_limit, 48);
+        press(&mut rt, "cat-1");
+        press(&mut rt, "products-see-all");
+        assert_eq!(rt.state.selected, 1);
+        assert_eq!(rt.state.category, 1);
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert!(rt.state.disclosure.explore_list);
+        assert!(rt.find("explore-active-cat").is_some());
+    }
+
+    #[test]
+    fn home_category_shortcuts_keep_matching_thumbnails_and_the_business() {
+        let state = State {
+            business_filter: Some(0),
+            only_favorites: true,
+            favorites: vec![1, 12, 18, 42],
+            explore_price: 2,
+            explore_limit: 48,
+            ..State::default()
+        };
+        let matches = state.results.products(&state);
+        let shortcuts: Vec<_> = index::categories()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, info)| matches.category(info).map(|sample| (i + 1, sample)))
+            .collect();
+        assert_eq!(matches.category_total(), 2);
+        assert_eq!(shortcuts.len(), 2);
+        for (_, sample) in &shortcuts {
+            assert_eq!(sample.count, 1);
+            assert!([12, 18].contains(&sample.first_idx));
+        }
+        let (category, sample) = shortcuts[0];
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, &format!("cat-{category}"));
+        assert_eq!(rt.state.category, category);
+        assert_eq!(rt.state.business_filter, Some(0));
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        let filtered = rt.state.results.products(&rt.state);
+        assert_eq!(filtered.visible.len(), sample.count);
+        assert_eq!(filtered.visible[0].0, sample.first_idx);
+        press(&mut rt, "cat-all");
+        assert_eq!(rt.state.business_filter, Some(0));
+        assert_eq!(rt.state.results.products(&rt.state).visible.len(), 2);
+    }
+
+    #[test]
+    fn home_shortcuts_reveal_the_requested_picker_even_when_hidden() {
+        for chat in [false, true] {
+            for businesses in [false, true] {
+                let mut state = State {
+                    active_order: chat.then_some(ActiveOrder),
+                    explore_filters_open: false,
+                    ..State::default()
+                };
+                state.disclosure.filters = [true; 5];
+                state.disclosure.explore_list = true;
+                state.explore_biz_query.replace_text("anterior");
+                let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+                rt.frame(0.0);
+                let (link, target) = if businesses {
+                    ("businesses-see-all", "explore-biz-query")
+                } else {
+                    ("categories-see-all", "explore-cat-all")
+                };
+                rt.update(move |_, tx| tx.scroll_center_in_instant("home-scroll", link));
+                rt.frame(1.0 / 60.0);
+                press(&mut rt, link);
+                rt.frame(1.0 / 60.0);
+                assert_eq!(rt.state.selected, 1);
+                assert!(rt.find(target).is_some(), "{target}, chat={chat}");
+                assert_eq!(rt.find("explore-grid").is_none(), chat);
+                assert_eq!(rt.state.explore_filters_open, !chat);
+                assert!(rt.state.disclosure.explore_list);
+                if businesses {
+                    assert!(rt.state.explore_biz_query.text.is_empty());
+                    rt.paste("panaderia");
+                    rt.frame(1.0 / 60.0);
+                    assert_eq!(rt.state.explore_biz_query.text.as_str(), "panaderia");
+                    assert!(rt.find("explore-biz-3").is_some());
+                }
+                if chat {
+                    press(&mut rt, "explore-filters-toggle");
+                    assert!(rt.find("explore-grid").is_some());
+                    assert!(!rt.state.explore_filters_open);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn home_filter_reset_remains_reachable_in_the_smallest_chat_layout() {
+        let mut state = State {
+            business_filter: Some(0),
+            explore_price: 2,
+            active_order: Some(ActiveOrder),
+            ..State::default()
+        };
+        state.search.replace_text("producto");
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        for &font in BUNDLED_FONTS {
+            let _ = rt.add_static_font(font);
+        }
+        rt.set_font_families("OpenMono", "OpenMono");
+        rt.frame(0.0);
+        let [x, _, w, _] = rt.presented("home-scroll").unwrap().0;
+        let [chip, _, width, _] = rt.presented("clear-business-filter").unwrap().0;
+        let [reset, _, button, _] = rt.presented("home-clear-active").unwrap().0;
+        assert!(chip >= x && chip + width <= reset);
+        assert!(reset + button <= x + w + 1.0);
+        press(&mut rt, "home-clear-active");
+        assert!(rt.find("home-active-filters").is_none());
+        assert!(rt.find("hero-cta").is_some());
+        rt.paste("nachos");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text.as_str(), "nachos");
+    }
+
+    #[test]
+    fn home_and_explore_keep_the_same_products_and_distance_order() {
+        let origin = &catalog::businesses()[3];
+        let mut state = State {
+            selected: 1,
+            explore_price: 2,
+            explore_distance: 1,
+            sort: 3,
+            user_location: Some(location::UserLocation {
+                label: "Prueba".to_owned(),
+                lat: origin.lat,
+                lng: origin.lng,
+            }),
+            ..State::default()
+        };
+        state.search.replace_text("producto");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        let matches = rt.state.results.products(&rt.state);
+        assert_eq!(matches.visible[0].0, 15);
+        assert!(rt.find("explore-product-15").is_some());
+        press(&mut rt, "nav-0");
+        assert!(rt.find("product-15").is_some());
+        assert!(rt.find("product-9").is_none(), "below the selected price");
+        assert!(rt.find("home-active-price").is_some());
+        assert!(rt.find("home-active-distance").is_some());
+        assert!(rt.find("home-active-sort").is_some());
+        press(&mut rt, "products-see-all");
+        assert!(std::rc::Rc::ptr_eq(&matches, &rt.state.results.products(&rt.state)));
+        assert!(rt.find("explore-product-15").is_some());
+        press(&mut rt, "nav-0");
+        press(&mut rt, "home-active-price");
+        assert_eq!(rt.state.explore_price, 0);
+        assert_eq!((rt.state.explore_distance, rt.state.sort), (1, 3));
+        assert_eq!(rt.state.results.products(&rt.state).visible[0].0, 9);
+        assert!(rt.find("product-9").is_some());
+    }
+
+    #[test]
+    fn blocked_search_recovers_the_query_in_both_views_with_chat() {
+        for selected in [0, 1] {
+            let mut state = State {
+                selected,
+                active_order: Some(ActiveOrder),
+                explore_price: 3,
+                explore_limit: 48,
+                sort: 2,
+                only_favorites: true,
+                ..State::default()
+            };
+            state.disclosure.explore_list = true;
+            state.search.replace_text("nachos");
+            let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+            rt.frame(0.0);
+            let (empty, clear, item) = if selected == 0 {
+                ("products-empty", "clear-filters", "product-2")
+            } else {
+                ("explore-empty", "explore-clear", "explore-product-2")
+            };
+            assert!(rt.find(empty).is_some());
+            assert!(rt.find(item).is_none());
+            press(&mut rt, clear);
+            assert!(rt.find(item).is_some());
+            assert!(rt.find(empty).is_none());
+            assert_eq!(rt.state.search.text.as_str(), "nachos");
+            assert!(!explore::has_product_filters(&rt.state));
+            assert_eq!(rt.state.sort, 2);
+            assert!(rt.state.disclosure.explore_list);
+            assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+            assert!(rt.find("composer").is_some());
+        }
+    }
+
+    #[test]
+    fn unmatched_search_clears_only_text_and_returns_keyboard_focus() {
+        let mut state = State {
+            selected: 1,
+            explore_price: 1,
+            business_filter: Some(4),
+            ..State::default()
+        };
+        state.search.replace_text("zzzinexistente");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-clear");
+        assert!(rt.state.search.text.is_empty());
+        assert_eq!(rt.state.explore_price, 1);
+        assert_eq!(rt.state.business_filter, Some(4));
+        rt.paste("nachos");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text.as_str(), "nachos");
+        assert!(rt.find("explore-product-2").is_some());
+    }
+
+    #[test]
+    fn profile_change_drops_transient_discovery_filters_and_text() {
+        let mut state = State {
+            category: 1,
+            business_filter: Some(4),
+            explore_price: 1,
+            explore_distance: 2,
+            only_favorites: true,
+            explore_limit: 48,
+            sort: 2,
+            ..State::default()
+        };
+        state.search.replace_text("nachos");
+        state.explore_biz_query.replace_text("negocio");
+        state.command_query.replace_text("tacos");
+        state.storefront_query.replace_text("pollo");
+        palette::record_search(&mut state, "nachos");
+        state.disclosure.explore_list = true;
+        state.set_role(Role::Negocio);
+        state.set_role(Role::Cliente);
+        assert!(!explore::has_product_filters(&state));
+        assert!(state.recent_searches.is_empty());
+        assert!(state.search.text.is_empty());
+        assert!(state.command_query.text.is_empty());
+        assert!(state.storefront_query.text.is_empty());
+        assert!(state.explore_biz_query.text.is_empty());
+        assert_eq!(state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(state.sort, 2);
+        assert!(!state.disclosure.explore_list);
+    }
+
+    #[test]
+    fn hero_opens_the_full_catalog_even_after_filtering_in_explore() {
+        let state = State {
+            category: 1,
+            business_filter: Some(0),
+            only_favorites: true,
+            explore_price: 2,
+            explore_distance: 1,
+            explore_limit: 48,
+            sort: 1,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "hero-secondary");
+        assert_eq!(rt.state.selected, 1);
+        assert_eq!(rt.state.category, 0);
+        assert_eq!(rt.state.business_filter, None);
+        assert!(!rt.state.only_favorites);
+        assert_eq!((rt.state.explore_price, rt.state.explore_distance), (0, 0));
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(rt.state.sort, 1);
+        assert!(rt.find("explore-grid").is_some());
+    }
+
+    #[test]
+    fn explore_layout_switch_keeps_the_page_and_product_actions() {
+        let state = State { selected: 1, ..State::default() };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-more");
+        press(&mut rt, "fav-0");
+        assert!(rt.state.favorites.contains(&0));
+        assert!(rt.state.product_view.is_none());
+        press(&mut rt, "explore-view-list");
+        assert!(rt.state.disclosure.explore_list);
+        assert_eq!(rt.state.explore_limit, 48);
+        assert!(rt.find("explore-product-0").is_some());
+        assert!(rt.find("quick-add-0").is_none());
+        press(&mut rt, "explore-view-grid");
+        assert_eq!(rt.state.explore_limit, 48);
+        press(&mut rt, "quick-add-0");
+        assert_eq!(rt.state.cart.len(), 1);
+        assert_eq!(rt.state.cart[0].product_idx, 0);
+        assert!(rt.state.product_view.is_none());
+
+        // A configurable item must open its picker without adding a line.
+        press(&mut rt, "explore-search-input");
+        rt.paste("producto con opciones");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.explore_limit, 24);
+        press(&mut rt, "quick-add-42");
+        assert_eq!(rt.state.product_view.as_ref().unwrap().idx, 42);
+        assert_eq!(rt.state.cart.len(), 1);
+    }
+
+    #[test]
+    fn catalog_scroll_mounts_distant_products_on_demand_with_chat_open() {
+        for (store, list) in [(false, false), (false, true), (true, false)] {
+            let mut state = State {
+                selected: 1,
+                active_order: Some(ActiveOrder),
+                explore_limit: 48,
+                ..State::default()
+            };
+            state.disclosure.explore_list = list;
+            let (viewport, prefix, last) = if store {
+                state.open_storefront(0);
+                let last = *index::business_products(0).last().unwrap();
+                ("storefront-scroll", "storefront-product", last)
+            } else {
+                ("explore-results-scroll", "explore-product", 47)
+            };
+            let first_key = format!("{prefix}-0");
+            let last_key = format!("{prefix}-{last}");
+            let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+            rt.frame(0.0);
+            assert!(rt.find(&first_key).is_some());
+            assert!(rt.find(&last_key).is_none(), "{last_key} mounted at startup");
+            rt.update(move |_, tx| tx.scroll_to_bottom_instant(viewport));
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rt.find(&last_key).is_some(), "missing {last_key}, list={list}");
+            assert!(rt.find(&first_key).is_none(), "{first_key} still mounted");
+            press(&mut rt, &last_key);
+            assert_eq!(rt.state.product_view.as_ref().unwrap().idx, last);
+        }
+    }
+
+    #[test]
+    fn explore_filters_combine_and_reset_without_changing_layout() {
+        let mut state = State { selected: 1, ..State::default() };
+        state.search.replace_text("prueba");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-view-list");
+        press(&mut rt, "explore-cat-1");
+        press(&mut rt, "explore-biz-0");
+        assert_eq!(rt.state.search.text.as_str(), "prueba");
+        assert_eq!(rt.state.category, 1);
+        assert_eq!(rt.state.business_filter, Some(0));
+        press(&mut rt, "explore-cat-all");
+        press(&mut rt, "explore-cat-1");
+        assert_eq!(rt.state.business_filter, Some(0));
+        press(&mut rt, "explore-filters-toggle");
+        press(&mut rt, "explore-clear-active");
+        assert!(rt.state.search.text.is_empty());
+        assert_eq!(rt.state.category, 0);
+        assert_eq!(rt.state.business_filter, None);
+        assert!(rt.state.disclosure.explore_list);
+        assert!(rt.find("explore-active-filters").is_none());
+        press(&mut rt, "explore-product-0");
+        assert_eq!(rt.state.product_view.as_ref().unwrap().idx, 0);
+    }
+
+    #[test]
+    fn explore_chat_keeps_search_and_clear_accessible_in_both_panes() {
+        let state = State {
+            selected: 1,
+            active_order: Some(ActiveOrder),
+            chat_collapsed: true,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "explore-search-input");
+        rt.paste("sin-coincidencias-de-prueba");
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "chat-expand");
+        assert!(!rt.state.chat_collapsed);
+        assert_eq!(rt.state.search.text.as_str(), "sin-coincidencias-de-prueba");
+        assert!(rt.find("explore-search-input").is_some());
+        assert!(rt.find("explore-search-clear").is_some());
+        assert!(rt.find("explore-empty").is_some());
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-layout").is_none());
+        press(&mut rt, "explore-search-clear");
+        assert!(rt.state.search.text.is_empty());
+        press(&mut rt, "explore-fav-filter");
+        press(&mut rt, "explore-filters-toggle");
+        assert!(rt.find("explore-empty").is_some());
+        press(&mut rt, "explore-clear");
+        assert!(!rt.state.only_favorites);
+        assert!(rt.find("explore-grid").is_some());
+        assert!(rt.state.explore_filters_open);
+        press(&mut rt, "chat-collapse");
+        assert!(rt.find("explore-filters").is_some());
+        assert!(rt.find("explore-grid").is_some());
+    }
+
+    #[test]
+    fn discovery_geometry_fits_the_minimum_window_in_all_themes() {
+        let mut rt = Runtime::new(State::default(), view::view, (960.0, 600.0), env_dark());
+        for &font in BUNDLED_FONTS {
+            let _ = rt.add_static_font(font);
+        }
+        rt.set_font_families("OpenMono", "OpenMono");
+        rt.frame(0.0);
+        let dot_x = |rt: &Runtime<State>| {
+            ["hero-dot-0", "hero-dot-1", "hero-dot-2"].map(|key| rt.find(key).unwrap().0)
+        };
+        let initial = dot_x(&rt);
+        assert!(initial.windows(2).all(|pair| pair[1] - pair[0] >= 27.0));
+        press(&mut rt, "hero-dot-1");
+        assert_eq!(rt.state.hero_slide, 1);
+        assert_eq!(dot_x(&rt), initial);
+        let [x, _, w, _] = rt.presented("hero-secondary").unwrap().0;
+        assert!(x + w <= rt.presented("hero-featured").unwrap().0[0]);
+        press(&mut rt, "hero-secondary");
+        for style in [
+            theme::ThemeStyle::Mono,
+            theme::ThemeStyle::Color,
+            theme::ThemeStyle::Emerald,
+            theme::ThemeStyle::Sunset,
+            theme::ThemeStyle::Violet,
+        ] {
+            for appearance in [theme::Appearance::Light, theme::Appearance::Dark] {
+                rt.update(|state, _| {
+                    state.set_theme_style(style);
+                    state.set_appearance(appearance);
+                });
+                rt.frame(1.0 / 60.0);
+                let [x, _, w, _] = rt.presented("explore-search").unwrap().0;
+                assert!(w >= 180.0);
+                assert!(x + w <= rt.presented("explore-filters-toggle").unwrap().0[0]);
+                let [x, y, w, _] = rt.presented("explore-product-0").unwrap().0;
+                let [next_x, next_y, ..] = rt.presented("explore-product-1").unwrap().0;
+                assert!(w >= 210.0 && x + w <= next_x && (next_y - y).abs() < 1.0);
+            }
+        }
+    }
+
+    #[test]
     fn onboarding_scene_opens_and_start_closes() {
         let mut state = State::default();
         apply_scene("onboarding", &mut state);
@@ -3210,6 +3681,9 @@ mod tests {
     #[test]
     fn palette_records_and_reuses_recent_search() {
         let mut state = State::default();
+        state.disclosure.narrow_filters = true;
+        state.explore_price = 3;
+        state.explore_limit = 48;
         palette::record_search(&mut state, "pollo");
         assert_eq!(state.recent_searches.first().map(String::as_str), Some("pollo"));
         let mut rt = Runtime::new(
@@ -3226,6 +3700,9 @@ mod tests {
         press(&mut rt, "cmd-0");
         assert_eq!(rt.state.search.text.trim(), "pollo");
         assert_eq!(rt.state.selected, 1, "recent search opens Explorar");
+        assert!(!rt.state.disclosure.narrow_filters);
+        assert_eq!(rt.state.explore_limit, explore::PAGE_SIZE);
+        assert_eq!(rt.state.explore_price, 0);
         assert!(rt.state.business_view.is_none());
     }
 
@@ -3311,7 +3788,13 @@ mod tests {
 
         state.favorites = vec![0, 2];
         state.search.replace_text("nachos");
+        state.explore_biz_query.replace_text("negocio");
+        state.storefront_query.replace_text("pollo");
+        state.explore_price = 3;
         auth::sign_out_in(&mut state, &store);
+        assert!(state.explore_biz_query.text.is_empty());
+        assert!(state.storefront_query.text.is_empty());
+        assert!(!explore::has_product_filters(&state));
         assert!(state.account.is_none());
         assert!(state.auth.open);
         assert_eq!(state.auth.screen, auth::Screen::SignIn);

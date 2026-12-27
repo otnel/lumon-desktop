@@ -628,12 +628,10 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.order_seq = 0;
     state.favorites.clear();
     state.recent.clear();
-    state.recent_searches.clear();
+    crate::explore::clear_browsing_session(state);
     state.chat_messages.clear();
     state.active_order = None;
-    state.results = Default::default();
     state.disclosure = Default::default();
-    state.search.replace_text("");
     state.draft.replace_text("");
     state.auth.open = true;
     state.auth.screen = Screen::SignIn;

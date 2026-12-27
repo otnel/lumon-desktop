@@ -17,27 +17,22 @@
 //! come from `src/index.rs`.
 
 
-use rune::{
-    Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
-};
+use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 
 use crate::catalog::{self, Business, Product};
+use crate::explore::{self, DiscoveryView, Matches, PAGE_SIZE};
 use crate::icons::{
     ACTIVITY_ICON, ARROW_RIGHT_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
-    HEART_ICON, MAP_PIN_ICON, SEARCH_ICON, STORE_ICON, X_ICON,
+    HEART_ICON, MAP_PIN_ICON, STORE_ICON, X_ICON,
 };
 use crate::index;
 use crate::location;
+use crate::marketplace_ui;
 use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
 use crate::{Role, State};
 
-const PRODUCT_CARD_W: f32 = 212.0;
-/// Minimum product card width for the adaptive (`auto_fit_columns`) grid.
-const PRODUCT_CARD_MIN_W: f32 = 212.0;
-const PRODUCT_PHOTO_H: f32 = 124.0;
-const BUSINESS_PHOTO_H: f32 = 110.0;
 /// Default home grid bound when no query or filter is active.
 const HOME_PRODUCTS_DEFAULT: usize = 12;
 /// Bound for search results and filtered product lists.
@@ -69,7 +64,7 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         return panel_shell("panel-left", t).child(catalog_wait_panel(s, t));
     }
     let searching = !s.search.text.trim().is_empty();
-    let matched = s.results.home(s, || matching_products(s));
+    let matched = s.results.products(s);
     let scroll = col()
         .key("home-scroll")
         .grow(1.0)
@@ -87,7 +82,7 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         let mut results = scroll
             .child(top_row(s, t))
             .child(products_section(s, &matched, t));
-        if let Some(block) = search_businesses(s, &matched, t) {
+        if let Some(block) = search_businesses(s, &matched.visible, t) {
             results = results.child(block);
         }
         results
@@ -95,10 +90,11 @@ fn marketplace_home(s: &State, t: &Tokens) -> El {
         // Default discovery order: search → compact hero → categories →
         // bounded products (first full product card visible without scroll) →
         // businesses → picks → reorder → recent.
-        scroll
-            .child(top_row(s, t))
-            .child(hero(s, t))
-            .child(categories(s, t))
+        let mut discovery = scroll.child(top_row(s, t)).child(hero(s, t));
+        if matched.category_total() > 0 {
+            discovery = discovery.child(categories(s, &matched, t));
+        }
+        discovery
             .child(products_section(s, &matched, t))
             .child(businesses(s, t))
             .child(crate::deals::picks_section(s, t))
@@ -259,11 +255,8 @@ fn photo_top_scrim(height: f32, t: &Tokens) -> El {
 pub(crate) const HERO_SLIDES: usize = 3;
 /// Compact hero height: an editorial banner, not a full landing block.
 const HERO_H: f32 = 144.0;
-/// Visible gap between hero dot pills.
-const HERO_DOT_GAP: f32 = 5.5;
-/// Padding around each dot pill that turns it into a >=24x28 hit target. The
-/// dots row overlaps these targets so the visible gap above stays unchanged.
-const HERO_DOT_HIT_PAD: f32 = 8.5;
+/// Fixed hit areas keep pointer and keyboard targets still as slides change.
+const HERO_DOT_TARGET: f32 = 28.0;
 /// Overlay card width on the hero photo seam.
 const HERO_OVERLAY_W: f32 = 172.0;
 
@@ -273,7 +266,7 @@ const HERO_OVERLAY_W: f32 = 172.0;
 pub(crate) struct HeroSlide {
     title: String,
     caption: String,
-    cta_label: String,
+    action: &'static str,
     card_title: String,
     card_meta: String,
     card_price: String,
@@ -281,9 +274,27 @@ pub(crate) struct HeroSlide {
 }
 
 fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
-    let (cat_name, cat_count, cat_first) = index::categories().first()
-        .map(|c| (c.name.to_owned(), c.count, c.first_idx))
-        .unwrap_or_else(|| ("Categorías".to_string(), 0, 0));
+    let categories = index::categories();
+    let category_slide = match categories.first() {
+        Some(top) => HeroSlide {
+            title: "Por categoría".to_string(),
+            caption: category_count_label(categories.len()),
+            action: "Ver categoría",
+            card_title: top.name.to_owned(),
+            card_meta: product_count_label(top.count),
+            card_price: String::new(),
+            slide_idx: top.first_idx,
+        },
+        None => HeroSlide {
+            title: "Explorar".to_string(),
+            caption: business_count_label(catalog::businesses().len()),
+            action: "Ver catálogo",
+            card_title: "Catálogo completo".to_string(),
+            card_meta: product_count_label(catalog::products().len()),
+            card_price: String::new(),
+            slide_idx: 0,
+        },
+    };
 
     let nearest = (0..catalog::businesses().len()).min_by(|&a, &b| {
         index::business_distance(location::user_point(s), a).total_cmp(&index::business_distance(location::user_point(s), b))
@@ -294,7 +305,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
         .enumerate()
         .find(|(_, p)| !p.options.is_empty())
         .unwrap_or((0, &catalog::products()[0]));
-    let featured_options: usize = featured.options.iter().map(|g| g.choices.len()).sum();
+    let featured_options = crate::marketplace_ui::options_label(featured).unwrap_or_default();
 
     let (biz_idx, biz, biz_meta) = match nearest {
         Some(idx) => {
@@ -318,27 +329,23 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
 
     [
         HeroSlide {
-            title: "Lo bueno, a la vuelta.".to_string(),
-            caption: format!("{} productos en Limón.", catalog::products().len()),
-            cta_label: format!("Ver {}", featured.name),
+            title: "A la vuelta.".to_string(),
+            caption: format!(
+                "{} · {}",
+                product_count_label(catalog::products().len()),
+                business_count_label(catalog::businesses().len()),
+            ),
+            action: "Ver producto",
             card_title: featured.name.to_string(),
-            card_meta: format!("{featured_options} opciones"),
+            card_meta: featured_options,
             card_price: format_price(featured.price),
             slide_idx: featured_idx,
         },
+        category_slide,
         HeroSlide {
-            title: cat_name.clone(),
-            caption: format!("{cat_count} productos listos para pedir."),
-            cta_label: format!("Ver {cat_name}"),
-            card_title: cat_name.clone(),
-            card_meta: product_count_label(cat_count),
-            card_price: String::new(),
-            slide_idx: cat_first,
-        },
-        HeroSlide {
-            title: biz.name.to_string(),
-            caption: format!("{} · {}{biz_availability}", biz.category, biz_meta),
-            cta_label: format!("Ver {}", biz.name),
+            title: "Del barrio".to_string(),
+            caption: format!("{}{biz_availability}", biz.category),
+            action: "Ver negocio",
             card_title: biz.name.to_string(),
             card_meta: biz_meta,
             card_price: format_rating(biz.rating, biz.rating_count),
@@ -372,7 +379,7 @@ fn hero_arrow(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .size(32.0, 32.0)
-            .radius(13.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center()
             .fill(t.panel)
             .border(1.0, t.panel_border)
@@ -385,20 +392,59 @@ fn hero_arrow(
     )
 }
 
-/// Compact editorial hero banner: headline + optional photo pane, accent wash,
-/// soft accent glow, slowly turning conic light, top hairline, a single
-/// primary CTA and slide controls (arrows + dots). Keeps the carousel keys.
+/// Category shortcuts change only one filter. Keep the business, distance,
+/// price and favorites that determined the number on the shortcut.
+fn select_category(state: &mut State, category: usize) {
+    if state.category != category {
+        state.category = category;
+        state.explore_limit = PAGE_SIZE;
+    }
+}
+
+fn show_results(state: &mut State) {
+    state.disclosure.narrow_filters = false;
+    state.go_to(1);
+}
+
+/// The hero offers the full catalog. “Ver todos” keeps the current filters.
+fn open_full_catalog(state: &mut State) {
+    if explore::has_product_filters(state) {
+        explore::reset_product_filters(state);
+    } else {
+        state.explore_biz_query.replace_text("");
+    }
+    show_results(state);
+}
+
+/// The seam card and the main button always open the same catalog item.
+fn open_slide(state: &mut State, active: usize, idx: usize) {
+    match active {
+        0 => state.open_product(idx),
+        1 if !index::categories().is_empty() => {
+            // The featured category describes the full catalog.
+            explore::reset_product_filters(state);
+            select_category(state, 1);
+            state.search.replace_text("");
+        }
+        1 => open_full_catalog(state),
+        _ => state.open_storefront(idx),
+    }
+}
+
 fn hero(s: &State, t: &Tokens) -> El {
     let slides = s.results.hero.get(s, || hero_slides(s));
     let active = s.hero_slide % HERO_SLIDES;
     let slide = &slides[active];
     let slide_idx = slide.slide_idx;
+    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    let action_label = format!("Ver {}", slide.card_title);
 
     let cta = interactive(
         row()
             .key("hero-cta")
             .role("button")
-            .label(slide.cta_label.clone())
+            .label(action_label.clone())
+            .help(action_label.clone())
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
@@ -407,7 +453,7 @@ fn hero(s: &State, t: &Tokens) -> El {
             .h(40.0)
             .px(14.0)
             .gap(6.0)
-            .radius(14.0)
+            .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .fill(t.accent)
             .border(1.0, t.accent)
@@ -415,27 +461,8 @@ fn hero(s: &State, t: &Tokens) -> El {
             .hover_fill(t.accent_hover)
             .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
-            .on_press(move |state: &mut State| match active {
-                0 => state.open_product(slide_idx),
-                1 => {
-                    state.category = 1;
-                    state.business_filter = None;
-                    state.search.replace_text("");
-                }
-                _ => {
-                    state.open_storefront(slide_idx);
-                    state.business_filter = None;
-                    state.category = 0;
-                    state.search.replace_text("");
-                }
-            })
-            .child(
-                text(slide.cta_label.clone())
-                    .font(theme::BUTTON)
-                    .color(t.on_accent)
-                    .truncate()
-                    .help_when_truncated(slide.cta_label.clone()),
-            )
+            .on_press(move |state: &mut State| open_slide(state, active, slide_idx))
+            .child(text(slide.action).font(theme::BUTTON).color(t.on_accent))
             .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.on_accent)),
     );
 
@@ -453,26 +480,21 @@ fn hero(s: &State, t: &Tokens) -> El {
             .center_y()
             .hover(t.hover)
             .press(t.press)
-            .on_press(|state: &mut State| state.go_to(1))
+            .on_press(open_full_catalog)
             .child(text("Explorar").font(theme::BUTTON).color(t.text_secondary)),
     );
 
-    // A collapsed chat restores full width, so the photo pane returns; with
-    // the split chat open the hero swaps to a compact, untruncated variant.
-    let compact = s.active_order.is_some() && !s.chat_collapsed;
+    // Without the photo and its caption the title is the only place naming
+    // the product, business or category. Keep the action short in both modes.
     let title_el = if compact {
-        text(slide.title.clone())
+        text(slide.card_title.clone())
             .font(theme::PRODUCT_TITLE)
             .color(t.text)
             .wrap()
             .max_lines(2)
-            .help_when_truncated(slide.title.clone())
+            .help_when_truncated(slide.card_title.clone())
     } else {
-        text(slide.title.clone())
-            .font(theme::DISPLAY)
-            .color(t.text)
-            .truncate()
-            .help_when_truncated(slide.title.clone())
+        text(slide.title.clone()).font(theme::DISPLAY).color(t.text)
     };
     let mut copy = col()
         .key("hero-copy")
@@ -480,7 +502,8 @@ fn hero(s: &State, t: &Tokens) -> El {
         .min_w(0.0)
         .h_full()
         .pl(20.0)
-        .pr(if compact { 104.0 } else { 20.0 })
+        // The full-size card extends 64 pt into the copy column.
+        .pr(if compact { 104.0 } else { 80.0 })
         .py(6.0)
         .gap(2.0)
         .justify_center()
@@ -490,13 +513,13 @@ fn hero(s: &State, t: &Tokens) -> El {
             text(slide.caption.clone())
                 .font(theme::BODY)
                 .color(t.text_secondary)
-                .max_w(420.0)
+                .w_full()
                 .truncate()
                 .help_when_truncated(slide.caption.clone()),
         );
     }
     let mut cta_row = row().gap(8.0).center_y().pt(4.0).child(cta);
-    if !compact {
+    if !compact && (active != 1 || !index::categories().is_empty()) {
         cta_row = cta_row.child(secondary);
     }
     copy = copy.child(cta_row);
@@ -505,12 +528,15 @@ fn hero(s: &State, t: &Tokens) -> El {
         col()
             .key("hero-featured")
             .role("button")
-            .label(format!("{} — {}", slide.card_title, slide.card_meta))
+            .label(action_label)
+            .help(slide.card_title.clone())
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .absolute(-64.0, 24.0)
+            .absolute(-64.0, 20.0)
             .w(HERO_OVERLAY_W)
+            .h(102.0)
+            .justify_center()
             .padding(10.0)
             .gap(2.0)
             .radius(14.0)
@@ -529,42 +555,33 @@ fn hero(s: &State, t: &Tokens) -> El {
                     .help_when_truncated(slide.card_title.clone()),
             )
             .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .justify_between()
-                    .child(
-                        text(slide.card_price.clone())
-                            .font(theme::PRICE)
-                            .color(t.text),
-                    )
-                    .child(
-                        text(slide.card_meta.clone())
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary),
-                    ),
+                text(slide.card_price.clone())
+                    .font(theme::PRICE)
+                    .color(t.text)
+                    .truncate()
+                    .hidden(slide.card_price.is_empty()),
+            )
+            .child(
+                text(slide.card_meta.clone())
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .truncate()
+                    .help_when_truncated(slide.card_meta.clone())
+                    .hidden(slide.card_meta.is_empty()),
             ),
     )
-    .on_press(move |state: &mut State| match active {
-        0 => state.open_product(slide_idx),
-        1 => {
-            state.category = 1;
-            state.business_filter = None;
-            state.search.replace_text("");
-        }
-        _ => {
-            state.open_storefront(slide_idx);
-            state.business_filter = None;
-            state.category = 0;
-            state.search.replace_text("");
-        }
-    });
+    .on_press(move |state: &mut State| open_slide(state, active, slide_idx));
 
-    let mut dots = row().center_y().gap(HERO_DOT_GAP - HERO_DOT_HIT_PAD * 2.0);
+    let mut dots = row()
+        .key("hero-pages")
+        .center_y()
+        .radius(14.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout();
     for i in 0..HERO_SLIDES {
         let on = i == active;
         let pill_w = if on { 18.0 } else { 7.0 };
-        let hit_w = pill_w + HERO_DOT_HIT_PAD * 2.0;
         dots = dots.child(interactive(
             el().key(format!("hero-dot-{i}"))
                 .role("button")
@@ -573,8 +590,8 @@ fn hero(s: &State, t: &Tokens) -> El {
                 .checked(on)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .size(hit_w, 28.0)
+                .focus_ring(2.0, -2.0, t.focus)
+                .size(HERO_DOT_TARGET, HERO_DOT_TARGET)
                 .radius(12.0)
                 .center()
                 .hover(t.hover)
@@ -645,7 +662,17 @@ fn hero(s: &State, t: &Tokens) -> El {
                 _ => false,
             },
         )
-        .child(el().key("hero-wash").inert().absolute(0.0, 0.0).w_full().h_full().fill(t.panel));
+        .child(
+            el().key("hero-wash")
+                .inert()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .linear_gradient(
+                    std::f32::consts::FRAC_PI_2,
+                    [(0.0, t.hero_from), (1.0, t.hero_to)],
+                ),
+        );
     hero = if compact {
         hero.child(copy).child(controls)
     } else {
@@ -665,56 +692,19 @@ fn hero(s: &State, t: &Tokens) -> El {
 
 fn top_row(s: &State, t: &Tokens) -> El {
     let location_label = location::user_label(s);
-    let mut search = row()
-        .key("home-search")
-        .grow(1.0)
-        .min_w(178.0)
-        .h(40.0)
-        .radius(crate::ui::CONTROL_RADIUS)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .focus_within_ring(1.5, 0.0, t.focus)
-        .focus_within_ring_except("search-clear")
-        .px(15.0)
-        .gap(10.0)
-        .center_y()
-        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
-        .child(
-            text_input(&s.search, theme::BODY)
-                .key("home-search-input")
-                .label("Buscar productos o negocios")
-                .placeholder("Buscar productos y negocios…", t.text_secondary)
-                .color(t.text)
-                .align_y(Align::Center)
-                .grow(1.0)
-                .shrink()
-                .h(40.0)
-                .on_edit(|state: &mut State| &mut state.search)
-                .on_submit(|state: &mut State, _tx: &mut rune::Tx| {
-                    let typed = state.search.text.trim().to_string();
-                    crate::palette::record_search(state, &typed);
-                }),
-        );
-    if !s.search.text.trim().is_empty() {
-        search = search.child(interactive(
-            el().key("search-clear")
-                .role("button")
-                .label("Limpiar búsqueda")
-                .help("Limpiar búsqueda")
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .size(32.0, 32.0)
-                .radius(13.0)
-                .center()
-                .fill(t.control_strong)
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(|state: &mut State| state.search.replace_text(""))
-                .child(icon(&X_ICON, 13.0).color(t.text_secondary)),
-        ));
-    }
+    let placeholder = if s.active_order.is_some() && !s.chat_collapsed {
+        "Buscar…"
+    } else {
+        "Buscar productos y negocios…"
+    };
+    let search = crate::marketplace_ui::catalog_search(
+        s,
+        t,
+        ["home-search", "home-search-input", "search-clear"],
+        placeholder,
+        |state, _| state.explore_limit = PAGE_SIZE,
+    )
+    .min_w(178.0);
 
     let location_pill = interactive(
         row()
@@ -784,12 +774,12 @@ fn selected_category(s: &State) -> Option<String> {
     }
 }
 
-fn categories(s: &State, t: &Tokens) -> El {
+fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
     let listed = index::categories();
     let all_active = s.category == 0;
 
     let all_pill = interactive(
-        row()
+        marketplace_ui::filter_row(t, all_active, t.control)
             .key("cat-all")
             .role("button")
             .label("Todas las categorías")
@@ -801,23 +791,8 @@ fn categories(s: &State, t: &Tokens) -> El {
             .px(14.0)
             .gap(6.0)
             .radius(20.0)
-            .center_y()
-            .fill(if all_active { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if all_active {
-                t.accent_wash
-            } else {
-                t.control_strong
-            })
-            .press_fill(if all_active { t.accent_wash } else { t.press })
             .hover_group()
-            .on_press(|state: &mut State| {
-                state.category = 0;
-                state.business_filter = None;
-            })
+            .on_press(|state: &mut State| select_category(state, 0))
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
                 t.accent_text
             } else {
@@ -825,13 +800,11 @@ fn categories(s: &State, t: &Tokens) -> El {
             })),
     );
 
-    let hint = match listed.len() {
-        1 => "1 categoría".to_string(),
-        n => format!("{n} categorías"),
-    };
+    let hint = category_count_label(matches.category_total());
     let header = row()
         .key("category-header")
         .w_full()
+        .flex_wrap()
         .center_y()
         .justify_between()
         .gap(8.0)
@@ -845,9 +818,7 @@ fn categories(s: &State, t: &Tokens) -> El {
                     "categories-see-all",
                     "Ver todas",
                     t,
-                    |state: &mut State| {
-                        state.go_to(1);
-                    },
+                    |state, tx| explore::Picker::Categories.open(state, tx),
                 )),
         );
 
@@ -859,7 +830,10 @@ fn categories(s: &State, t: &Tokens) -> El {
         .scroll_edge_fade(28.0)
         .gap(8.0)
         .child(all_pill);
-    for (idx, info) in listed.iter().enumerate().take(16) {
+    let shortcuts = listed.iter().enumerate().filter_map(|(idx, info)| {
+        matches.category(info).map(|sample| (idx, sample))
+    });
+    for (idx, info) in shortcuts.take(16) {
         let (name, count, first_idx) = (info.name, info.count, info.first_idx);
         let selected = s.category == idx + 1;
         let fg = if selected { t.accent_text } else { t.text };
@@ -870,7 +844,7 @@ fn categories(s: &State, t: &Tokens) -> El {
         };
         let aria = format!("{name}, {count_label}");
         strip = strip.child(interactive(
-            row()
+            marketplace_ui::filter_row(t, selected, t.control)
                 .key(format!("cat-{}", idx + 1))
                 .role("button")
                 .label(aria)
@@ -883,23 +857,8 @@ fn categories(s: &State, t: &Tokens) -> El {
                 .pr(13.0)
                 .gap(8.0)
                 .radius(20.0)
-                .center_y()
-                .fill(if selected { t.accent_soft } else { t.control })
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .hover_fill(if selected {
-                    t.accent_wash
-                } else {
-                    t.control_strong
-                })
-                .press_fill(if selected { t.accent_wash } else { t.press })
                 .hover_group()
-                .on_press(move |state: &mut State| {
-                    state.category = idx + 1;
-                    state.business_filter = None;
-                })
+                .on_press(move |state: &mut State| select_category(state, idx + 1))
                 .child(
                     el().key("thumb")
                         .size(30.0, 30.0)
@@ -936,6 +895,14 @@ fn categories(s: &State, t: &Tokens) -> El {
         .child(strip)
 }
 
+/// "1 categoría" / "N categorías".
+fn category_count_label(count: usize) -> String {
+    match count {
+        1 => "1 categoría".to_string(),
+        n => format!("{n} categorías"),
+    }
+}
+
 /// "1 producto" / "N productos".
 fn product_count_label(count: usize) -> String {
     match count {
@@ -957,7 +924,7 @@ fn see_all_action(
     key: &'static str,
     label: &'static str,
     t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     interactive(
         row()
@@ -985,156 +952,20 @@ fn see_all_action(
     )
 }
 
-/// Removable active-filter chip shown in the products header.
-fn filter_chip(
-    key: &'static str,
-    label: String,
-    aria: String,
-    t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
-) -> El {
-    interactive(
-        row()
-            .key(key)
-            .role("button")
-            .label(aria)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.focus)
-            .shrink()
-            .h(26.0)
-            .px(10.0)
-            .gap(6.0)
-            .radius(13.0)
-            .center_y()
-            .fill(t.accent_soft)
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(on_press)
-            .child(
-                text(label.clone())
-                    .font(theme::CHIP_SUB)
-                    .color(t.accent_text)
-                    .truncate()
-                    .help_when_truncated(label),
-            ),
-    )
-}
-
-/// Coarse relevance tier matching `index::search_products` ranking so equal
-/// ranks can be tie-broken by distance from the selected zone.
-fn search_tier(product: &Product, folded_query: &str) -> u8 {
-    let name = index::fold(product.name);
-    if name == folded_query {
-        0
-    } else if name.starts_with(folded_query) {
-        1
-    } else if name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .any(|word| word.starts_with(folded_query))
-    {
-        2
-    } else if name.contains(folded_query) {
-        3
-    } else if index::fold(product.category).contains(folded_query) {
-        4
-    } else if index::fold(product.business).contains(folded_query) {
-        5
-    } else if index::fold(product.sector).contains(folded_query) {
-        6
-    } else {
-        7
-    }
-}
-
-/// Products matching the home search query and active filters, already ordered
-/// for `s.sort`: search relevance (ties broken by distance), price ascending or
-/// price descending. With an empty query the list stays in catalog order.
-fn matching_products(s: &State) -> Vec<usize> {
-    let raw = s.search.text.trim();
-    let searching = !raw.is_empty();
-    let category = selected_category(s);
-    let business_name = s
-        .business_filter
-        .and_then(|idx| catalog::businesses().get(idx))
-        .map(|b| b.name);
-    let favorites = s.only_favorites.then(|| {
-        s.favorites.iter().copied().collect::<std::collections::HashSet<_>>()
-    });
-    let passes = |idx: usize| -> bool {
-        let Some(product) = catalog::products().get(idx) else {
-            return false;
-        };
-        if favorites.as_ref().is_some_and(|set| !set.contains(&idx)) {
-            return false;
-        }
-        if category
-            .as_deref()
-            .is_some_and(|name| product.category != name)
-        {
-            return false;
-        }
-        if business_name.is_some_and(|name| product.business != name) {
-            return false;
-        }
-        true
-    };
-
-    let mut hits: Vec<usize> = if searching {
-        index::search_products(raw)
-            .into_iter()
-            .filter(|&idx| passes(idx))
-            .collect()
-    } else {
-        (0..catalog::products().len())
-            .filter(|&idx| passes(idx))
-            .collect()
-    };
-
-    match s.sort {
-        1 => hits.sort_by(|&a, &b| catalog::products()[a].price.cmp(&catalog::products()[b].price)),
-        2 => hits.sort_by(|&a, &b| catalog::products()[b].price.cmp(&catalog::products()[a].price)),
-        _ if searching => {
-            let folded = index::fold(raw);
-            hits.sort_by(|&a, &b| {
-                let tier_a = search_tier(&catalog::products()[a], &folded);
-                let tier_b = search_tier(&catalog::products()[b], &folded);
-                tier_a
-                    .cmp(&tier_b)
-                    .then_with(|| {
-                        index::product_distance(location::user_point(s), a)
-                            .total_cmp(&index::product_distance(location::user_point(s), b))
-                    })
-                    .then_with(|| a.cmp(&b))
-            });
-        }
-        _ => {}
-    }
-    hits
-}
-
 /// Bounded product section shared by the default home and search mode: true
 /// total in the count pill, adaptive card grid and a "Ver todos"
 /// hand-off that keeps the active query and filters.
-fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
+fn products_section(s: &State, matches: &Matches, t: &Tokens) -> El {
+    let visible = &matches.visible;
     let searching = !s.search.text.trim().is_empty();
-    let category = selected_category(s);
-    let business_filter = s
-        .business_filter
-        .and_then(|idx| catalog::businesses().get(idx).map(|b| b.name));
-    let filters_active = s.category != 0 || s.business_filter.is_some() || s.only_favorites;
+    let filters_active = explore::has_product_filters(s);
     let limit = if searching || filters_active {
         HOME_PRODUCTS_FILTERED
     } else {
         HOME_PRODUCTS_DEFAULT
     };
     let total = visible.len();
-    let count = if searching || filters_active {
-        format!("{total} de {} productos", catalog::products().len())
-    } else {
-        product_count_label(total)
-    };
+    let count = matches.count_label(s);
 
     let (eyebrow, title) = if searching {
         ("EXPLORA", "Resultados")
@@ -1147,38 +978,18 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
         .center_y()
         .flex_wrap()
         .min_w(0.0)
-        .gap(8.0);
-    if let Some(name) = business_filter {
-        meta = meta.child(filter_chip(
-            "clear-business-filter",
-            format!("Solo {name}"),
-            format!("Solo {name}, quitar filtro"),
-            t,
-            |state: &mut State| state.business_filter = None,
-        ));
-    }
-    if searching {
-        if let Some(name) = category {
-            meta = meta.child(filter_chip(
-                "clear-category-filter",
-                format!("Categoría: {name}"),
-                format!("Categoría {name}, quitar filtro"),
-                t,
-                |state: &mut State| state.category = 0,
-            ));
-        }
-    }
-    meta = meta.child(count_pill(count, t));
+        .gap(8.0)
+        .child(count_pill(count, t));
     if total > 0 {
         meta = meta.child(see_all_action(
             "products-see-all",
             "Ver todos",
             t,
-            |state: &mut State| state.go_to(1),
+            |state, _| show_results(state),
         ));
     }
 
-    let header = col()
+    let mut header = col()
         .key("products-header")
         .w_full()
         .gap(8.0)
@@ -1195,8 +1006,19 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
         )
         .child(sort_controls(s, t));
 
+    // Keep counts and navigation stationary. Advanced filters coming back
+    // from Explore occupy their own rail, even for a long merchant name.
+    let extra_controls = DiscoveryView::Home.control_count(s);
+    if extra_controls > 0 {
+        header = header.child(DiscoveryView::Home.active_filters(
+            s,
+            t,
+            total > 0 && extra_controls > 1,
+        ));
+    }
+
     let body = if total == 0 {
-        products_empty(searching, t)
+        DiscoveryView::Home.empty(s, matches, t)
     } else {
         // Equal adaptive columns: `auto_fill_columns` keeps every card at one
         // column width when a filter narrows the grid to one or two products
@@ -1204,9 +1026,9 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
         let mut grid = el()
             .key("product-grid")
             .w_full()
-            .auto_fill_columns(PRODUCT_CARD_MIN_W)
+            .auto_fill_columns(crate::marketplace_ui::PRODUCT_CARD_W)
             .gap(10.0);
-        for &idx in visible.iter().take(limit) {
+        for &(idx, _) in visible.iter().take(limit) {
             if let Some(product) = catalog::products().get(idx) {
                 grid = grid.child(product_card_grid(s, idx, product, t));
             }
@@ -1226,7 +1048,7 @@ fn products_section(s: &State, visible: &[usize], t: &Tokens) -> El {
 fn sort_controls(s: &State, t: &Tokens) -> El {
     let fav_active = s.only_favorites;
     let fav_toggle = interactive(
-        row()
+        marketplace_ui::filter_row(t, fav_active, t.control)
             .key("products-fav-filter")
             .role("button")
             .label("Solo favoritos")
@@ -1238,14 +1060,10 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
             .px(10.0)
             .gap(5.0)
             .radius(14.0)
-            .center_y()
-            .fill(if fav_active { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(t.control_strong)
-            .on_press(|state: &mut State| state.only_favorites = !state.only_favorites)
+            .on_press(|state: &mut State| {
+                state.only_favorites = !state.only_favorites;
+                state.explore_limit = PAGE_SIZE;
+            })
             .child(icon(&HEART_ICON, 12.0).color(if fav_active {
                 t.accent_text
             } else {
@@ -1264,6 +1082,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
 
     let mut sort_pills = row()
         .key("products-sort")
+        .w_full()
         .center_y()
         .flex_wrap()
         .gap(6.0)
@@ -1271,7 +1090,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let active = s.sort == idx;
         sort_pills = sort_pills.child(interactive(
-            row()
+            marketplace_ui::filter_row(t, active, t.control)
                 .key(format!("sort-{idx}"))
                 .role("button")
                 .label(*label)
@@ -1282,15 +1101,12 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 .h(32.0)
                 .px(12.0)
                 .radius(14.0)
-                .center_y()
-                .fill(if active { t.accent_soft } else { t.control })
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .hover_fill(t.control_strong)
-                .hover_border(t.panel_border)
-                .on_press(move |state: &mut State| state.sort = idx)
+                .on_press(move |state: &mut State| {
+                    if state.sort != idx {
+                        state.sort = idx;
+                        state.explore_limit = PAGE_SIZE;
+                    }
+                })
                 .child(
                     text(*label)
                         .font(theme::TAB_LABEL)
@@ -1303,65 +1119,6 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
         ));
     }
     sort_pills
-}
-
-fn products_empty(searching: bool, t: &Tokens) -> El {
-    let (title, hint) = if searching {
-        (
-            "Sin resultados",
-            "Prueba con otro término o limpia los filtros.",
-        )
-    } else {
-        (
-            "Sin productos con estos filtros",
-            "Prueba con otra categoría, negocio o término de búsqueda.",
-        )
-    };
-    col()
-        .key("products-empty")
-        .role("status")
-        .label(format!("{title}. {hint}"))
-        .w_full()
-        .py(20.0)
-        .center()
-        .gap(8.0)
-        .child(text(title).font(theme::PANEL_TITLE).color(t.text))
-        .child(
-            text(hint)
-                .font(theme::BODY)
-                .color(t.text_secondary)
-                .align(Align::Center),
-        )
-        .child(interactive(
-            row()
-                .key("clear-filters")
-                .role("button")
-                .label("Limpiar filtros")
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .h(34.0)
-                .px(14.0)
-                .gap(6.0)
-                .radius(17.0)
-                .center_y()
-                .fill(t.accent_soft)
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(|state: &mut State| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                    state.only_favorites = false;
-                })
-                .child(icon(&X_ICON, 12.0).color(t.accent_text))
-                .child(
-                    text("Limpiar filtros")
-                        .font(theme::TAB_LABEL)
-                        .color(t.accent_text),
-                ),
-        ))
 }
 
 /// Fixed-width product card used by the Favoritos grid.
@@ -1426,6 +1183,11 @@ fn businesses(s: &State, t: &Tokens) -> El {
         visible
     });
     let count = business_count_label(visible.len());
+    let title = if location::user_point(s).is_some() {
+        "Negocios cerca de ti"
+    } else {
+        "Negocios"
+    };
     let body = if visible.is_empty() {
         empty_state(
             "Sin negocios en esta categoría",
@@ -1447,10 +1209,11 @@ fn businesses(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .justify_between()
                 .gap(8.0)
-                .child(section_heading("DESCUBRE", "Negocios cerca de ti", t))
+                .flex_wrap()
+                .child(section_heading("DESCUBRE", title, t))
                 .child(row().center_y().gap(8.0).child(count_pill(count, t)).child(
-                    see_all_action("businesses-see-all", "Ver todos", t, |state: &mut State| {
-                        state.go_to(1)
+                    see_all_action("businesses-see-all", "Ver todos", t, |state, tx| {
+                        explore::Picker::Businesses.open(state, tx);
                     }),
                 )),
         )
@@ -1459,38 +1222,27 @@ fn businesses(s: &State, t: &Tokens) -> El {
 
 /// Matching businesses for search mode; `None` when nothing matches so the
 /// panel never renders an empty businesses error ahead of or after results.
-fn search_businesses(s: &State, matched_products: &[usize], t: &Tokens) -> Option<El> {
+fn search_businesses(s: &State, matched_products: &[(usize, f32)], t: &Tokens) -> Option<El> {
     let raw = s.search.text.trim();
     let folded = index::fold(raw);
     if folded.is_empty() {
         return None;
     }
     let visible = s.results.nearby.get(s, || {
-        let matched: std::collections::HashSet<_> = matched_products.iter().copied().collect();
-        let category = selected_category(s);
+        let matched: std::collections::HashSet<_> =
+            matched_products.iter().map(|&(idx, _)| idx).collect();
+        let filtered = explore::has_product_filters(s);
         let mut visible: Vec<(usize, &Business, f32)> = catalog::businesses()
             .iter()
             .enumerate()
             .filter(|(idx, b)| {
-                if s.business_filter.is_some_and(|filtered| filtered != *idx) {
-                    return false;
-                }
-                let products = index::business_products(*idx);
-                if let Some(name) = category.as_deref() {
-                    if !products
-                        .iter()
-                        .any(|&p| catalog::products()[p].category == name)
-                    {
-                        return false;
-                    }
-                }
-                if s.only_favorites && !products.iter().any(|p| s.favorites.contains(p)) {
-                    return false;
-                }
-                let text_hit = index::fold(b.name).contains(&folded)
-                    || index::fold(b.category).contains(&folded);
-                let product_hit = products.iter().any(|p| matched.contains(p));
-                text_hit || product_hit
+                // A business-name hit must not bypass a product filter.
+                index::business_products(*idx)
+                    .iter()
+                    .any(|p| matched.contains(p))
+                    || (!filtered
+                        && (index::fold(b.name).contains(&folded)
+                            || index::fold(b.category).contains(&folded)))
             })
             .map(|(idx, b)| {
                 (
@@ -1715,13 +1467,7 @@ fn empty_state(title: &str, body: &str, t: &Tokens) -> El {
                 .fill(t.accent_soft)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(|state: &mut State| {
-                    state.search.replace_text("");
-                    state.category = 0;
-                    state.business_filter = None;
-                    state.sort = 0;
-                    state.only_favorites = false;
-                })
+                .on_press(explore::clear_filters)
                 .child(icon(&X_ICON, 12.0).color(t.accent_text))
                 .child(
                     text("Limpiar filtros")
