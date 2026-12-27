@@ -231,7 +231,8 @@ existing overline labels (“EXPLORA”, “PARA TI”, “DESCUBRE”, “SEGUI
 ### Hero (Cliente home)
 The 144 px banner has an 18 px radius, a single inert tonal wash and a hairline.
 The three slides feature a product, the largest category and a business ranked
-by distance when a location is available. The 38% photo pane uses catalog media.
+by distance when a location is available. Without named categories, the second
+slide links to the full catalog. The 38% photo pane uses catalog media.
 A 172 px card extends 64 px across the seam. It separates name, price or rating
 and metadata. Reserve 80 px on the right of the copy column to clear the card.
 
@@ -251,7 +252,9 @@ the controls at the 960 px minimum window width.
 Search capsule 40 px radius 10 (`SEARCH` 17, input, X clear 32 px when
 non-empty) + location pill 40 px radius 10 (30 px accent_soft MAP_PIN tile,
 "Ubicación" + current user location or "Elegir ubicación", CHEVRON_DOWN 14).
-Typing or focusing a non-empty query switches the panel into search mode.
+Home and Explore share the search field behavior. Editing the query resets
+the loaded page. Clearing returns focus to the input. Home shows results for
+non-blank queries and shortens the placeholder while chat is open.
 
 ### Categories
 Section heading = EYEBROW "EXPLORA" + SECTION_TITLE "Categorías"; trailing count
@@ -1088,15 +1091,17 @@ only for Cliente — Negocio and Courier admin never mount them.
 ### Explore filter column
 
 Keep the heading, result count, catalog search and filter toggle above the
-scrolling body. Align search with the results at 640 px of content width and
+scrolling body. Align search with the results at 680 px of content width and
 above. Below that, place search and the toggle on a second line. At less than
 548 px of content width, default to results. Opening the filters temporarily
-uses the whole body and “Ver resultados” returns to the catalog.
+uses the whole body and “Ver resultados” returns to the catalog. Toggling
+this view leaves the wide window's filter preference intact.
 
 - **Filters** use 236 px beside the results, 12 px padding and a 14 px radius.
   Favorites and five independent disclosures cover categories, businesses,
   price, distance and sorting. Skip a sector heading that only repeats the
-  category beneath it. Keep business search local to its picker.
+  category beneath it. Category counts reflect the catalog query and selected
+  business before choosing a category. Keep business search local to its picker.
 - **Controls** show short price and distance ranges with full Spanish labels
   and tooltips. Choose under ₡2.000, ₡2.000–₡5.000 inclusive or over ₡5.000,
   and up to 1 or 3 km. Offer location setup when distances are unavailable.

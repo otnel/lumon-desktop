@@ -1,11 +1,11 @@
 //! Shared marketplace cards/pieces used by Home, Explorar, Storefront and Deals.
 
-use rune::{El, SurfaceFit, col, el, icon, row, spacer, text};
+use rune::{Align, El, SurfaceFit, Tx, col, el, icon, row, spacer, text, text_input};
 
 use crate::State;
 use crate::catalog::Product;
 use crate::home::{format_price, image_el};
-use crate::icons::{HEART_ICON, PLUS_ICON, SLIDERS_ICON};
+use crate::icons::{HEART_ICON, PLUS_ICON, SEARCH_ICON, SLIDERS_ICON, X_ICON};
 use crate::notifications::{self, NoticeKind};
 use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
@@ -15,6 +15,75 @@ use crate::view::interactive;
 pub const PRODUCT_CARD_H: f32 = 228.0;
 pub const PRODUCT_CARD_W: f32 = 212.0;
 pub const PRODUCT_PHOTO_H: f32 = 124.0;
+
+/// Home and Explore share the query and keyboard behavior. Keep their
+/// focus targets and scroll handling local to each surface.
+pub(crate) fn catalog_search(
+    s: &State,
+    t: &Tokens,
+    [field_key, input_key, clear_key]: [&'static str; 3],
+    placeholder: &'static str,
+    reset: fn(&mut State, &mut Tx),
+) -> El {
+    let mut field = row()
+        .key(field_key)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(40.0)
+        .radius(crate::ui::CONTROL_RADIUS)
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .focus_within_ring(1.5, 0.0, t.focus)
+        .focus_within_ring_except(clear_key)
+        .pl(12.0)
+        .pr(4.0)
+        .gap(8.0)
+        .center_y()
+        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
+        .child(
+            text_input(&s.search, theme::BODY)
+                .key(input_key)
+                .label("Buscar productos o negocios")
+                .placeholder(placeholder, t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .h(32.0)
+                .on_input_change(reset)
+                .on_submit(move |state: &mut State, tx: &mut Tx| {
+                    let query = state.search.text.trim().to_owned();
+                    crate::palette::record_search(state, &query);
+                    reset(state, tx);
+                })
+                .on_edit(|state: &mut State| &mut state.search),
+        );
+    if !s.search.text.is_empty() {
+        field = field.child(interactive(
+            el().key(clear_key)
+                .role("button")
+                .label("Limpiar búsqueda")
+                .help("Limpiar búsqueda")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.focus)
+                .size(32.0, 32.0)
+                .radius(crate::ui::CONTROL_RADIUS)
+                .center()
+                .hover(t.hover)
+                .press(t.press)
+                .on_press(move |state: &mut State, tx: &mut Tx| {
+                    state.search.replace_text("");
+                    reset(state, tx);
+                    tx.focus(input_key, false);
+                })
+                .child(icon(&X_ICON, 14.0).color(t.text_secondary)),
+        ));
+    }
+    field
+}
 
 pub struct ProductCardOptions {
     /// `product` → `product-{idx}` / `product-photo`; `storefront-product` →

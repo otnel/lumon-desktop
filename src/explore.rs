@@ -30,7 +30,7 @@ const GRID_GAP: f32 = 12.0;
 const ROW_MIN_W: f32 = 300.0;
 const ROW_H: f32 = 92.0;
 const THUMB: f32 = 64.0;
-const PAGE_SIZE: usize = 24;
+pub(crate) const PAGE_SIZE: usize = 24;
 /// Bounded category list viewport: Todas + sector heading + first categories.
 const CAT_LIST_H: f32 = 136.0;
 /// Bounded business list viewport when no storefront action is shown.
@@ -114,11 +114,16 @@ impl ResultsCache {
     }
 }
 
+#[derive(Default)]
+struct CategoryCounts {
+    total: usize,
+    by_name: HashMap<&'static str, usize>,
+}
+
 struct Matches {
     visible: Vec<(usize, f32)>,
     businesses: Vec<(usize, f32)>,
-    query_counts: Option<HashMap<&'static str, usize>>,
-    matched_query_total: Option<usize>,
+    category_counts: Option<CategoryCounts>,
 }
 
 fn collect_results(s: &State) -> Matches {
@@ -129,16 +134,9 @@ fn collect_results(s: &State) -> Matches {
     } else {
         None
     };
-    let matched_query_total = search_hits.as_ref().map(Vec::len);
-    let query_counts: Option<HashMap<&'static str, usize>> = search_hits.as_ref().map(|hits| {
-        let mut counts: HashMap<&'static str, usize> = HashMap::new();
-        for &idx in hits {
-            if let Some(product) = catalog::products().get(idx) {
-                *counts.entry(product.category).or_insert(0) += 1;
-            }
-        }
-        counts
-    });
+    // Reuse the catalog index unless a query or business narrows the categories.
+    let mut category_counts =
+        (query_active || s.business_filter.is_some()).then(CategoryCounts::default);
 
     let cats = index::categories();
     let selected_category_name = if s.category == 0 {
@@ -178,15 +176,16 @@ fn collect_results(s: &State) -> Matches {
         let Some(product) = catalog::products().get(idx) else {
             continue;
         };
-        if let Some(name) = selected_category_name {
-            if product.category != name {
-                continue;
-            }
+        if selected_business_name.is_some_and(|name| product.business != name) {
+            continue;
         }
-        if let Some(name) = selected_business_name {
-            if product.business != name {
-                continue;
-            }
+        // Count alternatives before applying the selected category.
+        if let Some(counts) = &mut category_counts {
+            counts.total += 1;
+            *counts.by_name.entry(product.category).or_default() += 1;
+        }
+        if selected_category_name.is_some_and(|name| product.category != name) {
+            continue;
         }
         if favorites.as_ref().is_some_and(|set| !set.contains(&idx)) {
             continue;
@@ -264,8 +263,7 @@ fn collect_results(s: &State) -> Matches {
     Matches {
         visible,
         businesses,
-        query_counts,
-        matched_query_total,
+        category_counts,
     }
 }
 
@@ -281,13 +279,7 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
     let distance_band = s.explore_distance.min(2);
     let sort = s.sort.min(SORT_LABELS.len() - 1);
     let matches = s.results.explore.get(s, || collect_results(s));
-    let Matches {
-        visible,
-        businesses,
-        query_counts,
-        matched_query_total,
-    } = matches.as_ref();
-    let visible_count = visible.len();
+    let visible_count = matches.visible.len();
     let total_products = catalog::products().len();
     let result_filters_active = query_active
         || s.category != 0
@@ -320,7 +312,11 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
     };
 
     let narrow = width < FILTER_COL_W + ROW_MIN_W + GRID_GAP;
-    let open = s.explore_filters_open && (!narrow || s.disclosure.narrow_filters);
+    let open = if narrow {
+        s.disclosure.narrow_filters
+    } else {
+        s.explore_filters_open
+    };
     let filters_only = narrow && open;
     let header = toolbar(
         s,
@@ -358,17 +354,7 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
         .min_h(0.0)
         .gap(GRID_GAP);
     if open {
-        let filters = filter_column(
-            s,
-            t,
-            cats,
-            query_counts.as_ref(),
-            *matched_query_total,
-            businesses,
-            price_band,
-            distance_band,
-            sort,
-        );
+        let filters = filter_column(s, t, cats, &matches, price_band, distance_band, sort);
         body = body.child(if filters_only {
             filters.w_full()
         } else {
@@ -381,7 +367,7 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
         } else {
             width
         };
-        body = body.child(results_pane(s, t, matches.clone(), remaining));
+        body = body.child(results_pane(s, t, matches, remaining));
     }
     content = content.child(body);
 
@@ -419,7 +405,7 @@ fn toolbar(
 
     // Align the field with the results. In split view give it a full row
     // alongside the filter button, even with a query and its clear action.
-    if width >= 640.0 {
+    if width >= 680.0 {
         row()
             .key("explore-header")
             .w_full()
@@ -494,9 +480,7 @@ fn filter_column(
     s: &State,
     t: &Tokens,
     cats: &'static [index::CategoryInfo],
-    query_counts: Option<&HashMap<&'static str, usize>>,
-    matched_query_total: Option<usize>,
-    businesses: &[(usize, f32)],
+    matches: &Matches,
     price_band: usize,
     distance_band: usize,
     sort: usize,
@@ -552,8 +536,8 @@ fn filter_column(
         ));
         if open {
             inner = inner.child(match i {
-                0 => categories_group(s, t, cats, query_counts, matched_query_total),
-                1 => businesses_group(s, t, businesses),
+                0 => categories_group(s, t, cats, matches.category_counts.as_ref()),
+                1 => businesses_group(s, t, &matches.businesses),
                 2 => price_group(price_band, t),
                 3 if location::user_point(s).is_none() => crate::ui::quiet_action(
                     "explore-choose-location",
@@ -592,80 +576,28 @@ fn search_field(s: &State, t: &Tokens, width: f32) -> El {
     } else {
         "Buscar en el catálogo…"
     };
-    let mut field = row()
-        .key("explore-search")
-        .grow(1.0)
-        .min_w(0.0)
-        .h(40.0)
-        .radius(crate::ui::CONTROL_RADIUS)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .focus_within_ring(1.5, 0.0, t.focus)
-        .focus_within_ring_except("explore-search-clear")
-        .pl(12.0)
-        .pr(4.0)
-        .gap(8.0)
-        .center_y()
-        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
-        .child(
-            text_input(&s.search, theme::BODY)
-                .key("explore-search-input")
-                .label("Buscar productos o negocios")
-                .placeholder(placeholder, t.text_secondary)
-                .color(t.text)
-                .align_y(Align::Center)
-                .grow(1.0)
-                .min_w(0.0)
-                .shrink()
-                .h(32.0)
-                .on_input_change(restart_results)
-                .on_submit(|state: &mut State, tx: &mut Tx| {
-                    let query = state.search.text.trim().to_owned();
-                    crate::palette::record_search(state, &query);
-                    restart_results(state, tx);
-                })
-                .on_edit(|state: &mut State| &mut state.search),
-        );
-    if !s.search.text.is_empty() {
-        field = field.child(interactive(
-            el().key("explore-search-clear")
-                .role("button")
-                .label("Limpiar búsqueda")
-                .help("Limpiar búsqueda")
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .size(32.0, 32.0)
-                .radius(ui::CONTROL_RADIUS)
-                .center()
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(|state: &mut State, tx: &mut Tx| {
-                    state.search.replace_text("");
-                    restart_results(state, tx);
-                    tx.focus("explore-search-input", false);
-                })
-                .child(icon(&X_ICON, 14.0).color(t.text_secondary)),
-        ));
-    }
-    field
+    marketplace_ui::catalog_search(
+        s,
+        t,
+        ["explore-search", "explore-search-input", "explore-search-clear"],
+        placeholder,
+        restart_results,
+    )
 }
 
 fn categories_group(
     s: &State,
     t: &Tokens,
     cats: &'static [index::CategoryInfo],
-    query_counts: Option<&HashMap<&'static str, usize>>,
-    matched_query_total: Option<usize>,
+    counts: Option<&CategoryCounts>,
 ) -> El {
     let count_for = |info: &index::CategoryInfo| -> usize {
-        match query_counts {
-            Some(counts) => counts.get(info.name).copied().unwrap_or(0),
+        match counts {
+            Some(counts) => counts.by_name.get(info.name).copied().unwrap_or(0),
             None => info.count,
         }
     };
-    let all_count = matched_query_total.unwrap_or(catalog::products().len());
+    let all_count = counts.map_or_else(|| catalog::products().len(), |counts| counts.total);
     let all_selected = s.category == 0;
 
     let mut list = col()
@@ -678,7 +610,7 @@ fn categories_group(
         .child(interactive(
             selectable_base(
                 "explore-cat-all".to_string(),
-                "Todas las categorías".to_string(),
+                format!("Todas las categorías, {}", product_count_label(all_count)),
                 all_selected,
                 t,
                 |state: &mut State| {
@@ -719,7 +651,7 @@ fn categories_group(
     for (sector, items) in sectors {
         // A single category often arrives with the same name as its sector.
         let redundant = items.len() == 1
-            && sector.trim().eq_ignore_ascii_case(items[0].1.name.trim());
+            && index::fold(sector.trim()) == index::fold(items[0].1.name.trim());
         if !sector.trim().is_empty() && !redundant {
             list = list.child(
                 row().w_full().pl(8.0).pt(4.0).child(
@@ -1229,8 +1161,11 @@ fn filters_toggle(open: bool, narrow: bool, active_count: usize, t: &Tokens) -> 
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.explore_filters_open = !open;
-                state.disclosure.narrow_filters = narrow && !open;
+                if narrow {
+                    state.disclosure.narrow_filters = !open;
+                } else {
+                    state.explore_filters_open = !open;
+                }
             })
             .child(icon(&FILTER_ICON, 14.0).color(if open {
                 t.accent_text
@@ -1639,4 +1574,36 @@ fn clear_filters(state: &mut State) {
     state.explore_price = 0;
     state.explore_distance = 0;
     state.explore_biz_query.replace_text("");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn category_counts_follow_the_business_and_query_across_categories() {
+        let mut state = State {
+            business_filter: Some(0),
+            ..State::default()
+        };
+        let all = collect_results(&state);
+        let counts = all.category_counts.unwrap();
+        assert_eq!(counts.total, index::business_products(0).len());
+        assert!(counts.by_name.len() > 1);
+
+        state.search.replace_text("producto");
+        let filtered = collect_results(&state);
+        assert!(!filtered.visible.is_empty() && filtered.visible.len() < counts.total);
+        let expected = filtered.category_counts.unwrap();
+        assert_eq!(expected.total, filtered.visible.len());
+        for (i, category) in index::categories().iter().enumerate() {
+            state.category = i + 1;
+            let scoped = collect_results(&state);
+            let counts = scoped.category_counts.unwrap();
+            assert_eq!(counts.total, expected.total);
+            assert_eq!(counts.by_name, expected.by_name);
+            let count = counts.by_name.get(category.name).copied().unwrap_or(0);
+            assert_eq!(count, scoped.visible.len());
+        }
+    }
 }

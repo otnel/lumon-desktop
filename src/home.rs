@@ -17,14 +17,12 @@
 //! come from `src/index.rs`.
 
 
-use rune::{
-    Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input,
-};
+use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::catalog::{self, Business, Product};
 use crate::icons::{
     ACTIVITY_ICON, ARROW_RIGHT_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON,
-    HEART_ICON, MAP_PIN_ICON, SEARCH_ICON, STORE_ICON, X_ICON,
+    HEART_ICON, MAP_PIN_ICON, STORE_ICON, X_ICON,
 };
 use crate::index;
 use crate::location;
@@ -278,9 +276,27 @@ pub(crate) struct HeroSlide {
 }
 
 fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
-    let (cat_name, cat_count, cat_first) = index::categories().first()
-        .map(|c| (c.name.to_owned(), c.count, c.first_idx))
-        .unwrap_or_else(|| ("Categorías".to_string(), 0, 0));
+    let categories = index::categories();
+    let category_slide = match categories.first() {
+        Some(top) => HeroSlide {
+            title: "Por categoría".to_string(),
+            caption: category_count_label(categories.len()),
+            action: "Ver categoría",
+            card_title: top.name.to_owned(),
+            card_meta: product_count_label(top.count),
+            card_price: String::new(),
+            slide_idx: top.first_idx,
+        },
+        None => HeroSlide {
+            title: "Explorar".to_string(),
+            caption: business_count_label(catalog::businesses().len()),
+            action: "Ver catálogo",
+            card_title: "Catálogo completo".to_string(),
+            card_meta: product_count_label(catalog::products().len()),
+            card_price: String::new(),
+            slide_idx: 0,
+        },
+    };
 
     let nearest = (0..catalog::businesses().len()).min_by(|&a, &b| {
         index::business_distance(location::user_point(s), a).total_cmp(&index::business_distance(location::user_point(s), b))
@@ -321,15 +337,7 @@ fn hero_slides(s: &State) -> [HeroSlide; HERO_SLIDES] {
             card_price: format_price(featured.price),
             slide_idx: featured_idx,
         },
-        HeroSlide {
-            title: "Por categoría".to_string(),
-            caption: product_count_label(catalog::products().len()),
-            action: "Ver categoría",
-            card_title: cat_name,
-            card_meta: product_count_label(cat_count),
-            card_price: String::new(),
-            slide_idx: cat_first,
-        },
+        category_slide,
         HeroSlide {
             title: "Del barrio".to_string(),
             caption: biz.category.to_string(),
@@ -487,7 +495,7 @@ fn hero(s: &State, t: &Tokens) -> El {
         );
     }
     let mut cta_row = row().gap(8.0).center_y().pt(4.0).child(cta);
-    if !compact {
+    if !compact && (active != 1 || !index::categories().is_empty()) {
         cta_row = cta_row.child(secondary);
     }
     copy = copy.child(cta_row);
@@ -660,56 +668,19 @@ fn hero(s: &State, t: &Tokens) -> El {
 
 fn top_row(s: &State, t: &Tokens) -> El {
     let location_label = location::user_label(s);
-    let mut search = row()
-        .key("home-search")
-        .grow(1.0)
-        .min_w(178.0)
-        .h(40.0)
-        .radius(crate::ui::CONTROL_RADIUS)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .focus_within_ring(1.5, 0.0, t.focus)
-        .focus_within_ring_except("search-clear")
-        .px(15.0)
-        .gap(10.0)
-        .center_y()
-        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
-        .child(
-            text_input(&s.search, theme::BODY)
-                .key("home-search-input")
-                .label("Buscar productos o negocios")
-                .placeholder("Buscar productos y negocios…", t.text_secondary)
-                .color(t.text)
-                .align_y(Align::Center)
-                .grow(1.0)
-                .shrink()
-                .h(40.0)
-                .on_edit(|state: &mut State| &mut state.search)
-                .on_submit(|state: &mut State, _tx: &mut rune::Tx| {
-                    let typed = state.search.text.trim().to_string();
-                    crate::palette::record_search(state, &typed);
-                }),
-        );
-    if !s.search.text.trim().is_empty() {
-        search = search.child(interactive(
-            el().key("search-clear")
-                .role("button")
-                .label("Limpiar búsqueda")
-                .help("Limpiar búsqueda")
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .size(32.0, 32.0)
-                .radius(13.0)
-                .center()
-                .fill(t.control_strong)
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(|state: &mut State| state.search.replace_text(""))
-                .child(icon(&X_ICON, 13.0).color(t.text_secondary)),
-        ));
-    }
+    let placeholder = if s.active_order.is_some() && !s.chat_collapsed {
+        "Buscar…"
+    } else {
+        "Buscar productos y negocios…"
+    };
+    let search = crate::marketplace_ui::catalog_search(
+        s,
+        t,
+        ["home-search", "home-search-input", "search-clear"],
+        placeholder,
+        |state, _| state.explore_limit = crate::explore::PAGE_SIZE,
+    )
+    .min_w(178.0);
 
     let location_pill = interactive(
         row()
@@ -820,10 +791,7 @@ fn categories(s: &State, t: &Tokens) -> El {
             })),
     );
 
-    let hint = match listed.len() {
-        1 => "1 categoría".to_string(),
-        n => format!("{n} categorías"),
-    };
+    let hint = category_count_label(listed.len());
     let header = row()
         .key("category-header")
         .w_full()
@@ -929,6 +897,14 @@ fn categories(s: &State, t: &Tokens) -> El {
         .gap(8.0)
         .child(header)
         .child(strip)
+}
+
+/// "1 categoría" / "N categorías".
+fn category_count_label(count: usize) -> String {
+    match count {
+        1 => "1 categoría".to_string(),
+        n => format!("{n} categorías"),
+    }
 }
 
 /// "1 producto" / "N productos".

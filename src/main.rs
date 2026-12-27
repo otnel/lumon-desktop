@@ -268,7 +268,7 @@ impl Default for State {
             explore_price: 0,
             explore_distance: 0,
             explore_biz_query: TextEdit::default(),
-            explore_limit: 24,
+            explore_limit: explore::PAGE_SIZE,
             storefront_query: TextEdit::default(),
             storefront_category: 0,
             storefront_limit: 24,
@@ -2408,6 +2408,28 @@ mod tests {
     }
 
     #[test]
+    fn home_search_resets_the_catalog_page_and_refocuses_after_clear() {
+        let state = State {
+            active_order: Some(ActiveOrder),
+            explore_limit: 48,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        rt.frame(0.0);
+        press(&mut rt, "home-search-input");
+        rt.paste("nachos");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.explore_limit, 24);
+        assert!(rt.find("hero-cta").is_none());
+        press(&mut rt, "search-clear");
+        assert!(rt.state.search.text.is_empty());
+        assert!(rt.find("hero-cta").is_some());
+        rt.paste("pollo");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text.as_str(), "pollo");
+    }
+
+    #[test]
     fn explore_layout_switch_keeps_the_page_and_product_actions() {
         let state = State { selected: 1, ..State::default() };
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
@@ -2486,6 +2508,10 @@ mod tests {
         assert!(rt.find("explore-empty").is_some());
         press(&mut rt, "explore-clear");
         assert!(!rt.state.only_favorites);
+        assert!(rt.find("explore-grid").is_some());
+        assert!(rt.state.explore_filters_open);
+        press(&mut rt, "chat-collapse");
+        assert!(rt.find("explore-filters").is_some());
         assert!(rt.find("explore-grid").is_some());
     }
 
