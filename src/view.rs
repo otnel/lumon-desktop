@@ -226,6 +226,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let available = window_w - sidebar_w - if s.sidebar_open { OUTER_PAD } else { OUTER_PAD * 2.0 };
     let panel_width = if chat_open { (available - PANEL_GAP) / 2.0 } else { available };
     let content_width = panel_width - 2.0 * (PANEL_PAD + 1.0);
+    let renderer_adapter = cx.gpu_adapter_info().cloned();
     let mut panels = row()
         .key("panels")
         .grow(1.0)
@@ -236,7 +237,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
         .pr(OUTER_PAD)
         .pb(OUTER_PAD)
-        .child(left_panel(s, &t, content_width));
+        .child(left_panel(s, &t, content_width, renderer_adapter.as_ref()));
     if chat_open {
         panels = panels.child(chat::panel(s, &t));
     }
@@ -951,7 +952,12 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .gap(12.0)
 }
 
-fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
+fn left_panel(
+    s: &State,
+    t: &Tokens,
+    width: f32,
+    renderer_adapter: Option<&rune::AdapterInfo>,
+) -> El {
     // A Cliente business storefront takes over the left panel while the
     // sidebar keeps its current selection; the storefront's own back control
     // clears `business_view` to return to the underlying section.
@@ -962,7 +968,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
     }
     if s.role == Role::Negocio {
         if s.selected == 9 {
-            return settings::settings_panel(s, t);
+            return settings::settings_panel(s, t, renderer_adapter);
         }
         if crate::merchant::owned_business_index(s).is_none() {
             return crate::merchant::business_setup_panel(s, t);
@@ -977,7 +983,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
             6 => crate::merchant::locations_panel(s, t),
             7 => crate::merchant::team_panel(s, t),
             8 => crate::merchant::analytics_panel(s, t),
-            9 => settings::settings_panel(s, t),
+            9 => settings::settings_panel(s, t, renderer_adapter),
             _ => roles::negocio_panel(s, t),
         };
     }
@@ -990,7 +996,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
             4 => crate::agency_ops::incidents_panel(s, t),
             5 => crate::agency_ops::reports_panel(s, t),
             6 => crate::agency_ops::administration_panel(s, t),
-            7 => settings::settings_panel(s, t),
+            7 => settings::settings_panel(s, t, renderer_adapter),
             _ => crate::agency::dashboard_panel(s, t),
         };
     }
@@ -1011,7 +1017,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
         return home::favorites_panel(s, t);
     }
     if s.role == Role::Cliente && s.selected == 4 {
-        return settings::settings_panel(s, t);
+        return settings::settings_panel(s, t, renderer_adapter);
     }
 
     let nav_items = nav_for(s.role);

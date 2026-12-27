@@ -319,12 +319,19 @@ no sample fleet in product builds.
   production auth path.
 - **Ajustes:** theme style, appearance, motion (Sistema/Reducido), map card
   (layer, follow mode, initial detail, refresh interval, user location),
-  Updates card (current version, check, progress, auto-update toggle),
-  Security card, profile/sign-out, session actions (reset filters, clear cart,
-  and explicit confirmation dialogs for resetting preferences and clearing
-  session data), shortcuts, and data attribution/credits.
-- **Persistence:** theme, appearance, motion, user location, map
-  layer/detail/auto-fit/refresh, sort, favorites, onboarding, auto-update,
+  Rendimiento card (Automático / Solo CPU renderer preference and live
+  CPU/GPU status from the active adapter, applied on restart), Updates card
+  (current version, check, progress, auto-update toggle), Security card,
+  profile/sign-out, session actions (reset filters, clear cart, and explicit
+  confirmation dialogs for resetting preferences and clearing session data),
+  shortcuts, and data attribution/credits.
+- **Rendering:** Rune's CPU-first policy is used explicitly: the app opens on
+  the CPU painter, hands over to a hardware GPU when available, and stays on
+  the CPU on GPU-less Windows machines (no WARP-only handover). "Solo CPU"
+  forces `CpuFirst::Only` on the next launch (`renderer=cpu` in prefs); the
+  update transition falls back to an instant cut when no GPU compositor runs.
+- **Persistence:** theme, appearance, motion, renderer preference, user location,
+  map layer/detail/auto-fit/refresh, sort, favorites, onboarding, auto-update,
   local merchant records, and local Fleet console records persist in
   `%APPDATA%\lumon-desktop\prefs.txt` (sanitized and capped). Cart, checkout
   drafts, orders, chat messages, notifications, progress, and downloaded paths

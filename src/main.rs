@@ -158,6 +158,8 @@ pub struct State {
     pub hero_slide: usize,
     /// User override: hold decorative loops and motion at their calm pose.
     pub reduce_motion: bool,
+    /// Renderer preference for the next launch: automatic or CPU-only.
+    pub renderer_mode: persistence::RendererMode,
     /// Most recently opened product indices (newest first, max 8, session-local).
     pub recent: Vec<usize>,
     /// Storefront business index while a business page is open (Cliente).
@@ -261,6 +263,7 @@ impl Default for State {
             hero_slide: 0,
             only_favorites: false,
             reduce_motion: false,
+            renderer_mode: persistence::RendererMode::Auto,
             recent: Vec::new(),
             business_view: None,
             chat_collapsed: false,
@@ -721,6 +724,20 @@ fn main() {
         }
     }
 
+    // Explicit rendering policy: start on the CPU painter, hand over to a
+    // hardware GPU in the background, and stay on CPU on GPU-less machines
+    // (Rune's Auto avoids WARP-only handover). "Solo CPU" in Ajustes persists
+    // `renderer=cpu` and selects CpuFirst::Only on the next launch. The
+    // `RUNE_CPU_FIRST` env override still wins inside Rune for diagnostics.
+    let cpu_first = if rune::is_headless() {
+        rune::CpuFirst::Auto
+    } else {
+        match persistence::startup_renderer_mode() {
+            persistence::RendererMode::Auto => rune::CpuFirst::Auto,
+            persistence::RendererMode::CpuOnly => rune::CpuFirst::Only,
+        }
+    };
+
     let app = rune::App::new(AppSpec::<State> {
         min_size: Some((960.0, 600.0)),
         scenes: SCENES,
@@ -773,6 +790,7 @@ fn main() {
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .rest_after(Duration::from_secs(60))
     .titlebar(Titlebar::new(view::TITLEBAR_H))
+    .cpu_first(cpu_first)
     .compositor(transition::HotSwapCompositor::new())
     .on_open_url(cloud::on_open_url);
     if rune::is_headless() {
@@ -1523,6 +1541,48 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         press(&mut rt, "appearance-light");
         assert_eq!(rt.state.appearance, theme::Appearance::Light);
+    }
+
+    #[test]
+    fn settings_renderer_card_switches_auto_and_cpu_only() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-renderer-card").is_some());
+        assert!(rt.find("settings-renderer-status").is_some());
+        assert!(rt.find("settings-render-auto").is_some());
+        assert!(rt.find("settings-render-cpu").is_some());
+        assert_eq!(rt.state.renderer_mode, persistence::RendererMode::Auto);
+        rt.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 900.0));
+        rt.frame(1.0 / 60.0);
+
+        press(&mut rt, "settings-render-cpu");
+        assert_eq!(rt.state.renderer_mode, persistence::RendererMode::CpuOnly);
+        press(&mut rt, "settings-render-auto");
+        assert_eq!(rt.state.renderer_mode, persistence::RendererMode::Auto);
+
+        assert_eq!(settings::renderer_status_label(None), "CPU (sin GPU)");
+        let mut gpu = rune::AdapterInfo::new(
+            rune::DeviceType::DiscreteGpu,
+            rune::wgpu::Backend::Dx12,
+        );
+        gpu.name = "NVIDIA Test".into();
+        assert_eq!(
+            settings::renderer_status_label(Some(&gpu)),
+            "GPU · NVIDIA Test"
+        );
+        let mut software = rune::AdapterInfo::new(rune::DeviceType::Cpu, rune::wgpu::Backend::Dx12);
+        software.name = "Microsoft Basic Render Driver".into();
+        assert!(
+            settings::renderer_status_label(Some(&software)).starts_with("GPU software · ")
+        );
     }
 
     #[test]

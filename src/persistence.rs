@@ -17,6 +17,53 @@ use crate::map_tiles;
 use crate::merchant;
 use crate::theme::{Appearance, ThemeStyle};
 
+/// How the app should choose its renderer at startup.
+///
+/// `Auto` lets Rune use a hardware GPU when one exists and stay on the software
+/// CPU painter on GPU-less machines; `CpuOnly` forces the CPU painter until the
+/// user switches back, and takes effect on the next launch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RendererMode {
+    #[default]
+    Auto,
+    CpuOnly,
+}
+
+impl RendererMode {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::CpuOnly => "cpu",
+        }
+    }
+}
+
+fn parse_renderer_mode(value: &str) -> Option<RendererMode> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "auto" | "automatic" | "automatico" | "automático" => Some(RendererMode::Auto),
+        "cpu" | "cpu_only" | "cpu-only" | "only" | "solo_cpu" | "solo-cpu" => {
+            Some(RendererMode::CpuOnly)
+        }
+        _ => None,
+    }
+}
+
+fn renderer_mode_in(text: &str) -> RendererMode {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("renderer="))
+        .find_map(parse_renderer_mode)
+        .unwrap_or_default()
+}
+
+/// Renderer preference read before the Rune app is built. Missing or invalid
+/// prefs fall back to `Auto`; `RUNE_CPU_FIRST` remains Rune's runtime override.
+pub fn startup_renderer_mode() -> RendererMode {
+    prefs_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|text| renderer_mode_in(&text))
+        .unwrap_or_default()
+}
+
 fn hex_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len() * 2);
     for byte in value.as_bytes() {
@@ -141,6 +188,7 @@ pub fn encode(s: &State) -> String {
         "motion={}\n",
         if s.reduce_motion { "reduced" } else { "system" }
     ));
+    out.push_str(&format!("renderer={}\n", s.renderer_mode.key()));
     out.push_str(&format!("map_layer={}\n", s.map_layer.key()));
     out.push_str(&format!("map_detail={}\n", s.map_detail.key()));
     out.push_str(&format!(
@@ -375,6 +423,11 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "system" | "sistema" => state.reduce_motion = false,
                 _ => {}
             },
+            "renderer" => {
+                if let Some(mode) = parse_renderer_mode(&lower) {
+                    state.renderer_mode = mode;
+                }
+            }
             "map_layer" => {
                 if let Some(layer) = map_tiles::MapLayer::from_key(&lower) {
                     state.map_layer = layer;
@@ -1138,6 +1191,28 @@ mod tests {
         };
         apply_text(&mut bogus, "auto_update=maybe\n");
         assert!(!bogus.updater.auto_check, "invalid value ignored");
+    }
+
+    #[test]
+    fn renderer_preference_round_trips_and_parses_at_startup() {
+        let mut state = State::default();
+        state.renderer_mode = RendererMode::CpuOnly;
+        let encoded = encode(&state);
+        assert!(encoded.contains("renderer=cpu"));
+        let mut restored = State::default();
+        apply_text(&mut restored, &encoded);
+        assert_eq!(restored.renderer_mode, RendererMode::CpuOnly);
+
+        assert_eq!(renderer_mode_in("renderer=auto\n"), RendererMode::Auto);
+        assert_eq!(renderer_mode_in("renderer=cpu\n"), RendererMode::CpuOnly);
+        assert_eq!(renderer_mode_in("renderer=bogus\n"), RendererMode::Auto);
+
+        let mut bogus = State {
+            renderer_mode: RendererMode::CpuOnly,
+            ..State::default()
+        };
+        apply_text(&mut bogus, "renderer=warp\n");
+        assert_eq!(bogus.renderer_mode, RendererMode::CpuOnly, "invalid ignored");
     }
 
     #[test]

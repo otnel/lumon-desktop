@@ -42,6 +42,7 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.theme_style = ThemeStyle::Mono;
             state.appearance = Appearance::System;
             state.reduce_motion = false;
+            state.renderer_mode = crate::persistence::RendererMode::Auto;
             state.map_layer = MapLayer::Minimal;
             state.map_detail = MapDetail::Neighborhood;
             state.map_auto_fit = true;
@@ -205,7 +206,11 @@ fn appearance_label(appearance: Appearance) -> &'static str {
     }
 }
 
-pub fn settings_panel(s: &State, t: &Tokens) -> El {
+pub fn settings_panel(
+    s: &State,
+    t: &Tokens,
+    adapter: Option<&rune::AdapterInfo>,
+) -> El {
     let summary = format!(
         "{} · {}",
         style_label(s.theme_style),
@@ -260,6 +265,7 @@ pub fn settings_panel(s: &State, t: &Tokens) -> El {
                 ),
         )
         .child(map_card(s, t))
+        .child(renderer_card(s, adapter, t))
         .child(
             row()
                 .w_full()
@@ -1540,6 +1546,108 @@ fn meta_row(
                 .color(t.text)
                 .truncate()
                 .help_when_truncated(value),
+        )
+}
+
+/// Human-readable current renderer from Rune's live adapter identity:
+/// `None` means `CpuPainter`; a `DeviceType::Cpu` adapter is a software GPU.
+pub(crate) fn renderer_status_label(adapter: Option<&rune::AdapterInfo>) -> String {
+    match adapter {
+        None => "CPU (sin GPU)".to_string(),
+        Some(info) => {
+            let name = info.name.trim();
+            let name = if name.is_empty() {
+                "Adaptador gr\u{00e1}fico"
+            } else {
+                name
+            };
+            if info.device_type == rune::DeviceType::Cpu {
+                format!("GPU software \u{00b7} {name}")
+            } else {
+                format!("GPU \u{00b7} {name}")
+            }
+        }
+    }
+}
+
+fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> El {
+    use crate::persistence::RendererMode;
+    let runtime = renderer_status_label(adapter);
+    let mode = segmented_track(
+        "settings-renderer-pills",
+        vec![
+            segment_button(
+                "settings-render-auto",
+                "Autom\u{00e1}tico",
+                "Renderizado autom\u{00e1}tico",
+                Some("Usa la GPU si est\u{00e1} disponible; si no, la CPU"),
+                None,
+                s.renderer_mode == RendererMode::Auto,
+                t,
+                |state: &mut State| state.renderer_mode = RendererMode::Auto,
+            ),
+            segment_button(
+                "settings-render-cpu",
+                "Solo CPU",
+                "Renderizado solo CPU",
+                Some("Fuerza el renderizado por CPU; se aplica al reiniciar"),
+                None,
+                s.renderer_mode == RendererMode::CpuOnly,
+                t,
+                |state: &mut State| state.renderer_mode = RendererMode::CpuOnly,
+            ),
+        ],
+        t,
+    )
+    .w(240.0);
+
+    card("settings-renderer-card", t)
+        .child(card_header(
+            "settings-renderer-head",
+            &MONITOR_ICON,
+            "Rendimiento",
+            t,
+        ))
+        .child(
+            row()
+                .key("settings-renderer-row")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(12.0)
+                .child(
+                    text("Motor gr\u{00e1}fico")
+                        .font(theme::CARD_TITLE)
+                        .color(t.text),
+                )
+                .child(mode),
+        )
+        .child(
+            row()
+                .key("settings-renderer-status")
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(10.0)
+                .child(
+                    text("Renderizado actual")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text(runtime.clone())
+                        .font(theme::CHIP_SUB)
+                        .color(t.text)
+                        .truncate()
+                        .help_when_truncated(runtime),
+                ),
+        )
+        .child(
+            text("Autom\u{00e1}tico usa la GPU si existe; si no, la CPU. El cambio se aplica al reiniciar LUMON.")
+                .key("settings-renderer-note")
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .wrap(),
         )
 }
 

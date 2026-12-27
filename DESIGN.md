@@ -487,7 +487,16 @@ Compact scroll (`settings-scroll`, gap 14), no prose. Order:
    ubicación" row (current label + Cambiar/Definir action opening the location
    modal). Every control is an equal-width segmented track with radio
    semantics and `settings-map-*` keys.
-5. **Two columns**: left **Atajos** (Ctrl K, Esc, Tab, Enter keycaps); right
+5. **Rendimiento** card (full width): header "Rendimiento" with `MONITOR_ICON`.
+   "Motor gráfico" 2-way segmented track (`settings-render-auto` Automático /
+   `settings-render-cpu` Solo CPU) toggles `State::renderer_mode`; the
+   preference persists as `renderer=auto|cpu` and is read before the Rune app
+   is built, mapping Auto to `CpuFirst::Auto` and Solo CPU to `CpuFirst::Only`
+   on the next launch (`RUNE_CPU_FIRST` remains Rune's runtime override).
+   "Renderizado actual" shows live `Cx::gpu_adapter_info()` state: `None` →
+   "CPU (sin GPU)", a `DeviceType::Cpu` adapter → "GPU software · …", hardware
+   → "GPU · …". Caption notes the change applies after restarting LUMON.
+6. **Two columns**: left **Atajos** (Ctrl K, Esc, Tab, Enter keycaps); right
    **Datos** (catalog counts, current map layer attribution, Versión
    `v{version} · Rune`, Licencia "MIT + NOTICE · código disponible", and the
    credits line pointing to `ACKNOWLEDGEMENTS.md` / `THIRD_PARTY_NOTICES.md`).
