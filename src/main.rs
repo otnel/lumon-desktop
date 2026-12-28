@@ -9,6 +9,7 @@ mod auth;
 mod auth_validate;
 mod catalog;
 mod catalog_cache;
+mod catalog_paging;
 mod cloud;
 mod chat;
 mod deals;

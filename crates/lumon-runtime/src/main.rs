@@ -22,6 +22,8 @@ mod auth_validate;
 mod catalog;
 #[path = "../../../src/catalog_cache.rs"]
 mod catalog_cache;
+#[path = "../../../src/catalog_paging.rs"]
+mod catalog_paging;
 #[path = "../../../src/chat.rs"]
 mod chat;
 #[path = "../../../src/cloud.rs"]

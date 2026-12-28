@@ -374,6 +374,32 @@ pub fn remote_business(idx: usize) -> Option<String> {
     })
 }
 
+/// Resolves a stable server product id to its current runtime catalog position.
+pub fn product_index_by_id(id: &str) -> Option<usize> {
+    if id.is_empty() {
+        return None;
+    }
+    RUNTIME.with(|cell| {
+        cell.borrow()
+            .live_products
+            .iter()
+            .position(|product| product.id == id)
+    })
+}
+
+/// Resolves a stable server business id to its current runtime catalog position.
+pub fn business_index_by_id(id: &str) -> Option<usize> {
+    if id.is_empty() {
+        return None;
+    }
+    RUNTIME.with(|cell| {
+        cell.borrow()
+            .live_businesses
+            .iter()
+            .position(|business| business.id == id)
+    })
+}
+
 pub fn remote_rows() -> (Vec<RemoteBusinessInput>, Vec<RemoteProductInput>) {
     RUNTIME.with(|cell| {
         let c = cell.borrow();
