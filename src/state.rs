@@ -338,6 +338,11 @@ impl State {
             false
         } else {
             self.favorites.push(idx);
+            crate::cloud::record_personalization_feedback(
+                self,
+                idx,
+                crate::personalization::InteractionKind::Favorite,
+            );
             true
         }
     }
@@ -350,6 +355,11 @@ impl State {
             self.recent.truncate(8);
         }
         self.product_view = Some(ProductView::new(idx));
+        crate::cloud::record_personalization_feedback(
+            self,
+            idx,
+            crate::personalization::InteractionKind::View,
+        );
     }
 
     /// Opens a business storefront, resetting its in-store filters.

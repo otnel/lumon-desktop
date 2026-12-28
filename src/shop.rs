@@ -1196,6 +1196,11 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                             unit_price: unit,
                         });
                         toasts::push(state, tx, "Agregado al carrito", toasts::ToastKind::Success);
+                        crate::cloud::record_personalization_feedback(
+                            state,
+                            view.idx,
+                            crate::personalization::InteractionKind::AddToCart,
+                        );
                     }
                 }),
         )

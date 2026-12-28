@@ -297,6 +297,11 @@ pub fn product_card(
                         unit_price: quick_price,
                     });
                     toasts::push(state, tx, "Agregado al carrito", ToastKind::Success);
+                    crate::cloud::record_personalization_feedback(
+                        state,
+                        idx,
+                        crate::personalization::InteractionKind::AddToCart,
+                    );
                 }
             })
             .child(

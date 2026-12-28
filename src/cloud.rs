@@ -1544,6 +1544,66 @@ pub fn set_personalization_learning(state: &mut State, enabled: bool) {
     });
 }
 
+/// Records one opt-in interaction locally (deduplicated, 90-day retention) and
+/// sends it to `recommendations.feedback` when signed in with consent enabled.
+pub fn record_personalization_feedback(
+    state: &mut State,
+    product_idx: usize,
+    kind: crate::personalization::InteractionKind,
+) {
+    if !state.personalization.learning_enabled || state.cloud.token.is_none() {
+        return;
+    }
+    let Some((product_id, _)) = crate::catalog::remote_product(product_idx) else {
+        return;
+    };
+    let Some(account) = state.account.as_ref().map(|session| session.email.clone()) else {
+        return;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0);
+    let request_id = format!("{}-{product_id}-{now_ms}", kind_slug(kind));
+    let event = crate::personalization::InteractionEvent {
+        account,
+        request_id: request_id.clone(),
+        product_id: product_id.clone(),
+        kind,
+        occurred_at: now_ms / 1000,
+    };
+    if !state.personalization.record(event, now_ms / 1000) {
+        return;
+    }
+    let token = state.cloud.token.clone();
+    let base = state.cloud.base_url.clone();
+    thread::spawn(move || {
+        let Some(token) = token else { return };
+        let Ok(client) = http_client() else { return };
+        let _ = trpc_mutate_value(
+            &client,
+            &base,
+            Some(&token),
+            "recommendations.feedback",
+            Some(&json!({
+                "requestId": request_id,
+                "productId": product_id,
+                "kind": kind_slug(kind),
+            })),
+        );
+    });
+}
+
+fn kind_slug(kind: crate::personalization::InteractionKind) -> &'static str {
+    use crate::personalization::InteractionKind;
+    match kind {
+        InteractionKind::View => "view",
+        InteractionKind::Search => "search",
+        InteractionKind::Favorite => "favorite",
+        InteractionKind::AddToCart => "add_to_cart",
+    }
+}
+
 /// Deletes learned personalization data for the account and revokes consent.
 pub fn clear_personalization_data(state: &mut State) {
     state.personalization.set_learning(false);
