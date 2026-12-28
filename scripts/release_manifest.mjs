@@ -68,15 +68,18 @@ function build(args) {
   if (!/^v[0-9]/.test(tag)) throw new Error(`invalid --tag: ${tag}`);
   const desktopPath = required(args, "desktop");
   const fleetPath = required(args, "fleet-node");
+  const runtimePath = typeof args.runtime === "string" ? args.runtime.trim() : null;
   const baseUrl = required(args, "base-url").replace(/\/+$/, "");
   const outDir = required(args, "out");
   const secret = process.env.UPDATE_SIGNING_KEY?.trim();
   if (!secret) throw new Error("UPDATE_SIGNING_KEY secret is missing");
 
-  for (const [label, filePath] of [
+  const requiredArtifacts = [
     ["desktop", desktopPath],
     ["fleet-node", fleetPath],
-  ]) {
+  ];
+  if (runtimePath) requiredArtifacts.push(["runtime", runtimePath]);
+  for (const [label, filePath] of requiredArtifacts) {
     if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       throw new Error(`${label} artifact not found: ${filePath}`);
     }
@@ -129,6 +132,38 @@ function build(args) {
   console.log(`version=${version}`);
   console.log(`desktop_sha256=${desktop.sha256}`);
   console.log(`fleet_node_sha256=${fleetNode.sha256}`);
+
+  // Schema 2 is read by the persistent native shell: it adds the versioned
+  // runtime artifact that is hot-swapped without recreating the window, while
+  // keeping schema 1 above for existing lumon-desktop.exe clients.
+  if (runtimePath) {
+    const runtime = {
+      url: `${baseUrl}/lumon-runtime.exe`,
+      sha256: sha256File(runtimePath),
+      size: fs.statSync(runtimePath).size,
+    };
+    const manifestV2 = {
+      schema: 2,
+      version,
+      channel: "stable",
+      publishedAt: new Date().toISOString(),
+      notesUrl: `https://github.com/otnel/lumon-desktop/releases/tag/${tag}`,
+      files: {
+        "windows-x64": {
+          runtime,
+          desktop,
+          fleetNode,
+        },
+      },
+    };
+    const manifestV2Bytes = Buffer.from(`${JSON.stringify(manifestV2, null, 2)}\n`, "utf8");
+    const signatureV2 = crypto.sign(null, manifestV2Bytes, privateKey).toString("hex");
+    fs.writeFileSync(path.join(outDir, "manifest-v2.json"), manifestV2Bytes);
+    fs.writeFileSync(path.join(outDir, "manifest-v2.sig"), `${signatureV2}\n`, "utf8");
+    console.log(`manifest_v2=${path.join(outDir, "manifest-v2.json")}`);
+    console.log(`signature_v2=${path.join(outDir, "manifest-v2.sig")}`);
+    console.log(`runtime_sha256=${runtime.sha256}`);
+  }
 }
 
 const args = parseArgs(process.argv.slice(2));

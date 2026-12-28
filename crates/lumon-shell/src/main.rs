@@ -20,17 +20,18 @@
 mod compositor;
 mod frames;
 mod runtime_proc;
+mod updater;
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use lumon_protocol::{
-    InputEvent, KeyModifiers, KeyValue, NamedKey, PointerButton, RuntimeMessage, ShellMessage,
-    SnapshotEnvelope, PROTOCOL_VERSION,
+    InputEvent, KeyModifiers, KeyValue, NamedKey, PROTOCOL_VERSION, PointerButton, RuntimeMessage,
+    ShellMessage, SnapshotEnvelope,
 };
 use rune::embed::LayerHost;
-use rune::{el, AppSpec, Cx, El};
+use rune::{AppSpec, Cx, El, el};
 use rune_window as winit;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -43,6 +44,7 @@ use winit::window::{Window, WindowId};
 use crate::compositor::ShellCompositor;
 use crate::frames::{FrameSnapshot, ViewState};
 use crate::runtime_proc::{RuntimeEvent, RuntimeHandle};
+use crate::updater::{PreparedRuntime, UpdaterEvent};
 
 /// Minimal state for the shell's own (empty) Rune surface; the compositor paints the runtime
 /// frames instead of Rune's element tree.
@@ -68,11 +70,13 @@ enum PrepStage {
         deadline: Instant,
         snapshot: SnapshotEnvelope,
         old_frame: FrameSnapshot,
+        update_version: Option<String>,
     },
     WaitReady {
         target: RuntimeHandle,
         deadline: Instant,
         old_frame: FrameSnapshot,
+        update_version: Option<String>,
     },
 }
 
@@ -102,7 +106,10 @@ struct Host {
     events_rx: Receiver<RuntimeEvent>,
     active: Option<RuntimeHandle>,
     pending: Option<RuntimeHandle>,
+    pending_version: Option<String>,
     prep: Option<PrepStage>,
+    updater_rx: Receiver<UpdaterEvent>,
+    prepared_update: Option<PreparedRuntime>,
     lens_active: bool,
     swap_requested: bool,
     announce_update_on_ready: bool,
@@ -120,6 +127,10 @@ struct Host {
 impl Host {
     fn new() -> Self {
         let (events_tx, events_rx) = mpsc::channel();
+        let (updater_tx, updater_rx) = mpsc::channel();
+        if std::env::var_os("LUMON_SHELL_UPDATE_DISABLE").is_none() {
+            updater::start_check(env!("CARGO_PKG_VERSION"), updater_tx);
+        }
         let auto_swap_after = std::env::var("LUMON_SPIKE_SWAP_AFTER")
             .ok()
             .and_then(|value| value.trim().parse::<f64>().ok())
@@ -133,7 +144,10 @@ impl Host {
             events_rx,
             active: None,
             pending: None,
+            pending_version: None,
             prep: None,
+            updater_rx,
+            prepared_update: None,
             lens_active: false,
             swap_requested: false,
             announce_update_on_ready: std::env::var("LUMON_SPIKE_UPDATE_AVAILABLE")
@@ -297,16 +311,26 @@ impl Host {
                                 };
                                 let label = format!("v{}", self.generation + 1);
                                 eprintln!("[shell] preparando la generación {label} en paralelo…");
-                                match RuntimeHandle::spawn(&label, self.events_tx.clone()) {
+                                let prepared_update = self.prepared_update.take();
+                                let exe = prepared_update.as_ref().map(|item| item.path.clone());
+                                let update_version =
+                                    prepared_update.as_ref().map(|item| item.version.clone());
+                                match RuntimeHandle::spawn_with_exe(
+                                    &label,
+                                    self.events_tx.clone(),
+                                    exe,
+                                ) {
                                     Ok(target) => {
                                         self.prep = Some(PrepStage::WaitHello {
                                             target,
                                             deadline: Instant::now() + Duration::from_secs(12),
                                             snapshot: snapshot.clone(),
                                             old_frame,
+                                            update_version,
                                         });
                                     }
                                     Err(error) => {
+                                        self.prepared_update = prepared_update;
                                         eprintln!(
                                             "[shell] no se pudo iniciar la nueva generación: {error}"
                                         );
@@ -335,6 +359,7 @@ impl Host {
                     deadline,
                     snapshot,
                     old_frame,
+                    update_version,
                 } => {
                     if event.runtime_id == target.id {
                         match &message {
@@ -365,6 +390,7 @@ impl Host {
                                             target,
                                             deadline: Instant::now() + Duration::from_secs(12),
                                             old_frame,
+                                            update_version,
                                         });
                                     }
                                     Err(error) => {
@@ -387,6 +413,7 @@ impl Host {
                                     deadline,
                                     snapshot,
                                     old_frame,
+                                    update_version,
                                 });
                             }
                         }
@@ -396,6 +423,7 @@ impl Host {
                             deadline,
                             snapshot,
                             old_frame,
+                            update_version,
                         });
                     }
                 }
@@ -403,6 +431,7 @@ impl Host {
                     target,
                     deadline,
                     old_frame,
+                    update_version,
                 } => {
                     if event.runtime_id == target.id {
                         match &message {
@@ -427,6 +456,7 @@ impl Host {
                                 );
                                 self.view.start_lens(old_frame, new_frame);
                                 self.pending = Some(target);
+                                self.pending_version = update_version;
                                 self.lens_active = true;
                                 return;
                             }
@@ -440,6 +470,7 @@ impl Host {
                                     target,
                                     deadline,
                                     old_frame,
+                                    update_version,
                                 });
                             }
                         }
@@ -448,6 +479,7 @@ impl Host {
                             target,
                             deadline,
                             old_frame,
+                            update_version,
                         });
                     }
                 }
@@ -457,19 +489,7 @@ impl Host {
         // Events not consumed by preparation belong to the active runtime (or stray targets).
         if Some(event.runtime_id) == active_id {
             match event.message {
-                RuntimeMessage::Ready => {
-                    if self.announce_update_on_ready && !self.update_announced {
-                        if let Some(active) = self.active.as_ref() {
-                            if active
-                                .send(&ShellMessage::UpdateAvailable { available: true })
-                                .is_ok()
-                            {
-                                self.update_announced = true;
-                                eprintln!("[shell] actualización disponible anunciada al runtime");
-                            }
-                        }
-                    }
-                }
+                RuntimeMessage::Ready => {}
                 RuntimeMessage::UpdateRequested => {
                     eprintln!("[shell] el runtime pidió actualizar");
                     self.swap_requested = true;
@@ -494,6 +514,45 @@ impl Host {
         }
     }
 
+    fn drain_updater_events(&mut self) {
+        while let Ok(event) = self.updater_rx.try_recv() {
+            match event {
+                UpdaterEvent::Prepared(prepared) => {
+                    eprintln!(
+                        "[shell] runtime {} verificado y preparado en {}",
+                        prepared.version,
+                        prepared.path.display()
+                    );
+                    self.prepared_update = Some(prepared);
+                }
+                UpdaterEvent::NoUpdate => {}
+                UpdaterEvent::Error(message) => {
+                    eprintln!("[shell] updater: {message}");
+                }
+            }
+        }
+    }
+
+    fn maybe_announce_update(&mut self) {
+        if self.update_announced
+            || !(self.announce_update_on_ready || self.prepared_update.is_some())
+            || self.lens_active
+            || self.prep.is_some()
+        {
+            return;
+        }
+        let Some(active) = self.active.as_ref() else {
+            return;
+        };
+        if active
+            .send(&ShellMessage::UpdateAvailable { available: true })
+            .is_ok()
+        {
+            self.update_announced = true;
+            eprintln!("[shell] actualización disponible anunciada al runtime");
+        }
+    }
+
     fn finish_lens_if_due(&mut self) {
         if !self.lens_active {
             return;
@@ -508,6 +567,13 @@ impl Host {
             return;
         };
         let label = target.label.clone();
+        if let Some(version) = self.pending_version.take() {
+            if let Err(error) = updater::commit_version(&version) {
+                eprintln!("[shell] no se pudo registrar el runtime {version}: {error}");
+            } else {
+                eprintln!("[shell] runtime {version} confirmado como activo");
+            }
+        }
         self.view.finish_lens(Arc::clone(&target.frames));
         let old = self.active.replace(target);
         if let Some(old) = old {
@@ -738,7 +804,9 @@ impl ApplicationHandler for Host {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.drain_updater_events();
         self.drain_events();
+        self.maybe_announce_update();
         self.check_prep_timeout();
 
         if let Some(at) = self.auto_swap_at {

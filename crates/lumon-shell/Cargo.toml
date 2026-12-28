@@ -1,7 +1,7 @@
 [package]
 name = "lumon-shell"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license-file.workspace = true
 publish.workspace = true
 description = "LUMON persistent native shell: window, update lens, runtime supervisor"
@@ -13,6 +13,10 @@ path = "src/main.rs"
 [dependencies]
 lumon-protocol = { workspace = true }
 rune.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+ring.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

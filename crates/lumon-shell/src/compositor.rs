@@ -10,10 +10,10 @@ use std::sync::Arc;
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::wgpu;
 
-use crate::frames::{
-    FrameSnapshot, LatestFrame, Present, ViewState, LENS_ORIGIN, LENS_SWAP_PROGRESS,
-};
 use crate::ShellState;
+use crate::frames::{
+    FrameSnapshot, LENS_ORIGIN, LENS_SWAP_PROGRESS, LatestFrame, Present, ViewState,
+};
 
 const BLIT_WGSL: &str = include_str!("blit.wgsl");
 const LENS_WGSL: &str = include_str!("lens.wgsl");

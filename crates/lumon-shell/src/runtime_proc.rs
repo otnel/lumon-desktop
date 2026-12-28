@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use lumon_protocol::{
-    read_packet, write_shell_message, Packet, RuntimeMessage, ShellMessage, PROTOCOL_VERSION,
+    PROTOCOL_VERSION, Packet, RuntimeMessage, ShellMessage, read_packet, write_shell_message,
 };
 
 use crate::frames::{FrameSnapshot, RuntimeFrames};
@@ -37,7 +37,19 @@ pub struct RuntimeHandle {
 impl RuntimeHandle {
     /// Spawns the runtime binary, starts its stdout reader and sends the hello handshake.
     pub fn spawn(label: &str, events: Sender<RuntimeEvent>) -> Result<Self, String> {
-        let exe = runtime_exe()?;
+        Self::spawn_with_exe(label, events, None)
+    }
+
+    /// Spawns a specific staged runtime executable (or the default one when `exe` is `None`).
+    pub fn spawn_with_exe(
+        label: &str,
+        events: Sender<RuntimeEvent>,
+        exe: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let exe = match exe {
+            Some(path) => path,
+            None => runtime_exe()?,
+        };
         let mut child = Command::new(&exe)
             .arg("--label")
             .arg(label)

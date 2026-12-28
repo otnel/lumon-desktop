@@ -1028,8 +1028,12 @@ name = "lumon-shell"
 version = "0.2.2"
 dependencies = [
  "lumon-protocol",
+ "reqwest",
+ "ring",
  "rune",
  "rune-window",
+ "rustls",
+ "serde",
  "serde_json",
 ]
 

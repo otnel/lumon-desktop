@@ -166,6 +166,24 @@ match.
 - Drain/quit are used for graceful retirement; descendants are force-killed
   after a bounded grace period so failed swaps cannot leave orphan runtimes.
 
+## Shell-owned signed updates (manifest v2)
+
+`crates/lumon-shell/src/updater.rs` checks `manifest-v2.json` +
+`manifest-v2.sig` (Ed25519, same embedded public key as the legacy updater;
+override URLs with `LUMON_SHELL_MANIFEST_URL` and disable with
+`LUMON_SHELL_UPDATE_DISABLE=1`). Schema 2 adds
+`files.windows-x64.runtime` next to the legacy `desktop`/`fleetNode`/`shell`
+entries. The shell downloads the runtime bounded by size, checks SHA-256 against
+the signed manifest, verifies the byte size, stages it under
+`%LOCALAPPDATA%\Lumon\runtimes\versions\<version>\lumon-runtime.exe`
+(override root `LUMON_RUNTIME_INSTALL_ROOT`), writes atomic
+`runtime-state.json` (`current`/`previous`/`pending`), announces
+`updateAvailable`, and spawns the staged executable for the next generation.
+`current` is committed only after the lens completes. Schema 1
+`manifest.json`/`manifest.sig` remain published for existing
+`lumon-desktop.exe` clients. Full offline bridge-release rollout (building and
+staging the shell/runtime artifacts in CI) is the next release-engineering step.
+
 ## Security notes
 
 - The spike transport relies on inherited pipe handles (no listening socket).
