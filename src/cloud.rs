@@ -79,10 +79,12 @@ pub enum CloudEvent {
         name: Option<String>,
     },
     LiveCatalog {
+        generation: u64,
         businesses: Vec<crate::catalog::RemoteBusinessInput>,
         products: Vec<crate::catalog::RemoteProductInput>,
     },
     CachedCatalog {
+        generation: u64,
         businesses: Vec<crate::catalog::RemoteBusinessInput>,
         products: Vec<crate::catalog::RemoteProductInput>,
     },
@@ -327,6 +329,9 @@ pub struct CloudState {
     pub discovery: DiscoveryState,
     pub catalog_loaded: bool,
     pub catalog_loading: bool,
+    /// Incremented for every new catalog request; responses from older
+    /// generations are discarded (debounce/cancellation).
+    pub catalog_generation: u64,
     pub merchant_loaded: bool,
     pub merchant_orders: Vec<CloudOrderData>,
     pub merchant_reviews: Vec<CloudReviewData>,
@@ -360,6 +365,7 @@ impl Default for CloudState {
             discovery: DiscoveryState::default(),
             catalog_loaded: false,
             catalog_loading: false,
+            catalog_generation: 0,
             merchant_loaded: false,
             merchant_orders: Vec::new(),
             merchant_reviews: Vec::new(),
@@ -1443,9 +1449,11 @@ fn request_live_catalog(state: &mut State) {
     let base = state.cloud.base_url.clone();
     let tx = state.cloud.tx.clone();
     state.cloud.catalog_loading = true;
+    let generation = state.cloud.catalog_generation.wrapping_add(1);
+    state.cloud.catalog_generation = generation;
     thread::spawn(move || {
         let loaded = http_client()
-            .map(|client| fetch_live_catalog(&client, &base, token.as_deref(), &tx))
+            .map(|client| fetch_live_catalog(&client, &base, token.as_deref(), &tx, generation))
             .unwrap_or(false);
         if !loaded {
             send_event(&tx, CloudEvent::CatalogUnavailable);
@@ -2781,6 +2789,7 @@ fn fetch_live_catalog(
     base: &str,
     token: Option<&str>,
     tx: &Sender<CloudEvent>,
+    generation: u64,
 ) -> bool {
     let mut business_pages: crate::catalog_paging::PagedWindow<Value> =
         crate::catalog_paging::PagedWindow::new(1000);
@@ -3096,7 +3105,14 @@ fn fetch_live_catalog(
     // Download/cache media before announcing the catalog so the first visible
     // grid already has its images instead of a wall of skeletons.
     download_images(client, base, token, tx, &all_urls, 160);
-    send_event(tx, CloudEvent::LiveCatalog { businesses, products });
+    send_event(
+        tx,
+        CloudEvent::LiveCatalog {
+            generation,
+            businesses,
+            products,
+        },
+    );
     true
 }
 
@@ -3222,6 +3238,8 @@ pub fn startup(s: &mut State) {
     let offers_origin = crate::location::user_point(s);
     s.cloud.busy = true;
     s.cloud.catalog_loading = true;
+    let generation = s.cloud.catalog_generation.wrapping_add(1);
+    s.cloud.catalog_generation = generation;
     thread::spawn(move || {
         let Ok(client) = http_client() else {
             if let Some(cached) = crate::catalog_cache::read(&base) {
@@ -3230,6 +3248,7 @@ pub fn startup(s: &mut State) {
                 send_event(
                     &tx,
                     CloudEvent::CachedCatalog {
+                        generation,
                         businesses: cached.businesses,
                         products: cached.products,
                     },
@@ -3259,6 +3278,7 @@ pub fn startup(s: &mut State) {
                 &catalog_base,
                 catalog_token.as_deref(),
                 &catalog_tx,
+                generation,
             ) {
                 if let Some(cached) = crate::catalog_cache::read(&catalog_base) {
                     let urls = catalog_image_urls(&cached.businesses, &cached.products);
@@ -3266,6 +3286,7 @@ pub fn startup(s: &mut State) {
                     send_event(
                         &catalog_tx,
                         CloudEvent::CachedCatalog {
+                            generation,
                             businesses: cached.businesses,
                             products: cached.products,
                         },
@@ -4374,9 +4395,13 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
             }
             CloudEvent::LiveCatalog {
+                generation,
                 businesses,
                 products,
             } => {
+                if generation != s.cloud.catalog_generation {
+                    continue;
+                }
                 s.cloud.catalog_loading = false;
                 if !apply_remote_catalog(s, businesses, products) {
                     continue;
@@ -4386,9 +4411,13 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
             }
             CloudEvent::CachedCatalog {
+                generation,
                 businesses,
                 products,
             } => {
+                if generation != s.cloud.catalog_generation {
+                    continue;
+                }
                 s.cloud.catalog_loading = false;
                 let urls = catalog_image_urls(&businesses, &products);
                 if !apply_remote_catalog(s, businesses, products) {
@@ -4955,14 +4984,13 @@ mod tests {
         let worker_base = base.clone();
         std::thread::spawn(move || {
             if let Ok(client) = http_client() {
-                let _ = fetch_live_catalog(&client, &worker_base, None, &worker_tx);
+                let _ = fetch_live_catalog(&client, &worker_base, None, &worker_tx, 1);
             }
         });
         let mut found = None;
         while let Ok(event) = rx.recv_timeout(Duration::from_secs(45)) {
             if let CloudEvent::LiveCatalog {
-                businesses,
-                products,
+                businesses, products, ..
             } = event
             {
                 found = Some((businesses, products));
