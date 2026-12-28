@@ -206,7 +206,7 @@ pub fn product_card(
 ) -> El {
     let price = format_price(p.price);
     let photo = s.photos.as_ref().and_then(|photos| photos.product(idx));
-    let favorite = s.favorites.contains(&idx);
+    let favorite = s.is_favorite(idx);
     let has_options = !p.options.is_empty();
     let option_label = options_label(p);
     let quick_price = p.price;
@@ -239,11 +239,7 @@ pub fn product_card(
             .press(t.press)
             .press_scale(0.9)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                if let Some(pos) = state.favorites.iter().position(|saved| *saved == idx) {
-                    state.favorites.remove(pos);
-                    toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
-                } else {
-                    state.favorites.push(idx);
+                if state.toggle_favorite(idx) {
                     toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
                     notifications::push(
                         state,
@@ -252,6 +248,8 @@ pub fn product_card(
                         format!("{fav_name} · {fav_business}"),
                         NoticeKind::Favorite,
                     );
+                } else {
+                    toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
                 }
             })
             .child(icon(if favorite { &crate::icons::CHECK_ICON } else { &HEART_ICON }, 15.0).color(if favorite {

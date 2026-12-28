@@ -306,6 +306,25 @@ impl State {
         self.favorite_product_ids().iter().any(|favorite| favorite == &id)
     }
 
+    /// Toggles a favorite by stable product id (falling back to position for
+    /// local/offline products). Returns true when the product ends favorited.
+    pub fn toggle_favorite(&mut self, idx: usize) -> bool {
+        let stable_id = crate::catalog::remote_product(idx).map(|(id, _)| id);
+        let existing = self.favorites.iter().position(|saved| {
+            *saved == idx
+                || stable_id.as_deref().is_some_and(|id| {
+                    crate::catalog::remote_product(*saved).is_some_and(|(saved_id, _)| saved_id == id)
+                })
+        });
+        if let Some(pos) = existing {
+            self.favorites.remove(pos);
+            false
+        } else {
+            self.favorites.push(idx);
+            true
+        }
+    }
+
     /// Opens the product window and records the product in Recientes.
     pub fn open_product(&mut self, idx: usize) {
         if idx < catalog::products().len() {

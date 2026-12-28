@@ -1223,7 +1223,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         )
     };
 
-    let is_fav = s.favorites.contains(&view.idx);
+    let is_fav = s.is_favorite(view.idx);
     let fav_label = if is_fav {
         "Quitar de favoritos"
     } else {
@@ -1249,11 +1249,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                     return;
                 };
                 let idx = view.idx;
-                if let Some(pos) = state.favorites.iter().position(|f| *f == idx) {
-                    state.favorites.remove(pos);
-                    toasts::push(state, tx, "Quitado de favoritos", toasts::ToastKind::Info);
-                } else {
-                    state.favorites.push(idx);
+                if state.toggle_favorite(idx) {
                     toasts::push(
                         state,
                         tx,
