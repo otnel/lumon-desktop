@@ -147,12 +147,14 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         s.cart = vec![
             CartItem {
                 product_idx: 0,
+                product_id: String::new(),
                 qty: 2,
                 choices: Vec::new(),
                 unit_price: catalog::products()[0].price,
             },
             CartItem {
                 product_idx: 42,
+                product_id: String::new(),
                 qty: 1,
                 choices: vec![("Pollo".to_string(), 400)],
                 unit_price: catalog::products()[42].price + 400,
@@ -163,6 +165,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("payment", |s| {
         s.cart = vec![CartItem {
             product_idx: 0,
+            product_id: String::new(),
             qty: 1,
             choices: Vec::new(),
             unit_price: catalog::products()[0].price,
@@ -211,6 +214,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("tracking", |s| {
         let item = CartItem {
             product_idx: 0,
+            product_id: String::new(),
             qty: 1,
             choices: Vec::new(),
             unit_price: catalog::products()[0].price,
@@ -268,6 +272,7 @@ const SCENES: &[(&str, fn(&mut State))] = &[
         let product = &catalog::products()[0];
         let item = shop::CartItem {
             product_idx: 0,
+            product_id: String::new(),
             qty: 1,
             choices: Vec::new(),
             unit_price: product.price,
@@ -1078,6 +1083,7 @@ mod tests {
                 selected: 4,
                 cart: vec![shop::CartItem {
                     product_idx: 0,
+                    product_id: String::new(),
                     qty: 1,
                     choices: Vec::new(),
                     unit_price: catalog::products()[0].price,

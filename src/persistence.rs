@@ -197,7 +197,9 @@ pub fn encode(s: &State) -> String {
         .favorites
         .iter()
         .filter_map(|&idx| match idx.checked_sub(catalog::product_base()) {
-            None => Some(idx.to_string()),
+            None => catalog::remote_product(idx)
+                .map(|(id, _)| format!("product:{id}"))
+                .or_else(|| Some(idx.to_string())),
             Some(i) => s.local_product_ids.get(i).map(|id| format!("local:{id}")),
         })
         .collect::<Vec<_>>()
@@ -1057,7 +1059,11 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 let Ok(id) = raw.parse::<u32>() else { continue };
                 let Some(pos) = state.local_product_ids.iter().position(|&v| v == id) else { continue };
                 catalog::product_base() + pos
+            } else if let Some(raw) = token.strip_prefix("product:") {
+                let Some(idx) = catalog::product_index_by_id(raw) else { continue };
+                idx
             } else {
+                // Legacy numeric positional references from older prefs files.
                 let Ok(idx) = token.parse::<usize>() else { continue };
                 idx
             };
@@ -1197,6 +1203,18 @@ mod tests {
         assert!(!encode(&state).contains("negocio_business="));
         assert_eq!(state.favorites, vec![3, 7]);
         assert!(!state.onboarding, "no first_run key means no auto-open");
+    }
+
+    #[test]
+    fn stable_product_favorite_tokens_ignore_unknown_ids_and_keep_legacy_indices() {
+        let mut state = State::default();
+        apply_text(
+            &mut state,
+            "favorites=product:missing-product,3,product:,2\n",
+        );
+        assert_eq!(state.favorites, vec![3, 2]);
+        // Encoding without a live server catalog keeps legacy positions usable.
+        assert!(encode(&state).contains("favorites=3,2"));
     }
 
     #[test]

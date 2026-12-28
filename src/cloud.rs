@@ -3100,7 +3100,16 @@ fn apply_live_catalog_remap(
     };
     s.favorites.retain_mut(&mut remap);
     s.recent.retain_mut(&mut remap);
-    s.cart.retain_mut(|item| remap(&mut item.product_idx));
+    s.cart.retain_mut(|item| {
+        if !item.product_id.is_empty() {
+            if let Some(next) = crate::catalog::product_index_by_id(&item.product_id) {
+                item.product_idx = next;
+                return true;
+            }
+            return false;
+        }
+        remap(&mut item.product_idx)
+    });
     if let Some(view) = s.product_view.as_mut()
         && !remap(&mut view.idx)
     {
@@ -3112,7 +3121,12 @@ fn apply_live_catalog_remap(
         .chain(s.flow.iter_mut().filter_map(|f| f.order.as_mut()))
     {
         for item in &mut order.items {
-            if !remap(&mut item.product_idx) {
+            if !item.product_id.is_empty() {
+                match crate::catalog::product_index_by_id(&item.product_id) {
+                    Some(next) => item.product_idx = next,
+                    None => item.product_idx = usize::MAX,
+                }
+            } else if !remap(&mut item.product_idx) {
                 item.product_idx = usize::MAX;
             }
         }

@@ -161,6 +161,9 @@ impl ProductView {
 pub struct CartItem {
     /// Active catalog position. Historical lines use usize::MAX after removal.
     pub product_idx: usize,
+    /// Stable server product id when known; survives catalog reloads and is the
+    /// preferred identity for cart, orders and recommendations.
+    pub product_id: String,
     pub qty: u32,
     pub choices: Vec<(String, i64)>,
     pub unit_price: i64,
@@ -1185,6 +1188,9 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                         let unit = view.unit_price(product);
                         state.cart.push(CartItem {
                             product_idx: view.idx,
+                            product_id: catalog::remote_product(view.idx)
+                                .map(|(id, _)| id)
+                                .unwrap_or_default(),
                             qty: view.qty,
                             choices,
                             unit_price: unit,

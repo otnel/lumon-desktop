@@ -291,6 +291,9 @@ pub fn product_card(
                 } else {
                     state.cart.push(CartItem {
                         product_idx: idx,
+                        product_id: crate::catalog::remote_product(idx)
+                            .map(|(id, _)| id)
+                            .unwrap_or_default(),
                         qty: 1,
                         choices: Vec::new(),
                         unit_price: quick_price,

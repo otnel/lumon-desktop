@@ -86,6 +86,8 @@ pub struct ProductViewSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct CartItemSnapshot {
     pub product_idx: usize,
+    #[serde(default)]
+    pub product_id: String,
     pub qty: u32,
     pub choices: Vec<(String, i64)>,
     pub unit_price: i64,
@@ -192,6 +194,7 @@ fn payment_from_key(value: &str) -> Payment {
 fn cart_item_snapshot(item: &CartItem) -> CartItemSnapshot {
     CartItemSnapshot {
         product_idx: item.product_idx,
+        product_id: item.product_id.clone(),
         qty: item.qty,
         choices: item.choices.clone(),
         unit_price: item.unit_price,
@@ -199,8 +202,14 @@ fn cart_item_snapshot(item: &CartItem) -> CartItemSnapshot {
 }
 
 fn cart_item_from_snapshot(item: CartItemSnapshot) -> CartItem {
+    let product_idx = if item.product_id.is_empty() {
+        item.product_idx
+    } else {
+        catalog::product_index_by_id(&item.product_id).unwrap_or(usize::MAX)
+    };
     CartItem {
-        product_idx: item.product_idx,
+        product_idx,
+        product_id: item.product_id,
         qty: item.qty.max(1),
         choices: item.choices,
         unit_price: item.unit_price,
