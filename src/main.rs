@@ -3364,6 +3364,60 @@ mod tests {
     }
 
     #[test]
+    fn server_search_cursor_exposes_load_more_on_explore_and_home() {
+        catalog::set_live(
+            vec![catalog::RemoteBusinessInput {
+                id: "biz-cafe".into(),
+                name: "Cafe Central".into(),
+                city: "Costa Rica".into(),
+                category: "Comercios".into(),
+                prep_minutes: 15,
+                rating: 4.5,
+                rating_count: 10,
+                address: "Costa Rica".into(),
+                lat: 9.99,
+                lng: -83.03,
+                image_url: None,
+                is_open: Some(true),
+            }],
+            vec![catalog::RemoteProductInput {
+                id: "prod-cafe".into(),
+                business_id: "biz-cafe".into(),
+                name: "Cafe Negro".into(),
+                description: "Cafe de altura".into(),
+                price: 2500,
+                business: "Cafe Central".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            }],
+        );
+        let mut state = State {
+            selected: 1,
+            ..State::default()
+        };
+        state.search.replace_text("cafe");
+        state.cloud.catalog_search_active = Some("cafe".into());
+        state.cloud.catalog_search_cursor = Some("next-cursor".into());
+        state.cloud.catalog_search_ids = vec!["prod-cafe".into()];
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(
+            rt.find("explore-more").is_some(),
+            "server next cursor must expose load-more even when the page fits"
+        );
+        press(&mut rt, "explore-more");
+        assert_eq!(rt.state.explore_limit, 48);
+        press(&mut rt, "nav-0");
+        assert_eq!(rt.state.selected, 0);
+        assert!(rt.find("home-search-footer").is_some());
+        press(&mut rt, "home-search-more");
+        assert_eq!(rt.state.explore_limit, 72);
+        catalog::clear_live();
+    }
+
+    #[test]
     fn explore_price_filter_and_load_more() {
         let mut state = State::default();
         apply_scene("explore", &mut state);

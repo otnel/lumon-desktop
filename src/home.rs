@@ -91,6 +91,15 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
         if let Some(block) = search_businesses(s, &matched.visible, t) {
             results = results.child(block);
         }
+        if s.cloud.catalog_search_active.as_deref() == Some(s.search.text.trim())
+            && (s.cloud.catalog_search_cursor.is_some() || s.cloud.catalog_search_loading)
+        {
+            results = results.child(search_results_footer(
+                s,
+                matched.visible.len(),
+                t,
+            ));
+        }
         results.child(crate::cloud::discovery_footer(s, t))
     } else {
         // Default discovery order: search → compact hero → categories →
@@ -941,11 +950,44 @@ fn see_all_action(
 /// Bounded product section shared by the default home and search mode: true
 /// total in the count pill, adaptive card grid and a "Ver todos"
 /// hand-off that keeps the active query and filters.
+fn search_results_footer(s: &State, total: usize, t: &Tokens) -> El {
+    let loading = s.cloud.catalog_search_loading;
+    row()
+        .key("home-search-footer")
+        .w_full()
+        .center_y()
+        .justify_center()
+        .gap(12.0)
+        .child(crate::ui::count_text(
+            format!("{} resultados", product_count_label(total)),
+            t,
+        ))
+        .child(crate::ui::button(
+            "home-search-more",
+            if loading {
+                "Cargando..."
+            } else {
+                "Cargar más resultados"
+            },
+            None,
+            crate::ui::ButtonTone::Secondary,
+            crate::ui::ButtonSize::Compact,
+            loading.then_some("Cargando más resultados"),
+            t,
+            |state| {
+                state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
+                crate::cloud::request_next_catalog_page(state);
+            },
+        ))
+}
+
 fn products_section(s: &State, matches: &Matches, t: &Tokens) -> El {
     let visible = &matches.visible;
     let searching = !s.search.text.trim().is_empty();
     let filters_active = explore::has_product_filters(s);
-    let limit = if searching || filters_active {
+    let limit = if searching {
+        s.explore_limit.max(1)
+    } else if filters_active {
         HOME_PRODUCTS_FILTERED
     } else {
         HOME_PRODUCTS_DEFAULT

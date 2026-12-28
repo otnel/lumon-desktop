@@ -1645,31 +1645,49 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
     scroller = scroller.child(grid);
 
     let total = visible.len();
-    if total > shown {
+    let term = s.search.text.trim();
+    let active_search =
+        !term.is_empty() && s.cloud.catalog_search_active.as_deref() == Some(term);
+    let server_more = active_search && s.cloud.catalog_search_cursor.is_some();
+    let server_loading = active_search && s.cloud.catalog_search_loading;
+    if total > shown || server_more || server_loading {
         let next = (total - shown).min(PAGE_SIZE);
-        let footer = row()
+        let mut footer = row()
             .key("explore-footer")
             .w_full()
             .center_y()
             .justify_center()
             .gap(12.0)
-            .child(ui::count_text(format!("{shown} de {total}"), t))
-            .child(
-                ui::button(
-                    "explore-more",
-                    "Cargar más",
-                    None,
-                    ButtonTone::Secondary,
-                    ButtonSize::Compact,
-                    None,
-                    t,
-                    |state| {
-                        state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
-                        crate::cloud::request_next_catalog_page(state);
-                    },
-                )
-                .label(format!("Cargar {} más", product_count_label(next))),
-            );
+            .child(ui::count_text(
+                if total > shown {
+                    format!("{shown} de {total}")
+                } else {
+                    product_count_label(total)
+                },
+                t,
+            ));
+        if total > shown || server_more {
+            let label = if server_loading {
+                "Cargando...".to_string()
+            } else if total > shown {
+                format!("Cargar {} más", product_count_label(next))
+            } else {
+                "Cargar más resultados".to_string()
+            };
+            footer = footer.child(ui::button(
+                "explore-more",
+                label,
+                None,
+                ButtonTone::Secondary,
+                ButtonSize::Compact,
+                server_loading.then_some("Cargando más resultados"),
+                t,
+                |state| {
+                    state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
+                    crate::cloud::request_next_catalog_page(state);
+                },
+            ));
+        }
         results.child(scroller).child(footer)
     } else {
         results.child(scroller.child(crate::cloud::discovery_footer(s, t)))
