@@ -79,6 +79,7 @@ impl RuntimeFrames {
     }
 
     /// Blocks until the runtime delivers its first frame or `timeout` elapses.
+    #[allow(dead_code)]
     pub fn wait_first(&self, timeout: Duration) -> Option<FrameSnapshot> {
         let deadline = Instant::now() + timeout;
         let mut state = self.state.lock().ok()?;

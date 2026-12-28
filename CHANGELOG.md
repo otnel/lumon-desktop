@@ -32,8 +32,10 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   same window while keeping the signed-in session. The shell announces
   availability (`updateAvailable`), the real app prompt accepts it
   (`updateRequested`) and the legacy relaunch updater is disabled inside
-  shell-hosted runtimes; shell-side signed update staging and the session
-  vault remain follow-up work.
+  shell-hosted runtimes. Preparation is non-blocking: the shell advances the
+  snapshot/hello/ready stages from its event loop while the active generation
+  keeps rendering and accepting input. Shell-side signed update staging and the
+  session vault remain follow-up work.
 
 ## [0.2.2] - 2026-12-27
 

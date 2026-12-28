@@ -41,7 +41,7 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::compositor::ShellCompositor;
-use crate::frames::ViewState;
+use crate::frames::{FrameSnapshot, ViewState};
 use crate::runtime_proc::{RuntimeEvent, RuntimeHandle};
 
 /// Minimal state for the shell's own (empty) Rune surface; the compositor paints the runtime
@@ -57,6 +57,42 @@ fn shell_spec() -> AppSpec<ShellState> {
     AppSpec::new("LUMON", (1280.0, 800.0), ShellState::default, shell_view)
 }
 
+enum PrepStage {
+    AwaitSnapshot {
+        active_id: u64,
+        request_id: u64,
+        deadline: Instant,
+    },
+    WaitHello {
+        target: RuntimeHandle,
+        deadline: Instant,
+        snapshot: SnapshotEnvelope,
+        old_frame: FrameSnapshot,
+    },
+    WaitReady {
+        target: RuntimeHandle,
+        deadline: Instant,
+        old_frame: FrameSnapshot,
+    },
+}
+
+impl PrepStage {
+    fn deadline(&self) -> Instant {
+        match self {
+            Self::AwaitSnapshot { deadline, .. }
+            | Self::WaitHello { deadline, .. }
+            | Self::WaitReady { deadline, .. } => *deadline,
+        }
+    }
+
+    fn into_target(self) -> Option<RuntimeHandle> {
+        match self {
+            Self::AwaitSnapshot { .. } => None,
+            Self::WaitHello { target, .. } | Self::WaitReady { target, .. } => Some(target),
+        }
+    }
+}
+
 struct Host {
     // Field order matters: the layer host (and its surface) must drop before the window.
     ui: Option<LayerHost<ShellState>>,
@@ -66,8 +102,8 @@ struct Host {
     events_rx: Receiver<RuntimeEvent>,
     active: Option<RuntimeHandle>,
     pending: Option<RuntimeHandle>,
+    prep: Option<PrepStage>,
     lens_active: bool,
-    swapping: bool,
     swap_requested: bool,
     announce_update_on_ready: bool,
     update_announced: bool,
@@ -97,8 +133,8 @@ impl Host {
             events_rx,
             active: None,
             pending: None,
+            prep: None,
             lens_active: false,
-            swapping: false,
             swap_requested: false,
             announce_update_on_ready: std::env::var("LUMON_SPIKE_UPDATE_AVAILABLE")
                 .is_ok_and(|value| matches!(value.trim(), "1" | "true" | "yes")),
@@ -114,6 +150,7 @@ impl Host {
         }
     }
 
+    /// Blocking handshake used only for the initial cold-start runtime.
     fn wait_hello(&mut self, runtime_id: u64, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -167,7 +204,7 @@ impl Host {
         }
     }
 
-    /// Spawns a runtime, waits for its hello handshake and sends the current viewport size.
+    /// Spawns the cold-start runtime, waits for its hello handshake and sends the viewport size.
     fn spawn_runtime(&mut self, label: &str) -> Result<RuntimeHandle, String> {
         let handle = RuntimeHandle::spawn(label, self.events_tx.clone())?;
         if let Err(error) = self.wait_hello(handle.id, Duration::from_secs(12)) {
@@ -186,75 +223,12 @@ impl Host {
         Ok(handle)
     }
 
-    fn wait_snapshot(
-        &mut self,
-        runtime_id: u64,
-        request_id: u64,
-        timeout: Duration,
-    ) -> Result<SnapshotEnvelope, String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err("tiempo agotado esperando el snapshot".to_string());
-            };
-            match self.events_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
-                Ok(event) if event.runtime_id == runtime_id => match event.message {
-                    RuntimeMessage::Snapshot {
-                        request_id: got,
-                        snapshot,
-                    } if got == request_id => return Ok(snapshot),
-                    RuntimeMessage::Error { message } => return Err(message),
-                    other => eprintln!("[shell] runtime {runtime_id}: mensaje ignorado durante snapshot: {other:?}"),
-                },
-                Ok(event) => self.handle_background_event(&event),
-                Err(RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err("tiempo agotado esperando el snapshot".to_string());
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("canal de eventos del runtime cerrado".to_string());
-                }
-            }
-        }
-    }
-
-    /// Waits for the replacement runtime to report that its first content-ready
-    /// post-restore frame has been emitted.
-    fn wait_ready(&mut self, runtime_id: u64, timeout: Duration) -> Result<(), String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err("tiempo agotado esperando ready del runtime".to_string());
-            };
-            match self
-                .events_rx
-                .recv_timeout(remaining.min(Duration::from_millis(200)))
-            {
-                Ok(event) if event.runtime_id == runtime_id => match event.message {
-                    RuntimeMessage::Ready => return Ok(()),
-                    RuntimeMessage::Error { message } => return Err(message),
-                    other => eprintln!(
-                        "[shell] runtime {runtime_id}: mensaje ignorado durante ready: {other:?}"
-                    ),
-                },
-                Ok(event) => self.handle_background_event(&event),
-                Err(RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err("tiempo agotado esperando ready del runtime".to_string());
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("canal de eventos del runtime cerrado".to_string());
-                }
-            }
-        }
-    }
-
-    /// Starts a new runtime generation, restores the active snapshot and begins the update lens.
-    /// The active runtime keeps running and keeps its frame on screen during preparation.
-    fn begin_update(&mut self) {
-        if self.swapping || self.lens_active {
+    /// Begins a non-blocking update: asks the active runtime for a snapshot and returns
+    /// immediately. The active runtime keeps rendering and accepting input while the next
+    /// generation starts, restores and warms up on its own; `handle_runtime_event` advances
+    /// the preparation state machine.
+    fn request_update(&mut self) {
+        if self.lens_active || self.prep.is_some() {
             return;
         }
         let Some(active) = self.active.as_ref() else {
@@ -267,77 +241,257 @@ impl Host {
             eprintln!("[shell] no se pudo pedir el snapshot: {error}");
             return;
         }
-        let snapshot = match self.wait_snapshot(active_id, request_id, Duration::from_secs(5)) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                eprintln!("[shell] snapshot fallido, se mantiene la generación activa: {error}");
-                return;
-            }
-        };
-        let old_frame = match self
-            .active
-            .as_ref()
-            .and_then(|runtime| runtime.frames.latest())
-            .map(|latest| latest.frame)
-        {
-            Some(frame) => frame,
-            None => {
-                eprintln!("[shell] la generación activa no tiene frame que congelar");
-                return;
-            }
-        };
+        self.prep = Some(PrepStage::AwaitSnapshot {
+            active_id,
+            request_id,
+            deadline: Instant::now() + Duration::from_secs(5),
+        });
+    }
 
-        self.swapping = true;
-        let new_generation = self.generation + 1;
-        let label = format!("v{new_generation}");
-        eprintln!("[shell] preparando la generación {label} en paralelo…");
-        let prepared = Instant::now();
-        let target = match self.spawn_runtime(&label) {
-            Ok(target) => target,
-            Err(error) => {
-                eprintln!("[shell] no se pudo iniciar la nueva generación: {error}");
-                self.swapping = false;
-                return;
+    fn abort_prep(&mut self, reason: &str) {
+        if let Some(stage) = self.prep.take() {
+            if let Some(target) = stage.into_target() {
+                target.retire();
             }
-        };
-        if let Err(error) = target.send(&ShellMessage::Restore { snapshot }) {
-            eprintln!("[shell] no se pudo restaurar el snapshot: {error}");
-            target.retire();
-            self.swapping = false;
-            return;
+            eprintln!("[shell] preparación cancelada: {reason}");
         }
-        if let Err(error) = target.send(&ShellMessage::Start) {
-            eprintln!("[shell] no se pudo activar la nueva generación: {error}");
-            target.retire();
-            self.swapping = false;
-            return;
+    }
+
+    fn check_prep_timeout(&mut self) {
+        if self
+            .prep
+            .as_ref()
+            .is_some_and(|stage| Instant::now() >= stage.deadline())
+        {
+            self.abort_prep("tiempo agotado");
         }
-        if let Err(error) = self.wait_ready(target.id, Duration::from_secs(12)) {
-            eprintln!("[shell] la nueva generación no quedó lista ({error}); se descarta");
-            target.retire();
-            self.swapping = false;
-            return;
+    }
+
+    fn handle_runtime_event(&mut self, event: RuntimeEvent) {
+        let active_id = self.active.as_ref().map(|active| active.id);
+        let message = event.message.clone();
+
+        if let Some(stage) = self.prep.take() {
+            match stage {
+                PrepStage::AwaitSnapshot {
+                    active_id: wait_id,
+                    request_id,
+                    deadline,
+                } => {
+                    if event.runtime_id == wait_id {
+                        match &message {
+                            RuntimeMessage::Snapshot {
+                                request_id: got,
+                                snapshot,
+                            } if *got == request_id => {
+                                let Some(old_frame) = self
+                                    .active
+                                    .as_ref()
+                                    .and_then(|active| active.frames.latest())
+                                    .map(|latest| latest.frame)
+                                else {
+                                    eprintln!(
+                                        "[shell] la generación activa no tiene frame que congelar"
+                                    );
+                                    return;
+                                };
+                                let label = format!("v{}", self.generation + 1);
+                                eprintln!("[shell] preparando la generación {label} en paralelo…");
+                                match RuntimeHandle::spawn(&label, self.events_tx.clone()) {
+                                    Ok(target) => {
+                                        self.prep = Some(PrepStage::WaitHello {
+                                            target,
+                                            deadline: Instant::now() + Duration::from_secs(12),
+                                            snapshot: snapshot.clone(),
+                                            old_frame,
+                                        });
+                                    }
+                                    Err(error) => {
+                                        eprintln!(
+                                            "[shell] no se pudo iniciar la nueva generación: {error}"
+                                        );
+                                    }
+                                }
+                                return;
+                            }
+                            RuntimeMessage::Error { message } => {
+                                eprintln!("[shell] snapshot fallido: {message}");
+                                return;
+                            }
+                            _ => {
+                                self.prep = Some(PrepStage::AwaitSnapshot {
+                                    active_id: wait_id,
+                                    request_id,
+                                    deadline,
+                                });
+                            }
+                        }
+                    } else {
+                        self.prep = Some(stage);
+                    }
+                }
+                PrepStage::WaitHello {
+                    target,
+                    deadline,
+                    snapshot,
+                    old_frame,
+                } => {
+                    if event.runtime_id == target.id {
+                        match &message {
+                            RuntimeMessage::Hello { protocol, .. } => {
+                                if *protocol != PROTOCOL_VERSION {
+                                    eprintln!(
+                                        "[shell] protocolo incompatible: shell {PROTOCOL_VERSION}, runtime {protocol}"
+                                    );
+                                    target.retire();
+                                    return;
+                                }
+                                let (width, height) = self.logical_size;
+                                let configured = target
+                                    .send(&ShellMessage::Resize {
+                                        width,
+                                        height,
+                                        scale: self.scale,
+                                    })
+                                    .and_then(|_| {
+                                        target.send(&ShellMessage::Restore {
+                                            snapshot: snapshot.clone(),
+                                        })
+                                    })
+                                    .and_then(|_| target.send(&ShellMessage::Start));
+                                match configured {
+                                    Ok(()) => {
+                                        self.prep = Some(PrepStage::WaitReady {
+                                            target,
+                                            deadline: Instant::now() + Duration::from_secs(12),
+                                            old_frame,
+                                        });
+                                    }
+                                    Err(error) => {
+                                        eprintln!(
+                                            "[shell] no se pudo configurar la nueva generación: {error}"
+                                        );
+                                        target.retire();
+                                    }
+                                }
+                                return;
+                            }
+                            RuntimeMessage::Error { message } => {
+                                eprintln!("[shell] la nueva generación falló: {message}");
+                                target.retire();
+                                return;
+                            }
+                            _ => {
+                                self.prep = Some(PrepStage::WaitHello {
+                                    target,
+                                    deadline,
+                                    snapshot,
+                                    old_frame,
+                                });
+                            }
+                        }
+                    } else {
+                        self.prep = Some(PrepStage::WaitHello {
+                            target,
+                            deadline,
+                            snapshot,
+                            old_frame,
+                        });
+                    }
+                }
+                PrepStage::WaitReady {
+                    target,
+                    deadline,
+                    old_frame,
+                } => {
+                    if event.runtime_id == target.id {
+                        match &message {
+                            RuntimeMessage::Ready => {
+                                let Some(new_frame) =
+                                    target.frames.latest().map(|latest| latest.frame)
+                                else {
+                                    eprintln!(
+                                        "[shell] la nueva generación no entregó su primer frame; se descarta"
+                                    );
+                                    target.retire();
+                                    return;
+                                };
+                                if let Ok(generation) =
+                                    target.label.trim_start_matches('v').parse::<u32>()
+                                {
+                                    self.generation = generation;
+                                }
+                                eprintln!(
+                                    "[shell] nueva generación {} lista; iniciando lente",
+                                    target.label
+                                );
+                                self.view.start_lens(old_frame, new_frame);
+                                self.pending = Some(target);
+                                self.lens_active = true;
+                                return;
+                            }
+                            RuntimeMessage::Error { message } => {
+                                eprintln!("[shell] la nueva generación falló: {message}");
+                                target.retire();
+                                return;
+                            }
+                            _ => {
+                                self.prep = Some(PrepStage::WaitReady {
+                                    target,
+                                    deadline,
+                                    old_frame,
+                                });
+                            }
+                        }
+                    } else {
+                        self.prep = Some(PrepStage::WaitReady {
+                            target,
+                            deadline,
+                            old_frame,
+                        });
+                    }
+                }
+            }
         }
-        let new_frame = target
-            .frames
-            .latest()
-            .map(|latest| latest.frame)
-            .or_else(|| target.frames.wait_first(Duration::from_secs(2)));
-        let Some(new_frame) = new_frame else {
-            eprintln!("[shell] la nueva generación no entregó su primer frame; se descarta");
-            target.retire();
-            self.swapping = false;
-            return;
-        };
-        eprintln!(
-            "[shell] nueva generación lista en {:.0} ms; iniciando lente",
-            prepared.elapsed().as_secs_f64() * 1000.0
-        );
-        self.view.start_lens(old_frame, new_frame);
-        self.pending = Some(target);
-        self.generation = new_generation;
-        self.lens_active = true;
-        self.swapping = false;
+
+        // Events not consumed by preparation belong to the active runtime (or stray targets).
+        if Some(event.runtime_id) == active_id {
+            match event.message {
+                RuntimeMessage::Ready => {
+                    if self.announce_update_on_ready && !self.update_announced {
+                        if let Some(active) = self.active.as_ref() {
+                            if active
+                                .send(&ShellMessage::UpdateAvailable { available: true })
+                                .is_ok()
+                            {
+                                self.update_announced = true;
+                                eprintln!("[shell] actualización disponible anunciada al runtime");
+                            }
+                        }
+                    }
+                }
+                RuntimeMessage::UpdateRequested => {
+                    eprintln!("[shell] el runtime pidió actualizar");
+                    self.swap_requested = true;
+                }
+                RuntimeMessage::Error { message } => {
+                    if message != "el canal del runtime se cerró" {
+                        eprintln!("[shell] runtime {}: {message}", event.runtime_id);
+                    }
+                }
+                _ => {}
+            }
+        } else if let RuntimeMessage::Error { message } = &event.message {
+            if message != "el canal del runtime se cerró" {
+                eprintln!("[shell] runtime {}: {message}", event.runtime_id);
+            }
+        }
+    }
+
+    fn drain_events(&mut self) {
+        while let Ok(event) = self.events_rx.try_recv() {
+            self.handle_runtime_event(event);
+        }
     }
 
     fn finish_lens_if_due(&mut self) {
@@ -378,18 +532,32 @@ impl Host {
         if let Some(pending) = self.pending.as_ref() {
             let _ = pending.send(&resize);
         }
+        if let Some(target) = self.prep.as_ref().and_then(|stage| match stage {
+            PrepStage::WaitHello { target, .. } | PrepStage::WaitReady { target, .. } => {
+                Some(target)
+            }
+            PrepStage::AwaitSnapshot { .. } => None,
+        }) {
+            let _ = target.send(&resize);
+        }
     }
 
     fn forward_input(&self, event: InputEvent) {
-        if self.lens_active || self.swapping {
+        if self.lens_active {
             return;
         }
+        // During non-blocking preparation input still goes to the visible active runtime.
         if let Some(active) = self.active.as_ref() {
             let _ = active.send(&ShellMessage::Input { event });
         }
     }
 
     fn shutdown(&mut self) {
+        if let Some(stage) = self.prep.take() {
+            if let Some(target) = stage.into_target() {
+                target.retire();
+            }
+        }
         if let Some(pending) = self.pending.take() {
             pending.retire();
         }
@@ -397,47 +565,7 @@ impl Host {
             active.retire();
         }
     }
-
-    fn drain_events(&mut self) {
-        let active_id = self.active.as_ref().map(|active| active.id);
-        while let Ok(event) = self.events_rx.try_recv() {
-            if Some(event.runtime_id) != active_id {
-                if let RuntimeMessage::Error { message } = &event.message {
-                    if message != "el canal del runtime se cerró" {
-                        eprintln!("[shell] runtime {}: {message}", event.runtime_id);
-                    }
-                }
-                continue;
-            }
-            match event.message {
-                RuntimeMessage::Ready => {
-                    if self.announce_update_on_ready && !self.update_announced {
-                        if let Some(active) = self.active.as_ref() {
-                            if active
-                                .send(&ShellMessage::UpdateAvailable { available: true })
-                                .is_ok()
-                            {
-                                self.update_announced = true;
-                                eprintln!("[shell] actualización disponible anunciada al runtime");
-                            }
-                        }
-                    }
-                }
-                RuntimeMessage::UpdateRequested => {
-                    eprintln!("[shell] el runtime pidió actualizar");
-                    self.swap_requested = true;
-                }
-                RuntimeMessage::Error { message } => {
-                    if message != "el canal del runtime se cerró" {
-                        eprintln!("[shell] runtime {}: {message}", event.runtime_id);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }
-
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.ui.is_some() {
@@ -611,6 +739,7 @@ impl ApplicationHandler for Host {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         self.drain_events();
+        self.check_prep_timeout();
 
         if let Some(at) = self.auto_swap_at {
             if Instant::now() >= at {
@@ -620,7 +749,7 @@ impl ApplicationHandler for Host {
         }
         if self.swap_requested {
             self.swap_requested = false;
-            self.begin_update();
+            self.request_update();
         }
         self.finish_lens_if_due();
 

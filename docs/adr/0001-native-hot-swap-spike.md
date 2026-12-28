@@ -103,10 +103,11 @@ runtime becomes live. The window, its handle and its process never change.
   manifest v2 + version store/rollback + real update staging/trigger,
   custom titlebar drag/resize/minimize/close hit-testing (the shell currently
   keeps OS decorations), IME composition/clipboard/accessibility/drag-drop
-  bridges, GPU-device-loss recovery, runtime crash auto-restart, async
-  preparation (the current `begin_update` blocks the shell loop while the next
-  runtime loads), and stable product/business IDs in snapshots instead of
-  catalog indices.
+  bridges, GPU-device-loss recovery, runtime crash auto-restart, and stable
+  product/business IDs in snapshots instead of catalog indices. (Runtime
+  preparation is now non-blocking: the shell advances `AwaitSnapshot → WaitHello
+  → WaitReady` from its event loop while the active generation keeps rendering
+  and accepting input; only during the 1.7 s lens is input paused.)
 - **Migration release:** existing 0.2.2 clients understand only manifest
   schema 1 and relaunch on update. One bridge release must move them to the
   new layout; subsequent app updates no longer close the window.
