@@ -89,6 +89,16 @@ pub enum CloudEvent {
         businesses: Vec<crate::catalog::RemoteBusinessInput>,
         products: Vec<crate::catalog::RemoteProductInput>,
     },
+    CatalogSearchResults {
+        generation: u64,
+        query: String,
+        businesses: Vec<crate::catalog::RemoteBusinessInput>,
+        products: Vec<crate::catalog::RemoteProductInput>,
+        next_cursor: Option<String>,
+    },
+    CatalogSearchUnavailable {
+        generation: u64,
+    },
     CatalogUnavailable,
     PromotionOffers(Vec<DiscoveryOffer>),
     Personalization {
@@ -341,6 +351,17 @@ pub struct CloudState {
     pub catalog_page_loading: bool,
     pub catalog_businesses: Vec<crate::catalog::RemoteBusinessInput>,
     pub catalog_products: Vec<crate::catalog::RemoteProductInput>,
+    /// Server-side catalog search state. Inputs are debounced, older
+    /// generations are discarded, and results page through `products.list`
+    /// cursors independently from the base catalog feed.
+    pub catalog_search_generation: u64,
+    pub catalog_search_scheduled: Option<String>,
+    pub catalog_search_debounce: Option<Instant>,
+    pub catalog_search_query: Option<String>,
+    pub catalog_search_active: Option<String>,
+    pub catalog_search_ids: Vec<String>,
+    pub catalog_search_cursor: Option<String>,
+    pub catalog_search_loading: bool,
     pub personalization_loaded: bool,
     pub personalization_loading: bool,
     pub recommendations: Vec<String>,
@@ -382,6 +403,14 @@ impl Default for CloudState {
             catalog_page_loading: false,
             catalog_businesses: Vec::new(),
             catalog_products: Vec::new(),
+            catalog_search_generation: 0,
+            catalog_search_scheduled: None,
+            catalog_search_debounce: None,
+            catalog_search_query: None,
+            catalog_search_active: None,
+            catalog_search_ids: Vec::new(),
+            catalog_search_cursor: None,
+            catalog_search_loading: false,
             personalization_loaded: false,
             personalization_loading: false,
             recommendations: Vec::new(),
@@ -1623,7 +1652,122 @@ pub fn clear_personalization_data(state: &mut State) {
 
 /// Debounced search/filter change: cancels an in-flight page request by
 /// advancing the generation, then asks for the next catalog page if available.
+const CATALOG_SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
+const CATALOG_SEARCH_PAGE_SIZE: usize = 50;
+
+/// Schedules a debounced server search. Repeated calls for the same query
+/// (filters, submit) do not restart the timer; a new query cancels any
+/// in-flight search generation immediately.
+fn schedule_catalog_search(state: &mut State, query: String) {
+    let cloud = &mut state.cloud;
+    if cloud.catalog_search_active.as_deref() == Some(query.as_str())
+        || cloud.catalog_search_scheduled.as_deref() == Some(query.as_str())
+        || (cloud.catalog_search_loading
+            && cloud.catalog_search_query.as_deref() == Some(query.as_str()))
+    {
+        return;
+    }
+    cloud.catalog_search_generation = cloud.catalog_search_generation.wrapping_add(1);
+    cloud.catalog_search_scheduled = Some(query);
+    cloud.catalog_search_debounce = Instant::now().checked_add(CATALOG_SEARCH_DEBOUNCE);
+    cloud.catalog_search_query = None;
+    cloud.catalog_search_active = None;
+    cloud.catalog_search_ids.clear();
+    cloud.catalog_search_cursor = None;
+    cloud.catalog_search_loading = false;
+}
+
+fn cancel_catalog_search(state: &mut State) {
+    let cloud = &mut state.cloud;
+    cloud.catalog_search_scheduled = None;
+    cloud.catalog_search_debounce = None;
+    cloud.catalog_search_query = None;
+    cloud.catalog_search_generation = cloud.catalog_search_generation.wrapping_add(1);
+    cloud.catalog_search_active = None;
+    cloud.catalog_search_ids.clear();
+    cloud.catalog_search_cursor = None;
+    cloud.catalog_search_loading = false;
+}
+
+fn start_catalog_search(state: &mut State, query: String) {
+    let token = state.cloud.token.clone();
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    let generation = state.cloud.catalog_search_generation;
+    state.cloud.catalog_search_query = Some(query.clone());
+    state.cloud.catalog_search_active = None;
+    state.cloud.catalog_search_ids.clear();
+    state.cloud.catalog_search_cursor = None;
+    state.cloud.catalog_search_loading = true;
+    thread::spawn(move || {
+        let loaded = http_client()
+            .map(|client| {
+                fetch_catalog_search_page(
+                    &client,
+                    &base,
+                    token.as_deref(),
+                    &tx,
+                    &query,
+                    None,
+                    generation,
+                )
+            })
+            .unwrap_or(false);
+        if !loaded {
+            send_event(&tx, CloudEvent::CatalogSearchUnavailable { generation });
+        }
+    });
+}
+
+fn request_next_catalog_search_page(state: &mut State) {
+    if state.cloud.catalog_search_loading {
+        return;
+    }
+    let query = state.search.text.trim().to_owned();
+    if query.is_empty() || state.cloud.catalog_search_active.as_deref() != Some(query.as_str()) {
+        return;
+    }
+    let Some(cursor) = state.cloud.catalog_search_cursor.clone() else {
+        return;
+    };
+    let token = state.cloud.token.clone();
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    let generation = state.cloud.catalog_search_generation;
+    state.cloud.catalog_search_loading = true;
+    state.cloud.catalog_search_query = Some(query.clone());
+    thread::spawn(move || {
+        let loaded = http_client()
+            .map(|client| {
+                fetch_catalog_search_page(
+                    &client,
+                    &base,
+                    token.as_deref(),
+                    &tx,
+                    &query,
+                    Some(&cursor),
+                    generation,
+                )
+            })
+            .unwrap_or(false);
+        if !loaded {
+            send_event(&tx, CloudEvent::CatalogSearchUnavailable { generation });
+        }
+    });
+}
+
+/// Search/filter change on Inicio/Explorar. A non-empty query schedules a
+/// debounced server search and cancels an in-flight search page; an empty
+/// query returns to the base catalog feed and its cursor pagination.
 pub fn refresh_catalog_page_now(state: &mut State) {
+    let query = state.search.text.trim().to_owned();
+    if !query.is_empty() {
+        if state.cloud.enabled {
+            schedule_catalog_search(state, query);
+        }
+        return;
+    }
+    cancel_catalog_search(state);
     if state.cloud.catalog_page_loading {
         state.cloud.catalog_generation = state.cloud.catalog_generation.wrapping_add(1);
         state.cloud.catalog_page_loading = false;
@@ -1635,6 +1779,12 @@ pub fn refresh_catalog_page_now(state: &mut State) {
 /// Debounced by `catalog_page_loading`; stale responses are rejected by the
 /// catalog generation in `poll`.
 pub fn request_next_catalog_page(state: &mut State) {
+    if !state.search.text.trim().is_empty() {
+        if state.cloud.enabled {
+            request_next_catalog_search_page(state);
+        }
+        return;
+    }
     if state.cloud.catalog_page_loading || state.cloud.catalog_loading {
         return;
     }
@@ -2987,6 +3137,216 @@ fn collect_live_product_page(
     page.get("nextCursor")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// Fetch one server-ranked page of global product search from `products.list`
+/// (cursor paginated). Product cards carry the seller summary; details are
+/// resolved through `products.byId` with a card-backed fallback so a sparse
+/// page still renders.
+fn fetch_catalog_search_page(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    tx: &Sender<CloudEvent>,
+    query: &str,
+    start_cursor: Option<&str>,
+    generation: u64,
+) -> bool {
+    let mut input = json!({
+        "search": query,
+        "limit": CATALOG_SEARCH_PAGE_SIZE,
+        "sort": "relevance",
+        "sortDirection": "desc",
+    });
+    if let Some(cursor) = start_cursor {
+        input["cursor"] = json!(cursor);
+    }
+    let Ok(page) = trpc_query_value(client, base, token, "products.list", Some(&input)) else {
+        return false;
+    };
+    let next_cursor = page
+        .get("nextCursor")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let items = page
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut businesses: Vec<crate::catalog::RemoteBusinessInput> = Vec::new();
+    let mut seeds: Vec<LiveProductSeed> = Vec::new();
+    let mut fallback_products: Vec<crate::catalog::RemoteProductInput> = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
+    for card in &items {
+        let Some(product_id) = card.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(title) = card
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let seller = card.get("seller");
+        let business_id = seller
+            .and_then(|value| value.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let business_name = seller
+            .and_then(|value| value.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Comercio");
+        let logo_url = seller
+            .and_then(|value| value.get("logoUrl"))
+            .and_then(Value::as_str)
+            .and_then(|raw| media_url(base, raw));
+        let seller_rating = seller
+            .and_then(|value| value.get("rating"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let prep_minutes = card
+            .get("prepTimeMinutes")
+            .and_then(Value::as_u64)
+            .unwrap_or(25)
+            .clamp(5, 180) as u32;
+        if !business_id.is_empty() && !businesses.iter().any(|item| item.id == business_id) {
+            if let Some(logo) = logo_url.as_ref() {
+                urls.push(logo.clone());
+            }
+            businesses.push(crate::catalog::RemoteBusinessInput {
+                id: business_id.to_string(),
+                name: business_name.to_string(),
+                city: "Costa Rica".to_string(),
+                category: "Comercios".to_string(),
+                prep_minutes,
+                rating: seller_rating,
+                rating_count: 0,
+                address: "Costa Rica".to_string(),
+                lat: 9.9907,
+                lng: -83.0359,
+                image_url: logo_url.clone(),
+                is_open: None,
+            });
+        }
+        let image = card
+            .get("imageUrl")
+            .and_then(Value::as_str)
+            .and_then(|raw| media_url(base, raw));
+        let fallback_image = image
+            .clone()
+            .or_else(|| logo_url.clone())
+            .unwrap_or_default();
+        if !fallback_image.is_empty() {
+            urls.push(fallback_image.clone());
+        }
+        let price = card
+            .get("priceMinor")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0);
+        fallback_products.push(crate::catalog::RemoteProductInput {
+            id: product_id.to_string(),
+            business_id: business_id.to_string(),
+            name: title.to_string(),
+            description: card
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            price,
+            business: business_name.to_string(),
+            category: "Comercios".to_string(),
+            sector: "Comercios".to_string(),
+            options: Vec::new(),
+            image_url: image.or_else(|| logo_url.clone()),
+        });
+        seeds.push(LiveProductSeed {
+            id: product_id.to_string(),
+            business: business_name.to_string(),
+            business_category: "Comercios".to_string(),
+            fallback_image,
+        });
+    }
+    if seeds.is_empty() {
+        send_event(
+            tx,
+            CloudEvent::CatalogSearchResults {
+                generation,
+                query: query.to_string(),
+                businesses,
+                products: Vec::new(),
+                next_cursor,
+            },
+        );
+        return true;
+    }
+    let detail_inputs: Vec<Value> = seeds
+        .iter()
+        .map(|seed| json!({ "id": seed.id }))
+        .collect();
+    let mut details: Vec<Option<Value>> = vec![None; seeds.len()];
+    for (chunk_index, chunk) in detail_inputs.chunks(20).enumerate() {
+        let start = chunk_index * 20;
+        match trpc_query_batch(client, base, token, "products.byId", chunk) {
+            Ok(values) => {
+                for (offset, value) in values.into_iter().enumerate() {
+                    if let Some(slot) = details.get_mut(start + offset) {
+                        *slot = value;
+                    }
+                }
+            }
+            Err(_) => {
+                for index in start..(start + chunk.len()).min(detail_inputs.len()) {
+                    if let Ok(value) =
+                        trpc_query_value(client, base, token, "products.byId", Some(&detail_inputs[index]))
+                    {
+                        details[index] = Some(value);
+                    }
+                }
+            }
+        }
+    }
+    let products: Vec<crate::catalog::RemoteProductInput> = seeds
+        .iter()
+        .zip(fallback_products)
+        .enumerate()
+        .filter_map(|(index, (seed, fallback))| {
+            details[index]
+                .as_ref()
+                .and_then(|detail| {
+                    live_product_from_detail(
+                        &seed.business,
+                        &seed.business_category,
+                        &seed.fallback_image,
+                        base,
+                        detail,
+                    )
+                })
+                .or(Some(fallback))
+        })
+        .collect();
+    let mut all_urls = urls;
+    for product in &products {
+        if let Some(url) = product.image_url.as_ref() {
+            all_urls.push(url.clone());
+        }
+    }
+    download_images(client, base, token, tx, &all_urls, 80);
+    send_event(
+        tx,
+        CloudEvent::CatalogSearchResults {
+            generation,
+            query: query.to_string(),
+            businesses,
+            products,
+            next_cursor,
+        },
+    );
+    true
 }
 
 fn fetch_live_catalog(
@@ -4711,6 +5071,62 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     request_merchant(s);
                 }
             }
+            CloudEvent::CatalogSearchResults {
+                generation,
+                query,
+                businesses,
+                products,
+                next_cursor,
+            } => {
+                if generation != s.cloud.catalog_search_generation {
+                    continue;
+                }
+                if s.search.text.trim() != query {
+                    s.cloud.catalog_search_loading = false;
+                    s.cloud.catalog_search_query = None;
+                    continue;
+                }
+                s.cloud.catalog_search_loading = false;
+                s.cloud.catalog_search_query = None;
+                s.cloud.catalog_search_active = Some(query);
+                s.cloud.catalog_search_cursor = next_cursor;
+                for product in &products {
+                    if !product.id.is_empty()
+                        && !s.cloud.catalog_search_ids.iter().any(|id| id == &product.id)
+                    {
+                        s.cloud.catalog_search_ids.push(product.id.clone());
+                    }
+                }
+                if businesses.is_empty() && products.is_empty() {
+                    continue;
+                }
+                for business in businesses {
+                    if !business.id.is_empty()
+                        && !s.cloud.catalog_businesses.iter().any(|item| item.id == business.id)
+                    {
+                        s.cloud.catalog_businesses.push(business);
+                    }
+                }
+                for product in products {
+                    if !product.id.is_empty()
+                        && !s.cloud.catalog_products.iter().any(|item| item.id == product.id)
+                    {
+                        s.cloud.catalog_products.push(product);
+                    }
+                }
+                let merged_businesses = s.cloud.catalog_businesses.clone();
+                let merged_products = s.cloud.catalog_products.clone();
+                if !apply_remote_catalog(s, merged_businesses, merged_products) {
+                    continue;
+                }
+            }
+            CloudEvent::CatalogSearchUnavailable { generation } => {
+                if generation != s.cloud.catalog_search_generation {
+                    continue;
+                }
+                s.cloud.catalog_search_loading = false;
+                s.cloud.catalog_search_query = None;
+            }
             CloudEvent::CatalogUnavailable => {
                 s.cloud.catalog_loading = false;
                 s.cloud.catalog_page_loading = false;
@@ -5036,6 +5452,20 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
     }
+    if let Some(deadline) = s.cloud.catalog_search_debounce {
+        let now = Instant::now();
+        if now >= deadline {
+            s.cloud.catalog_search_debounce = None;
+            let scheduled = s.cloud.catalog_search_scheduled.take();
+            let query = s.search.text.trim().to_owned();
+            if scheduled.as_deref() == Some(query.as_str()) && !query.is_empty() {
+                start_catalog_search(s, query);
+                changed = true;
+            }
+        } else {
+            tx.wake_after(deadline.saturating_duration_since(now));
+        }
+    }
     if s.cloud.tile_inflight > 0 {
         tx.wake_after(Duration::from_millis(16));
     } else if !s.cloud.tile_failures.is_empty() {
@@ -5092,6 +5522,105 @@ mod tests {
         let _ = poll(&mut state, &mut tx);
         assert_eq!(state.cloud.catalog_cursor.as_deref(), Some("next-cursor"));
         assert!(!state.cloud.catalog_loading);
+    }
+
+    #[test]
+    fn catalog_search_debounces_and_ignores_stale_generations() {
+        fn search_product(id: &str, name: &str) -> crate::catalog::RemoteProductInput {
+            crate::catalog::RemoteProductInput {
+                id: id.into(),
+                business_id: "biz-cafe".into(),
+                name: name.into(),
+                description: "Cafe de altura".into(),
+                price: 2500,
+                business: "Cafe Central".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            }
+        }
+        let mut state = State::default();
+        state.cloud.enabled = true;
+        state.search.replace_text("pan");
+        refresh_catalog_page_now(&mut state);
+        let first_generation = state.cloud.catalog_search_generation;
+        let first_deadline = state.cloud.catalog_search_debounce;
+        assert_eq!(state.cloud.catalog_search_scheduled.as_deref(), Some("pan"));
+        assert!(first_deadline.is_some());
+        assert!(state.cloud.catalog_search_active.is_none());
+        refresh_catalog_page_now(&mut state);
+        assert_eq!(state.cloud.catalog_search_generation, first_generation);
+        assert_eq!(state.cloud.catalog_search_debounce, first_deadline);
+
+        state.search.replace_text("panaderia");
+        refresh_catalog_page_now(&mut state);
+        let generation = state.cloud.catalog_search_generation;
+        assert!(generation > first_generation);
+        assert_eq!(
+            state.cloud.catalog_search_scheduled.as_deref(),
+            Some("panaderia")
+        );
+
+        let mut tx = rune::Tx::default();
+        state
+            .cloud
+            .tx
+            .send(CloudEvent::CatalogSearchResults {
+                generation: first_generation,
+                query: "pan".into(),
+                businesses: Vec::new(),
+                products: vec![search_product("stale-product", "Pan viejo")],
+                next_cursor: Some("stale".into()),
+            })
+            .unwrap();
+        let _ = poll(&mut state, &mut tx);
+        assert!(state.cloud.catalog_search_active.is_none());
+        assert!(state.cloud.catalog_search_ids.is_empty());
+        assert!(state.cloud.catalog_search_cursor.is_none());
+
+        state
+            .cloud
+            .tx
+            .send(CloudEvent::CatalogSearchResults {
+                generation,
+                query: "panaderia".into(),
+                businesses: vec![crate::catalog::RemoteBusinessInput {
+                    id: "biz-cafe".into(),
+                    name: "Cafe Central".into(),
+                    city: "Costa Rica".into(),
+                    category: "Comercios".into(),
+                    prep_minutes: 15,
+                    rating: 4.5,
+                    rating_count: 10,
+                    address: "Costa Rica".into(),
+                    lat: 9.99,
+                    lng: -83.03,
+                    image_url: None,
+                    is_open: Some(true),
+                }],
+                products: vec![search_product("prod-cafe", "Cafe Negro")],
+                next_cursor: Some("next-page".into()),
+            })
+            .unwrap();
+        let _ = poll(&mut state, &mut tx);
+        assert_eq!(
+            state.cloud.catalog_search_active.as_deref(),
+            Some("panaderia")
+        );
+        assert_eq!(state.cloud.catalog_search_cursor.as_deref(), Some("next-page"));
+        assert_eq!(state.cloud.catalog_search_ids, vec!["prod-cafe".to_string()]);
+        assert!(!state.cloud.catalog_search_loading);
+        let matches = state.results.products(&state);
+        let shows_server_result = matches
+            .visible
+            .iter()
+            .any(|(idx, _)| crate::catalog::products()[*idx].name == "Cafe Negro");
+        crate::catalog::clear_live();
+        assert!(
+            shows_server_result,
+            "server-ranked result must render even when the local term does not match"
+        );
     }
 
     #[test]

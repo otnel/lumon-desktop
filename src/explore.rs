@@ -64,6 +64,7 @@ pub(crate) struct Query {
     distance: usize,
     origin: Option<(f32, f32)>,
     favorites: Option<Vec<usize>>,
+    cloud_search: (Option<String>, u64, usize),
 }
 
 /// Typing in the business picker must not invalidate ranked product results.
@@ -94,6 +95,15 @@ impl<T, K> Default for Cached<T, K> {
 
 impl<T> Cached<T> {
     pub(crate) fn get(&self, s: &State, compute: impl FnOnce() -> T) -> Rc<T> {
+        let term = s.search.text.trim().to_owned();
+        let active = (!term.is_empty()
+            && s.cloud.catalog_search_active.as_deref() == Some(term.as_str()))
+        .then(|| term.clone());
+        let cloud_search = (
+            active,
+            s.cloud.catalog_search_generation,
+            s.cloud.catalog_search_ids.len(),
+        );
         let key = Query {
             revision: catalog::revision(),
             storefront: (
@@ -101,7 +111,7 @@ impl<T> Cached<T> {
                 s.storefront_category,
                 s.storefront_query.text.trim().to_owned(),
             ),
-            term: s.search.text.trim().to_owned(),
+            term,
             category: s.category,
             business: s.business_filter,
             sort: s.sort,
@@ -109,6 +119,7 @@ impl<T> Cached<T> {
             distance: s.explore_distance,
             origin: location::user_point(s),
             favorites: s.only_favorites.then(|| s.favorites.clone()),
+            cloud_search,
         };
         self.get_by(key, compute)
     }
@@ -235,11 +246,23 @@ fn collect_results(s: &State) -> Matches {
     let products = catalog::products();
     let origin = location::user_point(s);
     let term = s.search.text.trim();
+    let server_search =
+        !term.is_empty() && s.cloud.catalog_search_active.as_deref() == Some(term);
     let search_hits = (!term.is_empty()).then(|| {
-        s.results.home(s, || match origin {
-            Some(_) => index::search_products_near(term, origin),
-            None => index::search_products(term),
-        })
+        if server_search {
+            Rc::new(
+                s.cloud
+                    .catalog_search_ids
+                    .iter()
+                    .filter_map(|id| catalog::product_index_by_id(id))
+                    .collect::<Vec<usize>>(),
+            )
+        } else {
+            s.results.home(s, || match origin {
+                Some(_) => index::search_products_near(term, origin),
+                None => index::search_products(term),
+            })
+        }
     });
     let query_count = search_hits.as_ref().map_or(products.len(), |hits| hits.len());
     // Count prospective categories with every other filter still in force.
