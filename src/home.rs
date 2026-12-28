@@ -73,6 +73,12 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
+        .on_scroll_tail_gap_if(160.0, |state: &mut State, far| {
+            if !far {
+                crate::cloud::request_next_catalog_page(state);
+            }
+            false
+        })
         .gap(24.0);
 
     let content = if searching {
