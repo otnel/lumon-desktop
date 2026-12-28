@@ -325,6 +325,51 @@ impl IncidentSeverity {
             _ => None,
         }
     }
+
+    /// Operational ordering: critical incidents sort before high, medium and low.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
+            Self::Critical => 3,
+        }
+    }
+}
+
+fn node_incident_status_rank(status: &str) -> u8 {
+    match status {
+        "open" => 0,
+        "acknowledged" | "in_progress" => 1,
+        "resolved" | "dismissed" => 2,
+        _ => 3,
+    }
+}
+
+/// Order Fleet Node incidents by operational priority: open first, then in
+/// review, then resolved; within each status critical/high severity first and
+/// newest first. Ties fall back to the node id so the order stays stable.
+pub fn sorted_node_incidents<'a>(
+    incidents: &'a [fleet_protocol::types::Incident],
+) -> Vec<&'a fleet_protocol::types::Incident> {
+    let mut sorted: Vec<&fleet_protocol::types::Incident> = incidents.iter().collect();
+    sorted.sort_by(|a, b| {
+        node_incident_status_rank(&a.status)
+            .cmp(&node_incident_status_rank(&b.status))
+            .then_with(|| {
+                IncidentSeverity::from_code(&b.severity)
+                    .unwrap_or(IncidentSeverity::Medium)
+                    .rank()
+                    .cmp(
+                        &IncidentSeverity::from_code(&a.severity)
+                            .unwrap_or(IncidentSeverity::Medium)
+                            .rank(),
+                    )
+            })
+            .then_with(|| b.created_at.cmp(&a.created_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    sorted
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -3820,9 +3865,8 @@ fn node_incidents_panel(s: &State, t: &Tokens) -> El {
         ));
         return panel_shell("panel-left", t).child(scroll);
     }
-    let visible: Vec<&fleet_protocol::types::Incident> = fleet
-        .incidents
-        .iter()
+    let visible: Vec<&fleet_protocol::types::Incident> = sorted_node_incidents(&fleet.incidents)
+        .into_iter()
         .filter(|incident| fleet_node::node_incident_filter_matches(filter, &incident.status))
         .collect();
     if visible.is_empty() {
@@ -6332,6 +6376,51 @@ mod tests {
             offers_pending: 0,
             deliveries_completed: 0,
         }
+    }
+
+    #[test]
+    fn node_incidents_sort_by_status_severity_and_recency() {
+        let incident = |id: &str, status: &str, severity: &str, created_at: i64| {
+            fleet_protocol::types::Incident {
+                id: id.into(),
+                member_id: None,
+                shift_id: None,
+                severity: severity.into(),
+                category: "road_safety".into(),
+                description: String::new(),
+                status: status.into(),
+                created_at,
+                updated_at: created_at,
+                resolved_at: None,
+                lat: None,
+                lng: None,
+                accuracy_meters: None,
+                created_by: "admin".into(),
+            }
+        };
+        let incidents = vec![
+            incident("resolved-critical", "resolved", "critical", 100),
+            incident("review-high", "in_progress", "high", 300),
+            incident("open-low", "open", "low", 200),
+            incident("open-critical-old", "open", "critical", 100),
+            incident("open-critical-new", "open", "critical", 400),
+            incident("open-medium", "open", "medium", 500),
+        ];
+        let ordered: Vec<&str> = sorted_node_incidents(&incidents)
+            .into_iter()
+            .map(|incident| incident.id.as_str())
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                "open-critical-new",
+                "open-critical-old",
+                "open-medium",
+                "open-low",
+                "review-high",
+                "resolved-critical",
+            ]
+        );
     }
 
     #[test]

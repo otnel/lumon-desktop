@@ -1172,6 +1172,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
         190.0,
         t,
     ));
+    content = content.child(node_priority_panel(s, t, online, fresh, stale));
 
     if can_view_roster {
         content = content.child(node_courier_picker(s, t, now, online));
@@ -1229,6 +1230,209 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
     content = content.child(columns);
 
     panel_shell("panel-left", t).child(content)
+}
+
+fn node_priority_panel(s: &State, t: &Tokens, online: bool, fresh: usize, stale: usize) -> El {
+    let fleet = &s.fleet;
+    let active: Vec<_> = fleet
+        .couriers
+        .iter()
+        .filter(|courier| courier.member.status == "active")
+        .collect();
+    let active_count = active.len();
+    let on_shift = active
+        .iter()
+        .filter(|courier| courier.active_shift.is_some())
+        .count();
+    let can_incidents = agency_ops::can(
+        s.agency.role_view,
+        agency_ops::FleetAction::ViewIncidents,
+    );
+    let active_incidents: Vec<_> = agency_ops::sorted_node_incidents(&fleet.incidents)
+        .into_iter()
+        .filter(|incident| {
+            matches!(
+                incident.status.as_str(),
+                "open" | "acknowledged" | "in_progress"
+            )
+        })
+        .collect();
+    let high_priority = active_incidents
+        .iter()
+        .filter(|incident| matches!(incident.severity.as_str(), "critical" | "high"))
+        .count();
+    let connection = if online { "En vivo" } else { "Sin conexión" };
+    let connection_detail = if online {
+        format!("{fresh} con GPS en vivo · {stale} con última señal")
+    } else {
+        format!("Última sincronización · {fresh} en vivo · {stale} en espera")
+    };
+    let tile = |key: &'static str, label: &'static str, value: String, detail: String| {
+        col()
+            .key(key)
+            .grow(1.0)
+            .min_w(170.0)
+            .gap(2.0)
+            .padding(12.0)
+            .radius(12.0)
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(
+                text(label)
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary),
+            )
+            .child(text(value).font(theme::CARD_TITLE).color(t.text))
+            .child(
+                text(detail)
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .wrap(),
+            )
+    };
+    let mut header = row()
+        .key("agency-priority-head")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(10.0)
+        .child(
+            col()
+                .gap(1.0)
+                .child(
+                    text("PRIORIDAD OPERATIVA")
+                        .font(theme::EYEBROW)
+                        .color(t.accent_text),
+                )
+                .child(text("Ahora").font(theme::CARD_TITLE).color(t.text)),
+        );
+    if can_incidents {
+        header = header.child(pill_button(
+            "agency-priority-open-incidents".to_string(),
+            "Ver incidentes",
+            t,
+            false,
+            |state| state.selected = 4,
+        ));
+    }
+    let mut tiles = row()
+        .key("agency-priority-tiles")
+        .w_full()
+        .flex_wrap()
+        .gap(10.0)
+        .child(tile(
+            "agency-priority-connection",
+            "Conexión",
+            connection.to_string(),
+            connection_detail,
+        ))
+        .child(tile(
+            "agency-priority-availability",
+            "Disponibilidad",
+            format!("{on_shift}/{active_count}"),
+            format!("{on_shift} de {active_count} couriers en turno"),
+        ));
+    if can_incidents {
+        tiles = tiles.child(tile(
+            "agency-priority-incidents",
+            "Incidentes activos",
+            active_incidents.len().to_string(),
+            if active_incidents.is_empty() {
+                "Sin incidentes abiertos".to_string()
+            } else if high_priority > 0 {
+                format!("{high_priority} de alta prioridad")
+            } else {
+                "Sin alertas de alta prioridad".to_string()
+            },
+        ));
+    }
+    let mut panel = merchant_ui::surface("agency-priority", t)
+        .child(header)
+        .child(tiles);
+    if can_incidents && !active_incidents.is_empty() {
+        let mut list = col()
+            .key("agency-priority-incidents-list")
+            .w_full()
+            .gap(6.0);
+        for (idx, incident) in active_incidents.iter().take(3).enumerate() {
+            let severity = fleet_node::node_severity(&incident.severity);
+            let status_label = fleet_node::node_incident_status_label(&incident.status);
+            let courier = incident
+                .member_id
+                .as_deref()
+                .and_then(|member_id| {
+                    fleet
+                        .couriers
+                        .iter()
+                        .find(|courier| courier.member.id == member_id)
+                })
+                .map(fleet_node::courier_label)
+                .unwrap_or_else(|| "Sin courier".to_string());
+            let accent = match severity {
+                agency_ops::IncidentSeverity::Critical
+                | agency_ops::IncidentSeverity::High => t.danger,
+                agency_ops::IncidentSeverity::Medium => t.warning,
+                agency_ops::IncidentSeverity::Low => t.text_secondary,
+            };
+            let id = incident.id.clone();
+            list = list.child(interactive(
+                row()
+                    .key(format!("agency-priority-incident-{idx}"))
+                    .role("button")
+                    .label(format!(
+                        "Incidente {} {}, {}",
+                        severity.label(),
+                        status_label,
+                        courier
+                    ))
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .w_full()
+                    .padding(10.0)
+                    .gap(8.0)
+                    .radius(10.0)
+                    .fill(t.panel)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .hover(t.hover)
+                    .press(t.press)
+                    .on_press(move |state: &mut State| {
+                        agency_ops::open_incident_detail(state, &id);
+                    })
+                    .child(el().size(8.0, 8.0).radius(4.0).fill(accent).shrink())
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(1.0)
+                            .child(
+                                text(format!(
+                                    "#{} · {}",
+                                    fleet_node::short_id(&incident.id),
+                                    severity.label()
+                                ))
+                                .font(theme::CHIP_TITLE)
+                                .color(t.text)
+                                .truncate(),
+                            )
+                            .child(
+                                text(format!(
+                                    "{} · {}",
+                                    fleet_node::node_category_label(&incident.category),
+                                    courier
+                                ))
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary)
+                                .truncate(),
+                            ),
+                    ),
+            ));
+        }
+        panel = panel.child(list);
+    }
+    panel
 }
 
 fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {

@@ -4586,6 +4586,32 @@ mod tests {
     }
 
     #[test]
+    fn node_priority_panel_shows_connection_availability_and_open_incidents() {
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.selected = 0;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-priority").is_some());
+        assert!(rt.find("agency-priority-connection").is_some());
+        assert!(rt.find("agency-priority-availability").is_some());
+        assert!(rt.find("agency-priority-incidents").is_some());
+        assert!(rt.find("agency-priority-incident-0").is_some());
+        press(&mut rt, "agency-priority-incident-0");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.agency.incident_detail.as_deref(),
+            Some("incident-1234")
+        );
+        press(&mut rt, "agency-incident-detail-close");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.agency.incident_detail.is_none());
+        press(&mut rt, "agency-priority-open-incidents");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, 4);
+        assert!(rt.find("agency-incidents-list").is_some());
+    }
+
+    #[test]
     fn agency_map_zoom_switches_to_manual_and_center_restores_auto_fit() {
         let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
         state.selected = 0;
