@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use rune::{Align, El, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Align, El, GrowthSpec, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::agency_ops;
@@ -2361,6 +2361,196 @@ fn node_courier_detail(
         .child(detail)
 }
 
+const ROSTER_ROW_STRIDE: f32 = 204.0;
+const ROSTER_CARD_H: f32 = 194.0;
+const ROSTER_VIEWPORT_H: f32 = 440.0;
+
+/// Active couriers matching the session search, ordered with on-shift and
+/// live-GPS couriers first so the virtual roster and map stay in sync.
+fn node_roster_active_ids(state: &State) -> Vec<String> {
+    let query = crate::index::fold(state.roster_query.text.trim());
+    let online = state.fleet.online();
+    let now = state.fleet.node_now_ms();
+    let mut couriers: Vec<&fleet_protocol::types::CourierSummary> = state
+        .fleet
+        .couriers
+        .iter()
+        .filter(|courier| courier.member.status == "active")
+        .filter(|courier| {
+            query.is_empty()
+                || crate::index::fold(&fleet_node::courier_label(courier)).contains(&query)
+                || crate::index::fold(&courier.member.id).contains(&query)
+        })
+        .collect();
+    couriers.sort_by(|a, b| {
+        let a_live = matches!(
+            fleet_node::courier_fix(a, now, online),
+            CourierFix::Live { .. }
+        );
+        let b_live = matches!(
+            fleet_node::courier_fix(b, now, online),
+            CourierFix::Live { .. }
+        );
+        b.active_shift
+            .is_some()
+            .cmp(&a.active_shift.is_some())
+            .then_with(|| b_live.cmp(&a_live))
+            .then_with(|| fleet_node::courier_label(a).cmp(&fleet_node::courier_label(b)))
+            .then_with(|| a.member.id.cmp(&b.member.id))
+    });
+    couriers
+        .into_iter()
+        .map(|courier| courier.member.id.clone())
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn node_active_courier_card(
+    state: &State,
+    courier: &fleet_protocol::types::CourierSummary,
+    idx: usize,
+    now: i64,
+    online: bool,
+    can_manage: bool,
+    t: &Tokens,
+) -> El {
+    let fix = fleet_node::courier_fix(courier, now, online);
+    let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
+    let label = fleet_node::courier_label(courier);
+    let shared = fleet_node::courier_shared_summary(courier);
+    let selected = state
+        .fleet
+        .selected_member
+        .as_deref()
+        .is_some_and(|id| id == courier.member.id);
+    let member_id = courier.member.id.clone();
+    let remove_id = courier.member.id.clone();
+    let shift = match &courier.active_shift {
+        Some(shift) => format!(
+            "Turno activo desde {}",
+            fleet_node::format_node_timestamp(shift.started_at)
+        ),
+        None => "Sin turno activo".to_string(),
+    };
+    let courier_short = fleet_node::short_id(&courier.member.id);
+    let mut identity = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(1.0)
+        .child(
+            text(label.clone())
+                .font(theme::CARD_TITLE)
+                .color(t.text)
+                .truncate(),
+        )
+        .child(
+            text(format!(
+                "ID {courier_short} · {} · {} · {}",
+                if courier.member.status == "active" {
+                    "Activo"
+                } else {
+                    "Revocado"
+                },
+                plural_text(courier.devices.len(), "dispositivo", "dispositivos"),
+                plural_text(
+                    courier.active_session_count.max(0) as usize,
+                    "sesión",
+                    "sesiones"
+                ),
+            ))
+            .font(theme::CHIP_SUB)
+            .color(t.text_secondary)
+            .truncate(),
+        );
+    if let Some(shared) = &shared {
+        identity = identity.child(
+            text(shared.clone())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .max_lines(1)
+                .truncate()
+                .help(shared.clone()),
+        );
+    }
+    let mut card = col()
+        .key(format!("agency-node-courier-card-{idx}"))
+        .w_full()
+        .h(ROSTER_CARD_H)
+        .padding(12.0)
+        .gap(6.0)
+        .radius(14.0)
+        .fill(if selected { t.accent_soft } else { t.control })
+        .border(1.0, t.panel_border)
+        .border_layout();
+    let select = interactive(
+        row()
+            .key(format!("agency-node-courier-{idx}"))
+            .role("button")
+            .label(format!("Ver {label} en el mapa, {fix_short}"))
+            .checked(selected)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w_full()
+            .center_y()
+            .gap(10.0)
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(move |state: &mut State| {
+                state.fleet.selected_member = Some(member_id.clone());
+                state.selected = 0;
+            })
+            .child(
+                el().size(38.0, 38.0)
+                    .radius(12.0)
+                    .center()
+                    .fill(t.panel)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
+            )
+            .child(identity)
+            .child(badge(fix_short.to_string(), t)),
+    );
+    card = card
+        .child(select)
+        .child(
+            text(fix_detail.clone())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .max_lines(2)
+                .wrap()
+                .help(fix_detail),
+        )
+        .child(
+            text(shift.clone())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary)
+                .truncate()
+                .help(shift),
+        );
+    if can_manage {
+        card = card.child(
+            row()
+                .w_full()
+                .justify_end()
+                .child(crate::ui::button(
+                    format!("agency-node-remove-{idx}"),
+                    "Revocar acceso",
+                    Some(&X_ICON),
+                    crate::ui::ButtonTone::Danger,
+                    crate::ui::ButtonSize::Compact,
+                    None,
+                    t,
+                    move |state: &mut State| {
+                        agency_ops::open_confirm_remove_node_courier(state, &remove_id);
+                    },
+                )),
+        );
+    }
+    card
+}
+
 fn node_couriers_panel(s: &State, t: &Tokens) -> El {
     let can_view_roster = agency_ops::can(
         s.agency.role_view,
@@ -2456,9 +2646,6 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
             t,
         )
     } else {
-        let online = s.fleet.online();
-        let now = s.fleet.node_now_ms();
-        let query = crate::index::fold(s.roster_query.text.trim());
         let search = row()
             .key("agency-roster-search")
             .w_full()
@@ -2481,152 +2668,74 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
             .w_full()
             .gap(10.0)
             .child(search);
-        let mut shown = 0usize;
-        for courier in s
-            .fleet
-            .couriers
-            .iter()
-            .filter(|courier| courier.member.status == "active")
-            .filter(|courier| {
-                query.is_empty()
-                    || crate::index::fold(&fleet_node::courier_label(courier)).contains(&query)
-                    || crate::index::fold(&courier.member.id).contains(&query)
-            })
-        {
-            let idx = shown;
-            shown += 1;
-            let fix = fleet_node::courier_fix(courier, now, online);
-            let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
-            let label = fleet_node::courier_label(courier);
-            let shared = fleet_node::courier_shared_summary(courier);
-            let selected = s.fleet.selected_member.as_deref().is_some_and(|id| id == courier.member.id);
-            let member_id = courier.member.id.clone();
-            let remove_id = courier.member.id.clone();
-            let shift = match &courier.active_shift {
-                Some(shift) => format!(
-                    "Turno activo desde {}",
-                    fleet_node::format_node_timestamp(shift.started_at)
-                ),
-                None => "Sin turno activo".to_string(),
-            };
-            let courier_short = fleet_node::short_id(&courier.member.id);
-            let mut identity = col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .child(
-                    text(label.clone())
-                        .font(theme::CARD_TITLE)
-                        .color(t.text)
-                        .truncate(),
-                )
-                .child(
-                    text(format!(
-                        "ID {courier_short} · {} · {} · {}",
-                        if courier.member.status == "active" {
-                            "Activo"
-                        } else {
-                            "Revocado"
-                        },
-                        plural_text(
-                            courier.devices.len(),
-                            "dispositivo",
-                            "dispositivos"
-                        ),
-                        plural_text(
-                            courier.active_session_count.max(0) as usize,
-                            "sesión",
-                            "sesiones"
-                        ),
-                    ))
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary)
-                    .truncate(),
-                );
-            if let Some(shared) = &shared {
-                identity = identity.child(
-                    text(shared.clone())
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                );
-            }
-            let mut card = col()
-                .key(format!("agency-node-courier-card-{idx}"))
-                .w_full()
-                .padding(12.0)
-                .gap(6.0)
-                .radius(14.0)
-                .fill(if selected { t.accent_soft } else { t.control })
-                .border(1.0, t.panel_border)
-                .border_layout();
-            let select = interactive(
+        let visible_ids: std::rc::Rc<Vec<String>> =
+            std::rc::Rc::new(node_roster_active_ids(s));
+        let active_total = visible_ids.len();
+        if active_total == 0 {
+            list = list.child(
                 row()
-                    .key(format!("agency-node-courier-{idx}"))
-                    .role("button")
-                    .label(format!("Ver {label} en el mapa, {fix_short}"))
-                    .checked(selected)
-                    .focusable(true)
-                    .press_on_return()
-                    .focus_ring(2.0, 2.0, t.focus)
+                    .key("agency-roster-filter-empty")
                     .w_full()
-                    .center_y()
-                    .gap(10.0)
-                    .hover(t.hover)
-                    .press(t.press)
-                    .on_press(move |state: &mut State| {
-                        state.fleet.selected_member = Some(member_id.clone());
-                        state.selected = 0;
-                    })
+                    .padding(12.0)
                     .child(
-                        el().size(38.0, 38.0)
-                            .radius(12.0)
-                            .center()
-                            .fill(t.panel)
-                            .border(1.0, t.panel_border)
-                            .border_layout()
-                            .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
-                    )
-                    .child(identity)
-                    .child(badge(fix_short.to_string(), t)),
+                        text("Sin couriers activos para esta búsqueda.")
+                            .font(theme::CAPTION)
+                            .color(t.text_secondary),
+                    ),
             );
-            card = card
-                .child(select)
-                .child(
-                    text(fix_detail)
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
+        } else {
+            let key_ids = visible_ids.clone();
+            let row_ids = visible_ids.clone();
+            let tokens = *t;
+            let rows = col()
+                .key("agency-node-roster-rows")
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    active_total,
+                    ROSTER_ROW_STRIDE,
+                    move |_: &State, i| {
+                        key_ids
+                            .get(i)
+                            .map(|id| format!("agency-roster-row-{id}"))
+                            .unwrap_or_else(|| format!("agency-roster-row-{i}"))
+                            .into()
+                    },
+                    move |state: &State, i| {
+                        let Some(member_id) = row_ids.get(i) else {
+                            return el().w_full().h(ROSTER_ROW_STRIDE);
+                        };
+                        let Some(courier) = state
+                            .fleet
+                            .couriers
+                            .iter()
+                            .find(|courier| courier.member.id.as_str() == member_id.as_str())
+                        else {
+                            return el().w_full().h(ROSTER_ROW_STRIDE);
+                        };
+                        let now = state.fleet.node_now_ms();
+                        let online = state.fleet.online();
+                        col()
+                            .key(format!("agency-roster-slot-{i}"))
+                            .w_full()
+                            .h(ROSTER_ROW_STRIDE)
+                            .pb(10.0)
+                            .child(node_active_courier_card(
+                                state, courier, i, now, online, can_manage, &tokens,
+                            ))
+                    },
                 )
-                .child(
-                    text(shift)
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap(),
-                );
-            if can_manage {
-                card = card.child(
-                    row()
-                        .w_full()
-                        .justify_end()
-                        .child(crate::ui::button(
-                            format!("agency-node-remove-{idx}"),
-                            "Revocar acceso",
-                            Some(&X_ICON),
-                            crate::ui::ButtonTone::Danger,
-                            crate::ui::ButtonSize::Compact,
-                            None,
-                            t,
-                            move |state: &mut State| {
-                                agency_ops::open_confirm_remove_node_courier(
-                                    state,
-                                    &remove_id,
-                                );
-                            },
-                        )),
-                );
-            }
-            list = list.child(card);
+                .virtual_overscan(1.0, 0.5);
+            let viewport_h = (active_total as f32 * ROSTER_ROW_STRIDE).min(ROSTER_VIEWPORT_H);
+            list = list.child(
+                col()
+                    .key("agency-node-roster-viewport")
+                    .w_full()
+                    .h(viewport_h)
+                    .scroll(ScrollSpec::default())
+                    .scroll_edge_fade(16.0)
+                    .child(rows),
+            );
         }
         let revoked: Vec<_> = s
             .fleet

@@ -4602,6 +4602,58 @@ mod tests {
     }
 
     #[test]
+    fn node_roster_is_virtualized_searchable_and_syncs_map_selection() {
+        let now = fleet_node::unix_ms();
+        let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
+        state.fleet.couriers = (0..120)
+            .map(|i| node_test_courier(&format!("member-{i:05}"), now, now - 1000))
+            .collect();
+        state.fleet.selected_member = None;
+        state.selected = 1;
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("agency-node-roster-list").is_some());
+        assert!(rt.find("agency-node-roster-viewport").is_some());
+        assert!(rt.find("agency-node-roster-rows").is_some());
+        assert!(rt.find("agency-node-courier-0").is_some());
+        assert!(
+            rt.find("agency-node-courier-119").is_none(),
+            "far roster rows stay virtualized out of the mount window"
+        );
+        rt.update(|_, tx| {
+            tx.scroll_to_instant("agency-node-roster-viewport", 0.0, 30_000.0)
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.find("agency-node-courier-119").is_some(),
+            "scrolling the virtual viewport mounts the last courier"
+        );
+
+        rt.update(|state, _| state.roster_query.replace_text("00117"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-node-courier-0").is_some());
+        press(&mut rt, "agency-node-courier-0");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, 0, "selection returns to the live map");
+        assert_eq!(
+            rt.state.fleet.selected_member.as_deref(),
+            Some("member-00117")
+        );
+        assert!(rt.find("agency-map").is_some());
+        assert!(rt.find("agency-node-detail").is_some());
+
+        rt.update(|state, _| {
+            state.selected = 1;
+            state.roster_query.replace_text("no-existe-xyz");
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-roster-filter-empty").is_some());
+        assert!(rt.find("agency-node-courier-0").is_none());
+    }
+
+    #[test]
     fn agency_map_zoom_switches_to_manual_and_center_restores_auto_fit() {
         let mut state = node_test_state(fleet_node::FleetStatus::Online, None, true);
         state.selected = 0;
