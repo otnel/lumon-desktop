@@ -35,7 +35,7 @@ fn product_count_label(count: usize) -> String {
     }
 }
 
-fn ranked_picks(s: &State, affinity: &[&str]) -> Vec<(usize, i32)> {
+fn ranked_picks(s: &State, affinity: &[String]) -> Vec<(usize, i32)> {
     // Within a category all ordinary items have equal weight. Only its
     // first six can win a tie. Score favorites and cart items separately.
     let mut special = std::collections::HashMap::<usize, i32>::new();
@@ -56,7 +56,7 @@ fn ranked_picks(s: &State, affinity: &[&str]) -> Vec<(usize, i32)> {
             i32::from(pos < 2)
         };
         let mut ordinary = 0;
-        for &idx in crate::index::category_products(pos + 1) {
+        for &idx in crate::index::category_products(pos + 1).iter() {
             if !special.contains_key(&idx) {
                 scored.push((idx, base));
                 ordinary += 1;
@@ -66,7 +66,8 @@ fn ranked_picks(s: &State, affinity: &[&str]) -> Vec<(usize, i32)> {
             }
         }
     }
-    let fallback = crate::index::categories().iter().take(2);
+    let categories = crate::index::categories();
+    let fallback = categories.iter().take(2);
     for (idx, adjustment) in special {
         if let Some(product) = catalog::products().get(idx) {
             let base = if affinity.binary_search(&product.category).is_ok() {
@@ -97,7 +98,7 @@ fn indexed_picks_match_full_ranking() {
         let mut affinity: Vec<_> = state
             .favorites
             .iter()
-            .map(|&i| products[i].category)
+            .map(|&i| products[i].category.clone())
             .collect();
         affinity.sort_unstable();
         let mut full: Vec<_> = products
@@ -125,15 +126,22 @@ fn indexed_picks_match_full_ranking() {
     }
 }
 
+/// Promotion cards discovered for the current surface. Returns an inert node
+/// until the cloud has populated real offers; callers guard with
+/// `!s.cloud.discovery.offers.is_empty()`.
+pub fn offer_section(_s: &State, _t: &Tokens, _business_filter: Option<usize>) -> El {
+    rune::el().key("offer-section")
+}
+
 /// Personalized "Para ti" section shown on the Cliente home.
 pub fn picks_section(s: &State, t: &Tokens) -> El {
     // Affinity set: categories of favorite products and ordered products.
-    let mut affinity: Vec<&'static str> = Vec::new();
+    let mut affinity: Vec<String> = Vec::new();
     let mut has_favorites = false;
     for idx in &s.favorites {
         if let Some(product) = catalog::products().get(*idx) {
             has_favorites = true;
-            affinity.push(product.category);
+            affinity.push(product.category.clone());
         }
     }
     let mut has_orders = false;
@@ -141,7 +149,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         for item in &order.items {
             if let Some(product) = catalog::products().get(item.product_idx) {
                 has_orders = true;
-                affinity.push(product.category);
+                affinity.push(product.category.clone());
             }
         }
     }
@@ -272,7 +280,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                             .truncate(),
                     )
                     .child(
-                        text(product.name)
+                        text(product.name.clone())
                             .font(theme::CARD_TITLE)
                             .color(t.text)
                             .wrap()
@@ -285,7 +293,7 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
                             .gap(6.0)
                             .child(text(price).font(theme::PRICE).color(t.text))
                             .child(
-                                text(product.business)
+                                text(product.business.clone())
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
                                     .truncate()
@@ -368,7 +376,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                                 .truncate(),
                         )
                         .child(
-                            text(product.name)
+                            text(product.name.clone())
                                 .font(theme::CARD_TITLE)
                                 .color(t.text)
                                 .wrap()
@@ -518,7 +526,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
                                 .truncate(),
                         )
                         .child(
-                            text(product.name)
+                            text(product.name.clone())
                                 .font(theme::CARD_TITLE)
                                 .color(t.text)
                                 .wrap()

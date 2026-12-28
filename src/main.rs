@@ -13,6 +13,7 @@ mod cloud;
 mod chat;
 mod deals;
 mod dev_env;
+mod diagnostics;
 mod explore;
 mod fleet_node;
 mod fonts;
@@ -411,6 +412,7 @@ fn main() {
         fonts: BUNDLED_FONTS,
         families: (startup_family, startup_family),
         setup: Some(|s, waker| {
+            s.diagnostics.connect(waker.clone());
             s.photos = Some(Photos::load(waker));
             // Headless snapshots and scripted runs must start from a clean
             // state; interactive launches restore the saved preferences.
@@ -441,21 +443,28 @@ fn main() {
             let b = s.advance_swap(t, tx);
             let c = agency::advance(s, t, tx);
             let d = cloud::poll(s, tx);
-            let e = if rune::is_headless() {
-                false
-            } else {
-                persistence::autosave(s)
-            };
             let f = fleet_node::poll(s, tx);
             cloud::ensure_map(s);
             let g = updater::poll(s, tx);
-            a || b || c || d || e || f || g
+            let h = diagnostics::poll(s);
+            if !rune::is_headless() {
+                persistence::poll_autosave(s, tx);
+            }
+            a || b || c || d || f || g || h
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
     })
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .rest_after(Duration::from_secs(60))
+    .ambient_fps(60.0)
+    .unfocused_fps(15.0)
+    .on_frame_encoded(diagnostics::record_frame)
+    .on_quit(|s, _| {
+        if !rune::is_headless() {
+            persistence::autosave(s);
+        }
+    })
     .on_rest(|s, _tx| {
         if let Some(photos) = s.photos.as_mut() {
             photos.trim_idle();
@@ -479,7 +488,9 @@ fn main() {
         app.on_ready(move |_| {
             // Register the deep-link handler for this executable so the browser's
             // OAuth/passkey return reaches the running app on Windows.
-            let _ = handle.register_url_scheme("pymeshub");
+            if updater::should_register_url_scheme() {
+                let _ = handle.register_url_scheme("pymeshub");
+            }
         })
         .run();
     }
@@ -542,8 +553,8 @@ mod tests {
         let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(
-            rt.find("hot-swap-transition").is_some(),
-            "the compositor slot is always mounted for frame capture"
+            rt.find("hot-swap-transition").is_none(),
+            "normal navigation must not capture the whole window"
         );
         rt.click("nav-1");
         rt.frame(1.0 / 60.0);
@@ -572,6 +583,7 @@ mod tests {
         );
         rt.frame(0.0);
         assert!(rt.find("update-popup").is_some(), "update prompt pops up");
+        assert!(rt.find("hot-swap-transition").is_some());
         press(&mut rt, "update-button");
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.update_available);
@@ -593,6 +605,7 @@ mod tests {
         dismiss_rt.frame(1.0 / 60.0);
         assert!(!dismiss_rt.state.update_available);
         assert!(!dismiss_rt.state.swap_active());
+        assert!(dismiss_rt.find("hot-swap-transition").is_none());
 
         let mut reduced = State {
             reduce_motion: true,
@@ -1589,6 +1602,9 @@ mod tests {
 
         press(&mut rt, "merchant-delete-1");
         rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.merchant.products.len(), 1);
+        press(&mut rt, "merchant-delete-confirm-1");
+        rt.frame(1.0 / 60.0);
         assert!(rt.state.merchant.products.is_empty());
     }
 
@@ -2322,7 +2338,8 @@ mod tests {
             ..State::default()
         };
         let matches = state.results.products(&state);
-        let shortcuts: Vec<_> = index::categories()
+        let categories = index::categories();
+        let shortcuts: Vec<_> = categories
             .iter()
             .enumerate()
             .filter_map(|(i, info)| matches.category(info).map(|sample| (i + 1, sample)))
@@ -2769,9 +2786,9 @@ mod tests {
             "the landing replaces the immediate sign-in dialog"
         );
 
-        // The shell underneath stays inert while the cover is mounted.
-        rt.click("nav-1");
-        rt.frame(1.0 / 60.0);
+        // The opaque cover doesn't build or fetch the hidden marketplace.
+        assert!(rt.find("nav-1").is_none());
+        assert!(rt.find("home-scroll").is_none());
         assert_eq!(rt.state.selected, 0);
         assert!(rt.state.landing);
 

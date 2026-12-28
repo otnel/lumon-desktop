@@ -174,6 +174,45 @@ fn write_state(root: &Path, state: &InstallState) -> Result<(), String> {
 
 /// Validated path to the executable that the root launcher should start.
 /// Applies pending-update rollback when the previous launch never confirmed.
+/// True when this executable is the machine-wide MSI installation, which owns
+/// its files, upgrades and protocol registration instead of the desktop updater.
+pub(super) fn managed_executable() -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(program_files) = env::var_os("ProgramFiles").filter(|value| !value.is_empty()) {
+            let dir = PathBuf::from(program_files).join("Lumon");
+            if dir.join("managed.install").is_file() {
+                return true;
+            }
+            if let Ok(exe) = env::current_exe()
+                && exe.starts_with(&dir)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether an installed copy already owns the `pymeshub` URI handler. Portable
+/// execution never overwrites an installer-registered handler.
+pub(super) fn has_installed_handler() -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(local) = env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+            let installed = PathBuf::from(local).join("Lumon").join("lumon-desktop.exe");
+            if installed.is_file()
+                && env::current_exe()
+                    .ok()
+                    .is_some_and(|exe| exe != installed && !exe.starts_with(installed.parent().unwrap_or(Path::new(""))))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn launcher_target(root: &Path) -> Result<Option<PathBuf>, String> {
     let mut state = read_state(root)?;
     if let (Some(current), Some(pending), Some(previous)) = (

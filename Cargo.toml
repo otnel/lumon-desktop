@@ -51,6 +51,7 @@ futures-util = "0.3"
 windows = { version = "=0.101.0", features = ["Devices_Geolocation", "Foundation"] }
 windows-future = "=0.101.0"
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+wmi = { version = "0.18.4", default-features = false }
 embed-resource = "3.0.8"
 
 [package]
@@ -83,6 +84,7 @@ tungstenite.workspace = true
 windows.workspace = true
 windows-future.workspace = true
 keyring.workspace = true
+wmi.workspace = true
 
 [build-dependencies]
 embed-resource.workspace = true

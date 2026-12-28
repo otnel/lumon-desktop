@@ -18,6 +18,9 @@ pub struct Disclosure {
     pub explore_list: bool,
     pub categories: bool,
     pub product_query: rune::TextEdit,
+    pub courier_query: rune::TextEdit,
+    pub product_removal: Option<(usize, u32)>,
+    pub promotion_removal: Option<(usize, u32)>,
     pub product_page: Option<(String, usize)>,
     pub confirmation: Option<crate::settings::Reset>,
 }
@@ -39,12 +42,12 @@ pub fn disclosure(
         row()
             .key(key)
             .role("button")
-            .checked(open)
             .label(format!("{action} {title}"))
             .help(format!("{action} {title}"))
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, -2.0, t.accent_text)
+            .expanded(open)
+            .focus_ring(2.0, -2.0, t.focus)
             .w_full()
             .h(32.0)
             .px(4.0)
@@ -64,6 +67,22 @@ pub fn disclosure(
             )
             .child(icon(arrow, 14.0).color(t.text_secondary)),
     )
+}
+
+/// Nudge horizontal rails toward the nearest card after a short scroll.
+/// Proximity allows free scrolling within oversized cards.
+pub fn rail(key: &'static str) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_snap_type(rune::ScrollSnapType::x_proximity())
+        .scroll_edge_fade(24.0)
+}
+
+pub fn rail_item(item: El) -> El {
+    item.scroll_snap_align_xy(rune::ScrollSnapAlign::Start, rune::ScrollSnapAlign::None)
 }
 
 /// Integer widths avoid rounding a final virtual column out of the viewport.
@@ -161,7 +180,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             t.danger_soft,
             t.danger,
             t.danger,
-            t.danger_soft,
+            t.control_strong,
             t.press,
             theme::TAB_LABEL,
         ),
@@ -205,6 +224,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .hover_fill(hover_fill)
+            .hover_border(if tone == ButtonTone::Primary { t.accent_hover } else { fg })
             .press_fill(press_fill)
             .on_press(on_press),
     )

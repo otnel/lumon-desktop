@@ -6,15 +6,16 @@
 //! catalog. The `#[cfg(test)]` constants below are deterministic test fixtures
 //! only and are not compiled into the application binary.
 
+#[derive(Clone)]
 pub struct Business {
-    pub name: &'static str,
-    pub city: &'static str,
-    pub category: &'static str,
+    pub name: String,
+    pub city: String,
+    pub category: String,
     pub prep_minutes: u32,
     pub rating: f32,
     pub rating_count: u32,
     pub image: &'static [u8],
-    pub address: &'static str,
+    pub address: String,
     pub lat: f32,
     pub lng: f32,
     /// Server-computed availability (`isOpen` in `businesses.list`). `None`
@@ -34,27 +35,30 @@ impl Business {
     }
 }
 
+#[derive(Clone)]
 pub struct OptionChoice {
-    pub name: &'static str,
+    pub name: String,
     pub delta: i64,
 }
 
+#[derive(Clone)]
 pub struct OptionGroup {
-    pub name: &'static str,
+    pub name: String,
     pub required: bool,
     pub multi: bool,
     pub max: usize,
-    pub choices: &'static [OptionChoice],
+    pub choices: Vec<OptionChoice>,
 }
 
+#[derive(Clone)]
 pub struct Product {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub price: i64,
-    pub business: &'static str,
-    pub category: &'static str,
-    pub sector: &'static str,
-    pub options: &'static [OptionGroup],
+    pub business: String,
+    pub category: String,
+    pub sector: String,
+    pub options: Vec<OptionGroup>,
     pub image: &'static [u8],
 }
 
@@ -70,6 +74,7 @@ pub struct Product {
 // ---------------------------------------------------------------------------
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct RemoteOptionChoice {
@@ -88,6 +93,7 @@ pub struct RemoteOptionGroup {
 
 #[derive(Clone, Debug)]
 pub struct RemoteBusinessInput {
+    pub id: String,
     pub name: String,
     pub city: String,
     pub category: String,
@@ -104,6 +110,8 @@ pub struct RemoteBusinessInput {
 
 #[derive(Clone, Debug)]
 pub struct RemoteProductInput {
+    pub id: String,
+    pub business_id: String,
     pub name: String,
     pub description: String,
     pub price: i64,
@@ -139,11 +147,6 @@ pub struct LocalProductInput {
 }
 
 #[cfg(test)]
-fn leaked(value: String) -> &'static str {
-    Box::leak(value.into_boxed_str())
-}
-
-#[cfg(test)]
 fn fixture_business_name(index: usize) -> String {
     match index {
         0 => "Negocio de prueba 0".to_string(),
@@ -165,14 +168,14 @@ fn fixture_businesses() -> &'static [Business] {
         .get_or_init(|| {
             (0..6)
                 .map(|index| Business {
-                    name: leaked(fixture_business_name(index)),
-                    city: "Limón",
-                    category: "Categoría de prueba",
+                    name: fixture_business_name(index),
+                    city: "Limón".into(),
+                    category: "Categoría de prueba".into(),
                     prep_minutes: 25,
                     rating: 4.0,
                     rating_count: 1,
                     image: &[],
-                    address: "Dirección de prueba",
+                    address: "Dirección de prueba".into(),
                     lat: 9.99 + index as f32 * 0.001,
                     lng: -83.03 - index as f32 * 0.001,
                     is_open: Some(true),
@@ -198,38 +201,32 @@ fn fixture_products() -> &'static [Product] {
                         42 => "Producto con opciones".to_string(),
                         _ => format!("Producto de prueba {index}"),
                     };
-                    let options: &'static [OptionGroup] = if index == 42 {
-                        let choices = Box::leak(
-                            vec![
-                                OptionChoice {
-                                    name: "Opción A",
-                                    delta: 0,
-                                },
-                                OptionChoice {
-                                    name: "Opción B",
-                                    delta: 400,
-                                },
-                            ]
-                            .into_boxed_slice(),
-                        );
-                        Box::leak(
-                            vec![OptionGroup {
-                                name: "Grupo requerido",
-                                required: true,
-                                multi: false,
-                                max: 1,
-                                choices,
-                            }]
-                            .into_boxed_slice(),
-                        )
+                    let options: Vec<OptionGroup> = if index == 42 {
+                        let choices = vec![
+                            OptionChoice {
+                                name: "Opción A".into(),
+                                delta: 0,
+                            },
+                            OptionChoice {
+                                name: "Opción B".into(),
+                                delta: 400,
+                            },
+                        ];
+                        vec![OptionGroup {
+                            name: "Grupo requerido".into(),
+                            required: true,
+                            multi: false,
+                            max: 1,
+                            choices,
+                        }]
                     } else {
-                        &[]
+                        vec![]
                     };
                     Product {
-                        name: leaked(name),
-                        description: leaked(format!("Descripción de prueba {index}")),
+                        name: name,
+                        description: format!("Descripción de prueba {index}"),
                         price: 1000 + index as i64 * 100,
-                        business: leaked(fixture_business_name(if index == 0 {
+                        business: fixture_business_name(if index == 0 {
                             0
                         } else if index == 1 {
                             1
@@ -239,12 +236,12 @@ fn fixture_products() -> &'static [Product] {
                             3
                         } else {
                             index % 6
-                        })),
-                        category: leaked(match index {
+                        }),
+                        category: match index {
                             1 => "Pollo".to_string(),
                             _ => format!("Categoría de prueba {}", index % 8),
-                        }),
-                        sector: leaked(format!("Sector de prueba {}", index % 3)),
+                        },
+                        sector: format!("Sector de prueba {}", index % 3),
                         options,
                         image: &[],
                     }
@@ -277,8 +274,8 @@ fn fallback_products() -> &'static [Product] {
 }
 
 struct RuntimeCatalog {
-    businesses: &'static [Business],
-    products: &'static [Product],
+    businesses: Arc<[Business]>,
+    products: Arc<[Product]>,
     business_images: Vec<Option<String>>,
     product_images: Vec<Option<String>>,
     live_businesses: Vec<RemoteBusinessInput>,
@@ -293,8 +290,8 @@ struct RuntimeCatalog {
 impl RuntimeCatalog {
     fn new() -> Self {
         Self {
-            businesses: fallback_businesses(),
-            products: fallback_products(),
+            businesses: fallback_businesses().into(),
+            products: fallback_products().into(),
             business_images: Vec::new(),
             product_images: Vec::new(),
             live_businesses: Vec::new(),
@@ -314,14 +311,14 @@ thread_local! {
 
 /// Unified businesses: live LUMON catalog when loaded, otherwise the bundled
 /// fallback, followed by local merchant businesses.
-pub fn businesses() -> &'static [Business] {
-    RUNTIME.with(|cell| cell.borrow().businesses)
+pub fn businesses() -> Arc<[Business]> {
+    RUNTIME.with(|cell| cell.borrow().businesses.clone())
 }
 
 /// Unified products: live LUMON catalog when loaded, otherwise the bundled
 /// fallback, followed by available local merchant products.
-pub fn products() -> &'static [Product] {
-    RUNTIME.with(|cell| cell.borrow().products)
+pub fn products() -> Arc<[Product]> {
+    RUNTIME.with(|cell| cell.borrow().products.clone())
 }
 
 /// Number of businesses before the local merchant overlay.
@@ -357,8 +354,31 @@ pub fn product_image_url(idx: usize) -> Option<String> {
     RUNTIME.with(|cell| cell.borrow().product_images.get(idx).cloned().flatten())
 }
 
-fn leak(value: &str) -> &'static str {
-    Box::leak(value.to_string().into_boxed_str())
+pub fn remote_product(idx: usize) -> Option<(String, String)> {
+    RUNTIME.with(|cell| {
+        cell.borrow()
+            .live_products
+            .get(idx)
+            .filter(|p| !p.id.is_empty() && !p.business_id.is_empty())
+            .map(|p| (p.id.clone(), p.business_id.clone()))
+    })
+}
+
+pub fn remote_business(idx: usize) -> Option<String> {
+    RUNTIME.with(|cell| {
+        cell.borrow()
+            .live_businesses
+            .get(idx)
+            .filter(|b| !b.id.is_empty())
+            .map(|b| b.id.clone())
+    })
+}
+
+pub fn remote_rows() -> (Vec<RemoteBusinessInput>, Vec<RemoteProductInput>) {
+    RUNTIME.with(|cell| {
+        let c = cell.borrow();
+        (c.live_businesses.clone(), c.live_products.clone())
+    })
 }
 
 fn build_runtime_catalog(
@@ -378,14 +398,14 @@ fn build_runtime_catalog(
     if live_mode {
         for b in live_businesses {
             all_businesses.push(Business {
-                name: leak(&b.name),
-                city: leak(&b.city),
-                category: leak(&b.category),
+                name: b.name.clone(),
+                city: b.city.clone(),
+                category: b.category.clone(),
                 prep_minutes: b.prep_minutes,
                 rating: b.rating,
                 rating_count: b.rating_count,
                 image: &[],
-                address: leak(&b.address),
+                address: b.address.clone(),
                 lat: b.lat,
                 lng: b.lng,
                 is_open: b.is_open,
@@ -394,32 +414,20 @@ fn build_runtime_catalog(
         }
     } else {
         for b in fallback_businesses() {
-            all_businesses.push(Business {
-                name: b.name,
-                city: b.city,
-                category: b.category,
-                prep_minutes: b.prep_minutes,
-                rating: b.rating,
-                rating_count: b.rating_count,
-                image: b.image,
-                address: b.address,
-                lat: b.lat,
-                lng: b.lng,
-                is_open: b.is_open,
-            });
+            all_businesses.push(b.clone());
             business_images.push(None);
         }
     }
     for b in local_businesses {
         all_businesses.push(Business {
-            name: leak(&b.name),
-            city: "Limón",
-            category: leak(&b.category),
+            name: b.name.clone(),
+            city: "Limón".into(),
+            category: b.category.clone(),
             prep_minutes: b.prep_minutes,
             rating: b.rating_avg,
             rating_count: b.rating_count,
             image: &[],
-            address: leak(&b.address),
+            address: b.address.clone(),
             lat: b.lat,
             lng: b.lng,
             is_open: b.is_open,
@@ -440,31 +448,27 @@ fn build_runtime_catalog(
                         .choices
                         .iter()
                         .map(|c| OptionChoice {
-                            name: leak(&c.name),
+                            name: c.name.clone(),
                             delta: c.delta,
                         })
                         .collect();
                     OptionGroup {
-                        name: leak(&g.name),
+                        name: g.name.clone(),
                         required: g.required,
                         multi: g.multi,
                         max: g.max.max(1),
-                        choices: Box::leak(choices.into_boxed_slice()),
+                        choices,
                     }
                 })
                 .collect();
-            let options: &'static [OptionGroup] = if groups.is_empty() {
-                &[]
-            } else {
-                Box::leak(groups.into_boxed_slice())
-            };
+            let options = groups;
             all_products.push(Product {
-                name: leak(&p.name),
-                description: leak(&p.description),
+                name: p.name.clone(),
+                description: p.description.clone(),
                 price: p.price,
-                business: leak(&p.business),
-                category: leak(&p.category),
-                sector: leak(&p.sector),
+                business: p.business.clone(),
+                category: p.category.clone(),
+                sector: p.sector.clone(),
                 options,
                 image: &[],
             });
@@ -472,53 +476,52 @@ fn build_runtime_catalog(
         }
     } else {
         for p in fallback_products() {
-            all_products.push(Product {
-                name: p.name,
-                description: p.description,
-                price: p.price,
-                business: p.business,
-                category: p.category,
-                sector: p.sector,
-                options: p.options,
-                image: p.image,
-            });
+            all_products.push(p.clone());
             product_images.push(None);
         }
     }
     for p in local_products {
         all_products.push(Product {
-            name: leak(&p.name),
-            description: leak(&p.description),
+            name: p.name.clone(),
+            description: p.description.clone(),
             price: p.price,
-            business: leak(&p.business),
-            category: leak(&p.category),
-            sector: "Varios y Especialidad",
-            options: &[],
+            business: p.business.clone(),
+            category: p.category.clone(),
+            sector: "Varios y Especialidad".into(),
+            options: vec![],
             image: &[],
         });
         product_images.push(p.image_url.clone().filter(|u| !u.trim().is_empty()));
     }
-    (all_businesses, all_products, business_images, product_images)
+    (
+        all_businesses,
+        all_products,
+        business_images,
+        product_images,
+    )
 }
 
 fn rebuild_runtime() {
-    let (live_businesses, live_products, local_businesses, local_products) =
-        RUNTIME.with(|cell| {
-            let catalog = cell.borrow();
-            (
-                catalog.live_businesses.clone(),
-                catalog.live_products.clone(),
-                catalog.local_businesses.clone(),
-                catalog.local_products.clone(),
-            )
-        });
-    let (all_businesses, all_products, business_images, product_images) =
-        build_runtime_catalog(&live_businesses, &live_products, &local_businesses, &local_products);
+    let (live_businesses, live_products, local_businesses, local_products) = RUNTIME.with(|cell| {
+        let catalog = cell.borrow();
+        (
+            catalog.live_businesses.clone(),
+            catalog.live_products.clone(),
+            catalog.local_businesses.clone(),
+            catalog.local_products.clone(),
+        )
+    });
+    let (all_businesses, all_products, business_images, product_images) = build_runtime_catalog(
+        &live_businesses,
+        &live_products,
+        &local_businesses,
+        &local_products,
+    );
     // build_runtime_catalog appended local entries after the base slice.
     let base_businesses = all_businesses.len() - local_businesses.len();
     let base_products = all_products.len() - local_products.len();
-    let businesses: &'static [Business] = Box::leak(all_businesses.into_boxed_slice());
-    let products: &'static [Product] = Box::leak(all_products.into_boxed_slice());
+    let businesses = all_businesses.into();
+    let products = all_products.into();
     RUNTIME.with(|cell| {
         let mut catalog = cell.borrow_mut();
         catalog.businesses = businesses;

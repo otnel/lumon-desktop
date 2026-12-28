@@ -30,10 +30,30 @@ pub fn current_version() -> &'static str {
     manifest::CURRENT_VERSION
 }
 
+/// The MSI owns its application files, upgrades and protocol registration.
+/// Cache this once before Rune starts. Poll and view paths do no filesystem I/O.
+pub fn is_managed_install() -> bool {
+    static MANAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MANAGED.get_or_init(install::managed_executable)
+}
+
+/// Installers own their stable protocol handlers. A portable launch must
+/// preserve those handlers even when run from a different directory.
+pub fn should_register_url_scheme() -> bool {
+    !is_managed_install() && !install::has_installed_handler()
+}
+
+fn uses_desktop_updater() -> bool {
+    !is_managed_install() && !crate::host_mode::is_shell_hosted()
+}
+
 /// Must run at the very start of `main`, before Rune single-instance or GUI
 /// startup. Returns [`Lifecycle::Exit`] when this process was only a launcher
 /// or update helper, or when startup rollback relaunched the previous version.
 pub fn early_lifecycle() -> Lifecycle {
+    if is_managed_install() {
+        return Lifecycle::Continue;
+    }
     install::early_lifecycle()
 }
 
@@ -41,7 +61,7 @@ pub fn early_lifecycle() -> Lifecycle {
 pub fn startup(state: &mut crate::State) {
     // Shell-hosted runtimes never download or relaunch the legacy artifact; the
     // persistent shell owns update staging and the generation swap.
-    if crate::host_mode::is_shell_hosted() {
+    if !uses_desktop_updater() {
         return;
     }
     worker::startup(state);
@@ -49,7 +69,7 @@ pub fn startup(state: &mut crate::State) {
 
 /// Called from setup after the new version has initialized.
 pub fn confirm_launch() {
-    if crate::host_mode::is_shell_hosted() {
+    if !uses_desktop_updater() {
         return;
     }
     install::confirm_launch();
@@ -57,7 +77,7 @@ pub fn confirm_launch() {
 
 /// Manual "Buscar actualizaciones" action.
 pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
-    if crate::host_mode::is_shell_hosted() {
+    if !uses_desktop_updater() {
         return;
     }
     worker::check_now(state);
@@ -68,7 +88,7 @@ pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
 
 /// Drain worker events and schedule periodic checks.
 pub fn poll(state: &mut crate::State, tx: &mut rune::Tx) -> bool {
-    if crate::host_mode::is_shell_hosted() {
+    if !uses_desktop_updater() {
         return false;
     }
     let mut changed = worker::poll(state, tx);
@@ -84,7 +104,7 @@ pub fn poll(state: &mut crate::State, tx: &mut rune::Tx) -> bool {
 }
 
 pub fn has_prepared(state: &crate::State) -> bool {
-    if crate::host_mode::is_shell_hosted() {
+    if !uses_desktop_updater() {
         return false;
     }
     state.updater.prepared.is_some()
@@ -93,6 +113,9 @@ pub fn has_prepared(state: &crate::State) -> bool {
 /// Commit the staged update and spawn the relaunch helper. After `Ok(())` the
 /// caller can quit; on `Err` the old version remains active.
 pub fn launch_prepared(state: &mut crate::State) -> Result<(), String> {
+    if is_managed_install() {
+        return Err("Tu organización administra las actualizaciones.".to_string());
+    }
     if crate::host_mode::is_shell_hosted() {
         return Err("La actualización la aplica el shell persistente.".to_string());
     }

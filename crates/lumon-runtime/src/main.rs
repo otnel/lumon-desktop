@@ -30,6 +30,8 @@ mod cloud;
 mod deals;
 #[path = "../../../src/dev_env.rs"]
 mod dev_env;
+#[path = "../../../src/diagnostics.rs"]
+mod diagnostics;
 #[path = "../../../src/explore.rs"]
 mod explore;
 #[path = "../../../src/fleet_node/mod.rs"]
@@ -160,6 +162,7 @@ impl Output {
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
+    s.diagnostics.connect(waker.clone());
     s.photos = Some(Photos::load(waker));
     persistence::load_into(s);
     cloud::install_tls();
@@ -178,7 +181,8 @@ fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let b = s.advance_swap(t, tx);
     let c = agency::advance(s, t, tx);
     let d = cloud::poll(s, tx);
-    let e = persistence::autosave(s);
+    persistence::poll_autosave(s, tx);
+    let e = diagnostics::poll(s);
     let f = fleet_node::poll(s, tx);
     cloud::ensure_map(s);
     let g = updater::poll(s, tx);
@@ -233,6 +237,9 @@ fn main() {
         )
     })
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
+    .ambient_fps(60.0)
+    .unfocused_fps(15.0)
+    .on_frame_encoded(diagnostics::record_frame)
     .on_captured_frame(move |frame| {
         let header = FrameHeader {
             seq: frame.index as u64,

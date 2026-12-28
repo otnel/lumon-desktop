@@ -253,7 +253,7 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
             }
         } else {
             crate::merchant::owned_business_index(s)
-                .and_then(|idx| catalog::businesses().get(idx))
+                .and_then(|idx| catalog::businesses().get(idx).cloned())
                 .map(|b| b.name.to_string())
                 .unwrap_or_else(|| "Negocio".to_string())
         }
@@ -1007,8 +1007,9 @@ mod tests {
     #[test]
     fn map_fractions_stay_inside_visible_margin() {
         let center = map_bounds_center();
+        let shops = catalog::businesses();
         let points = std::iter::once(map_frac(center.0, center.1)).chain(
-            catalog::businesses()
+            shops
                 .iter()
                 .map(|business| map_frac(business.lat, business.lng)),
         );

@@ -523,9 +523,9 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
     SettingsSection {
         label: "Rendimiento",
         title: "Rendimiento",
-        subtitle: "Elige cómo LUMON renderiza la interfaz.",
+        subtitle: "Elige el motor gráfico y consulta el uso de recursos.",
         group: "Gráficos",
-        keywords: "rendimiento motor grafico renderizado actual gpu cpu automatico solo cpu nvidia",
+        keywords: "rendimiento motor grafico renderizado actual gpu cpu automatico solo cpu nvidia memoria ram uso cuadros diagnostico",
         new_group: false,
     },
     SettingsSection {
@@ -1734,6 +1734,15 @@ fn font_variants_text(name: &str) -> Option<String> {
 }
 
 fn update_card(s: &State, t: &Tokens) -> El {
+    if crate::updater::is_managed_install() {
+        return card("settings-update-card", t).child(setting_row(
+            "settings-update-current",
+            "Versión actual",
+            "Tu organización administra las actualizaciones con Windows Installer.",
+            setting_value(format!("v{}", crate::updater::current_version()), t),
+            t,
+        ));
+    }
     let ready = s.updater.status == crate::updater::UpdaterStatus::Ready
         && s.updater.prepared.is_some();
     let busy = s.updater.is_busy();
@@ -2234,11 +2243,13 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
     )
     .w(240.0);
 
-    card("settings-renderer-card", t)
+    let diagnostics = &s.diagnostics;
+    let busy = diagnostics.busy();
+    let mut panel = card("settings-renderer-card", t)
         .child(setting_row(
             "settings-renderer-row",
             "Motor gr\u{00e1}fico",
-            "Autom\u{00e1}tico usa la GPU si existe; si no, la CPU. El cambio se aplica al reiniciar LUMON.",
+            "Automático usa la GPU disponible o recurre a la CPU. El cambio se aplica al reiniciar LUMON.",
             mode,
             t,
         ))
@@ -2250,6 +2261,49 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
             setting_value(runtime, t),
             t,
         ))
+        .child(hairline("settings-usage-divider", t))
+        .child(setting_row(
+            "settings-usage",
+            "Uso de recursos",
+            "Medición puntual de esta ventana y del proceso de LUMON. Los datos se quedan en el equipo.",
+            pill(
+                "settings-usage-measure",
+                if busy { "Midiendo…" } else { "Medir uso" },
+                "Medir uso de recursos de LUMON",
+                Some(&REPEAT_ICON),
+                t.text,
+                false,
+                !busy,
+                busy.then_some("Midiendo el uso de recursos"),
+                t,
+                |state, _| state.diagnostics.measure(),
+            ),
+            t,
+        ));
+    if let Some(usage) = &diagnostics.usage {
+        let (frame, description) = diagnostics.frame.map_or_else(
+            || (None, "No se registraron cuadros en esta ventana.".to_string()),
+            |(ms, count)| (
+                Some(format!("{ms:.2} ms")),
+                format!("Tiempo de actualización y preparación del 95 % de los últimos {count} cuadros dibujados."),
+            ),
+        );
+        for (key, title, hint, value) in [
+            ("settings-usage-cpu", "CPU", "Porcentaje de la capacidad disponible.", usage.cpu.map(|v| format!("{v:.1} %"))),
+            ("settings-usage-ram", "Memoria", "Memoria física en uso por la app.", usage.working_set_mib.map(|v| format!("{v} MiB"))),
+            ("settings-usage-gpu", "GPU", "Motor gráfico con mayor uso por la app.", usage.gpu.map(|v| format!("{v} %"))),
+            ("settings-usage-frame", "Tiempo por cuadro · p95", description.as_str(), frame),
+        ] {
+            panel = panel.child(setting_row(
+                key,
+                title,
+                hint,
+                setting_value(value.unwrap_or_else(|| "No disponible".into()), t),
+                t,
+            ));
+        }
+    }
+    panel
 }
 
 fn data_card(s: &State, t: &Tokens) -> El {

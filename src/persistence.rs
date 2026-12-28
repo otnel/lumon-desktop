@@ -1086,6 +1086,21 @@ pub fn load_into(state: &mut State) {
     prime(state);
 }
 
+/// Coalesce interactive polls. Encoding the entire merchant catalog and Fleet
+/// audit on every animation tick costs far more than comparing the saved text.
+/// A trailing wake covers the last edit and on_quit flushes immediately.
+pub(crate) fn poll_autosave(state: &mut State, tx: &mut rune::Tx) {
+    let now = std::time::Instant::now();
+    if let Some(when) = state.next_prefs_check
+        && when > now
+    {
+        tx.wake_after(when - now);
+        return;
+    }
+    state.next_prefs_check = Some(now + std::time::Duration::from_millis(400));
+    autosave(state);
+}
+
 /// Write the prefs file when the encoded state differs from the last saved
 /// text. Returns `true` only when the file was actually written.
 pub fn autosave(state: &State) -> bool {

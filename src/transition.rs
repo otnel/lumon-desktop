@@ -806,7 +806,14 @@ impl Compositor<State> for HotSwapCompositor {
 
         // Headless snapshots without a script stay on Rune's default frame so
         // static snapshot output and keys remain identical.
-        if self.snapshot_only {
+        if self.snapshot_only || reduced || slot_data.is_none() {
+            // In normal navigation, retain only the reusable compiled pipeline.
+            // The next update must capture a fresh frame, even after a resize.
+            if let Some(gpu) = &mut self.gpu {
+                gpu.frames = None;
+                gpu.have_prev = false;
+            }
+            self.cut_seq = None;
             self.draw_direct(f);
             return;
         }
@@ -1056,10 +1063,8 @@ fn build_pipeline(
         .unwrap_or_else(|| Err("GPU device lost".to_string()))
 }
 
-/// Full-window inert effect slot. It is always mounted so the compositor can
-/// keep the previous frame captured for the next swap; `data[0] < 0` means no
-/// swap is active. The transparent fallback makes CPU/no-GPU frames an instant
-/// cut to the destination.
+/// Inert update slot. The prompt pre-captures a frame with `data[0] < 0`,
+/// then the swap supplies progress. The transparent CPU fallback cuts instantly.
 pub fn effect_slot(data: [f32; 4]) -> rune::El {
     rune::effect(TRANSITION_MARK)
         .key("hot-swap-transition")

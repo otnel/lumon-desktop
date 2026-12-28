@@ -5,7 +5,7 @@
 //! invented stats: counts come from `catalog.rs` and `State::orders`, and
 //! empty states are shown honestly when there is nothing yet.
 
-use rune::{Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text};
+use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use crate::State;
 use crate::catalog::{self, Business, Product};
@@ -37,26 +37,7 @@ fn image_el(img: Option<&rune::Image>, fallback: rune::Color) -> El {
             .key("photo-skeleton")
             .w_full()
             .h_full()
-            .fill(fallback)
-            .child(
-                el().key("photo-shimmer")
-                    .inert()
-                    .absolute(0.0, 0.0)
-                    .h_full()
-                    .w(100.0)
-                    .linear_gradient(
-                        1.57,
-                        [
-                            (0.0, rune::Color::TRANSPARENT),
-                            (0.5, rune::Color::WHITE.alpha(0.06)),
-                            (1.0, rune::Color::TRANSPARENT),
-                        ],
-                    )
-                    .looping(LoopSpec {
-                        delay: 0.0,
-                        ..LoopSpec::slide(1.6, [-100.0, 0.0], [320.0, 0.0])
-                    }),
-            ),
+            .fill(fallback),
     }
 }
 
@@ -423,8 +404,8 @@ fn cloud_orders_panel(s: &State, t: &Tokens) -> El {
     let filter = s.merchant.order_filter.min(4);
     let all = &s.cloud.merchant_orders;
     let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
-    let business = catalog::businesses().get(idx);
-    let business_name = business.map(|b| b.name).unwrap_or("");
+    let businesses = catalog::businesses();
+    let business_name = businesses.get(idx).map_or("", |b| b.name.as_str());
     let mut counts = [0usize; 5];
     counts[0] = all.len();
     for order in all {
@@ -930,49 +911,25 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
     } else {
         "En esta sesión".to_string()
     };
-    let paused = merchant::business_paused(s);
-    let subtitle = format!(
-        "{} · {} min · {}",
-        business.category, business.prep_minutes, business.address
-    );
-    let header = merchant_ui::page_header(
-        "negocio-header",
-        "PANEL",
-        business.name,
-        subtitle,
-        Some(merchant_ui::badge(
-            if paused { "Pedidos pausados" } else { "Abierto" },
-            if paused { Tone::Warning } else { Tone::Success },
-            t,
-        )),
-        t,
-    );
     let workspace = row()
         .w_full()
         .flex_wrap()
         .items_start()
-        .gap(14.0)
-        .child(
-            col()
-                .grow(1.5)
-                .min_w(360.0)
-                .child(panel_catalog_preview(
-                    s,
-                    idx,
-                    &local_products,
-                    t,
-                )),
-        )
+        .gap(merchant_ui::GRID_GAP)
         .child(
             col()
                 .grow(1.0)
-                .min_w(280.0)
+                .min_w(310.0)
                 .child(panel_orders_preview(s, t)),
+        )
+        .child(
+            col()
+                .grow(1.3)
+                .min_w(340.0)
+                .child(panel_catalog_preview(s, idx, &local_products, t)),
         );
 
-    let mut content = merchant_ui::page_scroll("negocio-scroll")
-        .child(header)
-        
+    let content = merchant_ui::page_scroll("negocio-scroll")
         .child(business_banner(s, idx, business, t))
         .child(merchant_ui::metric_grid(
             "biz-kpis",
@@ -1013,142 +970,87 @@ pub fn negocio_panel(s: &State, t: &Tokens) -> El {
             t,
         ))
         .child(workspace);
-    let _ = content;
     panel_shell("panel-left", t).child(content)
 }
 
 fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.business_large(idx));
-    let address = if b.address.trim().is_empty() {
-        b.city
-    } else {
-        b.address
-    };
-    let meta = format!("{} · {} min · {}", b.city, b.prep_minutes, address);
+    let address = if b.address.trim().is_empty() { &b.city } else { &b.address };
+    let meta = format!("{} · {} min · {}", b.category, b.prep_minutes, address);
     let paused = merchant::business_paused(s);
-    let local = merchant::owned_business_index(s).is_some();
-
-    let scrim = el()
-        .key("biz-banner-scrim")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .linear_gradient(
-            std::f32::consts::PI,
-            [
-                (0.0, rune::Color::TRANSPARENT),
-                (0.42, rune::Color::BLACK.alpha(0.0)),
-                (1.0, rune::Color::BLACK.alpha(0.88)),
-            ],
-        );
-
-    let status = row()
-        .h(26.0)
-        .px(10.0)
-        .radius(13.0)
-        .center_y()
-        .gap(6.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
+    let mut thumbnail = el()
+        .key("biz-banner-photo")
+        .size(72.0, 72.0)
+        .radius(crate::ui::CARD_RADIUS)
+        .clip_rounded(crate::ui::CARD_RADIUS)
+        .fill(t.control_strong)
+        .center();
+    thumbnail = if photo.is_some() {
+        thumbnail.child(image_el(photo.as_ref(), t.control_strong))
+    } else {
+        thumbnail.child(icon(&crate::icons::STORE_ICON, 28.0).color(t.text_secondary))
+    };
+    let identity = col()
+        .key("negocio-header")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(merchant_ui::badge(
+            if paused { "Pedidos pausados" } else { "Pedidos activos" },
+            if paused { Tone::Warning } else { Tone::Success },
+            t,
+        ))
         .child(
-            el().size(6.0, 6.0)
-                .radius(3.0)
-                .fill(if paused { t.warning } else { t.success }),
+            text(b.name.clone())
+                .font(theme::PRODUCT_TITLE)
+                .color(t.text)
+                .truncate()
+                .help_when_truncated(b.name.clone()),
         )
         .child(
-            text(if paused { "Pedidos pausados" } else { "Abierto" })
-                .font(theme::CHIP_SUB)
-                .color(t.text),
+            text(meta.clone())
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .truncate()
+                .help_when_truncated(meta),
         );
-
-    let mut actions = row().center_y().flex_wrap().gap(8.0).child(
-        merchant_ui::button(
-            "biz-banner-orders",
-            "Ver pedidos",
-            None,
-            true,
-            t,
-            |state| state.selected = 1,
-        ),
-    );
-    if local {
-        actions = actions.child(merchant_ui::button(
+    let actions = row()
+        .key("biz-banner-overlay")
+        .center_y()
+        .gap(8.0)
+        .child(merchant_ui::button(
             "biz-banner-edit",
             "Editar negocio",
             None,
             false,
             t,
             merchant::open_edit_business,
+        ))
+        .child(merchant_ui::button(
+            "biz-banner-orders",
+            "Ver pedidos",
+            None,
+            true,
+            t,
+            |state| state.selected = 1,
         ));
-    }
-
-    let overlay = col()
-        .key("biz-banner-overlay")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .padding(18.0)
-        .gap(10.0)
-        .justify_between()
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(status),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap(12.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(200.0)
-                        .gap(2.0)
-                        .child(
-                            text(b.category)
-                                .font(theme::EYEBROW)
-                                .color(rune::Color::WHITE.alpha(0.86)),
-                        )
-                        .child(
-                            text(b.name)
-                                .font(theme::PRODUCT_TITLE)
-                                .color(rune::Color::WHITE)
-                                .truncate(),
-                        )
-                        .child(
-                            text(meta.clone())
-                                .font(theme::CAPTION)
-                                .color(rune::Color::WHITE.alpha(0.86))
-                                .truncate()
-                                .help_when_truncated(meta),
-                        ),
-                )
-                .child(actions),
-        );
-
-    col()
+    row()
         .key("biz-banner")
         .w_full()
-        .h(176.0)
-        .radius(18.0)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .clip_rounded(18.0)
+        .flex_wrap()
+        .center_y()
+        .gap(16.0)
         .child(
-            el().key("biz-banner-photo")
-                .w_full()
-                .h_full()
-                .child(image_el(photo.as_ref(), t.control_strong)),
+            row()
+                .key("biz-banner-scrim")
+                .grow(1.0)
+                .min_w(280.0)
+                .center_y()
+                .gap(12.0)
+                .child(thumbnail)
+                .child(identity),
         )
-        .child(scrim)
-        .child(overlay)
+        .child(actions)
 }
 
 const MERCHANT_PAGE: usize = 24;
@@ -1274,6 +1176,42 @@ fn catalog_section(
     let mut rows = col().key("mcatalog-local").w_full().gap(12.0);
     for product in local.iter().skip(start).take(MERCHANT_PAGE) {
         rows = rows.child(merchant::local_product_row(product, t));
+    }
+    if let Some(id) = s.merchant.pending_delete {
+        rows = rows.child(
+            row()
+                .key("merchant-delete-banner")
+                .w_full()
+                .padding(12.0)
+                .gap(10.0)
+                .center_y()
+                .radius(14.0)
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text("¿Eliminar este producto?")
+                        .font(theme::TAB_LABEL)
+                        .color(t.text)
+                        .grow(1.0),
+                )
+                .child(merchant_ui::button(
+                    format!("merchant-delete-confirm-{id}"),
+                    "Eliminar",
+                    None,
+                    false,
+                    t,
+                    move |state| merchant::confirm_delete(state, id),
+                ))
+                .child(merchant_ui::button(
+                    format!("merchant-delete-cancel-{id}"),
+                    "Cancelar",
+                    None,
+                    false,
+                    t,
+                    |state| merchant::cancel_delete(state),
+                )),
+        );
     }
     body.child(rows)
 }
@@ -1638,11 +1576,12 @@ fn order_timeline(number: &str, fulfillment: Fulfillment, stage: u8, t: &Tokens)
 }
 
 fn business_order_card(s: &State, order: &PlacedOrder, stage: u8, t: &Tokens) -> El {
+    let products = catalog::products();
     let items: Vec<(u32, &Product, i64)> = order
         .items
         .iter()
         .filter_map(|item| {
-            catalog::products()
+            products
                 .get(item.product_idx)
                 .filter(|_| merchant::owns_product(s, item.product_idx))
                 .map(|p| (item.qty, p, item.unit_price * item.qty as i64))

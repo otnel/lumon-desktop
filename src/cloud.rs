@@ -202,6 +202,40 @@ pub struct CloudProductData {
     pub image_url: String,
 }
 
+/// Discovery-only promotion cards shown inside commercial surfaces (never in
+/// checkout, search results or operational profiles).
+#[derive(Default, Clone, Debug)]
+pub struct DiscoveryState {
+    pub offers: Vec<DiscoveryOffer>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DiscoveryOffer {
+    pub id: String,
+    pub code: String,
+    pub kind: String,
+    pub value: i64,
+    pub currency: String,
+    pub min_order_minor: Option<i64>,
+    pub description: Option<String>,
+    pub business_idx: Option<usize>,
+    pub business_name: String,
+    pub image_url: Option<String>,
+}
+
+/// Passive footer under discovery lists. It only reports loading/empty state
+/// here; catalog pagination controls remain owned by the calling surface.
+pub fn discovery_footer(s: &State, _t: &crate::theme::Tokens) -> rune::El {
+    if s.cloud.catalog_loading {
+        rune::text("Cargando catálogo…")
+            .key("discovery-footer-loading")
+            .font(crate::theme::CAPTION)
+            .color(_t.text_secondary)
+    } else {
+        rune::el().key("discovery-footer")
+    }
+}
+
 pub struct CloudState {
     pub enabled: bool,
     pub base_url: String,
@@ -214,6 +248,8 @@ pub struct CloudState {
     pub google_attempt: Option<String>,
     pub desktop_attempt: Option<String>,
     pub last_catalog: Option<(usize, usize)>,
+    /// Public promotion cards discovered from `catalog.promotionDiscovery`.
+    pub discovery: DiscoveryState,
     pub catalog_loaded: bool,
     pub catalog_loading: bool,
     pub merchant_loaded: bool,
@@ -246,6 +282,7 @@ impl Default for CloudState {
             google_attempt: None,
             desktop_attempt: None,
             last_catalog: None,
+            discovery: DiscoveryState::default(),
             catalog_loaded: false,
             catalog_loading: false,
             merchant_loaded: false,
@@ -2558,6 +2595,8 @@ fn live_product_from_detail(
         }
     }
     Some(crate::catalog::RemoteProductInput {
+        id: detail["id"].as_str().unwrap_or_default().into(),
+        business_id: detail["businessId"].as_str().unwrap_or_default().into(),
         name,
         description,
         price,
@@ -2916,6 +2955,7 @@ fn fetch_live_catalog(
     let businesses: Vec<crate::catalog::RemoteBusinessInput> = pending_businesses
         .into_iter()
         .map(|business| crate::catalog::RemoteBusinessInput {
+            id: business.id.clone(),
             name: business.name,
             city: business.city.clone(),
             category: business.category,
@@ -4701,6 +4741,7 @@ mod tests {
             .map(|product| (product.business.to_string(), product.name.to_string()))
             .collect();
         let business = |name: &str| RemoteBusinessInput {
+            id: String::new(),
             name: name.to_string(),
             city: "Limón".to_string(),
             category: "Restaurantes".to_string(),
@@ -4714,6 +4755,8 @@ mod tests {
             is_open: Some(name == "Demo"),
         };
         let product = |business: &str, name: &str| RemoteProductInput {
+            id: String::new(),
+            business_id:String::new(),
             name: name.to_string(),
             description: String::new(),
             price: 750,

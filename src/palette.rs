@@ -641,14 +641,14 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
 
         // NEGOCIOS — bundled businesses matched by name or category.
         for (idx, business) in catalog::businesses().iter().enumerate() {
-            let name = fold(business.name);
-            let category = fold(business.category);
+            let name = fold(&business.name);
+            let category = fold(&business.category);
             let score = field_score(&[name.as_str(), category.as_str()], &query);
             add_candidate(
                 &mut business_candidates,
                 score,
                 &STORE_ICON,
-                business.name,
+                business.name.clone(),
                 format!("{} min · {}", business.prep_minutes, business.city),
                 move |state: &mut State| state.open_storefront(idx),
             );
@@ -657,12 +657,12 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         // PRODUCTOS — score the product name first, then its business name and
         // the business category, so product-name hits outrank business-only hits.
         for (idx, product) in catalog::products().iter().enumerate() {
-            let name = fold(product.name);
-            let business = fold(product.business);
+            let name = fold(&product.name);
+            let business = fold(&product.business);
             let business_category = catalog::businesses()
                 .iter()
                 .find(|entry| entry.name == product.business)
-                .map(|entry| fold(entry.category));
+                .map(|entry| fold(&entry.category));
             let mut fields: Vec<&str> = vec![name.as_str(), business.as_str()];
             if let Some(category) = &business_category {
                 fields.push(category.as_str());
@@ -672,7 +672,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
                 &mut product_candidates,
                 score,
                 &PRODUCTS_ICON,
-                product.name,
+                product.name.clone(),
                 format!(
                     "{} · {}",
                     home::format_price(product.price),

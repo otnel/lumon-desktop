@@ -6,8 +6,9 @@
 //! product lists, per-business product lists, accent-folded search ranking and
 //! per-zone distance ordering.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 
 use crate::catalog;
 use crate::location::distance_km;
@@ -44,37 +45,37 @@ fn fold_char(c: char) -> char {
 
 /// One catalog category derived from products, ordered by product count
 /// (descending) then name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CategoryInfo {
-    pub name: &'static str,
+    pub name: String,
     pub count: usize,
     /// Catalog index of the first product in this category.
     pub first_idx: usize,
     /// Root sector of the first product in this category.
-    pub sector: &'static str,
+    pub sector: String,
 }
 
 struct CatalogIndex {
     revision: u64,
-    infos: &'static [CategoryInfo],
-    category_products: &'static [Vec<usize>],
-    business_products: &'static [Vec<usize>],
-    search: &'static [ProductKey],
-    product_business: &'static [Option<usize>],
+    infos: Arc<[CategoryInfo]>,
+    category_products: Vec<Arc<[usize]>>,
+    business_products: Vec<Arc<[usize]>>,
+    search: Arc<[ProductKey]>,
+    product_business: Arc<[Option<usize>]>,
 }
 
-static INDEX: OnceLock<Mutex<Option<CatalogIndex>>> = OnceLock::new();
+thread_local! { static INDEX: RefCell<Option<CatalogIndex>> = const { RefCell::new(None) }; }
 
 fn build_index() -> CatalogIndex {
     let products = catalog::products();
     let businesses = catalog::businesses();
 
     // Categories in catalog order.
-    let mut names: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut names: Vec<(&str, &str)> = Vec::new();
     let mut buckets: Vec<Vec<usize>> = Vec::new();
-    let mut category_lookup: HashMap<&'static str, usize> = HashMap::new();
+    let mut category_lookup: HashMap<&str, usize> = HashMap::new();
     for (idx, product) in products.iter().enumerate() {
-        let name = product.category;
+        let name = product.category.as_str();
         if name.trim().is_empty() {
             continue;
         }
@@ -83,7 +84,7 @@ fn build_index() -> CatalogIndex {
             None => {
                 let slot = buckets.len();
                 category_lookup.insert(name, slot);
-                names.push((name, product.sector));
+                names.push((name, &product.sector));
                 buckets.push(Vec::new());
                 slot
             }
@@ -102,23 +103,30 @@ fn build_index() -> CatalogIndex {
     for pos in order {
         let indices = std::mem::take(&mut buckets[pos]);
         infos.push(CategoryInfo {
-            name: names[pos].0,
+            name: names[pos].0.to_owned(),
             count: indices.len(),
             first_idx: indices[0],
-            sector: names[pos].1,
+            sector: names[pos].1.to_owned(),
         });
         category_products.push(indices);
     }
 
     // Per-business product lists.
-    let mut business_lookup: HashMap<&'static str, usize> = HashMap::with_capacity(businesses.len());
+    let mut business_lookup: HashMap<&str, usize> = HashMap::with_capacity(businesses.len());
     for (idx, business) in businesses.iter().enumerate() {
-        business_lookup.entry(business.name).or_insert(idx);
+        business_lookup.entry(&business.name).or_insert(idx);
     }
+    let business_ids: HashMap<_, _> = (0..businesses.len())
+        .filter_map(|i| catalog::remote_business(i).map(|id| (id, i)))
+        .collect();
     let mut business_products: Vec<Vec<usize>> = vec![Vec::new(); businesses.len()];
     let mut product_business: Vec<Option<usize>> = Vec::with_capacity(products.len());
     for (idx, product) in products.iter().enumerate() {
-        let biz_idx = business_lookup.get(product.business).copied();
+        let biz_idx = if let Some((_, id)) = catalog::remote_product(idx) {
+            business_ids.get(&id).copied()
+        } else {
+            business_lookup.get(product.business.as_str()).copied()
+        };
         product_business.push(biz_idx);
         if let Some(biz_idx) = biz_idx {
             business_products[biz_idx].push(idx);
@@ -129,7 +137,7 @@ fn build_index() -> CatalogIndex {
     let search: Vec<ProductKey> = products
         .iter()
         .map(|product| {
-            let name = fold(product.name);
+            let name = fold(&product.name);
             let name_words = name
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|word| !word.is_empty())
@@ -138,69 +146,63 @@ fn build_index() -> CatalogIndex {
             ProductKey {
                 name,
                 name_words,
-                category: fold(product.category),
-                business: fold(product.business),
-                sector: fold(product.sector),
+                category: fold(&product.category),
+                business: fold(&product.business),
+                sector: fold(&product.sector),
             }
         })
         .collect();
 
     CatalogIndex {
         revision: catalog::revision(),
-        infos: Box::leak(infos.into_boxed_slice()),
-        category_products: Box::leak(category_products.into_boxed_slice()),
-        business_products: Box::leak(business_products.into_boxed_slice()),
-        search: Box::leak(search.into_boxed_slice()),
-        product_business: Box::leak(product_business.into_boxed_slice()),
+        infos: infos.into(),
+        category_products: category_products.into_iter().map(Arc::from).collect(),
+        business_products: business_products.into_iter().map(Arc::from).collect(),
+        search: search.into(),
+        product_business: product_business.into(),
     }
 }
 
-fn ensure_index() -> MutexGuard<'static, Option<CatalogIndex>> {
-    INDEX
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Ensure the cached index matches the current runtime catalog revision.
 fn with_index<R>(read: impl FnOnce(&CatalogIndex) -> R) -> R {
-    let mut guard = ensure_index();
-    let stale = guard
-        .as_ref()
-        .is_none_or(|index| index.revision != catalog::revision());
-    if stale {
-        *guard = Some(build_index());
-    }
-    read(guard.as_ref().expect("index initialized"))
+    INDEX.with(|slot| {
+        if slot
+            .borrow()
+            .as_ref()
+            .is_none_or(|i| i.revision != catalog::revision())
+        {
+            slot.replace(Some(build_index()));
+        }
+        read(slot.borrow().as_ref().expect("index initialized"))
+    })
 }
 
 /// Categories with at least one product, ordered by product count (descending)
 /// then name.
-pub fn categories() -> &'static [CategoryInfo] {
-    with_index(|index| index.infos)
+pub fn categories() -> Arc<[CategoryInfo]> {
+    with_index(|index| index.infos.clone())
 }
 
 /// Product indices for a one-based category position in [`categories`] order.
 /// `0` and out-of-range positions return an empty slice.
-pub fn category_products(one_based: usize) -> &'static [usize] {
+pub fn category_products(one_based: usize) -> Arc<[usize]> {
     with_index(|index| {
         one_based
             .checked_sub(1)
             .and_then(|pos| index.category_products.get(pos))
-            .map(|products| products.as_slice())
-            .unwrap_or(&[])
+            .cloned()
+            .unwrap_or_default()
     })
 }
 
 /// Product indices sold by the business at `biz_idx` (catalog order). Unknown
 /// business indices return an empty slice.
-pub fn business_products(biz_idx: usize) -> &'static [usize] {
+pub fn business_products(biz_idx: usize) -> Arc<[usize]> {
     with_index(|index| {
         index
             .business_products
             .get(biz_idx)
-            .map(|products| products.as_slice())
-            .unwrap_or(&[])
+            .cloned()
+            .unwrap_or_default()
     })
 }
 
@@ -279,7 +281,7 @@ pub(crate) fn search_products_near(query: &str, origin: Option<(f32, f32)>) -> V
         .collect();
     // Take the immutable slices together, then release the index lock before
     // searching. Compute each matching business's distance at most once.
-    let (keys, owners) = with_index(|index| (index.search, index.product_business));
+    let (keys, owners) = with_index(|index| (index.search.clone(), index.product_business.clone()));
     let mut distances = HashMap::new();
     let mut hits: Vec<_> = keys
         .iter()
@@ -309,7 +311,8 @@ pub fn business_distance(origin: Option<(f32, f32)>, biz_idx: usize) -> f32 {
     let Some((lat, lng)) = origin else {
         return f32::INFINITY;
     };
-    let Some(business) = catalog::businesses().get(biz_idx) else {
+    let shops = catalog::businesses();
+    let Some(business) = shops.get(biz_idx) else {
         return f32::INFINITY;
     };
     distance_km(lat, lng, business.lat, business.lng)
@@ -317,6 +320,10 @@ pub fn business_distance(origin: Option<(f32, f32)>, biz_idx: usize) -> f32 {
 
 /// Distance in kilometres from the user's location to the business that sells a
 /// product. Unknown products or businesses return infinity.
+pub fn product_business(idx: usize) -> Option<usize> {
+    with_index(|index| index.product_business.get(idx).copied().flatten())
+}
+
 pub fn product_distance(origin: Option<(f32, f32)>, product_idx: usize) -> f32 {
     let biz_idx = with_index(|index| index.product_business.get(product_idx).copied().flatten());
     match biz_idx {
@@ -357,7 +364,7 @@ mod tests {
             let first = &catalog::products()[category.first_idx];
             assert_eq!(first.category, category.name);
             assert_eq!(first.sector, category.sector);
-            for &idx in products {
+            for &idx in products.iter() {
                 assert_eq!(catalog::products()[idx].category, category.name);
             }
             if pos > 0 {
@@ -384,7 +391,7 @@ mod tests {
                 .filter(|(_, product)| product.business == business.name)
                 .map(|(idx, _)| idx)
                 .collect();
-            assert_eq!(listed, expected.as_slice());
+            assert_eq!(listed.as_ref(), expected.as_slice());
             assert!(!listed.is_empty(), "{} must have products", business.name);
         }
         assert!(business_products(catalog::businesses().len()).is_empty());
@@ -431,7 +438,7 @@ mod tests {
         assert!(
             fresa
                 .iter()
-                .any(|&idx| fold(catalog::products()[idx].name).contains("fresa"))
+                .any(|&idx| fold(&catalog::products()[idx].name).contains("fresa"))
         );
     }
 
@@ -450,14 +457,14 @@ mod tests {
 
         let name_hit = pos_of(|product| product.name == "Pollo asado de prueba");
         let category_only = pos_of(|product| {
-            !fold(product.name).contains("pollo")
-                && fold(product.category).contains("pollo")
-                && !fold(product.business).contains("pollo")
+            !fold(&product.name).contains("pollo")
+                && fold(&product.category).contains("pollo")
+                && !fold(&product.business).contains("pollo")
         });
         let business_only = pos_of(|product| {
-            !fold(product.name).contains("pollo")
-                && !fold(product.category).contains("pollo")
-                && fold(product.business).contains("pollo")
+            !fold(&product.name).contains("pollo")
+                && !fold(&product.category).contains("pollo")
+                && fold(&product.business).contains("pollo")
         });
         assert!(name_hit < category_only);
         assert!(category_only < business_only);
@@ -486,7 +493,8 @@ mod tests {
         );
         assert!(product_distance(Some(origin), catalog::products().len()).is_infinite());
 
-        let same_business = catalog::products()
+        let items = catalog::products();
+        let same_business = items
             .iter()
             .enumerate()
             .filter(|(_, product)| product.business == catalog::products()[nachos_idx].business)

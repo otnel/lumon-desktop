@@ -210,6 +210,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let window_w = cx.window_width();
     let window_h = cx.window_height();
+    // The launch cover fills the entire client area. Avoid building a hidden
+    // catalog, loading its photos or advancing its animations underneath it.
+    if s.landing && !s.onboarding {
+        return col()
+            .key("window")
+            .w_full()
+            .h_full()
+            .fill(t.canvas)
+            .child(crate::landing::overlay(s, window_w, window_h, insets.trailing))
+            .child(toasts::view(s, &t));
+    }
     let sidebar_w = if s.sidebar_open {
         (window_w * SIDEBAR_RATIO).clamp(220.0, 320.0)
     } else {
@@ -225,30 +236,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let available = window_w - sidebar_w - if s.sidebar_open { OUTER_PAD } else { OUTER_PAD * 2.0 };
     let panel_width = if chat_open { (available - PANEL_GAP) / 2.0 } else { available };
     let content_width = panel_width - 2.0 * (PANEL_PAD + 1.0);
-    let renderer_adapter = cx.gpu_adapter_info().cloned();
-    let mut panels = row()
-        .key("panels")
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .gap(PANEL_GAP)
-        .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
-        .pr(OUTER_PAD)
-        .pb(OUTER_PAD)
-        .child(left_panel(s, &t, content_width));
-    if chat_open {
-        panels = panels.child(chat::panel(s, &t));
-    }
-
     let settings_open = match s.role {
         Role::Cliente => s.selected == 4 && s.business_view.is_none(),
         Role::CourierAdmin => s.selected == 7,
         Role::Negocio => s.selected == 9,
     };
     let workspace = if settings_open {
-        crate::settings::settings_page(s, &t, renderer_adapter.as_ref())
+        crate::settings::settings_page(s, &t, cx.gpu_adapter_info())
     } else {
+        let mut panels = row()
+            .key("panels")
+            .grow(1.0)
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .gap(PANEL_GAP)
+            .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
+            .pr(OUTER_PAD)
+            .pb(OUTER_PAD)
+            .child(left_panel(s, &t, content_width));
+        if chat_open {
+            panels = panels.child(chat::panel(s, &t));
+        }
         row()
             .key("workspace")
             .w_full()
@@ -351,23 +360,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.account_menu_open && s.account.is_some() && !s.auth.open && !s.landing {
         root = root.child(account_menu(s, &t));
     }
-    if s.landing && !s.onboarding {
-        root = root.child(crate::landing::overlay(
-            s,
-            window_w,
-            window_h,
-            insets.trailing,
-        ));
-    } else if s.auth.open && !s.onboarding {
+    if s.auth.open && !s.onboarding {
         root = root.child(crate::auth::overlay(s, &t, window_h));
     }
     root = root.child(toasts::view(s, &t));
-    let swap_data = if s.swap_active() && !cx.is_reduced_motion() {
-        s.swap_effect_data()
-    } else {
-        [-1.0, 0.0, 0.0, 0.0]
-    };
-    root = root.child(crate::transition::effect_slot(swap_data));
+    // Only arm the capture while the restart prompt can actually be accepted.
+    if !cx.is_reduced_motion()
+        && (s.swap_active() || (update_prompt_visible && !s.onboarding && !s.landing))
+    {
+        let swap_data = if s.swap_active() {
+            s.swap_effect_data()
+        } else {
+            [-1.0, 0.0, 0.0, 0.0]
+        };
+        root = root.child(crate::transition::effect_slot(swap_data));
+    }
     root
 }
 
@@ -1003,7 +1010,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
     }
     if s.selected == 0 {
         return match s.role {
-            Role::Cliente => home::home_panel(s, t),
+            Role::Cliente => home::home_panel(s, t, width),
             Role::Negocio => roles::negocio_panel(s, t),
             Role::CourierAdmin => roles::courier_admin_panel(s, t),
         };
@@ -1015,7 +1022,7 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
         return shop::orders_panel(s, t);
     }
     if s.role == Role::Cliente && s.selected == 3 {
-        return home::favorites_panel(s, t);
+        return home::favorites_panel(s, t, width);
     }
 
     let nav_items = nav_for(s.role);

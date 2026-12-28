@@ -275,6 +275,11 @@ fn migrate_transport(mut config: ManagedConfig) -> Result<ManagedConfig, String>
 }
 
 fn node_binary() -> Option<PathBuf> {
+    // Managed deployments run only the MSI-owned companion binary.
+    if crate::updater::is_managed_install() {
+        let binary = std::env::current_exe().ok()?.parent()?.join("fleet-node.exe");
+        return binary.is_file().then_some(binary);
+    }
     if let Some(configured) = crate::dev_env::var("LUMON_FLEET_NODE_BIN") {
         let candidate = PathBuf::from(configured);
         if candidate.is_file() {

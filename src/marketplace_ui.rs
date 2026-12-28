@@ -57,7 +57,7 @@ pub(crate) fn catalog_search(
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .focus_within_ring(1.5, 0.0, t.focus)
+        .focus_within_ring(2.0, 0.0, t.focus)
         .focus_within_ring_except(clear_key)
         .pl(12.0)
         .pr(4.0)
@@ -309,7 +309,13 @@ pub fn product_card(
         card_label.push_str(&format!(" — {label}"));
     }
 
-    let caption = product_caption(p, options.show_category);
+    let caption = if options.show_category {
+        product_caption(p, true)
+    } else if p.description.trim().is_empty() {
+        p.category.clone()
+    } else {
+        p.description.split_whitespace().take(18).collect::<Vec<_>>().join(" ")
+    };
     let mut meta = col()
         .w_full()
         .grow(1.0)
@@ -317,12 +323,12 @@ pub fn product_card(
         .padding(10.0)
         .gap(2.0)
         .child(
-            text(p.name)
+            text(p.name.clone())
                 .font(theme::CARD_TITLE)
                 .color(t.text)
                 .wrap()
                 .max_lines(2)
-                .help_when_truncated(p.name),
+                .help_when_truncated(p.name.clone()),
         )
         .child(
             text(caption.clone())
@@ -362,7 +368,8 @@ pub fn product_card(
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .clip_rounded(14.0)
+        .clip_rounded(crate::ui::CARD_RADIUS)
+        .hover_border(t.text_secondary)
         .hover(t.hover)
         .hover_fill(t.control_strong)
         .press(t.press)
@@ -437,9 +444,9 @@ pub fn business_card(
         }
     };
     let address = if b.address.trim().is_empty() {
-        b.city
+        b.city.as_str()
     } else {
-        b.address
+        b.address.as_str()
     };
     let card_label = match b.availability_label() {
         Some(status) => format!(
@@ -509,13 +516,13 @@ pub fn business_card(
                             .justify_between()
                             .gap(6.0)
                             .child(
-                                text(b.name)
+                                text(b.name.clone())
                                     .font(theme::CARD_TITLE)
                                     .color(t.text)
                                     .min_w(0.0)
                                     .shrink()
                                     .truncate()
-                                    .help_when_truncated(b.name),
+                                    .help_when_truncated(b.name.clone()),
                             )
                             .child(
                                 row()
@@ -541,13 +548,13 @@ pub fn business_card(
                             .justify_between()
                             .gap(6.0)
                             .child(
-                                text(address)
+                                text(address.to_owned())
                                     .font(theme::CAPTION)
                                     .color(t.text_secondary)
                                     .min_w(0.0)
                                     .shrink()
                                     .truncate()
-                                    .help_when_truncated(address),
+                                    .help_when_truncated(address.to_owned()),
                             )
                             .child(icon(&crate::icons::ARROW_RIGHT_ICON, 14.0).color(t.text_secondary)),
                     ),

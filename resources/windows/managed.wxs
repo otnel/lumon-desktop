@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="LUMON Desktop" Manufacturer="LUMON" Version="$(Version)"
+           Language="3082" Codepage="1252" Scope="perMachine" InstallerVersion="500"
+           UpgradeCode="7E166679-62B5-41B6-ACD9-E4C5F850D0F8">
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="Ya hay una versión más reciente de LUMON Desktop." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="Lumon.ico" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="Lumon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/otnel/lumon-desktop" />
+    <Property Id="PERSONALINSTALL">
+      <RegistrySearch Id="CurrentUserSetup" Root="HKCU" Bitness="always64" Type="raw"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\LumonDesktop_is1"
+                      Name="DisplayVersion" />
+    </Property>
+    <Launch Condition="Installed OR NOT PERSONALINSTALL"
+            Message="Desinstala primero la edición personal de LUMON Desktop. Tus datos se conservarán." />
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Lumon">
+        <Directory Id="Legal" Name="legal" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Desktop" Title="LUMON Desktop" Level="1">
+      <ComponentGroupRef Id="Application" />
+      <ComponentGroupRef Id="Notices" />
+    </Feature>
+    <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="DesktopExe" Source="$(BinDir)\lumon-desktop.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="LUMON Desktop"
+                    WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Lumon.ico" />
+        </File>
+      </Component>
+      <Component>
+        <File Id="FleetNode" Source="$(BinDir)\fleet-node.exe" />
+      </Component>
+      <Component>
+        <File Id="ManagedMarker" Source="$(WorkDir)\managed.install" />
+      </Component>
+      <Component Id="Protocol" Guid="65221754-C703-4220-9093-2764C679E627">
+        <RegistryKey Root="HKLM" Key="Software\Classes\pymeshub">
+          <RegistryValue Type="string" Value="URL:LUMON Desktop" KeyPath="yes" />
+          <RegistryValue Name="URL Protocol" Type="string" Value="" />
+          <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[#DesktopExe]&quot;,0" />
+          <RegistryValue Key="shell\open\command" Type="string"
+                         Value="&quot;[#DesktopExe]&quot; &quot;%1&quot;" />
+        </RegistryKey>
+      </Component>
+    </ComponentGroup>
+    <ComponentGroup Id="Notices" Directory="Legal">
+      <Component><File Source="$(Repo)\LICENSE" /></Component>
+      <Component><File Source="$(Repo)\NOTICE.md" /></Component>
+      <Component><File Source="$(Repo)\ACKNOWLEDGEMENTS.md" /></Component>
+      <Component><File Source="$(Repo)\THIRD_PARTY_NOTICES.md" /></Component>
+      <Component><File Source="$(Repo)\PRIVACY.md" /></Component>
+      <Component><File Source="$(Repo)\SECURITY.md" /></Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

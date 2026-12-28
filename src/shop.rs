@@ -290,7 +290,8 @@ pub fn remote_order_items(s: &State) -> Vec<RemoteOrderItem> {
     s.cart
         .iter()
         .filter_map(|item| {
-            let product = catalog::products().get(item.product_idx)?;
+            let items = catalog::products();
+            let product = items.get(item.product_idx)?;
             Some(RemoteOrderItem {
                 product_name: product.name.to_string(),
                 business_name: product.business.to_string(),
@@ -434,10 +435,10 @@ fn business_index(name: &str) -> Option<usize> {
 }
 
 /// Unique businesses in an order, sorted for a stable list.
-fn order_business_names(items: &[CartItem]) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = items
+fn order_business_names(items: &[CartItem]) -> Vec<String> {
+    let mut names: Vec<String> = items
         .iter()
-        .filter_map(|i| catalog::products().get(i.product_idx).map(|p| p.business))
+        .filter_map(|i| catalog::products().get(i.product_idx).map(|p| p.business.clone()))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -893,10 +894,10 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                     .get(*gi)
                     .is_some_and(|s| s.iter().any(|on| *on))
         })
-        .map(|(_, group)| group.name);
-    let business: Option<&Business> =
-        business_index(product.business).map(|i| &catalog::businesses()[i]);
-    let city = business.map(|b| b.city).unwrap_or("Limón");
+        .map(|(_, group)| group.name.as_str());
+    let shops = catalog::businesses();
+    let business: Option<&Business> = crate::index::product_business(view.idx).and_then(|i| shops.get(i));
+    let city = business.map(|b| b.city.as_str()).unwrap_or("Limón");
     let prep = business.map(|b| b.prep_minutes).unwrap_or(25);
     let availability = match business.and_then(|b| b.is_open) {
         Some(true) => " · Abierto",
@@ -972,7 +973,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .scroll_margin(16.0)
         .gap(14.0)
         .child(
-            text(product.name)
+            text(product.name.clone())
                 .key("product-name")
                 .font(theme::PRODUCT_TITLE)
                 .color(t.text)
@@ -984,7 +985,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
                 .key("product-desc-card")
                 .w_full()
                 .child(
-                    text(product.description)
+                    text(product.description.clone())
                         .key("product-description")
                         .font(theme::BODY)
                         .color(t.text_secondary)
@@ -998,7 +999,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             .key(format!("og-head-{gi}"))
             .gap(8.0)
             .center_y()
-            .child(text(group.name).font(theme::CARD_TITLE).color(t.text));
+            .child(text(group.name.clone()).font(theme::CARD_TITLE).color(t.text));
         if group.required {
             header = header.child(
                 row()
@@ -1541,7 +1542,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
                 .min_w(0.0)
                 .gap(3.0)
                 .child(
-                    text(product.name)
+                    text(product.name.clone())
                         .font(theme::CARD_TITLE)
                         .color(t.text)
                         .truncate(),
@@ -1933,13 +1934,13 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
                                 .min_w(0.0)
                                 .gap(2.0)
                                 .child(
-                                    text(biz.name)
+                                    text(biz.name.clone())
                                         .font(theme::CARD_TITLE)
                                         .color(t.text)
                                         .truncate(),
                                 )
                                 .child(
-                                    text(biz.address)
+                                    text(biz.address.clone())
                                         .font(theme::CAPTION)
                                         .color(t.text_secondary)
                                         .wrap(),
@@ -3101,7 +3102,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
             let count: u32 = order.items.iter().map(|i| i.qty).sum();
             let mut names = col().key("order-names").gap(3.0);
             for item in order.items.iter().take(3) {
-                let name = catalog::products().get(item.product_idx).map_or("Producto no disponible", |p| p.name);
+                let name = catalog::products().get(item.product_idx).map_or_else(|| "Producto no disponible".to_owned(), |p| p.name.clone());
                 names = names.child(
                     text(format!("{} × {}", item.qty, name))
                         .font(theme::BODY)

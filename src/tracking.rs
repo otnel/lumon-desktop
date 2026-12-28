@@ -19,11 +19,11 @@ use crate::toasts;
 use crate::view::interactive;
 
 /// Unique businesses in the order, sorted for a stable list.
-fn order_businesses(order: &PlacedOrder) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = order
+fn order_businesses(order: &PlacedOrder) -> Vec<String> {
+    let mut names: Vec<String> = order
         .items
         .iter()
-        .filter_map(|item| catalog::products().get(item.product_idx).map(|p| p.business))
+        .filter_map(|item| catalog::products().get(item.product_idx).map(|p| p.business.clone()))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -102,10 +102,10 @@ fn done_button(t: &Tokens) -> El {
 }
 
 /// Join business names with the Spanish conjunction: `A`, `A y B`, `A, B y C`.
-fn join_stores(stores: &[&'static str]) -> String {
+fn join_stores(stores: &[String]) -> String {
     match stores {
         [] => String::new(),
-        [only] => (*only).to_string(),
+        [only] => only.clone(),
         [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
     }
 }
@@ -296,7 +296,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
     // 2. Resumen ------------------------------------------------------------
     let mut items = col().key("tracking-items").w_full().gap(8.0);
     for (idx, item) in order.items.iter().enumerate() {
-        let name = catalog::products().get(item.product_idx).map_or("Producto no disponible", |p| p.name);
+        let name = catalog::products().get(item.product_idx).map_or_else(|| "Producto no disponible".to_owned(), |p| p.name.clone());
         let mut info = col()
             .key("tracking-item-info")
             .grow(1.0)

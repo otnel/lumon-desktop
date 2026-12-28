@@ -133,7 +133,7 @@ pub struct ResultsCache {
     directory: Cached<Vec<BusinessEntry>, Lookup>,
     picker: Cached<Vec<(usize, f32)>, Lookup>,
     pub(crate) hero: Cached<[home::HeroSlide; home::HERO_SLIDES]>,
-    pub(crate) nearby: Cached<Vec<(usize, &'static catalog::Business, f32)>>,
+    pub(crate) nearby: Cached<Vec<(usize, f32)>>,
     pub(crate) storefront: Cached<crate::storefront::Listing>,
     products: Cached<Matches>,
 }
@@ -160,7 +160,7 @@ impl ResultsCache {
                 .map(|(idx, business)| BusinessEntry {
                     idx,
                     distance: index::business_distance(origin, idx),
-                    name: index::fold(business.name),
+                    name: index::fold(&business.name),
                 })
                 .collect();
             if origin.is_some() {
@@ -188,7 +188,7 @@ impl ResultsCache {
 #[derive(Default)]
 struct CategoryCounts {
     total: usize,
-    by_name: HashMap<&'static str, index::CategoryInfo>,
+    by_name: HashMap<String, index::CategoryInfo>,
 }
 
 pub(crate) struct Matches {
@@ -206,10 +206,10 @@ impl Matches {
     }
 
     /// The home thumbnail and count should describe the same available items.
-    pub(crate) fn category(&self, info: &index::CategoryInfo) -> Option<index::CategoryInfo> {
+    pub(crate) fn category<'a>(&'a self, info: &'a index::CategoryInfo) -> Option<&'a index::CategoryInfo> {
         match &self.category_counts {
-            Some(counts) => counts.by_name.get(info.name).copied(),
-            None => Some(*info),
+            Some(counts) => counts.by_name.get(&info.name),
+            None => Some(info),
         }
     }
 
@@ -254,14 +254,15 @@ fn collect_results(s: &State) -> Matches {
     let selected_category_name = if s.category == 0 {
         None
     } else {
-        cats.get(s.category - 1).map(|info| info.name)
+        cats.get(s.category - 1).map(|info| info.name.as_str())
     };
     let invalid_category = s.category != 0 && selected_category_name.is_none();
+    let businesses = catalog::businesses();
     let selected_business = s
         .business_filter
-        .and_then(|idx| catalog::businesses().get(idx));
+        .and_then(|idx| businesses.get(idx));
     let invalid_business = s.business_filter.is_some() && selected_business.is_none();
-    let selected_business_name = selected_business.map(|business| business.name);
+    let selected_business_name = selected_business.map(|business| business.name.as_str());
 
     let price_band = s.explore_price.min(3);
     let distance_band = s.explore_distance.min(2);
@@ -270,14 +271,17 @@ fn collect_results(s: &State) -> Matches {
 
     // Borrow an indexed bucket whenever possible. When recounting, a category
     // must not hide the alternatives that the customer could switch to.
+    let bucket;
     let candidates: Box<dyn Iterator<Item = usize> + '_> = if invalid_business {
         Box::new(std::iter::empty())
     } else if let Some(hits) = &search_hits {
         Box::new(hits.iter().copied())
     } else if let Some(idx) = s.business_filter {
-        Box::new(index::business_products(idx).iter().copied())
+        bucket = index::business_products(idx);
+        Box::new(bucket.iter().copied())
     } else if s.category != 0 && !recount {
-        Box::new(index::category_products(s.category).iter().copied())
+        bucket = index::category_products(s.category);
+        Box::new(bucket.iter().copied())
     } else {
         Box::new(0..products.len())
     };
@@ -310,13 +314,16 @@ fn collect_results(s: &State) -> Matches {
         if let Some(counts) = &mut category_counts {
             counts.total += 1;
             if !product.category.trim().is_empty() {
-                let info = counts.by_name.entry(product.category).or_insert(index::CategoryInfo {
-                    name: product.category,
-                    first_idx: idx,
-                    sector: product.sector,
-                    count: 0,
-                });
-                info.count += 1;
+                if let Some(info) = counts.by_name.get_mut(&product.category) {
+                    info.count += 1;
+                } else {
+                    counts.by_name.insert(product.category.clone(), index::CategoryInfo {
+                        name: product.category.clone(),
+                        first_idx: idx,
+                        sector: product.sector.clone(),
+                        count: 1,
+                    });
+                }
             }
         }
         if invalid_category || selected_category_name.is_some_and(|name| product.category != name) {
@@ -340,17 +347,17 @@ fn collect_results(s: &State) -> Matches {
         }),
         3 => visible.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0))),
         4 => {
-            let ratings: HashMap<&str, (f32, u32)> = catalog::businesses()
+            let ratings: HashMap<&str, (f32, u32)> = businesses
                 .iter()
-                .map(|business| (business.name, (business.rating, business.rating_count)))
+                .map(|business| (business.name.as_str(), (business.rating, business.rating_count)))
                 .collect();
             visible.sort_by(|a, b| {
                 let (rating_a, count_a) = ratings
-                    .get(products[a.0].business)
+                    .get(products[a.0].business.as_str())
                     .copied()
                     .unwrap_or((0.0, 0));
                 let (rating_b, count_b) = ratings
-                    .get(products[b.0].business)
+                    .get(products[b.0].business.as_str())
                     .copied()
                     .unwrap_or((0.0, 0));
                 rating_b
@@ -461,7 +468,7 @@ pub fn explore_panel(s: &State, t: &Tokens, width: f32) -> El {
         .min_h(0.0)
         .gap(GRID_GAP);
     if open {
-        let filters = filter_column(s, t, cats, &matches, price_band, distance_band, sort);
+        let filters = filter_column(s, t, &cats, &matches, price_band, distance_band, sort);
         body = body.child(if filters_only {
             filters.w_full()
         } else {
@@ -581,7 +588,7 @@ fn change_filter(update: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &
 fn filter_column(
     s: &State,
     t: &Tokens,
-    cats: &'static [index::CategoryInfo],
+    cats: &[index::CategoryInfo],
     matches: &Matches,
     price_band: usize,
     distance_band: usize,
@@ -690,7 +697,7 @@ fn search_field(s: &State, t: &Tokens, width: f32) -> El {
 fn categories_group(
     s: &State,
     t: &Tokens,
-    cats: &'static [index::CategoryInfo],
+    cats: &[index::CategoryInfo],
     matches: &Matches,
 ) -> El {
     let all_count = matches
@@ -735,7 +742,7 @@ fn categories_group(
 
     // Sector headings group their categories in first-seen order while each
     // row keeps its one-based index for `index::category_products`.
-    let mut sectors: Vec<(&'static str, Vec<(usize, &'static index::CategoryInfo)>)> = Vec::new();
+    let mut sectors: Vec<(&str, Vec<(usize, &index::CategoryInfo)>)> = Vec::new();
     for (pos, info) in cats.iter().enumerate() {
         let position = pos + 1;
         if let Some((_, items)) = sectors
@@ -744,7 +751,7 @@ fn categories_group(
         {
             items.push((position, info));
         } else {
-            sectors.push((info.sector, vec![(position, info)]));
+            sectors.push((&info.sector, vec![(position, info)]));
         }
     }
     for (sector, items) in sectors {
@@ -754,11 +761,11 @@ fn categories_group(
         if !sector.trim().is_empty() && !redundant {
             list = list.child(
                 row().w_full().pl(8.0).pt(4.0).child(
-                    text(sector)
+                    text(sector.to_owned())
                         .font(theme::CAPTION)
                         .color(t.text_secondary)
                         .truncate()
-                        .help_when_truncated(sector),
+                        .help_when_truncated(sector.to_owned()),
                 ),
             );
         }
@@ -883,6 +890,7 @@ fn businesses_group(s: &State, t: &Tokens) -> El {
     // Include "Todos" in the same virtual list so keyboard navigation
     // reaches every business, including options beyond the mounted window.
     let catalog = catalog::businesses();
+    let options = catalog.clone();
     let keys = businesses.clone();
     let labels = businesses.clone();
     let first = businesses.first().map(|&(idx, _)| idx);
@@ -910,7 +918,7 @@ fn businesses_group(s: &State, t: &Tokens) -> El {
             move |state: &State, i| {
                 let entry = i.checked_sub(1).map(|pos| {
                     let (idx, distance) = businesses[pos];
-                    (idx, catalog[idx].name, distance)
+                    (idx, options[idx].name.as_str(), distance)
                 });
                 business_option(state, &tokens, entry, total)
             },
@@ -922,7 +930,7 @@ fn businesses_group(s: &State, t: &Tokens) -> El {
                 let business = &catalog[labels[i - 1].0];
                 match business.availability_label() {
                     Some(status) => format!("{}, {status}", business.name).into(),
-                    None => business.name.into(),
+                    None => business.name.clone().into(),
                 }
             }
         })
@@ -972,7 +980,7 @@ fn businesses_group(s: &State, t: &Tokens) -> El {
 fn business_option(
     s: &State,
     t: &Tokens,
-    entry: Option<(usize, &'static str, f32)>,
+    entry: Option<(usize, &str, f32)>,
     total: usize,
 ) -> El {
     let idx = entry.map(|(idx, _, _)| idx);
@@ -1356,9 +1364,10 @@ impl DiscoveryView {
             .gap(6.0);
 
         if s.category != 0 {
-            let name = index::categories()
+            let categories = index::categories();
+            let name = categories
                 .get(s.category - 1)
-                .map_or("No disponible", |info| info.name);
+                .map_or("No disponible", |info| info.name.as_str());
             chips = chips.child(active_chip(
                 if home { "clear-category-filter" } else { "explore-active-cat" },
                 format!("Categoría: {name}"),
@@ -1367,9 +1376,10 @@ impl DiscoveryView {
             ));
         }
         if let Some(idx) = s.business_filter {
-            let name = catalog::businesses()
+            let businesses = catalog::businesses();
+            let name = businesses
                 .get(idx)
-                .map_or("No disponible", |business| business.name);
+                .map_or("No disponible", |business| business.name.as_str());
             chips = chips.child(active_chip(
                 if home { "clear-business-filter" } else { "explore-active-biz" },
                 format!("Negocio: {name}"),
@@ -1568,7 +1578,7 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
 
     if visible.is_empty() {
         scroller = scroller.child(DiscoveryView::Explore.empty(s, &matches, t));
-        return results.child(scroller);
+        return results.child(scroller.child(crate::cloud::discovery_footer(s, t)));
     }
 
     let limit = s.explore_limit.max(1);
@@ -1635,7 +1645,7 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
             );
         results.child(scroller).child(footer)
     } else {
-        results.child(scroller)
+        results.child(scroller.child(crate::cloud::discovery_footer(s, t)))
     }
 }
 
@@ -1672,12 +1682,12 @@ fn product_row(s: &State, idx: usize, p: &catalog::Product, t: &Tokens) -> El {
         .justify_center()
         .gap(2.0)
         .child(
-            text(p.name)
+            text(p.name.clone())
                 .font(theme::CARD_TITLE)
                 .color(t.text)
                 .wrap()
                 .max_lines(2)
-                .help_when_truncated(p.name),
+                .help_when_truncated(p.name.clone()),
         )
         .child(
             ui::count_text(caption.clone(), t)
@@ -1807,7 +1817,7 @@ mod tests {
             let counts = scoped.category_counts.unwrap();
             assert_eq!(counts.total, expected.total);
             assert_eq!(counts.by_name, expected.by_name);
-            let count = counts.by_name.get(category.name).map_or(0, |info| info.count);
+            let count = counts.by_name.get(&category.name).map_or(0, |info| info.count);
             assert_eq!(count, scoped.visible.len());
         }
     }
@@ -1837,7 +1847,7 @@ mod tests {
         for (i, category) in index::categories().iter().enumerate() {
             state.category = i + 1;
             let selected = state.results.products(&state);
-            let count = counts.by_name.get(category.name).map_or(0, |info| info.count);
+            let count = counts.by_name.get(&category.name).map_or(0, |info| info.count);
             assert_eq!(count, selected.visible.len());
             assert_eq!(selected.category_counts.as_ref().unwrap().total, 2);
         }

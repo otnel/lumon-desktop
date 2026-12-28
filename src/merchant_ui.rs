@@ -13,9 +13,9 @@ use crate::State;
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 
-pub const PAGE_GAP: f32 = 22.0;
+pub const PAGE_GAP: f32 = 24.0;
 pub const CARD_PAD: f32 = 16.0;
-pub const CARD_RADIUS: f32 = 16.0;
+pub const CARD_RADIUS: f32 = crate::ui::CARD_RADIUS;
 pub const GRID_GAP: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +121,7 @@ pub fn section_bar(
         .gap(10.0)
         .child(
             text(title)
-                .font(theme::PANEL_TITLE)
+                .font(theme::SECTION_TITLE)
                 .color(t.text)
                 .truncate(),
         );

@@ -38,7 +38,8 @@ pub(crate) struct Listing {
 
 /// Dedicated business storefront rendered in the left panel.
 pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
-    let Some(business) = catalog::businesses().get(biz_idx) else {
+    let businesses = catalog::businesses();
+    let Some(business) = businesses.get(biz_idx) else {
         return unavailable_panel(t);
     };
 
@@ -49,7 +50,8 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
     let total = business_products.len();
     let query_active = !s.storefront_query.text.trim().is_empty();
     let listing = s.results.storefront.get(s, || {
-        let subcategories = business_subcategories(business_products);
+        let subcategories = business_subcategories(&business_products);
+        let products = catalog::products();
 
         // 1-based index into the sorted subcategory list; stale indices fall back
         // to "Todas" so a chip can never filter against a category that is absent.
@@ -68,15 +70,15 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         let folded_query = index::fold(trimmed_query);
         let query_match = |p: &Product| -> bool {
             folded_query.is_empty()
-                || index::fold(p.name).contains(folded_query.as_str())
-                || index::fold(p.category).contains(folded_query.as_str())
+                || index::fold(&p.name).contains(folded_query.as_str())
+                || index::fold(&p.category).contains(folded_query.as_str())
         };
 
         let mut visible = Vec::new();
         let mut counts = std::collections::HashMap::new();
         let mut all_count = 0;
-        for &idx in business_products {
-            let p = &catalog::products()[idx];
+        for &idx in business_products.iter() {
+            let p = &products[idx];
             if query_match(p) {
                 all_count += 1;
                 *counts.entry(p.category.trim()).or_insert(0usize) += 1;
@@ -166,9 +168,9 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
                         .focusable(true)
                         .press_on_return()
                         .focus_ring(2.0, 2.0, t.focus)
-                        .h(34.0)
+                        .h(40.0)
                         .px(16.0)
-                        .radius(17.0)
+                        .radius(crate::ui::CONTROL_RADIUS)
                         .center_y()
                         .fill(t.control)
                         .border(1.0, t.panel_border)
@@ -200,7 +202,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         )
         .child(products_body);
 
-    let content = col()
+    let mut content = col()
         .key("storefront-scroll")
         .grow(1.0)
         .w_full()
@@ -212,9 +214,16 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         .child(toolbar(&zone_name, t))
         .child(identity_banner(
             s, t, biz_idx, business, distance, &zone_name,
-        ))
-        .child(controls)
-        .child(products_section);
+        ));
+    if !filters_dirty && !s.cloud.discovery.offers.is_empty() {
+        content = content.child(crate::deals::offer_section(s, t, Some(biz_idx)));
+    }
+    let content = content.child(controls).child(products_section);
+    let content = if visible.len() > s.storefront_limit.max(24) {
+        content
+    } else {
+        content.child(crate::cloud::discovery_footer(s, t))
+    };
 
     panel_shell("panel-left", t).child(content)
 }
@@ -328,7 +337,7 @@ fn identity_banner(
             std::f32::consts::PI,
             [
                 (0.0, rune::Color::TRANSPARENT),
-                (0.30, rune::Color::BLACK.alpha(0.58)),
+                (0.18, rune::Color::BLACK.alpha(0.61)),
                 (0.64, rune::Color::BLACK.alpha(0.72)),
                 (1.0, rune::Color::BLACK.alpha(0.92)),
             ],
@@ -338,11 +347,11 @@ fn identity_banner(
         .key("storefront-banner-pills")
         .center_y()
         .gap(6.0)
-        .child(icon(&STAR_ICON, 11.0).color(rune::Color::WHITE.alpha(0.88)))
+        .child(icon(&STAR_ICON, 11.0).color(rune::Color::WHITE))
         .child(
             text(format!("{} · {rating}", business.category))
                 .font(theme::CAPTION)
-                .color(rune::Color::WHITE.alpha(0.88)),
+                .color(rune::Color::WHITE),
         );
     if let Some(open) = business.is_open {
         banner_pills = banner_pills.child(crate::marketplace_ui::availability_badge(
@@ -362,17 +371,17 @@ fn identity_banner(
         .justify_end()
         .child(banner_pills)
         .child(
-            text(business.name)
-                .font(theme::SECTION_TITLE)
+            text(business.name.clone())
+                .font(theme::PRODUCT_TITLE)
                 .color(rune::Color::WHITE)
                 .wrap()
                 .max_lines(2)
-                .help_when_truncated(business.name),
+                .help_when_truncated(business.name.clone()),
         )
         .child(
             text(reach.clone())
                 .font(theme::CAPTION)
-                .color(rune::Color::WHITE.alpha(0.88))
+                .color(rune::Color::WHITE)
                 .truncate()
                 .help_when_truncated(reach),
         )
@@ -386,7 +395,7 @@ fn identity_banner(
                 .child(
                     text(address.to_string())
                         .font(theme::CAPTION)
-                        .color(rune::Color::WHITE.alpha(0.88))
+                        .color(rune::Color::WHITE)
                         .truncate()
                         .help_when_truncated(address)
                         .grow(1.0)
@@ -471,12 +480,7 @@ fn category_rail(
     selected: usize,
     t: &Tokens,
 ) -> El {
-    let mut rail = row()
-        .key("storefront-cats")
-        .w_full()
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0)
+    let mut rail = crate::ui::rail("storefront-cats")
         .gap(6.0)
         .child(filter_chip(
             "storefront-cat-all".to_string(),
@@ -522,6 +526,7 @@ fn filter_chip(
         row()
             .key(key)
             .role("button")
+            .scroll_snap_align_xy(rune::ScrollSnapAlign::Start, rune::ScrollSnapAlign::None)
             .label(aria)
             .checked(selected)
             .focusable(true)
@@ -626,10 +631,10 @@ fn empty_state(total: usize, filters_dirty: bool, t: &Tokens) -> El {
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(2.0, 2.0, t.focus)
-                .h(34.0)
+                .h(40.0)
                 .px(14.0)
                 .gap(6.0)
-                .radius(17.0)
+                .radius(crate::ui::CONTROL_RADIUS)
                 .center_y()
                 .fill(t.accent_soft)
                 .hover(t.hover)
@@ -721,20 +726,20 @@ fn clear_filters(state: &mut State) {
 
 /// Distinct subcategories of this business' products, sorted accent-insensitively.
 fn business_subcategories(products: &[usize]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut unique = std::collections::HashSet::new();
+    let catalog = catalog::products();
     for idx in products {
-        let Some(p) = catalog::products().get(*idx) else {
+        let Some(p) = catalog.get(*idx) else {
             continue;
         };
         let name = p.category.trim();
         if name.is_empty() {
             continue;
         }
-        if !out.iter().any(|existing| existing == name) {
-            out.push(name.to_string());
-        }
+        unique.insert(name);
     }
-    out.sort_by(|a, b| index::fold(a).cmp(&index::fold(b)).then_with(|| a.cmp(b)));
+    let mut out: Vec<_> = unique.into_iter().map(str::to_owned).collect();
+    out.sort_by_cached_key(|name| (index::fold(name), name.clone()));
     out
 }
 
@@ -753,9 +758,9 @@ fn product_caption(p: &Product) -> String {
 
 fn display_address(business: &Business) -> &str {
     let address = if business.address.trim().is_empty() {
-        business.city
+        business.city.as_str()
     } else {
-        business.address
+        business.address.as_str()
     };
     if address.trim().is_empty() {
         "Sin dirección registrada"

@@ -30,3 +30,4 @@ tungstenite.workspace = true
 windows.workspace = true
 windows-future.workspace = true
 keyring.workspace = true
+wmi.workspace = true

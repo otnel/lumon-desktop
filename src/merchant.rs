@@ -267,6 +267,7 @@ pub struct MerchantState {
     pub map_zoom: u8,
     pub map_pan: (f32, f32),
     pub map_drag_start: Option<(f64, f64)>,
+    pub pending_delete: Option<u32>,
 }
 
 impl Default for MerchantState {
@@ -304,6 +305,7 @@ impl Default for MerchantState {
             map_zoom: 15,
             map_pan: (0.0, 0.0),
             map_drag_start: None,
+            pending_delete: None,
         }
     }
 }
@@ -706,8 +708,23 @@ pub fn close_form(state: &mut State) {
 
 pub fn delete(state: &mut State, id: u32) {
     let Some(owner) = owned_business_index(state) else { return; };
+    if state.merchant.products.iter().any(|p| p.id == id && p.business_idx == owner) {
+        state.merchant.pending_delete = Some(id);
+    }
+}
+
+pub fn confirm_delete(state: &mut State, id: u32) {
+    let Some(owner) = owned_business_index(state) else { return; };
+    if state.merchant.pending_delete != Some(id) {
+        return;
+    }
+    state.merchant.pending_delete = None;
     state.merchant.products.retain(|p| p.id != id || p.business_idx != owner);
     sync_catalog(state);
+}
+
+pub fn cancel_delete(state: &mut State) {
+    state.merchant.pending_delete = None;
 }
 
 pub fn toggle_available(state: &mut State, id: u32) {
@@ -1978,8 +1995,8 @@ pub fn promotions_panel(s: &State, t: &Tokens) -> El {
     let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
-        .map(|b| b.name)
-        .unwrap_or("");
+        .map(|b| b.name.clone())
+        .unwrap_or_default();
     let promos: Vec<&MerchantPromotion> = s
         .merchant
         .promotions
@@ -2160,8 +2177,8 @@ pub fn hours_panel(s: &State, t: &Tokens) -> El {
     let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
-        .map(|b| b.name)
-        .unwrap_or("");
+        .map(|b| b.name.clone())
+        .unwrap_or_default();
     let rows = hours_for(s, business_idx);
     let open_days = rows.iter().filter(|r| r.open).count();
     let mut body = page_scroll("merchant-hours-scroll").child(merchant_ui::page_header(
@@ -2273,10 +2290,11 @@ pub fn hours_panel(s: &State, t: &Tokens) -> El {
 
 pub fn locations_panel(s: &State, t: &Tokens) -> El {
     let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
-    let business = catalog::businesses().get(business_idx);
-    let business_name = business.map(|b| b.name).unwrap_or("");
-    let category = business.map(|b| b.category).unwrap_or("");
-    let address = business.map(|b| b.address).unwrap_or("");
+    let businesses = catalog::businesses();
+    let business = businesses.get(business_idx);
+    let business_name = business.map(|b| b.name.clone()).unwrap_or_default();
+    let category = business.map(|b| b.category.clone()).unwrap_or_default();
+    let address = business.map(|b| b.address.clone()).unwrap_or_default();
     let coords = business
         .map(|b| format!("{:.5}, {:.5}", b.lat, b.lng))
         .unwrap_or_default();
@@ -2475,8 +2493,8 @@ pub fn team_panel(s: &State, t: &Tokens) -> El {
     let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
     let business_name = catalog::businesses()
         .get(business_idx)
-        .map(|b| b.name)
-        .unwrap_or("");
+        .map(|b| b.name.clone())
+        .unwrap_or_default();
     let members: Vec<&TeamMember> = s
         .merchant
         .team
@@ -2615,8 +2633,9 @@ pub fn team_panel(s: &State, t: &Tokens) -> El {
 
 pub fn analytics_panel(s: &State, t: &Tokens) -> El {
     let Some(business_idx) = owned_business_index(s) else { return business_setup_panel(s, t); };
-    let business = catalog::businesses().get(business_idx);
-    let business_name = business.map(|b| b.name).unwrap_or("");
+    let businesses = catalog::businesses();
+    let business = businesses.get(business_idx);
+    let business_name = business.map(|b| b.name.clone()).unwrap_or_default();
     let orders: Vec<&crate::shop::PlacedOrder> = s
         .orders
         .iter()
@@ -2637,7 +2656,7 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
                 let line = item.unit_price * item.qty as i64;
                 revenue += line;
                 units += item.qty as i64;
-                if let Some(entry) = product_totals.iter_mut().find(|(n, _, _)| n == product.name) {
+                if let Some(entry) = product_totals.iter_mut().find(|(n, _, _)| n == &product.name) {
                     entry.1 += item.qty as i64;
                     entry.2 += line;
                 } else {

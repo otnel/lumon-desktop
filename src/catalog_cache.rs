@@ -88,6 +88,7 @@ pub fn is_fresh(saved_at: u64) -> bool {
 
 fn business_json(business: &RemoteBusinessInput) -> Value {
     json!({
+        "id": business.id,
         "name": business.name,
         "city": business.city,
         "category": business.category,
@@ -120,6 +121,8 @@ fn product_json(product: &RemoteProductInput) -> Value {
         })
         .collect();
     json!({
+        "id": product.id,
+        "businessId": product.business_id,
         "name": product.name,
         "description": product.description,
         "price": product.price,
@@ -149,6 +152,7 @@ fn optional_text(row: &Value, key: &str) -> Option<String> {
 fn business_from_json(row: &Value) -> Option<RemoteBusinessInput> {
     let name = optional_text(row, "name")?;
     Some(RemoteBusinessInput {
+        id: text(row,"id"),
         name,
         city: text(row, "city"),
         category: text(row, "category"),
@@ -200,6 +204,8 @@ fn product_from_json(row: &Value) -> Option<RemoteProductInput> {
         }
     }
     Some(RemoteProductInput {
+        id: text(row,"id"),
+        business_id: text(row,"businessId"),
         name,
         description: text(row, "description"),
         price: row.get("price").and_then(Value::as_i64).unwrap_or(0),
@@ -330,6 +336,7 @@ mod tests {
     #[test]
     fn catalog_cache_round_trips_businesses_products_and_options() {
         let businesses = vec![RemoteBusinessInput {
+            id: String::new(),
             name: "Demo".to_string(),
             city: "Limón".to_string(),
             category: "Restaurantes".to_string(),
@@ -343,6 +350,8 @@ mod tests {
             is_open: Some(true),
         }];
         let products = vec![RemoteProductInput {
+            id: String::new(),
+            business_id:String::new(),
             name: "demo".to_string(),
             description: "desc".to_string(),
             price: 750,
@@ -423,6 +432,7 @@ mod tests {
         TEST_DIR.with(|cell| *cell.borrow_mut() = Some(dir.clone()));
         let base = "https://api.example.test";
         let businesses = vec![RemoteBusinessInput {
+            id: String::new(),
             name: "Demo".to_string(),
             city: "Limón".to_string(),
             category: "Restaurantes".to_string(),
@@ -436,6 +446,8 @@ mod tests {
             is_open: Some(false),
         }];
         let products = vec![RemoteProductInput {
+            id: String::new(),
+            business_id:String::new(),
             name: "Pan largo".to_string(),
             description: String::new(),
             price: 750,
