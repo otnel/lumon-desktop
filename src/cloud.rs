@@ -87,6 +87,7 @@ pub enum CloudEvent {
         products: Vec<crate::catalog::RemoteProductInput>,
     },
     CatalogUnavailable,
+    PromotionOffers(Vec<DiscoveryOffer>),
     MerchantData {
         business: Option<CloudBusinessData>,
         products: Vec<CloudProductData>,
@@ -218,9 +219,83 @@ pub struct DiscoveryOffer {
     pub currency: String,
     pub min_order_minor: Option<i64>,
     pub description: Option<String>,
+    pub business_id: String,
     pub business_idx: Option<usize>,
     pub business_name: String,
     pub image_url: Option<String>,
+}
+
+pub(crate) fn absolute_media_url(base: &str, raw: &str) -> Option<String> {
+    media_url(base, raw)
+}
+
+fn fetch_promotion_offers(
+    client: &Client,
+    base: &str,
+    origin: Option<(f32, f32)>,
+    tx: &Sender<CloudEvent>,
+) {
+    let mut input = json!({ "limit": 10 });
+    if let Some((lat, lng)) = origin {
+        input["lat"] = json!(lat);
+        input["lng"] = json!(lng);
+    }
+    let Ok(value) = trpc_query(client, base, None, "catalog.promotionDiscovery", Some(&input))
+    else {
+        return;
+    };
+    let Some(items) = value.get("items").and_then(Value::as_array) else {
+        return;
+    };
+    let mut offers = Vec::new();
+    let mut images = Vec::new();
+    for item in items {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let code = item.get("code").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() || code.is_empty() {
+            continue;
+        }
+        let business = &item["business"];
+        let business_id = business.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let business_name = business.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let art = &item["art"];
+        let image_url = if art.get("kind").and_then(Value::as_str) == Some("photo") {
+            art.get("imageUrl")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        if let Some(url) = &image_url {
+            images.push(url.clone());
+        }
+        offers.push(DiscoveryOffer {
+            id: id.to_string(),
+            code: code.to_string(),
+            kind: item.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
+            value: item.get("value").and_then(Value::as_i64).unwrap_or(0),
+            currency: item.get("currency").and_then(Value::as_str).unwrap_or("CRC").to_string(),
+            min_order_minor: item.get("minOrderMinor").and_then(Value::as_i64),
+            description: item
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string),
+            business_id,
+            business_idx: None,
+            business_name,
+            image_url,
+        });
+    }
+    if !offers.is_empty() {
+        send_event(tx, CloudEvent::PromotionOffers(offers));
+    }
+    if !images.is_empty() {
+        download_images(client, base, None, tx, &images, 10);
+    }
 }
 
 /// Passive footer under discovery lists. It only reports loading/empty state
@@ -3090,6 +3165,7 @@ pub fn startup(s: &mut State) {
     let base = s.cloud.base_url.clone();
     let token = s.cloud.token.clone();
     let tx = s.cloud.tx.clone();
+    let offers_origin = crate::location::user_point(s);
     s.cloud.busy = true;
     s.cloud.catalog_loading = true;
     thread::spawn(move || {
@@ -3113,6 +3189,12 @@ pub fn startup(s: &mut State) {
         // Always revalidate the catalog against LUMON Core so suspended or
         // edited businesses disappear; cached media still avoids re-downloads.
         // The disk catalog is only an offline fallback when the API fails.
+        let offers_client = client.clone();
+        let offers_base = base.clone();
+        let offers_tx = tx.clone();
+        thread::spawn(move || {
+            fetch_promotion_offers(&offers_client, &offers_base, offers_origin, &offers_tx);
+        });
         let catalog_client = client.clone();
         let catalog_base = base.clone();
         let catalog_token = token.clone();
@@ -4287,6 +4369,9 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
                     request_merchant(s);
                 }
+            }
+            CloudEvent::PromotionOffers(offers) => {
+                s.cloud.discovery.offers = offers;
             }
             CloudEvent::MerchantData { business, products } => {
                 s.cloud.merchant_loaded = true;

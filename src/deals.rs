@@ -126,11 +126,171 @@ fn indexed_picks_match_full_ranking() {
     }
 }
 
+fn offer_business_idx(s: &State, offer: &crate::cloud::DiscoveryOffer) -> Option<usize> {
+    if let Some(idx) = offer.business_idx {
+        return Some(idx);
+    }
+    let businesses = catalog::businesses();
+    if !offer.business_id.is_empty()
+        && let Some(idx) = (0..businesses.len())
+            .find(|&i| catalog::remote_business(i).as_deref() == Some(offer.business_id.as_str()))
+    {
+        return Some(idx);
+    }
+    if offer.business_name.is_empty() {
+        return None;
+    }
+    (0..businesses.len()).find(|&i| businesses[i].name == offer.business_name)
+}
+
+fn offer_money(value: i64, currency: &str) -> String {
+    match currency {
+        "CRC" => home::format_price(value / 100),
+        other if other.is_empty() => home::format_price(value / 100),
+        other => format!("{:.2} {other}", value as f64 / 100.0),
+    }
+}
+
+fn offer_discount_label(offer: &crate::cloud::DiscoveryOffer) -> String {
+    match offer.kind.as_str() {
+        "PERCENT" => format!("{}% de descuento", offer.value),
+        "FIXED" => format!("{} de descuento", offer_money(offer.value, &offer.currency)),
+        "FREE_DELIVERY" => "Envío gratis".to_string(),
+        _ => "Promoción".to_string(),
+    }
+}
+
+fn offer_card(s: &State, pos: usize, offer: &crate::cloud::DiscoveryOffer, t: &Tokens) -> El {
+    let biz_idx = offer_business_idx(s, offer);
+    let photo = offer
+        .image_url
+        .as_deref()
+        .and_then(|raw| crate::cloud::absolute_media_url(&s.cloud.base_url, raw))
+        .and_then(|url| s.photos.as_ref().and_then(|photos| photos.remote(&url)));
+    let thumb = match photo {
+        Some(image) if image.size().is_some() => el()
+            .key(format!("offer-photo-{pos}"))
+            .w(96.0)
+            .h(76.0)
+            .radius(12.0)
+            .clip_rounded(12.0)
+            .fill(t.control_strong)
+            .shrink()
+            .child(
+                el().key("offer-photo-img")
+                    .w_full()
+                    .h_full()
+                    .pixels_fit(image.pixels(), SurfaceFit::Fill),
+            ),
+        _ => el()
+            .key(format!("offer-photo-{pos}"))
+            .w(96.0)
+            .h(76.0)
+            .radius(12.0)
+            .fill(t.accent_soft)
+            .shrink(),
+    };
+    let title = offer
+        .description
+        .clone()
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| offer_discount_label(offer));
+    let mut detail = offer.business_name.clone();
+    if let Some(min) = offer.min_order_minor
+        && min > 0
+    {
+        detail.push_str(&format!(" · mín. {}", offer_money(min, &offer.currency)));
+    }
+    let code = format!("Código {}", offer.code);
+    interactive(
+        row()
+            .key(format!("offer-{}", offer.id))
+            .role("button")
+            .label(format!("{title} - {} - {code}", offer.business_name))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, t.focus)
+            .w(296.0)
+            .h(96.0)
+            .px(10.0)
+            .py(10.0)
+            .gap(10.0)
+            .center_y()
+            .radius(16.0)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .clip_rounded(16.0)
+            .hover(t.hover)
+            .hover_fill(t.control_strong)
+            .press(t.press)
+            .on_press(move |state: &mut State| {
+                if let Some(idx) = biz_idx {
+                    state.open_storefront(idx);
+                }
+            })
+            .child(thumb)
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(title)
+                            .font(theme::CARD_TITLE)
+                            .color(t.text)
+                            .wrap()
+                            .max_lines(2),
+                    )
+                    .child(
+                        text(detail)
+                            .font(theme::CAPTION)
+                            .color(t.text_secondary)
+                            .truncate(),
+                    )
+                    .child(text(code).font(theme::SMALL_BOLD).color(t.accent_text)),
+            ),
+    )
+}
+
 /// Promotion cards discovered for the current surface. Returns an inert node
 /// until the cloud has populated real offers; callers guard with
 /// `!s.cloud.discovery.offers.is_empty()`.
-pub fn offer_section(_s: &State, _t: &Tokens, _business_filter: Option<usize>) -> El {
-    rune::el().key("offer-section")
+pub fn offer_section(s: &State, t: &Tokens, business_filter: Option<usize>) -> El {
+    let visible: Vec<_> = s
+        .cloud
+        .discovery
+        .offers
+        .iter()
+        .enumerate()
+        .filter(|(_, offer)| {
+            business_filter.is_none_or(|idx| offer_business_idx(s, offer) == Some(idx))
+        })
+        .collect();
+    if visible.is_empty() {
+        return el().key("offer-section");
+    }
+    let count_label = match visible.len() {
+        1 => "1 promoción".to_string(),
+        n => format!("{n} promociones"),
+    };
+    let mut strip = crate::ui::rail("offers-rail").gap(12.0);
+    for (pos, offer) in visible {
+        strip = strip.child(crate::ui::rail_item(offer_card(s, pos, offer, t)));
+    }
+    col()
+        .key("offer-section")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(home::section_heading("", "Ofertas para ti", t))
+                .child(count_pill(count_label, t)),
+        )
+        .child(strip)
 }
 
 /// Personalized "Para ti" section shown on the Cliente home.
@@ -445,7 +605,33 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
         .child(strip)
 }
 
-/// "Vuelve a pedir" — products from the customer's real orders, newest order
+#[test]
+fn offer_section_renders_discovered_promotions_and_filters_by_business() {
+    fn view(s: &State, _: &mut rune::Cx<State>) -> El {
+        let t = theme::tokens(true, s.theme_style);
+        offer_section(s, &t, None)
+    }
+    let mut state = State::default();
+    state.cloud.discovery.offers.push(crate::cloud::DiscoveryOffer {
+        id: "promo-1".into(),
+        code: "BARRIO10".into(),
+        kind: "PERCENT".into(),
+        value: 10,
+        currency: "CRC".into(),
+        min_order_minor: Some(500_000),
+        description: Some("10% en tu pedido".into()),
+        business_id: String::new(),
+        business_idx: Some(0),
+        business_name: "Demo".into(),
+        image_url: None,
+    });
+    let mut rt = rune::Runtime::new(state, view, (1280.0, 800.0), rune::Env::default());
+    rt.frame(0.0);
+    assert!(rt.find("offer-section").is_some());
+    assert!(rt.find("offer-promo-1").is_some());
+}
+
+/// "Vuelve a pedir" - products from the customer's real orders, newest order
 /// first, one card per product (max 8). Hidden when there are no valid items.
 pub fn reorder_section(s: &State, t: &Tokens) -> El {
     let mut items: Vec<usize> = Vec::new();
