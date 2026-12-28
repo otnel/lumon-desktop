@@ -103,6 +103,8 @@ jobs:
             --tag "$GITHUB_REF_NAME" \
             --desktop dist/lumon-desktop.exe \
             --fleet-node dist/fleet-node.exe \
+            --runtime dist/lumon-runtime.exe \
+            --shell dist/lumon-shell.exe \
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
             --out dist/update
 
@@ -169,7 +171,37 @@ jobs:
               fail(`manifest entry ${name} does not match ${filePath}`);
             }
           }
-          console.log("Manifest signature, version and artifact hashes verified.");
+          const v2ManifestBytes = fs.readFileSync("dist/update/manifest-v2.json");
+          const v2SignatureHex = fs.readFileSync("dist/update/manifest-v2.sig", "utf8").trim();
+          if (!/^[0-9a-f]{128}$/.test(v2SignatureHex)) {
+            fail("manifest-v2.sig is not a 128-character hex Ed25519 signature");
+          }
+          if (!crypto.verify(null, v2ManifestBytes, publicKey, Buffer.from(v2SignatureHex, "hex"))) {
+            fail("manifest-v2 signature does not verify against the embedded update public key");
+          }
+          const manifestV2 = JSON.parse(v2ManifestBytes.toString("utf8"));
+          if (manifestV2.schema !== 2 || manifestV2.version !== expectedVersion) {
+            fail("manifest-v2 schema/version does not match the release tag");
+          }
+          const platformV2 = manifestV2.files?.["windows-x64"];
+          if (!platformV2?.runtime) fail("manifest-v2 is missing files.windows-x64.runtime");
+          for (const [name, filePath] of [
+            ["runtime", "dist/lumon-runtime.exe"],
+            ["shell", "dist/lumon-shell.exe"],
+            ["desktop", "dist/lumon-desktop.exe"],
+            ["fleetNode", "dist/fleet-node.exe"],
+          ]) {
+            const entry = platformV2[name];
+            if (!entry || typeof entry.url !== "string" || !entry.url.startsWith(expectedBase)) {
+              fail(`manifest-v2 entry ${name} does not point at the ${tag} release`);
+            }
+            const bytes = fs.readFileSync(filePath);
+            const digest = crypto.createHash("sha256").update(bytes).digest("hex");
+            if (entry.sha256 !== digest || entry.size !== bytes.length) {
+              fail(`manifest-v2 entry ${name} does not match ${filePath}`);
+            }
+          }
+          console.log("Manifest v1/v2 signatures, versions and artifact hashes verified.");
           NODE
 
       - name: Publish GitHub Release
@@ -180,13 +212,21 @@ jobs:
           set -euo pipefail
           test -s dist/Lumon-Setup-x64.exe
           test -s dist/Lumon-x64.msi
+          test -s dist/lumon-runtime.exe
+          test -s dist/lumon-shell.exe
+          test -s dist/update/manifest-v2.json
+          test -s dist/update/manifest-v2.sig
           gh release create "$GITHUB_REF_NAME" \
             dist/lumon-desktop.exe \
             dist/Lumon-Setup-x64.exe \
             dist/Lumon-x64.msi \
+            dist/lumon-runtime.exe \
+            dist/lumon-shell.exe \
             dist/fleet-node.exe \
             dist/update/manifest.json \
             dist/update/manifest.sig \
+            dist/update/manifest-v2.json \
+            dist/update/manifest-v2.sig \
             dist/legal/LICENSE \
             dist/legal/NOTICE.md \
             dist/legal/ACKNOWLEDGEMENTS.md \

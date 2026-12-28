@@ -53,7 +53,7 @@ overview lives in the repository root.
   downloaded into staging under `%LOCALAPPDATA%\Lumon` and checked by SHA-256
   and exact size.
 - **Release state:** official GitHub Releases are published (`v0.2.0`,
-  `v0.2.1`); the current `Cargo.toml` version is `0.2.2`. See
+  `v0.2.1`); the current `Cargo.toml` version is `0.3.0`. See
   [Releasing](RELEASING.md) for the release checklist.
 
 ## Privacy and security links

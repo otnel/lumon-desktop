@@ -8,10 +8,12 @@ staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
 **Current state:** official `v0.2.0` and `v0.2.1` releases are published on
-GitHub Releases, and the root `Cargo.toml` is `0.2.2`. The release workflow
-currently stages the two executables, `manifest.json`, `manifest.sig`, and six
-legal documents under `dist/legal/`, verifies the manifest signature and
-artifact hashes, and publishes them with `--verify-tag`.
+GitHub Releases, and the root `Cargo.toml` is `0.3.0`. The release workflow
+stages the desktop, Fleet Node, native shell and versioned runtime executables,
+signs `manifest.json`/`manifest.sig` (schema 1) and
+`manifest-v2.json`/`manifest-v2.sig` (schema 2), verifies both signatures and
+artifact hashes, and publishes them with `--verify-tag` plus six legal
+documents under `dist/legal/`.
 
 ## Release assets and legal attachments
 
@@ -22,14 +24,22 @@ Update assets:
 - `lumon-desktop.exe`
 - `Lumon-Setup-x64.exe` (personal install with the signed updater)
 - `Lumon-x64.msi` (machine-wide managed install; self-updater disabled)
+- `lumon-runtime.exe` (versioned windowless Rune runtime for the native shell)
+- `lumon-shell.exe` (persistent native shell)
 - `fleet-node.exe`
 - `manifest.json`
 - `manifest.sig`
+- `manifest-v2.json` (schema 2 with runtime/shell entries)
+- `manifest-v2.sig`
 
 The Windows CI job builds `Lumon-Setup-x64.exe` with pinned Inno Setup 6.4.3
 from `resources/windows/setup.iss` and `Lumon-x64.msi` with pinned WiX 5.0.2
 from `resources/windows/managed.wxs` via `scripts/build_installers.ps1` after
-staging the verified release executables. The managed MSI is marked by
+staging the verified release executables. It then runs
+`scripts/verify_installers.ps1` on a real Windows runner to exercise install,
+upgrade from the published `0.2.2` release, repair, cross-edition guards,
+uninstall and `pymeshub://` deep-link registration for both the personal setup
+and the managed MSI before uploading the release artifact. The managed MSI is marked by
 `%ProgramFiles%\Lumon\managed.install`; `lumon-desktop.exe` detects that marker
 and disables its self-updater, updates card and protocol registration. The
 personal setup installs the stable launcher, the versioned directory expected
@@ -59,9 +69,15 @@ Current workflow invocation (from `.github/workflows/release.yml`):
 ```sh
 gh release create "$GITHUB_REF_NAME" \
   dist/lumon-desktop.exe \
+  dist/Lumon-Setup-x64.exe \
+  dist/Lumon-x64.msi \
+  dist/lumon-runtime.exe \
+  dist/lumon-shell.exe \
   dist/fleet-node.exe \
   dist/update/manifest.json \
   dist/update/manifest.sig \
+  dist/update/manifest-v2.json \
+  dist/update/manifest-v2.sig \
   dist/legal/LICENSE \
   dist/legal/NOTICE.md \
   dist/legal/ACKNOWLEDGEMENTS.md \
@@ -84,7 +100,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.2.2`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.3.0`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -331,10 +347,11 @@ Before creating the first or any subsequent `v*` tag:
 - [ ] Action SHA pins, `persist-credentials: false`, scoped permissions, and
       the `--locked` build steps in the workflow have been reviewed.
 - [ ] Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-- [ ] After the workflow finishes, verify the GitHub Release contains both
-      executables, `manifest.json`, `manifest.sig`, and the six legal
-      attachments; check that the build and publish jobs used the expected version
-      and that the verification step passed.
+- [ ] After the workflow finishes, verify the GitHub Release contains the
+      desktop, installer, runtime, shell and Fleet Node executables,
+      `manifest.json`, `manifest.sig`, `manifest-v2.json`, `manifest-v2.sig`,
+      and the six legal attachments; check that the build and publish jobs used
+      the expected version and that the installer verification step passed.
 - [ ] Exercise the update path from the previous version (using a test install
       root or a local manifest/signature fixture with the dev overrides) and
       confirm the new version launches, confirms setup, and that a simulated
@@ -343,17 +360,19 @@ Before creating the first or any subsequent `v*` tag:
 ## Current release state
 
 - Official `v0.2.0` and `v0.2.1` releases are published on GitHub Releases; the
-  current root version is `0.2.2`.
+  current root version is `0.3.0`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
-  signing/publishing in a separate least-privilege Ubuntu job; it publishes four
-  update assets plus six legal documents,
-  pins all actions to full commit SHAs, verifies the manifest signature and
-  artifact hashes before publishing, and fails closed when
-  `UPDATE_SIGNING_KEY` is missing.
-- Main CI runs both test suites and checks the legal/asset gates before
-  uploading the artifact; the tag workflow verifies the tag/Cargo versions,
-  legal/asset gates, manifest signature and artifact hashes before publishing.
+  signing/publishing in a separate least-privilege Ubuntu job; it publishes the
+  desktop, installers, runtime, shell, Fleet Node, schema-1 and schema-2 signed
+  manifests, and six legal documents, pins all actions to full commit SHAs,
+  verifies both manifest signatures and artifact hashes before publishing, and
+  fails closed when `UPDATE_SIGNING_KEY` is missing.
+- Main CI runs both test suites, builds the shell/runtime artifacts, runs the
+  real Windows installer functional verification and checks the legal/asset
+  gates before uploading the artifact; the tag workflow verifies the
+  tag/Cargo versions, legal/asset gates, manifest signatures and artifact
+  hashes before publishing.
 
 See [docs/README.md](README.md) for the documentation index and privacy and
 security links. This repository is source-available under MIT (`LICENSE`) with

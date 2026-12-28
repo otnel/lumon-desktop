@@ -69,6 +69,8 @@ function build(args) {
   const desktopPath = required(args, "desktop");
   const fleetPath = required(args, "fleet-node");
   const runtimePath = typeof args.runtime === "string" ? args.runtime.trim() : null;
+  const shellPath = typeof args.shell === "string" ? args.shell.trim() : null;
+  if (shellPath && !runtimePath) throw new Error("--shell requires --runtime");
   const baseUrl = required(args, "base-url").replace(/\/+$/, "");
   const outDir = required(args, "out");
   const secret = process.env.UPDATE_SIGNING_KEY?.trim();
@@ -79,6 +81,7 @@ function build(args) {
     ["fleet-node", fleetPath],
   ];
   if (runtimePath) requiredArtifacts.push(["runtime", runtimePath]);
+  if (shellPath) requiredArtifacts.push(["shell", shellPath]);
   for (const [label, filePath] of requiredArtifacts) {
     if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       throw new Error(`${label} artifact not found: ${filePath}`);
@@ -142,6 +145,18 @@ function build(args) {
       sha256: sha256File(runtimePath),
       size: fs.statSync(runtimePath).size,
     };
+    const windowsFiles = {
+      runtime,
+      desktop,
+      fleetNode,
+    };
+    if (shellPath) {
+      windowsFiles.shell = {
+        url: `${baseUrl}/lumon-shell.exe`,
+        sha256: sha256File(shellPath),
+        size: fs.statSync(shellPath).size,
+      };
+    }
     const manifestV2 = {
       schema: 2,
       version,
@@ -149,11 +164,7 @@ function build(args) {
       publishedAt: new Date().toISOString(),
       notesUrl: `https://github.com/otnel/lumon-desktop/releases/tag/${tag}`,
       files: {
-        "windows-x64": {
-          runtime,
-          desktop,
-          fleetNode,
-        },
+        "windows-x64": windowsFiles,
       },
     };
     const manifestV2Bytes = Buffer.from(`${JSON.stringify(manifestV2, null, 2)}\n`, "utf8");
@@ -163,6 +174,7 @@ function build(args) {
     console.log(`manifest_v2=${path.join(outDir, "manifest-v2.json")}`);
     console.log(`signature_v2=${path.join(outDir, "manifest-v2.sig")}`);
     console.log(`runtime_sha256=${runtime.sha256}`);
+    if (shellPath) console.log(`shell_sha256=${windowsFiles.shell.sha256}`);
   }
 }
 

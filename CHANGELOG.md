@@ -8,51 +8,38 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-28
 
 ### Added
 
-- **Premium discovery and performance groundwork** - promotion cards from
-  `catalog.promotionDiscovery` now load and render in commercial discovery
-  surfaces; catalog storage uses `Arc`-backed owned records with stable
-  business/product IDs in cache and index; Ajustes → Rendimiento exposes live
-  resource measurements; the update lens no longer captures full-window
-  textures outside updates; Windows installers include
-  `resources/windows/setup.iss` (Inno Setup) and `managed.wxs` (WiX) built by
-  pinned CI toolchains via `scripts/build_installers.ps1`.
-
-
-### Added
-
-- **Native hot-swap Phase 1 spike** - new workspace crates `lumon-protocol`,
-  `lumon-shell` and `lumon-runtime` validate a persistent native Rust shell
-  (window owned for the full process lifetime, Rune attached through
-  `embed::LayerHost`) receiving RGBA8 frames from a windowless Rune runtime
-  (`HeadlessStepper`). A swap starts the next runtime, restores the UI
-  snapshot, plays the verbatim 1.7 s update lens in the shell, and switches to
-  the new generation without recreating the window. This is a development
-  spike; the shipped `lumon-desktop.exe` updater and manifest are unchanged
-  until the remaining production phases land (see `docs/HANDOFF_PROTOCOL.md`
-  and `docs/adr/0001-native-hot-swap-spike.md`).
-- **Real app hosted in the native runtime** - `lumon-runtime` now compiles and
-  runs the real Lumon application modules windowlessly through Rune's
-  `HeadlessStepper`; `lumon-shell` displays it in the persistent window with
-  pointer, wheel and keyboard/text input forwarded over IPC. A hot swap starts
-  the next runtime, restores a versioned app snapshot (navigation, search and
-  draft text, cart, orders, theme, favorites, account), waits for the runtime
-  to report `ready`, plays the verbatim lens and switches generations in the
-  same window while keeping the signed-in session. The shell announces
-  availability (`updateAvailable`), the real app prompt accepts it
-  (`updateRequested`) and the legacy relaunch updater is disabled inside
-  shell-hosted runtimes. Preparation is non-blocking: the shell advances the
-  snapshot/hello/ready stages from its event loop while the active generation
-  keeps rendering and accepting input. The shell now verifies signed
-  `manifest-v2.json` updates, downloads and SHA-256/size-checks the runtime
-  artifact, stages it under `runtimes/versions/<version>` and spawns that
-  staged generation; `scripts/release_manifest.mjs` can emit both legacy
-  schema 1 and new schema 2 manifests. The session vault and CI wiring for the
-  new artifacts remain follow-up work.
-
+- **Premium discovery and performance** - promotion cards from
+  `catalog.promotionDiscovery` load and render on commercial discovery
+  surfaces; catalog storage uses `Arc`-backed records with stable
+  business/product IDs; Ajustes > Rendimiento exposes live resource
+  measurements; the update lens no longer captures full-window textures
+  outside updates; Windows installers are built with pinned Inno Setup and
+  WiX toolchains.
+- **Scalable catalog and opt-in personalization** - debounced global product
+  search pages `products.list` by cursor on Inicio and Explorar; favorites,
+  cart lines, orders, recommendations and analytics resolve through stable
+  product IDs; `recommendations.*` API procedures and Ajustes > Personalización
+  provide explicit consent, 90-day event retention, feedback and data deletion.
+- **Courier admin operations** - the Fleet Node panel prioritizes connection
+  freshness, on-shift availability and active incidents; incidents sort by
+  status, severity and recency; the searchable roster is virtualized and syncs
+  selection with the live map.
+- **Native hot-swap shell/runtime bridge** - `lumon-shell` and
+  `lumon-runtime` compile the real Rune app in a versioned windowless runtime
+  with snapshot restore, input forwarding, the 1.7 s update lens and signed
+  manifest-v2 runtime staging. CI now builds both artifacts, release publishing
+  attaches `lumon-runtime.exe` and `lumon-shell.exe`, and signs
+  `manifest-v2.json`/`manifest-v2.sig` alongside legacy schema-1 manifests.
+  The shell-owned session vault and full production chrome remain follow-up
+  work.
+- **Installer functional verification** - Windows CI verifies
+  `Lumon-Setup-x64.exe` and `Lumon-x64.msi` installation, upgrade from 0.2.2,
+  repair, cross-edition guards, uninstall and `pymeshub://` deep-link
+  registration before publishing the release artifact.
 ## [0.2.2] - 2026-12-27
 
 ### Added

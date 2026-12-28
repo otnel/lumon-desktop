@@ -17,7 +17,7 @@ no webview and no JavaScript runtime.
   [`lumon-desktop.exe`](https://github.com/otnel/lumon-desktop/releases/latest/download/lumon-desktop.exe)
   from the [latest GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
   The executable includes the Fleet Node sidecar.
-- **Current version:** `0.2.2` (root `Cargo.toml`); release notes are in
+- **Current version:** `0.3.0` (root `Cargo.toml`); release notes are in
   [`CHANGELOG.md`](CHANGELOG.md) and [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Supported platform:** Windows x64 (Windows 10/11, MSVC toolchain). Linux
   and macOS builds are not supported release targets.
@@ -599,7 +599,7 @@ beside `lumon-desktop.exe`; see [`fleet/README.md`](fleet/README.md) and
 
 ## Release and updates
 
-`Cargo.toml` is the version source. Current version: `0.2.2`; official releases
+`Cargo.toml` is the version source. Current version: `0.3.0`; official releases
 (`v0.2.0`, `v0.2.1`) are published on GitHub Releases. Publishing a release:
 
 1. Bump `version` in `Cargo.toml` and `Cargo.lock`, update the changelog and
@@ -607,7 +607,7 @@ beside `lumon-desktop.exe`; see [`fleet/README.md`](fleet/README.md) and
 2. Push `main` and wait for the `main` CI run for that exact commit to pass and
    upload its `windows-release-assets` artifact.
 3. Push a tag matching the crate version, e.g.
-   `git tag v0.2.2 && git push origin v0.2.2`.
+   `git tag v0.3.0 && git push origin v0.3.0`.
 
 `.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, checks
 the legal/asset release gates, downloads the verified same-commit `main` CI

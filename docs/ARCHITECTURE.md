@@ -93,11 +93,13 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
   runs the update-only 1.7 s Rune compositor lens sequence; normal navigation
   and theme changes never mask the UI.
 
-### Native hot-swap shell/runtime (Phases 1–2)
+### Native hot-swap shell/runtime (Phases 1-2)
 
 A separate native-Rust path for updating without closing the window lives in
-three new workspace crates and is not yet wired into the shipped
-`lumon-desktop.exe` release:
+three workspace crates. The 0.3.0 bridge release builds, verifies and publishes
+`lumon-shell.exe` and `lumon-runtime.exe` with signed `manifest-v2` metadata
+alongside the legacy `lumon-desktop.exe` rollout; the persistent shell is not
+yet the default installed launcher:
 
 - `crates/lumon-protocol` — versioned IPC messages (including pointer, wheel
   and keyboard input), snapshot envelope and framed RGBA8 frames.
@@ -114,14 +116,14 @@ three new workspace crates and is not yet wired into the shipped
 The validated flow swaps real-app generations v1 → v2 in the same shell
 process/window while keeping the active Explorar search and signed-in session.
 The legacy update popup/updater is disabled inside shell-hosted runtimes and
-update acceptance is routed to the shell; until the shell-side signed updater
-and manifest v2 land, the swap is triggered with F5. Design rationale is in
+update acceptance is routed to the shell, which verifies signed manifest v2
+updates, stages versioned runtimes and supports rollback; F5 remains available
+as a local hot-swap trigger. Design rationale is in
 [`adr/0001-native-hot-swap-spike.md`](adr/0001-native-hot-swap-spike.md) and
 the wire/lifecycle contract in
-[`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Production integration still
-requires a shell-owned session vault, signed manifest v2 + version
-store/rollback, async runtime preparation, custom titlebar/window chrome and
-the full IME/clipboard/accessibility bridge.
+[`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Further production hardening
+requires a shell-owned session vault, custom titlebar/window chrome and the
+full IME/clipboard/accessibility bridge.
 
 ### Module map (high level)
 

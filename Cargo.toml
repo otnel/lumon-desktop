@@ -15,7 +15,7 @@ default-members = ["."]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 license-file = "LICENSE"
 publish = false
@@ -56,7 +56,7 @@ embed-resource = "3.0.8"
 
 [package]
 name = "lumon-desktop"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 description = "LUMON desktop app — native Rust UI built with Rune"
 repository = "https://github.com/otnel/lumon-desktop"

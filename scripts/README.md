@@ -1,7 +1,7 @@
 # Scripts
 
 Utility scripts and headless automation inputs for Lumon Desktop. Current
-version: `0.2.2` (root `Cargo.toml`); official releases are published on GitHub
+version: `0.3.0` (root `Cargo.toml`); official releases are published on GitHub
 Releases. See [`docs/RELEASING.md`](../docs/RELEASING.md) and
 [`docs/BUILDING.md`](../docs/BUILDING.md).
 
@@ -36,11 +36,24 @@ done; report the number instead of rounding it down.
 
 ## `release_manifest.mjs`
 
-Builds and signs the update manifest used by GitHub Releases.
+Builds and signs the update manifests used by GitHub Releases (schema 1 for
+existing `lumon-desktop.exe` clients and schema 2 for the native shell).
 `.github/workflows/release.yml` runs the `build` command on `v*` tags with the
 `UPDATE_SIGNING_KEY` secret (base64 PKCS8 Ed25519 DER), verifies the tag
-matches `Cargo.toml`, and publishes `lumon-desktop.exe`, `fleet-node.exe`,
-`manifest.json`, `manifest.sig`, and the required legal documents.
+matches `Cargo.toml`, and publishes `lumon-desktop.exe`, the Windows
+installers, `lumon-runtime.exe`, `lumon-shell.exe`, `fleet-node.exe`,
+`manifest.json`, `manifest.sig`, `manifest-v2.json`, `manifest-v2.sig`, and
+the required legal documents.
+
+## `verify_installers.ps1`
+
+Runs the real Windows installer verification used by the main CI desktop job:
+personal Inno Setup install, upgrade from the published previous release
+(`0.2.2`), repair, uninstall and `pymeshub://` deep-link checks, then managed
+WiX MSI install, upgrade, repair, cross-edition guards, uninstall and deep-link
+checks. Both editions also verify legal files, `setup.json`/`managed.install`
+metadata, bundled hashes, and that user data outside the install directories is
+preserved.
 
 Local invocation (PowerShell; requires Node.js 24 and your own signing secret —
 never paste a real key into shared shell history):
@@ -48,9 +61,10 @@ never paste a real key into shared shell history):
 ```powershell
 $env:UPDATE_SIGNING_KEY = "<base64-key>"
 node scripts/release_manifest.mjs build `
-  --version 0.2.2 --tag v0.2.2 `
+  --version 0.3.0 --tag v0.3.0 `
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe `
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.2.2 `
+  --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe `
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.0 `
   --out dist/update
 ```
 
@@ -58,14 +72,15 @@ The same command as a POSIX shell one-liner:
 
 ```sh
 UPDATE_SIGNING_KEY=<base64-key> node scripts/release_manifest.mjs build \
-  --version 0.2.2 --tag v0.2.2 \
+  --version 0.3.0 --tag v0.3.0 \
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe \
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.2.2 \
+  --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe \
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.0 \
   --out dist/update
 ```
 
 The version must match `Cargo.toml` exactly (tag without the `v`); the examples
-above use the current `0.2.2` version. The tag workflow verifies this before
+above use the current `0.3.0` version. The tag workflow verifies this before
 building.
 
 `node scripts/release_manifest.mjs keygen` prints a new `UPDATE_PUBLIC_KEY_HEX` and

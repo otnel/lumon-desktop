@@ -181,8 +181,10 @@ the signed manifest, verifies the byte size, stages it under
 `updateAvailable`, and spawns the staged executable for the next generation.
 `current` is committed only after the lens completes. Schema 1
 `manifest.json`/`manifest.sig` remain published for existing
-`lumon-desktop.exe` clients. Full offline bridge-release rollout (building and
-staging the shell/runtime artifacts in CI) is the next release-engineering step.
+`lumon-desktop.exe` clients. The Windows CI job builds `lumon-runtime.exe` and
+`lumon-shell.exe`, the tag workflow attaches them to the release, and both
+manifests are signed and hash-verified before publishing. The shell-owned
+session vault and full production chrome remain follow-up work.
 
 ## Security notes
 
