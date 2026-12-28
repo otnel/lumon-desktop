@@ -220,7 +220,12 @@ impl Host {
 
     /// Spawns the cold-start runtime, waits for its hello handshake and sends the viewport size.
     fn spawn_runtime(&mut self, label: &str) -> Result<RuntimeHandle, String> {
-        let handle = RuntimeHandle::spawn(label, self.events_tx.clone())?;
+        let exe = if std::env::var_os("LUMON_RUNTIME_EXE").is_some() {
+            None
+        } else {
+            updater::active_runtime_path()
+        };
+        let handle = RuntimeHandle::spawn_with_exe(label, self.events_tx.clone(), exe)?;
         if let Err(error) = self.wait_hello(handle.id, Duration::from_secs(12)) {
             handle.retire();
             return Err(error);

@@ -443,13 +443,39 @@ pub fn check_and_prepare(current_version: &str) -> Result<Option<PreparedRuntime
         .map_err(|_| "La firma del manifiesto no es UTF-8.".to_string())?;
     verify_manifest_signature(&manifest_bytes, signature)?;
     let (remote_version, version_text, runtime) = parse_v2_manifest(&manifest_bytes)?;
-    let current = Version::parse(current_version)?;
+    let root = install_root()?;
+    let installed = read_state(&root)
+        .current
+        .as_deref()
+        .and_then(|version| Version::parse(version).ok());
+    let mut current = Version::parse(current_version)?;
+    if let Some(installed) = installed
+        && installed > current
+    {
+        current = installed;
+    }
     if remote_version <= current {
         return Ok(None);
     }
     let bytes = fetch_bytes(&client, &runtime.url, runtime.size as usize)?;
-    let root = install_root()?;
     stage_runtime_bytes(&root, &version_text, &bytes, &runtime).map(Some)
+}
+
+/// Path of the last committed runtime version, if installed.
+pub fn active_runtime_path() -> Option<PathBuf> {
+    let root = install_root().ok()?;
+    let state = read_state(&root);
+    let version = state.current?;
+    if !valid_runtime_version(&version) {
+        return None;
+    }
+    let file_name = if cfg!(windows) {
+        "lumon-runtime.exe"
+    } else {
+        "lumon-runtime"
+    };
+    let path = root.join("versions").join(version).join(file_name);
+    path.is_file().then_some(path)
 }
 
 /// Spawns the updater check on a background thread and reports through `tx`.
