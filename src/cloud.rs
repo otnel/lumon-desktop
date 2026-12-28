@@ -82,6 +82,7 @@ pub enum CloudEvent {
         generation: u64,
         businesses: Vec<crate::catalog::RemoteBusinessInput>,
         products: Vec<crate::catalog::RemoteProductInput>,
+        next_cursor: Option<String>,
     },
     CachedCatalog {
         generation: u64,
@@ -332,6 +333,10 @@ pub struct CloudState {
     /// Incremented for every new catalog request; responses from older
     /// generations are discarded (debounce/cancellation).
     pub catalog_generation: u64,
+    pub catalog_cursor: Option<String>,
+    pub catalog_page_loading: bool,
+    pub catalog_businesses: Vec<crate::catalog::RemoteBusinessInput>,
+    pub catalog_products: Vec<crate::catalog::RemoteProductInput>,
     pub merchant_loaded: bool,
     pub merchant_orders: Vec<CloudOrderData>,
     pub merchant_reviews: Vec<CloudReviewData>,
@@ -366,6 +371,10 @@ impl Default for CloudState {
             catalog_loaded: false,
             catalog_loading: false,
             catalog_generation: 0,
+            catalog_cursor: None,
+            catalog_page_loading: false,
+            catalog_businesses: Vec::new(),
+            catalog_products: Vec::new(),
             merchant_loaded: false,
             merchant_orders: Vec::new(),
             merchant_reviews: Vec::new(),
@@ -1449,11 +1458,60 @@ fn request_live_catalog(state: &mut State) {
     let base = state.cloud.base_url.clone();
     let tx = state.cloud.tx.clone();
     state.cloud.catalog_loading = true;
+    state.cloud.catalog_cursor = None;
+    state.cloud.catalog_page_loading = false;
+    state.cloud.catalog_businesses.clear();
+    state.cloud.catalog_products.clear();
     let generation = state.cloud.catalog_generation.wrapping_add(1);
     state.cloud.catalog_generation = generation;
     thread::spawn(move || {
         let loaded = http_client()
-            .map(|client| fetch_live_catalog(&client, &base, token.as_deref(), &tx, generation))
+            .map(|client| {
+                fetch_live_catalog(
+                    &client,
+                    &base,
+                    token.as_deref(),
+                    &tx,
+                    None,
+                    1,
+                    generation,
+                )
+            })
+            .unwrap_or(false);
+        if !loaded {
+            send_event(&tx, CloudEvent::CatalogUnavailable);
+        }
+    });
+}
+
+/// Requests the next catalog page on demand (scroll/search "Cargar más").
+/// Debounced by `catalog_page_loading`; stale responses are rejected by the
+/// catalog generation in `poll`.
+pub fn request_next_catalog_page(state: &mut State) {
+    if state.cloud.catalog_page_loading || state.cloud.catalog_loading {
+        return;
+    }
+    let Some(cursor) = state.cloud.catalog_cursor.clone() else {
+        return;
+    };
+    let token = state.cloud.token.clone();
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    let generation = state.cloud.catalog_generation;
+    state.cloud.catalog_page_loading = true;
+    thread::spawn(move || {
+        let loaded = http_client()
+            .map(|client| {
+                fetch_live_catalog(
+                    &client,
+                    &base,
+                    token.as_deref(),
+                    &tx,
+                    Some(&cursor),
+                    1,
+                    generation,
+                )
+            })
             .unwrap_or(false);
         if !loaded {
             send_event(&tx, CloudEvent::CatalogUnavailable);
@@ -2789,44 +2847,67 @@ fn fetch_live_catalog(
     base: &str,
     token: Option<&str>,
     tx: &Sender<CloudEvent>,
+    start_cursor: Option<&str>,
+    max_pages: usize,
     generation: u64,
 ) -> bool {
     let mut business_pages: crate::catalog_paging::PagedWindow<Value> =
         crate::catalog_paging::PagedWindow::new(1000);
-    let generation = business_pages.begin_generation();
-    for _ in 0..50 {
+    let page_generation = business_pages.begin_generation();
+    let mut request_cursor = start_cursor.map(str::to_string);
+    let mut next_cursor_out: Option<String> = None;
+    for _ in 0..max_pages.max(1) {
         let mut input = json!({ "limit": crate::catalog_paging::MAX_PAGE_SIZE });
-        if let Some(next) = business_pages.next_cursor().map(str::to_string) {
+        if let Some(next) = request_cursor.as_deref() {
             input["cursor"] = json!(next);
         }
         let Ok(page) = trpc_query_value(client, base, token, "businesses.list", Some(&input)) else {
             return false;
         };
+        let next = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let paged = crate::catalog_paging::Page {
             items: page
                 .get("items")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default(),
-            next_cursor: page
-                .get("nextCursor")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            next_cursor: next.clone(),
         };
         if business_pages
-            .apply_page(generation, paged, |card| {
+            .apply_page(page_generation, paged, |card| {
                 card.get("id").and_then(Value::as_str).unwrap_or("")
             })
             .is_err()
         {
             return false;
         }
-        if business_pages.exhausted() || !business_pages.can_load_more() {
+        request_cursor = next;
+        next_cursor_out = if business_pages.exhausted() {
+            None
+        } else {
+            request_cursor.clone()
+        };
+        if business_pages.exhausted() || !business_pages.can_load_more() || request_cursor.is_none() {
             break;
         }
     }
     let cards: Vec<Value> = business_pages.items().cloned().collect();
     if cards.is_empty() {
+        if start_cursor.is_some() {
+            send_event(
+                tx,
+                CloudEvent::LiveCatalog {
+                    generation,
+                    businesses: Vec::new(),
+                    products: Vec::new(),
+                    next_cursor: None,
+                },
+            );
+            return true;
+        }
         return false;
     }
 
@@ -3111,6 +3192,7 @@ fn fetch_live_catalog(
             generation,
             businesses,
             products,
+            next_cursor: next_cursor_out,
         },
     );
     true
@@ -3240,6 +3322,10 @@ pub fn startup(s: &mut State) {
     s.cloud.catalog_loading = true;
     let generation = s.cloud.catalog_generation.wrapping_add(1);
     s.cloud.catalog_generation = generation;
+    s.cloud.catalog_cursor = None;
+    s.cloud.catalog_page_loading = false;
+    s.cloud.catalog_businesses.clear();
+    s.cloud.catalog_products.clear();
     thread::spawn(move || {
         let Ok(client) = http_client() else {
             if let Some(cached) = crate::catalog_cache::read(&base) {
@@ -3278,6 +3364,8 @@ pub fn startup(s: &mut State) {
                 &catalog_base,
                 catalog_token.as_deref(),
                 &catalog_tx,
+                None,
+                1,
                 generation,
             ) {
                 if let Some(cached) = crate::catalog_cache::read(&catalog_base) {
@@ -4398,12 +4486,33 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 generation,
                 businesses,
                 products,
+                next_cursor,
             } => {
                 if generation != s.cloud.catalog_generation {
                     continue;
                 }
                 s.cloud.catalog_loading = false;
-                if !apply_remote_catalog(s, businesses, products) {
+                s.cloud.catalog_page_loading = false;
+                s.cloud.catalog_cursor = next_cursor;
+                for business in businesses {
+                    if !business.id.is_empty()
+                        && s.cloud.catalog_businesses.iter().any(|item| item.id == business.id)
+                    {
+                        continue;
+                    }
+                    s.cloud.catalog_businesses.push(business);
+                }
+                for product in products {
+                    if !product.id.is_empty()
+                        && s.cloud.catalog_products.iter().any(|item| item.id == product.id)
+                    {
+                        continue;
+                    }
+                    s.cloud.catalog_products.push(product);
+                }
+                let merged_businesses = s.cloud.catalog_businesses.clone();
+                let merged_products = s.cloud.catalog_products.clone();
+                if !apply_remote_catalog(s, merged_businesses, merged_products) {
                     continue;
                 }
                 if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
@@ -4419,6 +4528,10 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     continue;
                 }
                 s.cloud.catalog_loading = false;
+                s.cloud.catalog_page_loading = false;
+                s.cloud.catalog_cursor = None;
+                s.cloud.catalog_businesses = businesses.clone();
+                s.cloud.catalog_products = products.clone();
                 let urls = catalog_image_urls(&businesses, &products);
                 if !apply_remote_catalog(s, businesses, products) {
                     continue;
@@ -4449,6 +4562,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             CloudEvent::CatalogUnavailable => {
                 s.cloud.catalog_loading = false;
+                s.cloud.catalog_page_loading = false;
                 if s.role == Role::Negocio && !s.cloud.merchant_loaded && s.cloud.token.is_some() {
                     request_merchant(s);
                 }
@@ -4984,7 +5098,7 @@ mod tests {
         let worker_base = base.clone();
         std::thread::spawn(move || {
             if let Ok(client) = http_client() {
-                let _ = fetch_live_catalog(&client, &worker_base, None, &worker_tx, 1);
+                let _ = fetch_live_catalog(&client, &worker_base, None, &worker_tx, None, 50, 1);
             }
         });
         let mut found = None;

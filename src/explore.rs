@@ -1639,7 +1639,10 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
                     ButtonSize::Compact,
                     None,
                     t,
-                    |state| state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE),
+                    |state| {
+                        state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
+                        crate::cloud::request_next_catalog_page(state);
+                    },
                 )
                 .label(format!("Cargar {} más", product_count_label(next))),
             );
