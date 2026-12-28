@@ -4595,17 +4595,7 @@ mod tests {
         assert!(rt.find("agency-priority-connection").is_some());
         assert!(rt.find("agency-priority-availability").is_some());
         assert!(rt.find("agency-priority-incidents").is_some());
-        assert!(rt.find("agency-priority-incident-0").is_some());
-        press(&mut rt, "agency-priority-incident-0");
-        rt.frame(1.0 / 60.0);
-        assert_eq!(
-            rt.state.agency.incident_detail.as_deref(),
-            Some("incident-1234")
-        );
-        press(&mut rt, "agency-incident-detail-close");
-        rt.frame(1.0 / 60.0);
-        assert!(rt.state.agency.incident_detail.is_none());
-        press(&mut rt, "agency-priority-open-incidents");
+        press(&mut rt, "agency-priority-incidents");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, 4);
         assert!(rt.find("agency-incidents-list").is_some());

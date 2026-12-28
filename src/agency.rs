@@ -1272,10 +1272,10 @@ fn node_priority_panel(s: &State, t: &Tokens, online: bool, fresh: usize, stale:
             .key(key)
             .grow(1.0)
             .min_w(170.0)
-            .gap(2.0)
-            .padding(12.0)
+            .gap(1.0)
+            .padding(10.0)
             .radius(12.0)
-            .fill(t.panel)
+            .fill(t.control)
             .border(1.0, t.panel_border)
             .border_layout()
             .child(
@@ -1291,33 +1291,8 @@ fn node_priority_panel(s: &State, t: &Tokens, online: bool, fresh: usize, stale:
                     .wrap(),
             )
     };
-    let mut header = row()
-        .key("agency-priority-head")
-        .w_full()
-        .center_y()
-        .justify_between()
-        .gap(10.0)
-        .child(
-            col()
-                .gap(1.0)
-                .child(
-                    text("PRIORIDAD OPERATIVA")
-                        .font(theme::EYEBROW)
-                        .color(t.accent_text),
-                )
-                .child(text("Ahora").font(theme::CARD_TITLE).color(t.text)),
-        );
-    if can_incidents {
-        header = header.child(pill_button(
-            "agency-priority-open-incidents".to_string(),
-            "Ver incidentes",
-            t,
-            false,
-            |state| state.selected = 4,
-        ));
-    }
-    let mut tiles = row()
-        .key("agency-priority-tiles")
+    let mut row_el = row()
+        .key("agency-priority")
         .w_full()
         .flex_wrap()
         .gap(10.0)
@@ -1334,107 +1309,33 @@ fn node_priority_panel(s: &State, t: &Tokens, online: bool, fresh: usize, stale:
             format!("{on_shift} de {active_count} couriers en turno"),
         ));
     if can_incidents {
-        tiles = tiles.child(tile(
+        let incidents_tile = tile(
             "agency-priority-incidents",
             "Incidentes activos",
             active_incidents.len().to_string(),
             if active_incidents.is_empty() {
                 "Sin incidentes abiertos".to_string()
             } else if high_priority > 0 {
-                format!("{high_priority} de alta prioridad")
+                format!("{high_priority} de alta prioridad · Ver incidentes")
             } else {
-                "Sin alertas de alta prioridad".to_string()
+                "Ver incidentes".to_string()
             },
-        ));
+        )
+        .role("button")
+        .label(format!(
+            "Ver incidentes: {} activos",
+            active_incidents.len()
+        ))
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, t.focus)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(|state: &mut State| state.selected = 4);
+        row_el = row_el.child(interactive(incidents_tile));
     }
-    let mut panel = merchant_ui::surface("agency-priority", t)
-        .child(header)
-        .child(tiles);
-    if can_incidents && !active_incidents.is_empty() {
-        let mut list = col()
-            .key("agency-priority-incidents-list")
-            .w_full()
-            .gap(6.0);
-        for (idx, incident) in active_incidents.iter().take(3).enumerate() {
-            let severity = fleet_node::node_severity(&incident.severity);
-            let status_label = fleet_node::node_incident_status_label(&incident.status);
-            let courier = incident
-                .member_id
-                .as_deref()
-                .and_then(|member_id| {
-                    fleet
-                        .couriers
-                        .iter()
-                        .find(|courier| courier.member.id == member_id)
-                })
-                .map(fleet_node::courier_label)
-                .unwrap_or_else(|| "Sin courier".to_string());
-            let accent = match severity {
-                agency_ops::IncidentSeverity::Critical
-                | agency_ops::IncidentSeverity::High => t.danger,
-                agency_ops::IncidentSeverity::Medium => t.warning,
-                agency_ops::IncidentSeverity::Low => t.text_secondary,
-            };
-            let id = incident.id.clone();
-            list = list.child(interactive(
-                row()
-                    .key(format!("agency-priority-incident-{idx}"))
-                    .role("button")
-                    .label(format!(
-                        "Incidente {} {}, {}",
-                        severity.label(),
-                        status_label,
-                        courier
-                    ))
-                    .focusable(true)
-                    .press_on_return()
-                    .focus_ring(2.0, 2.0, t.focus)
-                    .w_full()
-                    .padding(10.0)
-                    .gap(8.0)
-                    .radius(10.0)
-                    .fill(t.panel)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .hover(t.hover)
-                    .press(t.press)
-                    .on_press(move |state: &mut State| {
-                        agency_ops::open_incident_detail(state, &id);
-                    })
-                    .child(el().size(8.0, 8.0).radius(4.0).fill(accent).shrink())
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(1.0)
-                            .child(
-                                text(format!(
-                                    "#{} · {}",
-                                    fleet_node::short_id(&incident.id),
-                                    severity.label()
-                                ))
-                                .font(theme::CHIP_TITLE)
-                                .color(t.text)
-                                .truncate(),
-                            )
-                            .child(
-                                text(format!(
-                                    "{} · {}",
-                                    fleet_node::node_category_label(&incident.category),
-                                    courier
-                                ))
-                                .font(theme::CHIP_SUB)
-                                .color(t.text_secondary)
-                                .truncate(),
-                            ),
-                    ),
-            ));
-        }
-        panel = panel.child(list);
-    }
-    panel
+    row_el
 }
-
 fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
     let fleet = &s.fleet;
     let selected = fleet.effective_selected_courier().map(|c| c.member.id.as_str());
