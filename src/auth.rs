@@ -627,6 +627,8 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.orders.clear();
     state.order_seq = 0;
     state.favorites.clear();
+    state.personalization.clear(None);
+    state.personalization.set_learning(false);
     state.recent.clear();
     crate::explore::clear_browsing_session(state);
     state.chat_messages.clear();
