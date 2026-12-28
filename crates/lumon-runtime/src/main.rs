@@ -110,7 +110,8 @@ use std::time::{Duration, Instant};
 
 use lumon_protocol::{
     FrameHeader, InputEvent, KeyModifiers, KeyValue, NamedKey, PROTOCOL_VERSION, PointerButton,
-    RuntimeMessage, ShellMessage, read_packet, write_frame, write_runtime_message,
+    RuntimeMessage, ShellMessage, UpdateStatus as ShellUpdateStatus, WindowAction, read_packet,
+    write_frame, write_runtime_message,
 };
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
 use rune::{KeyEvent as RuneKeyEvent, Mods as RuneMods};
@@ -219,6 +220,19 @@ fn main() {
     let update_out = out.clone();
     crate::host_mode::set_update_requester(move || {
         let _ = update_out.message(&RuntimeMessage::UpdateRequested);
+    });
+    let check_out = out.clone();
+    crate::host_mode::set_check_update_requester(move || {
+        let _ = check_out.message(&RuntimeMessage::CheckUpdate);
+    });
+    let window_out = out.clone();
+    crate::host_mode::set_window_action_requester(move |action| {
+        let action = match action {
+            crate::host_mode::HostWindowAction::Minimize => WindowAction::Minimize,
+            crate::host_mode::HostWindowAction::Maximize => WindowAction::Maximize,
+            crate::host_mode::HostWindowAction::Close => WindowAction::Close,
+        };
+        let _ = window_out.message(&RuntimeMessage::WindowAction { action });
     });
 
     let startup_font = persistence::startup_font_family();
@@ -427,8 +441,45 @@ fn handle_message(
                 });
             }
         },
-        ShellMessage::UpdateAvailable { available } => {
+        ShellMessage::UpdateAvailable { available, version } => {
             stepper.state_mut().update_available = available;
+            if available {
+                stepper.state_mut().updater.hosted_version = version;
+            }
+            *dirty = true;
+        }
+        ShellMessage::UpdateStatus { status } => {
+            let updater = &mut stepper.state_mut().updater;
+            match status {
+                ShellUpdateStatus::Checking => {
+                    updater.status = crate::updater::UpdaterStatus::Checking;
+                    updater.error = None;
+                    updater.downloaded = 0;
+                    updater.total = 0;
+                }
+                ShellUpdateStatus::UpToDate => {
+                    updater.status = crate::updater::UpdaterStatus::UpToDate;
+                    updater.hosted_version = None;
+                    updater.error = None;
+                    updater.downloaded = 0;
+                    updater.total = 0;
+                }
+                ShellUpdateStatus::Ready { version } => {
+                    updater.status = crate::updater::UpdaterStatus::Ready;
+                    updater.hosted_version = Some(version);
+                    updater.error = None;
+                }
+                ShellUpdateStatus::Error { message } => {
+                    updater.status = crate::updater::UpdaterStatus::Error;
+                    updater.error = Some(message);
+                    updater.downloaded = 0;
+                }
+            }
+            *dirty = true;
+        }
+        ShellMessage::OpenUrl { url } => {
+            let mut tx = rune::Tx::default();
+            crate::cloud::on_open_url(stepper.state_mut(), &url, &mut tx);
             *dirty = true;
         }
         ShellMessage::SnapshotRequest { request_id } => {

@@ -22,7 +22,7 @@ API catalog + disk cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
-Current version is 0.3.1; official releases are published on GitHub Releases.
+Current version is 0.3.2; official releases are published on GitHub Releases.
 
 ## Module map (fast reference)
 
@@ -49,9 +49,11 @@ Current version is 0.3.1; official releases are published on GitHub Releases.
   API/auth/validation, first-run, notices, delivery chat, command palette,
   toasts, images, icons, prefs and catalog overlay; `src/catalog_cache.rs` caches the live API catalog and media.
 - `src/transition.rs`, `src/updater/` — update-only WGSL transition and signed
-  GitHub Releases updater (manifest signature, SHA-256, staging, rollback).
-  `src/shell_identity.rs` registers the shared Windows AppUserModelID so
-  taskbar pins resolve to the stable root launcher, not `versions/<version>/`.
+  GitHub Releases updater (manifest signature, SHA-256, staging, rollback,
+  `bridge.rs` one-time migration to the persistent shell). Confirmed launches
+  prune older installs. `src/shell_identity.rs` registers the shared Windows
+  AppUserModelID so taskbar pins resolve to the stable root launcher, not
+  `versions/<version>/`.
 - `src/merchant.rs`, `src/merchant_ui.rs`, `src/roles.rs`, `src/settings.rs` —
   Negocio console, shared operations primitives, role panels, Ajustes.
 - `src/agency.rs`, `src/agency_ops.rs`, `src/fleet_node/` — Courier admin
@@ -169,7 +171,7 @@ Read before changing code or UI:
   fallback. Map markers are the documented accent-fill colour exception via one
   shared descriptor + legend (§5 of `DESIGN.md`). No map shimmer, no hero glow,
   no zone ring.
-- **Signed updates only**: current version 0.3.1. The
+- **Signed updates only**: current version 0.3.2. The
   updater (`src/updater/`) checks GitHub Releases `manifest.json` +
   `manifest.sig`, verifies the embedded Ed25519 public key, then checks each
   artifact's SHA-256 and exact size before staging under
@@ -181,6 +183,16 @@ Read before changing code or UI:
   with `lumon-desktop.exe` + `fleet-node.exe`; a version that fails to confirm
   setup rolls back on next launch, and local config, SQLite DBs and sessions
   live outside versioned install dirs and must stay untouched by updates.
+  Personal installs run the persistent `lumon-shell.exe` window with versioned
+  `runtimes/versions/<version>/lumon-runtime.exe` + `fleet-node.exe` from the
+  signed `manifest-v2`; updates snapshot the UI, run the 1.7 s lens and swap the
+  runtime in the same window, keeping the window and session alive. The 0.3.2
+  bridge migrates older `versions/` installs once; managed MSI installs keep
+  the desktop executable. Once a version confirms startup, older
+  `versions/<version>/`, `staging/` leftovers and older `runtimes/versions/`
+  directories are removed automatically; rollback remains available only until
+  the new version confirms. Never delete the active version, user data or
+  secrets during cleanup.
   Taskbar pins must stay on the stable root launcher: the desktop and
   `lumon-shell` register the explicit Windows AppUserModelID
   `lat.pymeshub.desktop` before creating any window, and the personal installer

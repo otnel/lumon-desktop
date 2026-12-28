@@ -276,7 +276,18 @@ mod tests {
             },
             ShellMessage::Start,
             ShellMessage::SnapshotRequest { request_id: 7 },
-            ShellMessage::UpdateAvailable { available: true },
+            ShellMessage::UpdateAvailable {
+                available: true,
+                version: Some("1.2.3".to_string()),
+            },
+            ShellMessage::UpdateStatus {
+                status: crate::UpdateStatus::Ready {
+                    version: "1.2.3".to_string(),
+                },
+            },
+            ShellMessage::OpenUrl {
+                url: "pymeshub://auth/google?code=abc".to_string(),
+            },
             ShellMessage::Input {
                 event: InputEvent::PointerDown {
                     x: 120.5,
@@ -349,6 +360,10 @@ mod tests {
             RuntimeMessage::Drained { request_id: 4 },
             RuntimeMessage::Ready,
             RuntimeMessage::UpdateRequested,
+            RuntimeMessage::CheckUpdate,
+            RuntimeMessage::WindowAction {
+                action: crate::WindowAction::Maximize,
+            },
             RuntimeMessage::Error {
                 message: "demo".into(),
             },

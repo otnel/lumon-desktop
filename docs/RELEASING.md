@@ -7,8 +7,8 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.3.0` releases
-are published on GitHub Releases, and the root `Cargo.toml` is `0.3.1`. The
+**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0` and `v0.3.1` releases
+are published on GitHub Releases, and the root `Cargo.toml` is `0.3.2`. The
 release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
@@ -43,13 +43,15 @@ uninstall and `pymeshub://` deep-link registration for both the personal setup
 and the managed MSI before uploading the release artifact. The managed MSI is marked by
 `%ProgramFiles%\Lumon\managed.install`; `lumon-desktop.exe` detects that marker
 and disables its self-updater, updates card and protocol registration. The
-personal setup installs the stable launcher, the versioned directory expected
-by the updater and the `pymeshub` protocol handler under HKCU. Both installers
-stamp the Start Menu/Desktop shortcuts with the AppUserModelID
-`lat.pymeshub.desktop`, which the desktop and `lumon-shell` register on every
-launch (`src/shell_identity.rs`); Windows therefore pins the stable root
-launcher instead of a `versions/<version>/` executable, so taskbar pins survive
-self-updates.
+personal setup installs the stable root launcher, `lumon-shell.exe`, the
+initial versioned runtime (`runtimes\versions\<version>\lumon-runtime.exe` +
+`fleet-node.exe`), `runtime-state.json` and the `pymeshub` protocol handler
+under HKCU. Older `versions/` installations migrate once through the 0.3.2
+bridge to the shell layout. Both installers stamp the Start Menu/Desktop
+shortcuts with the AppUserModelID `lat.pymeshub.desktop`, which the desktop and
+`lumon-shell` register on every launch (`src/shell_identity.rs`); Windows
+therefore pins the stable root launcher instead of a `versions/<version>/`
+executable, so taskbar pins survive self-updates.
 
 Legal attachments (staged from `dist/legal/`):
 
@@ -106,7 +108,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.3.1`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.3.2`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -285,27 +287,49 @@ Review the workflow whenever actions or toolchain versions change; see
 
 ## Rollback and recovery
 
-The updater's install layout under `%LOCALAPPDATA%\Lumon` (override
-`LUMON_UPDATE_INSTALL_ROOT` for development/tests) is:
+The install layout under `%LOCALAPPDATA%\Lumon` (override
+`LUMON_UPDATE_INSTALL_ROOT` / `LUMON_RUNTIME_INSTALL_ROOT` for development/tests)
+is:
 
 ```text
-lumon-desktop.exe      stable root launcher (reads update-state.json)
-update-state.json      current / previous / pending / attempts / confirmed
-versions/<version>/    lumon-desktop.exe + fleet-node.exe
-staging/               downloads/verified artifacts before activation
+lumon-desktop.exe      stable root launcher + AUMID shortcut target
+lumon-shell.exe        persistent shell window (personal installs)
+runtime-state.json     committed runtime version for the shell
+runtimes/versions/<v>/ lumon-runtime.exe + fleet-node.exe
+shell-instance.lock    single-instance lock (held while shell runs)
+shell-pending/         short-lived launch/deep-link mailbox
+versions/<version>/    legacy desktop install layout (managed/fallback updates)
+update-state.json      legacy current / previous / pending / attempts / confirmed
+staging/               legacy downloads before activation
 update.log             local launcher/helper diagnostics
 ```
 
-**Automatic startup rollback:** accepting an update commits the version
-directory, records `pending` and `previous` in `update-state.json`, and starts
-a detached `--update-helper` process that relaunches after the old process
-exits. The new version records an attempt at startup and clears `pending`
-after setup confirms. If it exits or crashes before confirming, the next
-launch rolls back to `previous` and clears `pending`. The root launcher also
-falls back to the previous version when the pending candidate never confirmed.
-Tests in `src/updater/` (notably `tests.rs` and `install.rs`) cover the
-launcher rollback/preference path and staging/commit tamper handling; keep them
-green.
+Personal installs (0.3.2+ and the one-time bridge from older `versions/`
+installs) run the persistent `lumon-shell.exe` window with versioned runtimes
+from `runtimes/versions/`. Shell update acceptance stages the next runtime
+(and Fleet Node) from signed `manifest-v2`, snapshots the current UI, prepares
+the next generation alongside, runs the same 1.7 s lens and swaps the frame
+source in the same window without closing it. Shell commits mark the runtime
+current and remove older `runtimes/versions/` directories. The 0.3.1 to 0.3.2
+bridge is the only update that closes and reopens the window once. Managed MSI
+installs keep the desktop executable and update through Windows Installer.
+
+**Automatic startup rollback (legacy desktop layout):** accepting an update
+commits the version directory, records `pending` and `previous` in
+`update-state.json`, and starts a detached `--update-helper` process that
+relaunches after the old process exits. The new version records an attempt at
+startup and clears `pending` after setup confirms. If it exits or crashes before
+confirming, the next launch rolls back to `previous` and clears `pending`. The
+root launcher also falls back to the previous version when the pending candidate
+never confirmed. After a confirmed launch, older `versions/` directories,
+`previous` and abandoned `staging/` downloads are deleted automatically.
+Shell-hosted updates abort the swap before commit if the next runtime fails to
+spawn, handshake, restore or deliver its first frame, keeping the active
+runtime on screen; after commit, older runtime directories are deleted and the
+shell restarts the active runtime if it exits unexpectedly. Tests in
+`src/updater/` and `crates/lumon-shell/src/updater.rs` cover the launcher
+rollback/preference path, staging/commit tamper handling, runtime cleanup and
+signed manifest verification; keep them green.
 
 **Releasing a fix:** treat published release assets as immutable. If a build
 is bad, publish a new release with a higher semantic version rather than
@@ -365,8 +389,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- Official `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.3.0` releases are published on
-  GitHub Releases; the current root version is `0.3.1`.
+- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0` and `v0.3.1` releases are
+  published on GitHub Releases; the current root version is `0.3.2`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

@@ -15,6 +15,7 @@
 //! Never persisted: downloaded paths, errors, progress. The `auto_check`
 //! preference is persisted in `prefs.txt`.
 
+mod bridge;
 mod install;
 mod manifest;
 mod state;
@@ -57,6 +58,17 @@ pub fn early_lifecycle() -> Lifecycle {
     install::early_lifecycle()
 }
 
+/// One-time migration from the legacy `versions/<version>/lumon-desktop.exe`
+/// layout to the persistent shell layout. Returns true when this process handed
+/// off to the shell and should exit.
+pub fn bridge_if_needed() -> bool {
+    if is_managed_install() || crate::host_mode::is_shell_hosted() {
+        return false;
+    }
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    bridge::bridge_from_running_version(&args)
+}
+
 /// Called from interactive setup to start the automatic check.
 pub fn startup(state: &mut crate::State) {
     // Shell-hosted runtimes never download or relaunch the legacy artifact; the
@@ -77,6 +89,14 @@ pub fn confirm_launch() {
 
 /// Manual "Buscar actualizaciones" action.
 pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
+    if crate::host_mode::is_shell_hosted() {
+        if crate::host_mode::request_check_update() {
+            state.updater.status = UpdaterStatus::Checking;
+            state.updater.error = None;
+            tx.wake_after(std::time::Duration::from_millis(120));
+        }
+        return;
+    }
     if !uses_desktop_updater() {
         return;
     }

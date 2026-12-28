@@ -47,8 +47,10 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el &escritorio"; F
 
 [Files]
 Source: "{#BinDir}\lumon-desktop.exe"; DestDir: "{app}"
-Source: "{#BinDir}\lumon-desktop.exe"; DestDir: "{app}\versions\{#Version}"; Flags: ignoreversion
-Source: "{#BinDir}\fleet-node.exe"; DestDir: "{app}\versions\{#Version}"; Flags: ignoreversion
+Source: "{#BinDir}\lumon-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\lumon-runtime.exe"; DestDir: "{app}\runtimes\versions\{#Version}"; Flags: ignoreversion
+Source: "{#BinDir}\fleet-node.exe"; DestDir: "{app}\runtimes\versions\{#Version}"; Flags: ignoreversion
+Source: "{#WorkDir}\runtime-state.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WorkDir}\setup.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}\legal"; Flags: ignoreversion
 Source: "{#Repo}\NOTICE.md"; DestDir: "{app}\legal"; Flags: ignoreversion
@@ -73,6 +75,10 @@ Filename: "{app}\lumon-desktop.exe"; Description: "Abrir &LUMON Desktop"; Flags:
 [UninstallDelete]
 Type: files; Name: "{app}\update-state.json"
 Type: files; Name: "{app}\update.log"
+Type: files; Name: "{app}\runtime-state.json"
+Type: files; Name: "{app}\shell-instance.lock"
+Type: filesandordirs; Name: "{app}\shell-pending"
+Type: filesandordirs; Name: "{app}\runtimes"
 
 [Code]
 function GetFileAttributes(const Path: String): LongWord;
@@ -109,6 +115,7 @@ begin
       begin
         Dir := Parent + '\' + Entry.Name;
         DeleteFile(Dir + '\lumon-desktop.exe');
+        DeleteFile(Dir + '\lumon-runtime.exe');
         DeleteFile(Dir + '\fleet-node.exe');
         RemoveDir(Dir);
       end;
@@ -129,5 +136,7 @@ begin
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\pymeshub');
   RemoveUpdaterFiles(ExpandConstant('{app}\versions'));
   RemoveUpdaterFiles(ExpandConstant('{app}\staging'));
+  RemoveUpdaterFiles(ExpandConstant('{app}\runtimes\versions'));
+  RemoveDir(ExpandConstant('{app}\runtimes'));
   RemoveDir(ExpandConstant('{app}'));
 end;

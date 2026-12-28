@@ -12,8 +12,8 @@ use crate::home;
 use crate::location;
 use crate::icons::{
     CHECK_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, COMMAND_ICON, INFO_ICON, LAYERS_ICON,
-    MONITOR_ICON, MOON_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SLIDERS_ICON, SUN_ICON,
-    TRASH_ICON, USER_ICON,
+    LOCK_ICON, MONITOR_ICON, MOON_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SLIDERS_ICON,
+    SUN_ICON, TRASH_ICON, USER_ICON,
 };
 use crate::map_tiles::{MapDetail, MapLayer};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
@@ -541,7 +541,7 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         title: "Seguridad",
         subtitle: "Gestiona passkeys y el acceso a tu cuenta.",
         group: "Seguridad",
-        keywords: "seguridad passkeys passkey abrir navegador cuenta acceso",
+        keywords: "seguridad passkeys passkey abrir navegador cuenta acceso cifrado encriptacion cifrar proteger",
         new_group: false,
     },
     SettingsSection {
@@ -584,6 +584,14 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         keywords: "personalizacion recomendaciones aprendizaje consentimiento privacidad borrar datos opt-in",
         new_group: true,
     },
+    SettingsSection {
+        label: "Cifrado",
+        title: "Cifrado",
+        subtitle: "Protege la base de datos de tu flota con cifrado SQLCipher.",
+        group: "Seguridad",
+        keywords: "cifrado cifrar encriptacion encriptar sqlcipher base de datos proteger proteccion datos credencial credenciales windows fleet node flota clave llave activar desactivar",
+        new_group: true,
+    },
 ];
 
 fn section_icon(section: usize) -> &'static Icon {
@@ -596,6 +604,9 @@ fn section_icon(section: usize) -> &'static Icon {
         5 => &USER_ICON,
         6 => &TRASH_ICON,
         7 => &COMMAND_ICON,
+        8 => &INFO_ICON,
+        9 => &INFO_ICON,
+        10 => &LOCK_ICON,
         _ => &INFO_ICON,
     }
 }
@@ -750,7 +761,8 @@ fn settings_section_body(
         6 => session_card(s, t),
         7 => shortcuts_card(t),
         8 => data_card(s, t),
-        _ => personalization_card(s, t),
+        9 => personalization_card(s, t),
+        _ => protection_card(s, t),
     };
     col()
         .key("settings-group")
@@ -1753,7 +1765,7 @@ fn update_card(s: &State, t: &Tokens) -> El {
         ));
     }
     let ready = s.updater.status == crate::updater::UpdaterStatus::Ready
-        && s.updater.prepared.is_some();
+        && (s.updater.prepared.is_some() || crate::host_mode::is_shell_hosted());
     let busy = s.updater.is_busy();
     let status = s.updater.status_text();
     let action = if ready {
@@ -1897,6 +1909,60 @@ fn security_card(s: &State, t: &Tokens) -> El {
         "Passkeys y seguridad",
         detail,
         action,
+        t,
+    ))
+}
+
+fn protection_card(s: &State, t: &Tokens) -> El {
+    if s.role == crate::Role::CourierAdmin
+        && let Some(card) = crate::agency_ops::security_card(s, t)
+    {
+        return col()
+            .key("settings-protection-card")
+            .w_full()
+            .gap(8.0)
+            .child(card);
+    }
+    let env_configured =
+        matches!(crate::fleet_node::FleetConfig::from_env(), Ok(Some(_)));
+    let (detail, status, action) = if env_configured {
+        (
+            "El cifrado se configura en el servidor con FLEET_DB_KEY o FLEET_DB_KEY_FILE. No se puede activar desde la app.",
+            "Configurado en el servidor".to_string(),
+            None,
+        )
+    } else if s.role == crate::Role::CourierAdmin {
+        (
+            "Activa el servicio de tu agencia en Administración para cifrar la base de datos del Fleet Node en este equipo con SQLCipher y guardar la llave en Windows Credential Manager.",
+            "No activado".to_string(),
+            Some(pill(
+                "settings-protection-open",
+                "Abrir",
+                "Abrir Administración",
+                Some(&LOCK_ICON),
+                t.text,
+                false,
+                true,
+                None,
+                t,
+                |state: &mut State, _tx: &mut rune::Tx| {
+                    state.selected = 6;
+                },
+            )),
+        )
+    } else {
+        (
+            "Disponible en el perfil Courier admin. Cifra la base de datos del Fleet Node con SQLCipher y guarda la llave en Windows Credential Manager.",
+            "Solo Courier admin".to_string(),
+            None,
+        )
+    };
+    let control = action.unwrap_or_else(|| setting_value(status, t));
+    card("settings-protection-card", t).child(setting_row_el(
+        "settings-protection-row",
+        "Protección de datos de la flota",
+        setting_desc(detail, t),
+        control,
         t,
     ))
 }

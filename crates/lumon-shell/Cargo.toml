@@ -22,3 +22,6 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 rune-notify.workspace = true
 rune-window = { workspace = true, features = ["windows"] }
+
+[build-dependencies]
+embed-resource.workspace = true

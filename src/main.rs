@@ -380,6 +380,9 @@ fn main() {
     if updater::early_lifecycle() == updater::Lifecycle::Exit {
         return;
     }
+    if !rune::is_headless() && updater::bridge_if_needed() {
+        return;
+    }
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     #[cfg(not(target_os = "windows"))]
@@ -442,8 +445,8 @@ fn main() {
                 s.landing = true;
                 cloud::startup(s);
                 fleet_node::startup(s);
-                updater::startup(s);
                 updater::confirm_launch();
+                updater::startup(s);
             }
             // Scene and saved-preference application never animate on launch.
             s.finish_swap();
@@ -1331,7 +1334,7 @@ mod tests {
         assert!(rt.find("settings-search").is_some());
         assert!(rt.find("settings-theme-card").is_some());
         assert!(rt.find("settings-map-card").is_none());
-        for idx in 0..9 {
+        for idx in 0..11 {
             assert!(
                 rt.find(&format!("settings-nav-{idx}")).is_some(),
                 "settings nav {idx}"
@@ -1353,6 +1356,12 @@ mod tests {
         assert!(rt.find("settings-security-card").is_some());
         assert!(rt.find("settings-nav-1").is_none());
 
+        rt.update(|state, _| state.settings_query.replace_text("sqlcipher"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-nav-10").is_some());
+        assert!(rt.find("settings-protection-card").is_some());
+        assert!(rt.find("settings-protection-row").is_some());
+
         rt.update(|state, _| state.settings_query.replace_text("zzzz-no-existe"));
         rt.frame(1.0 / 60.0);
         assert!(rt.find("settings-empty").is_some());
@@ -1369,6 +1378,46 @@ mod tests {
         assert_eq!(rt.state.selected, 0);
         assert!(rt.find("settings-page").is_none());
         assert!(rt.find("nav-4").is_some(), "global sidebar returns");
+    }
+
+    #[test]
+    fn settings_cifrado_section_shows_all_protection_options() {
+        let mut rt = courier_runtime(7, false);
+        rt.update(|state, _| state.settings_section = 10);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-nav-10").is_some());
+        assert!(rt.find("settings-protection-card").is_some());
+        assert!(rt.find("settings-protection-open").is_some());
+
+        rt.update(|state, _| {
+            state.fleet.config_error = Some("sin conexión".to_string());
+            state.fleet.db_encrypted = Some(false);
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-card").is_some());
+        assert!(rt.find("agency-security-enable").is_some());
+
+        rt.update(|state, _| state.fleet.db_encrypted = Some(true));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-badge").is_some());
+        assert!(rt.find("agency-security-disable").is_some());
+
+        rt.update(|state, _| {
+            state.fleet.db_encrypted = None;
+            state.agency.admin_security_key_missing = true;
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-key-missing").is_some());
+        assert!(rt.find("agency-security-retry").is_some());
+        assert!(rt.find("agency-security-fresh").is_some());
+
+        rt.update(|state, _| {
+            state.agency.admin_security_key_missing = false;
+            state.agency.admin_security_error = Some("No se pudo proteger.".to_string());
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-error").is_some());
+        assert!(rt.find("agency-security-retry").is_some());
     }
 
     #[test]

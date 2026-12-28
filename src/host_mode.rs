@@ -12,6 +12,17 @@ use std::sync::{Mutex, OnceLock};
 
 static SHELL_HOSTED: AtomicBool = AtomicBool::new(false);
 static UPDATE_REQUESTER: OnceLock<Mutex<Option<Box<dyn Fn() + Send + Sync>>>> = OnceLock::new();
+static CHECK_UPDATE_REQUESTER: OnceLock<Mutex<Option<Box<dyn Fn() + Send + Sync>>>> =
+    OnceLock::new();
+static WINDOW_ACTION_REQUESTER: OnceLock<Mutex<Option<Box<dyn Fn(HostWindowAction) + Send + Sync>>>> =
+    OnceLock::new();
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostWindowAction {
+    Minimize,
+    Maximize,
+    Close,
+}
 
 /// Marks this process as a runtime hosted by `lumon-shell`.
 #[allow(dead_code)]
@@ -50,6 +61,55 @@ pub fn request_update() -> bool {
     match guard.as_ref() {
         Some(callback) => {
             callback();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Registers the callback used by the Ajustes "Buscar" action while the shell
+/// owns update checks.
+pub fn set_check_update_requester(requester: impl Fn() + Send + Sync + 'static) {
+    let slot = CHECK_UPDATE_REQUESTER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(Box::new(requester));
+    }
+}
+
+pub fn request_check_update() -> bool {
+    let Some(slot) = CHECK_UPDATE_REQUESTER.get() else {
+        return false;
+    };
+    let Ok(guard) = slot.lock() else {
+        return false;
+    };
+    match guard.as_ref() {
+        Some(callback) => {
+            callback();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Registers the callback used by window controls drawn in the shell-hosted UI.
+pub fn set_window_action_requester(requester: impl Fn(HostWindowAction) + Send + Sync + 'static) {
+    let slot = WINDOW_ACTION_REQUESTER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(Box::new(requester));
+    }
+}
+
+pub fn request_window_action(action: HostWindowAction) -> bool {
+    let Some(slot) = WINDOW_ACTION_REQUESTER.get() else {
+        return false;
+    };
+    let Ok(guard) = slot.lock() else {
+        return false;
+    };
+    match guard.as_ref() {
+        Some(callback) => {
+            callback(action);
             true
         }
         None => false,

@@ -1,6 +1,6 @@
 # ADR 0001: Persistent native shell with versioned runtime processes
 
-- **Status:** Accepted; Phase 1 spike and Phase 2 real-app hosting validated, production updater integration pending
+- **Status:** Accepted; Phase 1/2 validated and integrated as the default personal-install runtime in 0.3.2 (one-time bridge restart from older `versions/` layouts; managed MSI keeps the desktop executable)
 - **Date:** 2026-12-27
 - **Scope:** Windows x64 desktop (`lumon-desktop`)
 

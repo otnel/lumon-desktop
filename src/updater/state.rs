@@ -39,6 +39,9 @@ pub struct UpdaterState {
     pub downloaded: u64,
     pub total: u64,
     pub last_checked: Option<u64>,
+    /// Version prepared by the persistent shell updater (shell-hosted mode);
+    /// the legacy `prepared` handle stays `None` because the shell owns it.
+    pub hosted_version: Option<String>,
     /// Persisted user preference: check and stage updates automatically.
     pub auto_check: bool,
 }
@@ -56,6 +59,7 @@ impl Default for UpdaterState {
             downloaded: 0,
             total: 0,
             last_checked: None,
+            hosted_version: None,
             auto_check: true,
         }
     }
@@ -70,9 +74,13 @@ impl UpdaterState {
     }
 
     pub fn pending_version(&self) -> Option<&str> {
-        self.prepared
-            .as_ref()
-            .map(|prepared| prepared.info.version.as_str())
+        self.hosted_version
+            .as_deref()
+            .or_else(|| {
+                self.prepared
+                    .as_ref()
+                    .map(|prepared| prepared.info.version.as_str())
+            })
             .or_else(|| self.available.as_ref().map(|info| info.version.as_str()))
     }
 
@@ -90,10 +98,10 @@ impl UpdaterState {
         match self.status {
             UpdaterStatus::Idle => "Sin comprobar".to_string(),
             UpdaterStatus::Checking => "Buscando…".to_string(),
-            UpdaterStatus::Downloading => match &self.available {
-                Some(info) => format!(
+            UpdaterStatus::Downloading => match self.pending_version() {
+                Some(version) => format!(
                     "Descargando v{}… {}%",
-                    info.version,
+                    version,
                     (self.progress_fraction() * 100.0).round() as u32
                 ),
                 None => "Descargando actualización…".to_string(),

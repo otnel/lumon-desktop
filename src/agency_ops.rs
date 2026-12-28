@@ -5396,7 +5396,7 @@ fn admin_selected_scopes(s: &State, node: bool) -> usize {
         .count()
 }
 
-fn security_card(s: &State, t: &Tokens) -> Option<El> {
+pub(crate) fn security_card(s: &State, t: &Tokens) -> Option<El> {
     let view = fleet_node::protection_view(s);
     if matches!(view, fleet_node::ProtectionView::Hidden) {
         return None;

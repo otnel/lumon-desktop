@@ -105,6 +105,27 @@ pub enum InputEvent {
     },
 }
 
+/// Window chrome actions requested by UI controls drawn inside the runtime
+/// while it is hosted by `lumon-shell` (the shell owns the native window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowAction {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// Updater lifecycle reported by the persistent shell to the hosted runtime so
+/// the Ajustes card can show honest status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UpdateStatus {
+    Checking,
+    UpToDate,
+    Ready { version: String },
+    Error { message: String },
+}
+
 /// Messages sent by the shell to the active runtime.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -121,7 +142,11 @@ pub enum ShellMessage {
     SnapshotRequest { request_id: u64 },
     /// The shell's updater found (or dismissed) a newer runtime. The runtime
     /// shows or hides its update prompt; accepting it answers `UpdateRequested`.
-    UpdateAvailable { available: bool },
+    UpdateAvailable { available: bool, version: Option<String> },
+    /// The shell's updater status changed (checking, up to date, ready, error).
+    UpdateStatus { status: UpdateStatus },
+    /// A link opened with the app (for example a `pymeshub://` auth return).
+    OpenUrl { url: String },
     /// Forwarded user input. The runtime drives its own Rune pointer/keyboard state from it.
     Input { event: InputEvent },
     /// New logical viewport size and display scale.
@@ -156,6 +181,10 @@ pub enum RuntimeMessage {
     /// The user accepted an available update in the runtime UI. The shell decides when to stage
     /// the next generation and start the lens.
     UpdateRequested,
+    /// The user pressed "Buscar" in Ajustes; the shell owns the update check.
+    CheckUpdate,
+    /// The runtime UI requested a window chrome action from the shell.
+    WindowAction { action: WindowAction },
     /// A non-fatal problem that should be visible in diagnostics.
     Error { message: String },
 }

@@ -51,6 +51,8 @@ stroke_icon!(STORE_ICON, "lumon-store",
     r#"<path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/>"#);
 stroke_icon!(X_ICON, "lumon-x",
     r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#);
+stroke_icon!(MAXIMIZE_ICON, "lumon-maximize",
+    r#"<rect width="14" height="14" x="5" y="5" rx="2"/>"#);
 stroke_icon!(BAG_ICON, "lumon-bag",
     r#"<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>"#);
 stroke_icon!(MINUS_ICON, "lumon-minus",

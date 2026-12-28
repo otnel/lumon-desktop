@@ -4,7 +4,7 @@ Lumon Desktop is a standalone **source-available** Rust desktop app for LUMON
 (`github.com/otnel/lumon-desktop`), built with the Rune UI framework. Use is
 governed by the MIT `LICENSE` together with the usage restriction in `NOTICE.md`;
 it is **not OSI-approved open source** — never call it open-source. Windows is
-the supported first-class build/update path. Current version: **0.3.1**
+the supported first-class build/update path. Current version: **0.3.2**
 (version text is dynamic from `updater::current_version()`; official releases
 are published on GitHub Releases).
 
@@ -124,8 +124,8 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   helper relaunches the new version; navigation, profile, storefront, theme and
   appearance changes never mask; transparent fallback and Reduce Motion instant
   cut. Glass/effects research is NOT shipped (DESIGN.md §14.3).
-- `src/updater/` — signed GitHub Releases updater (`manifest`, `verify`,
-  `install`, `state`, `worker`, `tests`). Fetches `manifest.json` +
+- `src/updater/` - signed GitHub Releases updater (`manifest`, `verify`,
+  `install`, `state`, `worker`, `bridge`, `tests`). Fetches `manifest.json` +
   `manifest.sig` from the latest release (`LUMON_UPDATE_MANIFEST_URL` /
   `LUMON_UPDATE_SIGNATURE_URL` dev overrides), verifies an embedded Ed25519
   public key (`ring`), compares semver, streams artifacts while checking
@@ -134,9 +134,20 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   `update-state.json` tracks current/previous/pending/attempts/confirmed;
   root launcher starts the active version; `--update-helper` relaunches after
   the old process exits; a version that crashes before confirming setup rolls
-  back on next launch. `auto_check` is persisted; `LUMON_UPDATE_INSTALL_ROOT`
-  overrides the install root for tests/dev. Never persists secrets or
-  downloaded paths; no `unsafe`. `current_version()` is the crate version.
+  back on next launch. Confirmed launches prune older `versions/` and
+  `staging/` entries. `bridge.rs` performs the one-time 0.3.2 migration to the
+  persistent shell layout (`lumon-shell.exe` + `runtimes/versions/<version>/`
+  from signed `manifest-v2`); the root launcher then forwards to the shell.
+  `auto_check` is persisted; `LUMON_UPDATE_INSTALL_ROOT` overrides the install
+  root for tests/dev. Never persists secrets or downloaded paths; no `unsafe`.
+  `current_version()` is the crate version.
+- `crates/lumon-shell` - persistent native shell window for personal installs:
+  versioned runtime hosting, in-window update lens swap, signed `manifest-v2`
+  runtime + Fleet Node updates, manual/periodic checks, single-instance and
+  `pymeshub://` forwarding, custom window controls, and runtime crash recovery.
+- `crates/lumon-runtime` - windowless versioned Rune runtime: shared app
+  modules, snapshot/restore handoff, shell updater status, window actions and
+  deep-link forwarding over the `lumon-protocol` pipes.
 - `src/shell_identity.rs` - stable Windows AppUserModelID
   (`lat.pymeshub.desktop`) registered by the desktop and `lumon-shell` before
   any window opens; installer shortcuts carry the same ID so taskbar pins stay
@@ -162,11 +173,13 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   active order) with quick reply templates and collapse.
 - `src/onboarding.rs` — first-run welcome overlay with theme (Mono/Ultramar +
   Más temas: Esmeralda/Atardecer/Violeta) and appearance choices.
-- `src/settings.rs` — Ajustes: Tema (five swatches, appearance/motion), two
+- `src/settings.rs` - Ajustes: Tema (five swatches, appearance/motion), two
   columns (Actualizaciones + Perfil | Seguridad with Passkeys + Sesión with
-  reset confirmations), Mapa card (Estilo del mapa, Seguir a los couriers/Mover
-  libremente, advanced Vista inicial/Actualizar posiciones, Tu ubicación),
-  Atajos and Datos (dynamic version, MIT + NOTICE · código disponible, credits).
+  reset confirmations), Cifrado section (Fleet Node SQLCipher protection,
+  status and actions via `fleet_node::*`), Mapa card (Estilo del mapa, Seguir a
+  los couriers/Mover libremente, advanced Vista inicial/Actualizar posiciones,
+  Tu ubicación), Atajos and Datos (dynamic version, MIT + NOTICE · código
+  disponible, credits).
 - `src/merchant.rs` — Negocio owns a local business created from the signed-in
   account and manages the merchant operations console: catalog CRUD and runtime
   catalog sync, promotions CRUD, weekly hours, locations/pause/edit business,
@@ -294,7 +307,7 @@ fixture or live cached catalog; report any unrun check honestly.
 - Releases: push the release commit to `main`, wait for main CI, then push a
   `v*` tag matching `Cargo.toml`; `.github/workflows/release.yml` reuses the
   verified CI artifact, signs `manifest.json` into `manifest.sig`, and
-  publishes immutable GitHub Release assets. Current version is 0.3.1.
+  publishes immutable GitHub Release assets. Current version is 0.3.2.
 - **Docs, credits and asset exclusion**: public credits live in
   `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md` (referenced from Ajustes →
   Datos). Unverified project assets — catalog photos

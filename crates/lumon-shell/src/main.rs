@@ -19,19 +19,21 @@
 
 mod compositor;
 mod frames;
+mod instance;
 mod runtime_proc;
 mod updater;
 
 #[path = "../../../src/shell_identity.rs"]
 mod shell_identity;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use lumon_protocol::{
     InputEvent, KeyModifiers, KeyValue, NamedKey, PROTOCOL_VERSION, PointerButton, RuntimeMessage,
-    ShellMessage, SnapshotEnvelope,
+    ShellMessage, SnapshotEnvelope, UpdateStatus, WindowAction,
 };
 use rune::embed::LayerHost;
 use rune::{AppSpec, Cx, El, el};
@@ -42,10 +44,11 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey as WindowNamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{Window, WindowId};
+use winit::window::{ResizeDirection, Window, WindowId};
 
 use crate::compositor::ShellCompositor;
 use crate::frames::{FrameSnapshot, ViewState};
+use crate::instance::InstanceGuard;
 use crate::runtime_proc::{RuntimeEvent, RuntimeHandle};
 use crate::updater::{PreparedRuntime, UpdaterEvent};
 
@@ -111,7 +114,13 @@ struct Host {
     pending: Option<RuntimeHandle>,
     pending_version: Option<String>,
     prep: Option<PrepStage>,
+    updater_tx: Sender<UpdaterEvent>,
     updater_rx: Receiver<UpdaterEvent>,
+    check_in_flight: bool,
+    updates_disabled: bool,
+    last_check: Instant,
+    last_status: Option<UpdateStatus>,
+    last_available: Option<(bool, Option<String>)>,
     prepared_update: Option<PreparedRuntime>,
     lens_active: bool,
     swap_requested: bool,
@@ -125,21 +134,26 @@ struct Host {
     logical_size: (f32, f32),
     cursor: (f32, f32),
     modifiers: ModifiersState,
+    instance: InstanceGuard,
+    pending_urls: Vec<String>,
+    recover_requested: bool,
+    recover_retry_at: Option<Instant>,
+    window_action: Option<WindowAction>,
+    suppress_pointer_up: bool,
+    last_title_click: Option<Instant>,
 }
 
 impl Host {
-    fn new() -> Self {
+    fn new(instance: InstanceGuard, initial_urls: Vec<String>) -> Self {
         let (events_tx, events_rx) = mpsc::channel();
         let (updater_tx, updater_rx) = mpsc::channel();
-        if std::env::var_os("LUMON_SHELL_UPDATE_DISABLE").is_none() {
-            updater::start_check(env!("CARGO_PKG_VERSION"), updater_tx);
-        }
+        let updates_disabled = std::env::var_os("LUMON_SHELL_UPDATE_DISABLE").is_some();
         let auto_swap_after = std::env::var("LUMON_SPIKE_SWAP_AFTER")
             .ok()
             .and_then(|value| value.trim().parse::<f64>().ok())
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
             .map(Duration::from_secs_f64);
-        Self {
+        let mut host = Self {
             ui: None,
             window: None,
             view: Arc::new(ViewState::new()),
@@ -149,7 +163,13 @@ impl Host {
             pending: None,
             pending_version: None,
             prep: None,
+            updater_tx,
             updater_rx,
+            check_in_flight: false,
+            updates_disabled,
+            last_check: Instant::now(),
+            last_status: None,
+            last_available: None,
             prepared_update: None,
             lens_active: false,
             swap_requested: false,
@@ -164,6 +184,64 @@ impl Host {
             logical_size: (1280.0, 800.0),
             cursor: (0.0, 0.0),
             modifiers: ModifiersState::default(),
+            instance,
+            pending_urls: initial_urls,
+            recover_requested: false,
+            recover_retry_at: None,
+            window_action: None,
+            suppress_pointer_up: false,
+            last_title_click: None,
+        };
+        if !host.updates_disabled && auto_update_enabled() {
+            host.start_check();
+        }
+        host
+    }
+
+    fn send_to_active(&self, message: ShellMessage) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.send(&message).is_ok())
+    }
+
+    /// Reports the latest updater state/prompt to the active runtime.
+    fn broadcast_status(&mut self) {
+        if let Some(status) = self.last_status.clone() {
+            self.send_to_active(ShellMessage::UpdateStatus { status });
+        }
+        if let Some((available, version)) = self.last_available.clone() {
+            self.send_to_active(ShellMessage::UpdateAvailable {
+                available,
+                version,
+            });
+        }
+    }
+
+    fn start_check(&mut self) {
+        if self.updates_disabled || self.check_in_flight {
+            return;
+        }
+        self.check_in_flight = true;
+        self.last_check = Instant::now();
+        self.last_status = Some(UpdateStatus::Checking);
+        self.send_to_active(ShellMessage::UpdateStatus {
+            status: UpdateStatus::Checking,
+        });
+        updater::start_check(env!("CARGO_PKG_VERSION"), self.updater_tx.clone());
+    }
+
+    fn queue_or_send_url(&mut self, url: String) {
+        if self.lens_active || !self.send_to_active(ShellMessage::OpenUrl { url: url.clone() }) {
+            self.pending_urls.push(url);
+        }
+    }
+
+    fn flush_pending_urls(&mut self) {
+        let urls = std::mem::take(&mut self.pending_urls);
+        for url in urls {
+            if !self.send_to_active(ShellMessage::OpenUrl { url: url.clone() }) {
+                self.pending_urls.push(url);
+            }
         }
     }
 
@@ -319,10 +397,11 @@ impl Host {
                                 };
                                 let label = format!("v{}", self.generation + 1);
                                 eprintln!("[shell] preparando la generación {label} en paralelo…");
-                                let prepared_update = self.prepared_update.take();
-                                let exe = prepared_update.as_ref().map(|item| item.path.clone());
-                                let update_version =
-                                    prepared_update.as_ref().map(|item| item.version.clone());
+                                let exe = self.prepared_update.as_ref().map(|item| item.path.clone());
+                                let update_version = self
+                                    .prepared_update
+                                    .as_ref()
+                                    .map(|item| item.version.clone());
                                 match RuntimeHandle::spawn_with_exe(
                                     &label,
                                     self.events_tx.clone(),
@@ -338,7 +417,6 @@ impl Host {
                                         });
                                     }
                                     Err(error) => {
-                                        self.prepared_update = prepared_update;
                                         eprintln!(
                                             "[shell] no se pudo iniciar la nueva generación: {error}"
                                         );
@@ -497,20 +575,35 @@ impl Host {
         // Events not consumed by preparation belong to the active runtime (or stray targets).
         if Some(event.runtime_id) == active_id {
             match event.message {
-                RuntimeMessage::Ready => {}
+                RuntimeMessage::Ready => {
+                    self.broadcast_status();
+                    self.flush_pending_urls();
+                }
                 RuntimeMessage::UpdateRequested => {
                     eprintln!("[shell] el runtime pidió actualizar");
                     self.swap_requested = true;
                 }
+                RuntimeMessage::CheckUpdate => {
+                    self.start_check();
+                }
+                RuntimeMessage::WindowAction { action } => {
+                    self.window_action = Some(action);
+                }
                 RuntimeMessage::Error { message } => {
                     if message != "el canal del runtime se cerró" {
                         eprintln!("[shell] runtime {}: {message}", event.runtime_id);
+                    } else {
+                        self.recover_requested = true;
                     }
                 }
                 _ => {}
             }
         } else if let RuntimeMessage::Error { message } = &event.message {
-            if message != "el canal del runtime se cerró" {
+            if message == "el canal del runtime se cerró" {
+                if active_id == Some(event.runtime_id) {
+                    self.recover_requested = true;
+                }
+            } else {
                 eprintln!("[shell] runtime {}: {message}", event.runtime_id);
             }
         }
@@ -526,16 +619,52 @@ impl Host {
         while let Ok(event) = self.updater_rx.try_recv() {
             match event {
                 UpdaterEvent::Prepared(prepared) => {
+                    self.check_in_flight = false;
                     eprintln!(
                         "[shell] runtime {} verificado y preparado en {}",
                         prepared.version,
                         prepared.path.display()
                     );
+                    let version = prepared.version.clone();
                     self.prepared_update = Some(prepared);
+                    self.last_status = Some(UpdateStatus::Ready {
+                        version: version.clone(),
+                    });
+                    self.last_available = Some((true, Some(version.clone())));
+                    self.send_to_active(ShellMessage::UpdateStatus {
+                        status: UpdateStatus::Ready {
+                            version: version.clone(),
+                        },
+                    });
+                    self.send_to_active(ShellMessage::UpdateAvailable {
+                        available: true,
+                        version: Some(version),
+                    });
+                    self.update_announced = true;
                 }
-                UpdaterEvent::NoUpdate => {}
+                UpdaterEvent::NoUpdate => {
+                    self.check_in_flight = false;
+                    if self.prepared_update.is_none() {
+                        self.last_status = Some(UpdateStatus::UpToDate);
+                        self.last_available = Some((false, None));
+                        self.send_to_active(ShellMessage::UpdateStatus {
+                            status: UpdateStatus::UpToDate,
+                        });
+                        self.send_to_active(ShellMessage::UpdateAvailable {
+                            available: false,
+                            version: None,
+                        });
+                    }
+                }
                 UpdaterEvent::Error(message) => {
+                    self.check_in_flight = false;
                     eprintln!("[shell] updater: {message}");
+                    self.last_status = Some(UpdateStatus::Error {
+                        message: message.clone(),
+                    });
+                    self.send_to_active(ShellMessage::UpdateStatus {
+                        status: UpdateStatus::Error { message },
+                    });
                 }
             }
         }
@@ -549,13 +678,11 @@ impl Host {
         {
             return;
         }
-        let Some(active) = self.active.as_ref() else {
-            return;
-        };
-        if active
-            .send(&ShellMessage::UpdateAvailable { available: true })
-            .is_ok()
-        {
+        let version = self.prepared_update.as_ref().map(|item| item.version.clone());
+        if self.send_to_active(ShellMessage::UpdateAvailable {
+            available: true,
+            version,
+        }) {
             self.update_announced = true;
             eprintln!("[shell] actualización disponible anunciada al runtime");
         }
@@ -582,16 +709,51 @@ impl Host {
                 eprintln!("[shell] runtime {version} confirmado como activo");
             }
         }
+        self.prepared_update = None;
         self.view.finish_lens(Arc::clone(&target.frames));
         let old = self.active.replace(target);
         if let Some(old) = old {
             old.retire();
         }
-        if let Some(window) = self.window.as_ref() {
-            window.set_title(&format!("LUMON — hot swap nativo (spike) · {label}"));
-        }
+        self.last_status = Some(UpdateStatus::UpToDate);
+        self.last_available = Some((false, None));
+        self.update_announced = false;
+        self.broadcast_status();
+        self.flush_pending_urls();
         self.lens_active = false;
         eprintln!("[shell] swap completado: generación {label} activa en la misma ventana");
+    }
+
+    fn recover_active_runtime(&mut self) {
+        if self.prep.is_some() || self.lens_active || self.active.is_some() {
+            return;
+        }
+        if self.recover_retry_at.is_some_and(|retry_at| {
+            Instant::now() < retry_at && !self.recover_requested
+        }) {
+            return;
+        }
+        let label = format!("v{}", self.generation.max(1));
+        match self.spawn_runtime(&label) {
+            Ok(runtime) => {
+                if let Err(error) = runtime.send(&ShellMessage::Start) {
+                    eprintln!("[shell] no se pudo reiniciar el runtime: {error}");
+                    runtime.retire();
+                    self.recover_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                    return;
+                }
+                self.view.set_live(Arc::clone(&runtime.frames));
+                self.active = Some(runtime);
+                self.recover_retry_at = None;
+                self.broadcast_status();
+                self.flush_pending_urls();
+                eprintln!("[shell] runtime reiniciado tras una salida inesperada");
+            }
+            Err(error) => {
+                eprintln!("[shell] recuperación del runtime falló: {error}");
+                self.recover_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
     }
 
     fn send_resize(&self) {
@@ -646,7 +808,8 @@ impl ApplicationHandler for Host {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("LUMON — hot swap nativo (spike)")
+            .with_title("LUMON Desktop")
+            .with_decorations(false)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(960.0, 600.0));
         let window = match event_loop.create_window(attrs) {
@@ -771,6 +934,39 @@ impl ApplicationHandler for Host {
                     MouseButton::Middle => PointerButton::Middle,
                     _ => return,
                 };
+                if button == PointerButton::Primary {
+                    if state == ElementState::Released && self.suppress_pointer_up {
+                        self.suppress_pointer_up = false;
+                        return;
+                    }
+                    if state == ElementState::Pressed {
+                        let (x, y) = self.cursor;
+                        let (w, h) = self.logical_size;
+                        if let Some(direction) = resize_direction(x, y, w, h) {
+                            if let Some(window) = self.window.as_ref() {
+                                let _ = window.drag_resize_window(direction);
+                            }
+                            self.suppress_pointer_up = true;
+                            return;
+                        }
+                        if y >= 0.0 && y <= 40.0 && x >= 52.0 && x <= (w - 360.0).max(52.0) {
+                            if let Some(window) = self.window.as_ref() {
+                                let now = Instant::now();
+                                let double_click = self.last_title_click.is_some_and(|last| {
+                                    now.duration_since(last) < Duration::from_millis(400)
+                                });
+                                self.last_title_click = Some(now);
+                                if double_click {
+                                    window.set_maximized(!window.is_maximized());
+                                } else {
+                                    let _ = window.drag_window();
+                                }
+                            }
+                            self.suppress_pointer_up = true;
+                            return;
+                        }
+                    }
+                }
                 let (x, y) = self.cursor;
                 let event = match state {
                     ElementState::Pressed => InputEvent::PointerDown { x, y, button },
@@ -811,11 +1007,68 @@ impl ApplicationHandler for Host {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drain_updater_events();
         self.drain_events();
+
+        let requests = self.instance.take_requests();
+        for args in requests {
+            for arg in args {
+                if is_app_url(&arg) {
+                    self.queue_or_send_url(arg);
+                }
+            }
+            if let Some(window) = self.window.as_ref() {
+                window.focus_window();
+            }
+        }
+
+        if let Some(action) = self.window_action.take() {
+            match action {
+                WindowAction::Minimize => {
+                    if let Some(window) = self.window.as_ref() {
+                        window.set_minimized(true);
+                    }
+                }
+                WindowAction::Maximize => {
+                    if let Some(window) = self.window.as_ref() {
+                        window.set_maximized(!window.is_maximized());
+                    }
+                }
+                WindowAction::Close => {
+                    self.shutdown();
+                    self.ui = None;
+                    self.window = None;
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+
         self.maybe_announce_update();
         self.check_prep_timeout();
+        if self.prep.is_none()
+            && !self.lens_active
+            && (self.recover_requested || self.recover_retry_at.is_some())
+        {
+            if self.recover_requested {
+                self.recover_requested = false;
+                if let Some(dead) = self.active.take() {
+                    dead.retire();
+                }
+            }
+            if self.active.is_none() {
+                self.recover_active_runtime();
+            }
+        }
+        if !self.updates_disabled
+            && !self.check_in_flight
+            && self.prepared_update.is_none()
+            && auto_update_enabled()
+            && self.last_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
+        {
+            self.start_check();
+        }
 
         if let Some(at) = self.auto_swap_at {
             if Instant::now() >= at {
@@ -834,6 +1087,42 @@ impl ApplicationHandler for Host {
         }
         std::thread::sleep(Duration::from_millis(8));
     }
+}
+
+fn is_app_url(arg: &str) -> bool {
+    arg.starts_with("pymeshub://")
+}
+
+fn auto_update_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            let prefs = PathBuf::from(appdata).join("lumon-desktop").join("prefs.txt");
+            if let Ok(text) = std::fs::read_to_string(prefs) {
+                return !text.lines().any(|line| line.trim() == "auto_update=false");
+            }
+        }
+    }
+    true
+}
+
+fn resize_direction(x: f32, y: f32, width: f32, height: f32) -> Option<ResizeDirection> {
+    const BORDER: f32 = 6.0;
+    let left = x <= BORDER;
+    let right = x >= width - BORDER;
+    let top = y <= BORDER;
+    let bottom = y >= height - BORDER;
+    Some(match (left, right, top, bottom) {
+        (true, _, true, _) => ResizeDirection::NorthWest,
+        (_, true, true, _) => ResizeDirection::NorthEast,
+        (true, _, _, true) => ResizeDirection::SouthWest,
+        (_, true, _, true) => ResizeDirection::SouthEast,
+        (true, _, _, _) => ResizeDirection::West,
+        (_, true, _, _) => ResizeDirection::East,
+        (_, _, true, _) => ResizeDirection::North,
+        (_, _, _, true) => ResizeDirection::South,
+        _ => return None,
+    })
 }
 
 fn translate_key_event(event: &winit::keyboard::KeyEvent, modifiers: ModifiersState) -> InputEvent {
@@ -918,7 +1207,12 @@ fn window_named_key(named: &WindowNamedKey) -> Option<NamedKey> {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(instance) = InstanceGuard::acquire_or_forward(&args) else {
+        return;
+    };
     shell_identity::register();
+    let initial_urls: Vec<String> = args.into_iter().filter(|arg| is_app_url(arg)).collect();
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(error) => {
@@ -926,7 +1220,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut host = Host::new();
+    let mut host = Host::new(instance, initial_urls);
     if let Err(error) = event_loop.run_app(&mut host) {
         eprintln!("[shell] error del event loop: {error}");
         std::process::exit(1);

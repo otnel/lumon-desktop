@@ -8,6 +8,31 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.3.2] - 2026-12-28
+
+### Added
+
+- **Updates without closing the window** - personal installs now run the
+  persistent `lumon-shell.exe` window with versioned `lumon-runtime.exe`
+  generations. Accepting an update snapshots the running UI, prepares the next
+  runtime alongside, plays the existing 1.7 s lens and swaps frames in the same
+  window without closing or reopening it. The shell owns signed `manifest-v2`
+  runtime updates, periodic and manual checks, updater status in Ajustes,
+  single-instance and `pymeshub://` deep-link forwarding, custom window
+  controls, runtime crash recovery and Fleet Node packaging in each runtime
+  directory. The 0.3.1 to 0.3.2 migration is a one-time bridge restart;
+  subsequent updates stay in the same window. Managed MSI installs keep the
+  desktop executable.
+- **Cifrado en Ajustes** - a new Cifrado section in Ajustes exposes the Fleet
+  Node SQLCipher database protection (status, enable, disable/confirmation,
+  key-loss recovery) outside the Courier admin Administración panel, with
+  searchable "cifrado", "encriptación", "SQLCipher" and credentials keywords.
+- **Automatic old-version cleanup** - after a version confirms startup, older
+  `versions/<version>/` directories and abandoned `staging/` downloads are
+  removed automatically; shell commits prune older `runtimes/versions/`
+  directories. Automatic rollback still works while the new version has not
+  confirmed yet.
+
 ## [0.3.1] - 2026-12-28
 
 ### Added

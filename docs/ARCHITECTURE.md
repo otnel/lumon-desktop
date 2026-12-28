@@ -93,20 +93,23 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
   runs the update-only 1.7 s Rune compositor lens sequence; normal navigation
   and theme changes never mask the UI.
 
-### Native hot-swap shell/runtime (Phases 1-2)
+### Native hot-swap shell/runtime (personal installs)
 
 A separate native-Rust path for updating without closing the window lives in
-three workspace crates. The 0.3.0 bridge release builds, verifies and publishes
-`lumon-shell.exe` and `lumon-runtime.exe` with signed `manifest-v2` metadata
-alongside the legacy `lumon-desktop.exe` rollout; the persistent shell is not
-yet the default installed launcher:
+three workspace crates. Since 0.3.2 the personal installer ships
+`lumon-shell.exe` and the initial `lumon-runtime.exe` as the default runtime;
+the 0.3.2 bridge migrates older `versions/` installations once while managed
+MSI installs keep the desktop executable:
 
-- `crates/lumon-protocol` — versioned IPC messages (including pointer, wheel
-  and keyboard input), snapshot envelope and framed RGBA8 frames.
-- `crates/lumon-shell` — persistent native shell: owns the top-level window,
-  attaches Rune through `embed::LayerHost`, receives runtime frames, renders
-  them in its compositor, forwards input and runs the update lens with the
-  verbatim `src/transition.rs` shader.
+- `crates/lumon-protocol` — versioned IPC messages (pointer, wheel, keyboard
+  input, updater status, window actions, deep links), snapshot envelope and
+  framed RGBA8 frames.
+- `crates/lumon-shell` — persistent native shell: owns the top-level window
+  and custom chrome, attaches Rune through `embed::LayerHost`, receives runtime
+  frames, renders them in its compositor, forwards input, runs the update lens
+  with the verbatim `src/transition.rs` shader, owns single-instance/deep-link
+  forwarding, signed manifest-v2 runtime + Fleet Node updates, old-runtime
+  cleanup and crash recovery.
 - `crates/lumon-runtime` — versioned windowless Rune process rendered through
   `rune::tooling::HeadlessStepper`. It compiles the real application modules
   from `src/` via path includes (shared with the standalone binary), loads the
@@ -117,13 +120,15 @@ The validated flow swaps real-app generations v1 → v2 in the same shell
 process/window while keeping the active Explorar search and signed-in session.
 The legacy update popup/updater is disabled inside shell-hosted runtimes and
 update acceptance is routed to the shell, which verifies signed manifest v2
-updates, stages versioned runtimes and supports rollback; F5 remains available
-as a local hot-swap trigger. Design rationale is in
+updates, stages versioned runtimes and Fleet Node, prunes older runtimes after
+commit and keeps the active runtime if a swap fails; F5 remains available as a
+local development hot-swap trigger. Design rationale is in
 [`adr/0001-native-hot-swap-spike.md`](adr/0001-native-hot-swap-spike.md) and
 the wire/lifecycle contract in
-[`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Further production hardening
-requires a shell-owned session vault, custom titlebar/window chrome and the
-full IME/clipboard/accessibility bridge.
+[`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Further hardening can still move
+session storage into a shell-owned vault, expand IME/accessibility coverage and
+replace the RGBA8 pipe transport with shared memory/GPU frames if profiling
+requires it.
 
 ### Module map (high level)
 

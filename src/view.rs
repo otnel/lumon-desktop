@@ -19,8 +19,8 @@ use crate::home;
 use crate::icons::{
     ACTIVITY_ICON, BEACON, CHAT_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, COMPASS_ICON,
     CUSTOMERS_ICON, DOWNLOAD_ICON, HEART_ICON, HOME_ICON, LOCK_ICON, MAIL_ICON, MAP_PIN_ICON,
-    ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SHIELD_ICON, SIDEBAR_ICON, STORE_ICON, TAG_ICON,
-    USER_ICON,
+    MAXIMIZE_ICON, MINUS_ICON, ORDERS_ICON, PRODUCTS_ICON, SETTINGS_ICON, SHIELD_ICON,
+    SIDEBAR_ICON, STORE_ICON, TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::notifications;
 use crate::onboarding;
@@ -215,7 +215,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.landing && !s.onboarding {
         let reduced_motion = cx.is_reduced_motion();
         let glass = cx.blur_allowed();
-        return col()
+        let mut layer = col()
             .key("window")
             .w_full()
             .h_full()
@@ -227,8 +227,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 insets.trailing,
                 reduced_motion,
                 glass,
-            ))
-            .child(toasts::view(s, &t));
+            ));
+        if crate::host_mode::is_shell_hosted() {
+            layer = layer.child(
+                row()
+                    .key("landing-window-controls")
+                    .pin(None, Some(8.0), Some(8.0), None)
+                    .child(window_controls_colored(&t, rune::Color::WHITE)),
+            );
+        }
+        return layer.child(toasts::view(s, &t));
     }
     let sidebar_w = if s.sidebar_open {
         (window_w * SIDEBAR_RATIO).clamp(220.0, 320.0)
@@ -659,6 +667,8 @@ fn update_notice_card(t: &Tokens) -> El {
 /// Borderless, divider-free global titlebar: sidebar toggle at the far left, native
 /// window controls at the far right (drawn by Rune over the trailing chrome inset).
 fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
+    let shell_hosted = crate::host_mode::is_shell_hosted();
+    let trailing = if shell_hosted { 0.0 } else { trailing };
     let toggle_label = if s.sidebar_open {
         "Ocultar barra lateral"
     } else {
@@ -722,7 +732,66 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
             .child(notifications::bell_button(s, t))
             .child(shop::cart_button(s, t));
     }
+    if shell_hosted {
+        bar = bar.child(window_controls(t));
+    }
     bar
+}
+
+/// Caption controls drawn inside the app when the persistent shell owns the
+/// window (decorations disabled). In standalone mode Rune/Windows draws the
+/// native caption buttons in the trailing chrome inset instead.
+pub(crate) fn window_controls(t: &Tokens) -> El {
+    window_controls_colored(t, t.text_secondary)
+}
+
+fn window_controls_colored(t: &Tokens, glyph_color: rune::Color) -> El {
+    let button = |key: &'static str,
+                  label: &'static str,
+                  glyph: &'static rune::Icon,
+                  action: crate::host_mode::HostWindowAction| {
+        interactive(
+            el().key(key)
+                .role("button")
+                .label(label)
+                .help(label)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.5, 1.0, t.focus)
+                .no_window_drag()
+                .size(40.0, 28.0)
+                .radius(8.0)
+                .center()
+                .hover_fill(t.hover)
+                .press_fill(t.press)
+                .on_press(move |_state: &mut State, _tx: &mut rune::Tx| {
+                    let _ = crate::host_mode::request_window_action(action);
+                })
+                .child(icon(glyph, 14.0).color(glyph_color)),
+        )
+    };
+    row()
+        .key("window-controls")
+        .gap(2.0)
+        .center_y()
+        .child(button(
+            "window-minimize",
+            "Minimizar",
+            &MINUS_ICON,
+            crate::host_mode::HostWindowAction::Minimize,
+        ))
+        .child(button(
+            "window-maximize",
+            "Maximizar",
+            &MAXIMIZE_ICON,
+            crate::host_mode::HostWindowAction::Maximize,
+        ))
+        .child(button(
+            "window-close",
+            "Cerrar",
+            &X_ICON,
+            crate::host_mode::HostWindowAction::Close,
+        ))
 }
 
 /// Titlebar capsule shown while the temporary chat is collapsed: restores the

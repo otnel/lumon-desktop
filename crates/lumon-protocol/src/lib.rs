@@ -26,7 +26,7 @@ mod wire;
 pub use frame::{FrameHeader, FramePacket, MAX_FRAME_BYTES, MAX_FRAME_DIMENSION};
 pub use messages::{
     InputEvent, KeyModifiers, KeyValue, NamedKey, PointerButton, RuntimeMessage, ShellMessage,
-    PROTOCOL_VERSION,
+    UpdateStatus, WindowAction, PROTOCOL_VERSION,
 };
 pub use snapshot::{SnapshotEnvelope, SNAPSHOT_SCHEMA};
 pub use wire::{

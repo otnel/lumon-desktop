@@ -43,7 +43,9 @@ Rune's `FrameSink` output.
 | `restore` | `snapshot: { version, payload }` | Replace UI state with a snapshot from the previous generation. |
 | `start` | — | Begin emitting frames. Sent after `resize` (fresh runtime) or after `restore` (replacement), preventing stale pre-restore frames. |
 | `snapshotRequest` | `requestId` | Ask for a state snapshot; answered by `snapshot` with the same id. |
-| `updateAvailable` | `available` | Shell's updater found (or cleared) a newer runtime; the runtime shows/hides its update prompt and answers `updateRequested` when accepted. |
+| `updateAvailable` | `available, version?` | Shell's updater found (or cleared) a newer runtime; the runtime shows/hides its update prompt and answers `updateRequested` when accepted. |
+| `updateStatus` | `status: { kind: checking \| upToDate \| ready(version) \| error(message) }` | Updater lifecycle shown in Ajustes while the shell owns update checks. |
+| `openUrl` | `url` | Deep link forwarded from a launch/second-instance request to the active runtime. |
 | `input` | `event` | Normalized input event (see below). |
 | `resize` | `width, height, scale` | Logical viewport in points and device pixels per point. |
 | `drain` | `requestId` | Stop accepting new work and flush; answered by `drained`. |
@@ -57,7 +59,9 @@ Rune's `FrameSink` output.
 | `snapshot` | `requestId, snapshot` | Snapshot answer. |
 | `drained` | `requestId` | Drain answer. |
 | `ready` | — | Sent once after `start` when the runtime is ready to be revealed (images settled, catalog loaded or 6 s fallback, content-ready post-restore frame already emitted). |
-| `updateRequested` | — | User accepted an available update in the runtime UI; the shell owns staging and the lens. |
+| `updateRequested` | - | User accepted an available update in the runtime UI; the shell owns staging and the lens. |
+| `checkUpdate` | - | User pressed "Buscar" in Ajustes; the shell starts a signed update check. |
+| `windowAction` | `action: minimize \| maximize \| close` | Caption control drawn in the shell-hosted titlebar requests a window action. |
 | `error` | `message` | Non-fatal diagnostic surfaced by the shell. |
 
 ### Input events
@@ -173,18 +177,21 @@ match.
 override URLs with `LUMON_SHELL_MANIFEST_URL` and disable with
 `LUMON_SHELL_UPDATE_DISABLE=1`). Schema 2 adds
 `files.windows-x64.runtime` next to the legacy `desktop`/`fleetNode`/`shell`
-entries. The shell downloads the runtime bounded by size, checks SHA-256 against
-the signed manifest, verifies the byte size, stages it under
-`%LOCALAPPDATA%\Lumon\runtimes\versions\<version>\lumon-runtime.exe`
-(override root `LUMON_RUNTIME_INSTALL_ROOT`), writes atomic
+entries. The shell downloads the runtime and Fleet Node bounded by size, checks
+SHA-256 against the signed manifest, verifies the byte size, stages them under
+`%LOCALAPPDATA%\Lumon\runtimes\versions\<version>\lumon-runtime.exe` +
+`fleet-node.exe` (override root `LUMON_RUNTIME_INSTALL_ROOT`), writes atomic
 `runtime-state.json` (`current`/`previous`/`pending`), announces
-`updateAvailable`, and spawns the staged executable for the next generation.
-`current` is committed only after the lens completes. Schema 1
-`manifest.json`/`manifest.sig` remain published for existing
-`lumon-desktop.exe` clients. The Windows CI job builds `lumon-runtime.exe` and
-`lumon-shell.exe`, the tag workflow attaches them to the release, and both
-manifests are signed and hash-verified before publishing. The shell-owned
-session vault and full production chrome remain follow-up work.
+`updateAvailable`/`updateStatus`, and spawns the staged executable for the next
+generation. `current` is committed only after the lens completes and older
+runtime version directories are pruned. Schema 1
+`manifest.json`/`manifest.sig` remain published for legacy desktop clients.
+The Windows CI job builds `lumon-runtime.exe` and `lumon-shell.exe`, the tag
+workflow attaches them to the release, and both manifests are signed and
+hash-verified before publishing. The personal installer ships the stable
+`lumon-shell.exe` + initial runtime; the 0.3.2 bridge migrates older installs
+and the root launcher then forwards to the shell. Managed MSI installs keep
+the desktop executable. A shell-owned session vault remains follow-up work.
 
 ## Security notes
 

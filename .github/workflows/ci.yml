@@ -153,7 +153,7 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/lumon-previous"
           mkdir -p "$root/bin"
-          for artifact in lumon-desktop.exe fleet-node.exe; do
+          for artifact in lumon-desktop.exe fleet-node.exe lumon-shell.exe lumon-runtime.exe; do
             curl -fsSL -o "$root/bin/$artifact" \
               "https://github.com/otnel/lumon-desktop/releases/download/v${PREVIOUS_VERSION}/${artifact}"
             test -s "$root/bin/$artifact"
@@ -186,6 +186,8 @@ jobs:
             -MsiPath 'dist\Lumon-x64.msi' `
             -DesktopSource 'dist\lumon-desktop.exe' `
             -FleetSource 'dist\fleet-node.exe' `
+            -ShellSource 'dist\lumon-shell.exe' `
+            -RuntimeSource 'dist\lumon-runtime.exe' `
             -PreviousVersion '0.3.0' `
             -PreviousSetupPath (Join-Path $previous 'out\Lumon-Setup-x64.exe') `
             -PreviousMsiPath (Join-Path $previous 'out\Lumon-x64.msi') `

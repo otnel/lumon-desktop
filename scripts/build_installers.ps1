@@ -20,7 +20,7 @@ $workAbs = Resolve-Abs $WorkDir
 if ($Version -notmatch '^\d+\.\d+\.\d+([\-+][0-9A-Za-z.\-+]+)?$') {
     throw "Version inválida: $Version"
 }
-foreach ($artifact in @("lumon-desktop.exe", "fleet-node.exe")) {
+foreach ($artifact in @("lumon-desktop.exe", "fleet-node.exe", "lumon-shell.exe", "lumon-runtime.exe")) {
     $path = Join-Path $binAbs $artifact
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Artefacto faltante: $path"
@@ -46,6 +46,18 @@ $setupJson = Join-Path $workAbs "setup.json"
 [System.IO.File]::WriteAllText(
     $setupJson,
     ($setupMetadata | ConvertTo-Json -Depth 4) + "`n",
+    (New-Object System.Text.UTF8Encoding($false))
+)
+$runtimeState = [ordered]@{
+    schema = 1
+    current = $Version
+    previous = $null
+    pending = $null
+}
+$runtimeStateJson = Join-Path $workAbs "runtime-state.json"
+[System.IO.File]::WriteAllText(
+    $runtimeStateJson,
+    ($runtimeState | ConvertTo-Json -Depth 4) + "`n",
     (New-Object System.Text.UTF8Encoding($false))
 )
 $managedMarker = Join-Path $workAbs "managed.install"

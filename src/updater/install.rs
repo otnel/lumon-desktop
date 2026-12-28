@@ -86,7 +86,7 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-fn log_line(root: &Path, message: &str) {
+pub(super) fn log_line(root: &Path, message: &str) {
     let _ = fs::create_dir_all(root);
     if let Ok(mut file) = OpenOptions::new()
         .create(true)
@@ -265,7 +265,7 @@ fn latest_version_exe(root: &Path) -> Option<PathBuf> {
     best.map(|(_, exe)| exe)
 }
 
-fn spawn_detached(exe: &Path, args: impl IntoIterator<Item = OsString>) -> Result<Child, String> {
+pub(super) fn spawn_detached(exe: &Path, args: impl IntoIterator<Item = OsString>) -> Result<Child, String> {
     let mut command = Command::new(exe);
     command
         .args(args)
@@ -298,7 +298,7 @@ fn running_version_under_root(root: &Path) -> Option<(String, PathBuf)> {
     Some((version, exe))
 }
 
-fn version_under_any_root() -> Option<(PathBuf, String, PathBuf)> {
+pub(super) fn version_under_any_root() -> Option<(PathBuf, String, PathBuf)> {
     let exe = env::current_exe().ok()?;
     let version_dir = exe.parent()?;
     let versions_dir = version_dir.parent()?;
@@ -383,6 +383,18 @@ pub(super) fn early_lifecycle() -> Lifecycle {
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
+        && super::bridge::shell_layout_ready(dir)
+    {
+        // New root launcher with the persistent shell layout installed.
+        super::bridge::cleanup_legacy_layout(dir);
+        let args: Vec<OsString> = env::args_os().skip(1).collect();
+        if let Err(error) = super::bridge::spawn_shell(dir, &args) {
+            log_line(dir, &format!("shell launch failed: {error}"));
+        }
+        return Lifecycle::Exit;
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
         && dir.join(STATE_FILE).is_file()
         && dir.join("versions").is_dir()
     {
@@ -447,8 +459,84 @@ pub(super) fn early_lifecycle() -> Lifecycle {
     Lifecycle::Continue
 }
 
+/// Removes every versioned directory other than `current` and clears
+/// abandoned staging entries. Best effort: locked or unexpected entries are
+/// logged and retried on the next confirmed launch.
+fn prune_install(root: &Path, current: &str) {
+    let Ok(current_version) = Version::parse(current) else {
+        log_line(root, &format!("cleanup skipped: invalid current version {current}"));
+        return;
+    };
+    let versions = root.join("versions");
+    if let Ok(entries) = fs::read_dir(&versions) {
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(version) = Version::parse(&name) else {
+                continue;
+            };
+            if version == current_version {
+                continue;
+            }
+            match fs::remove_dir_all(entry.path()) {
+                Ok(()) => log_line(root, &format!("removed old version {name}")),
+                Err(error) => {
+                    log_line(root, &format!("could not remove old version {name}: {error}"));
+                }
+            }
+        }
+    }
+    let staging = root.join("staging");
+    if let Ok(entries) = fs::read_dir(&staging) {
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let result = if file_type.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            if let Err(error) = result {
+                log_line(
+                    root,
+                    &format!(
+                        "could not remove staging entry {}: {error}",
+                        entry.file_name().to_string_lossy()
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn mark_confirmed(state: &mut InstallState, run_version: &str) -> bool {
+    if state.current.as_deref() == Some(run_version)
+        && state.pending.as_deref() == Some(run_version)
+        && !state.confirmed
+    {
+        state.confirmed = true;
+        state.pending = None;
+        state.attempts = 0;
+        true
+    } else {
+        false
+    }
+}
+
 /// Called from setup once the new version has initialized; clears the pending
-/// marker so the next launch does not roll back.
+/// marker so the next launch does not roll back, then removes older installed
+/// versions and abandoned staging downloads. Once the new version is confirmed,
+/// `previous` is no longer retained for rollback.
 pub(super) fn confirm_launch() {
     let Some((root, run_version, _exe)) = version_under_any_root() else {
         return;
@@ -456,19 +544,26 @@ pub(super) fn confirm_launch() {
     let Ok(mut state) = read_state(&root) else {
         return;
     };
-    if state.current.as_deref() == Some(run_version.as_str())
-        && state.pending.as_deref() == Some(run_version.as_str())
-        && !state.confirmed
-    {
-        state.confirmed = true;
-        state.pending = None;
-        state.attempts = 0;
+    if mark_confirmed(&mut state, &run_version) {
         if let Err(error) = write_state(&root, &state) {
             log_line(&root, &format!("confirm state write failed: {error}"));
-        } else {
-            log_line(&root, &format!("confirmed version {run_version}"));
+            return;
+        }
+        log_line(&root, &format!("confirmed version {run_version}"));
+    }
+    if state.current.as_deref() != Some(run_version.as_str())
+        || !state.confirmed
+        || state.pending.is_some()
+    {
+        return;
+    }
+    if state.previous.is_some() {
+        state.previous = None;
+        if let Err(error) = write_state(&root, &state) {
+            log_line(&root, &format!("cleanup state write failed: {error}"));
         }
     }
+    prune_install(&root, &run_version);
 }
 
 pub(super) fn staging_dir(root: &Path, version: &str) -> Result<PathBuf, String> {
@@ -774,6 +869,54 @@ mod tests {
         assert_eq!(after.pending, None);
         assert!(after.confirmed);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_removes_other_versions_and_staging_entries() {
+        let root = temp_root("cleanup");
+        let current = root.join("versions").join("0.3.1");
+        let old = root.join("versions").join("0.3.0");
+        let older = root.join("versions").join("0.2.2");
+        let unrelated = root.join("versions").join("keep-me");
+        for dir in [&current, &old, &older, &unrelated] {
+            fs::create_dir_all(dir).expect("version dir");
+            fs::write(dir.join(DESKTOP_FILE), b"exe").expect("exe");
+        }
+        let staging = root.join("staging");
+        fs::create_dir_all(staging.join("0.3.1-dead")).expect("staging dir");
+        fs::write(staging.join("0.3.1-dead").join(DESKTOP_FILE), b"partial").expect("partial");
+        fs::write(staging.join("stray.bin"), b"stray").expect("stray");
+
+        prune_install(&root, "0.3.1");
+
+        assert!(current.join(DESKTOP_FILE).is_file());
+        assert!(!old.exists());
+        assert!(!older.exists());
+        assert!(unrelated.is_dir(), "non-version directories are left alone");
+        assert_eq!(
+            fs::read_dir(&staging).expect("staging dir").count(),
+            0,
+            "abandoned staging entries are removed"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mark_confirmed_clears_pending_only_for_the_pending_current_version() {
+        let mut state = InstallState {
+            schema: 1,
+            current: Some("0.3.1".to_string()),
+            previous: Some("0.3.0".to_string()),
+            pending: Some("0.3.1".to_string()),
+            attempts: 1,
+            confirmed: false,
+        };
+        assert!(!mark_confirmed(&mut state, "0.3.0"));
+        assert!(mark_confirmed(&mut state, "0.3.1"));
+        assert!(state.confirmed);
+        assert_eq!(state.pending, None);
+        assert_eq!(state.attempts, 0);
+        assert!(!mark_confirmed(&mut state, "0.3.1"), "second confirm is a no-op");
     }
 
     #[test]

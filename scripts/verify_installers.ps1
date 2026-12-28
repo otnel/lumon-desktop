@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$MsiPath,
     [Parameter(Mandatory = $true)][string]$DesktopSource,
     [Parameter(Mandatory = $true)][string]$FleetSource,
+    [Parameter(Mandatory = $true)][string]$ShellSource,
+    [Parameter(Mandatory = $true)][string]$RuntimeSource,
     [string]$PreviousVersion = "",
     [string]$PreviousSetupPath = "",
     [string]$PreviousMsiPath = "",
@@ -67,6 +69,8 @@ $setup = (Resolve-Path -LiteralPath $SetupPath).Path
 $msi = (Resolve-Path -LiteralPath $MsiPath).Path
 $desktop = (Resolve-Path -LiteralPath $DesktopSource).Path
 $fleet = (Resolve-Path -LiteralPath $FleetSource).Path
+$shell = (Resolve-Path -LiteralPath $ShellSource).Path
+$runtime = (Resolve-Path -LiteralPath $RuntimeSource).Path
 $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
 $logDir = Join-Path $temp "lumon-installer-verify"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -75,13 +79,18 @@ Require-File $setup "Lumon-Setup-x64.exe"
 Require-File $msi "Lumon-x64.msi"
 Require-File $desktop "lumon-desktop.exe"
 Require-File $fleet "fleet-node.exe"
+Require-File $shell "lumon-shell.exe"
+Require-File $runtime "lumon-runtime.exe"
 $desktopHash = Sha256 $desktop
 $fleetHash = Sha256 $fleet
+$shellHash = Sha256 $shell
+$runtimeHash = Sha256 $runtime
 $legalFiles = @("LICENSE", "NOTICE.md", "ACKNOWLEDGEMENTS.md", "THIRD_PARTY_NOTICES.md", "PRIVACY.md", "SECURITY.md")
 
 $personalDir = Join-Path $env:LOCALAPPDATA "Lumon"
 $personalRootExe = Join-Path $personalDir "lumon-desktop.exe"
-$personalVersionDir = Join-Path $personalDir "versions\$versionDirName"
+$personalShellExe = Join-Path $personalDir "lumon-shell.exe"
+$personalRuntimeDir = Join-Path $personalDir "runtimes\versions\$versionDirName"
 $personalUninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LumonDesktop_is1"
 $personalProtocolKey = "HKCU:\Software\Classes\pymeshub"
 $managedDir = Join-Path $env:ProgramFiles "Lumon"
@@ -107,22 +116,24 @@ if ($hasPrevious) {
     $prevSetup = (Resolve-Path -LiteralPath $PreviousSetupPath).Path
     $prevMsi = (Resolve-Path -LiteralPath $PreviousMsiPath).Path
     $prevDesktopHash = Sha256 $PreviousDesktop
-    $prevVersionDir = Join-Path $personalDir "versions\$PreviousVersion"
 
     Run-Process $prevSetup @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$logDir\personal-previous-install.log") "Instalacion personal previa $PreviousVersion" | Out-Null
     Wait-Until { (Test-Path -LiteralPath $personalRootExe) -and (Test-Path -LiteralPath (Join-Path $personalDir "setup.json")) } 60 "instalacion personal previa"
     Assert-True ((Sha256 $personalRootExe) -eq $prevDesktopHash) "El ejecutable personal previo coincide con $PreviousVersion"
-    Assert-True (Test-Path -LiteralPath (Join-Path $prevVersionDir "lumon-desktop.exe")) "Existe versions/$PreviousVersion en la instalacion previa"
+    Assert-True (Test-Path -LiteralPath (Join-Path $personalDir "runtimes\versions\$PreviousVersion\lumon-runtime.exe")) "Existe runtimes/versions/$PreviousVersion en la instalacion previa"
 
     Write-Host ">> Actualizacion personal $PreviousVersion -> $Version"
     Run-Process $setup @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$logDir\personal-upgrade.log") "Actualizacion personal a $Version" | Out-Null
 } else {
     Run-Process $setup @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$logDir\personal-install.log") "Instalacion personal $Version" | Out-Null
 }
-Wait-Until { (Test-Path -LiteralPath $personalVersionDir) -and (Test-Path -LiteralPath (Join-Path $personalDir "setup.json")) } 60 "archivos personales instalados"
+Wait-Until { (Test-Path -LiteralPath (Join-Path $personalDir "setup.json")) -and (Test-Path -LiteralPath $personalRuntimeDir) } 60 "archivos personales instalados"
 Assert-True ((Sha256 $personalRootExe) -eq $desktopHash) "Launcher personal coincide con lumon-desktop.exe"
-Assert-True ((Sha256 (Join-Path $personalVersionDir "lumon-desktop.exe")) -eq $desktopHash) "Desktop versionado coincide"
-Assert-True ((Sha256 (Join-Path $personalVersionDir "fleet-node.exe")) -eq $fleetHash) "Fleet Node versionado coincide"
+Assert-True ((Sha256 $personalShellExe) -eq $shellHash) "Shell personal coincide con lumon-shell.exe"
+Assert-True ((Sha256 (Join-Path $personalRuntimeDir "lumon-runtime.exe")) -eq $runtimeHash) "Runtime personal coincide"
+Assert-True ((Sha256 (Join-Path $personalRuntimeDir "fleet-node.exe")) -eq $fleetHash) "Fleet Node del runtime coincide"
+$runtimeState = Get-Content -LiteralPath (Join-Path $personalDir "runtime-state.json") -Raw | ConvertFrom-Json
+Assert-True ($runtimeState.current -eq $Version) "runtime-state.json current=$($runtimeState.current)"
 $setupMeta = Get-Content -LiteralPath (Join-Path $personalDir "setup.json") -Raw | ConvertFrom-Json
 Assert-True ($setupMeta.version -eq $Version) "setup.json version=$($setupMeta.version)"
 Assert-True ($setupMeta.channel -eq "stable") "setup.json channel=stable"
@@ -152,10 +163,12 @@ Write-Host ">> Desinstalacion personal"
 Start-Process -FilePath $personalUninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$logDir\personal-uninstall.log" -Wait | Out-Null
 Wait-Until {
     (-not (Test-Path -LiteralPath $personalRootExe)) -and
+    (-not (Test-Path -LiteralPath $personalShellExe)) -and
     (-not (Test-Path -LiteralPath $personalUninstaller)) -and
     (-not (Test-Path -LiteralPath $personalUninstallKey)) -and
-    (-not (Test-Path -LiteralPath $personalProtocolKey))
-} 90 "desinstalacion personal limpia archivos, desinstalador, registro y deep link"
+    (-not (Test-Path -LiteralPath $personalProtocolKey)) -and
+    (-not (Test-Path -LiteralPath (Join-Path $personalDir "runtimes")))
+} 90 "desinstalacion personal limpia archivos, shell, runtimes, desinstalador, registro y deep link"
 Assert-True ((Test-Path -LiteralPath $userDataMarker) -and ((Get-Content -LiteralPath $userDataMarker -Raw).Trim() -eq "preserve-me")) "Datos de usuario intactos tras desinstalar"
 
 # --- Managed edition (WiX MSI) ---------------------------------------------
