@@ -684,7 +684,11 @@ fn top_row(s: &State, t: &Tokens) -> El {
         t,
         ["home-search", "home-search-input", "search-clear"],
         placeholder,
-        |state, _| state.explore_limit = PAGE_SIZE,
+        |state, _| {
+            state.explore_limit = PAGE_SIZE;
+            state.cloud.catalog_generation = state.cloud.catalog_generation.wrapping_add(1);
+            crate::cloud::request_next_catalog_page(state);
+        },
     )
     .min_w(178.0);
 
