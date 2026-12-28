@@ -2353,14 +2353,43 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
     } else {
         let online = s.fleet.online();
         let now = s.fleet.node_now_ms();
-        let mut list = col().key("agency-node-roster-list").w_full().gap(10.0);
-        for (idx, courier) in s
+        let query = crate::index::fold(s.roster_query.text.trim());
+        let search = row()
+            .key("agency-roster-search")
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(icon(&CUSTOMERS_ICON, 15.0).color(t.text_secondary))
+            .child(
+                text_input(&s.roster_query, theme::BODY)
+                    .key("agency-roster-search-input")
+                    .w_full()
+                    .h(36.0)
+                    .px(10.0)
+                    .radius(crate::ui::CONTROL_RADIUS)
+                    .fill(t.control)
+                    .border(1.0, t.panel_border)
+                    .border_layout(),
+            );
+        let mut list = col()
+            .key("agency-node-roster-list")
+            .w_full()
+            .gap(10.0)
+            .child(search);
+        let mut shown = 0usize;
+        for courier in s
             .fleet
             .couriers
             .iter()
             .filter(|courier| courier.member.status == "active")
-            .enumerate()
+            .filter(|courier| {
+                query.is_empty()
+                    || crate::index::fold(&fleet_node::courier_label(courier)).contains(&query)
+                    || crate::index::fold(&courier.member.id).contains(&query)
+            })
         {
+            let idx = shown;
+            shown += 1;
             let fix = fleet_node::courier_fix(courier, now, online);
             let (fix_short, fix_detail) = node_fix_copy(courier, fix, now);
             let label = fleet_node::courier_label(courier);

@@ -86,6 +86,8 @@ pub struct State {
     pub sort: usize,
     pub command_open: bool,
     pub command_query: TextEdit,
+    /// Session search query for the Courier admin Fleet roster.
+    pub roster_query: TextEdit,
     /// Address / reference typed in the location modal.
     pub pickup_address: TextEdit,
     pub toasts: Vec<toasts::Toast>,
@@ -216,6 +218,7 @@ impl Default for State {
             sort: 0,
             command_open: false,
             command_query: TextEdit::default(),
+            roster_query: TextEdit::default(),
             pickup_address: TextEdit::default(),
             toasts: Vec::new(),
             theme_style: theme::ThemeStyle::default(),
