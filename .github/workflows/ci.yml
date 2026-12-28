@@ -80,17 +80,23 @@ jobs:
 
       - name: Run tests (release profile, shared release cache)
         shell: bash
-        run: cargo test --release --locked
+        run: |
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          cargo test --release --locked
 
       - name: Build Fleet Node sidecar
         shell: bash
-        run: cargo build --release --locked -p fleet-node
+        run: |
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          cargo build --release --locked -p fleet-node
 
       - name: Validate self-contained desktop build
         shell: bash
         env:
           LUMON_FLEET_NODE_BIN: target/release/fleet-node.exe
-        run: cargo build --release --locked --features bundled-sidecar
+        run: |
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          cargo build --release --locked --features bundled-sidecar
 
       - name: Build native shell and versioned runtime
         shell: bash
@@ -228,7 +234,9 @@ jobs:
 
       - name: Run tests
         shell: bash
-        run: cargo test --locked --workspace --exclude lumon-desktop
+        run: |
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          cargo test --locked --workspace --exclude lumon-desktop
 
   docs:
     name: Docs and notice
