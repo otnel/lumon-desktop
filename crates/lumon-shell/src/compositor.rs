@@ -611,7 +611,9 @@ mod tests {
             .expect("TRANSITION_WGSL in src/transition.rs")
             + marker.len();
         let end = app[start..].find("\"#;").expect("end of TRANSITION_WGSL") + start;
-        assert_eq!(LENS_WGSL.trim(), app[start..end].trim());
+        // Compare ignoring line-ending differences between checkout files.
+        let normalize = |text: &str| text.replace("\r\n", "\n").trim().to_string();
+        assert_eq!(normalize(LENS_WGSL), normalize(&app[start..end]));
     }
 
     /// Timeline, origin and mode must stay aligned with the app's update sequence.

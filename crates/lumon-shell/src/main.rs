@@ -26,7 +26,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumon_protocol::{
-    InputEvent, PointerButton, RuntimeMessage, ShellMessage, SnapshotEnvelope, PROTOCOL_VERSION,
+    InputEvent, KeyModifiers, KeyValue, NamedKey, PointerButton, RuntimeMessage, ShellMessage,
+    SnapshotEnvelope, PROTOCOL_VERSION,
 };
 use rune::embed::LayerHost;
 use rune::{el, AppSpec, Cx, El};
@@ -35,7 +36,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey as WindowNamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
 
@@ -75,6 +76,7 @@ struct Host {
     scale: f32,
     logical_size: (f32, f32),
     cursor: (f32, f32),
+    modifiers: ModifiersState,
 }
 
 impl Host {
@@ -103,6 +105,7 @@ impl Host {
             scale: 1.0,
             logical_size: (1280.0, 800.0),
             cursor: (0.0, 0.0),
+            modifiers: ModifiersState::default(),
         }
     }
 
@@ -211,6 +214,38 @@ impl Host {
         }
     }
 
+    /// Waits for the replacement runtime to report that its first content-ready
+    /// post-restore frame has been emitted.
+    fn wait_ready(&mut self, runtime_id: u64, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Err("tiempo agotado esperando ready del runtime".to_string());
+            };
+            match self
+                .events_rx
+                .recv_timeout(remaining.min(Duration::from_millis(200)))
+            {
+                Ok(event) if event.runtime_id == runtime_id => match event.message {
+                    RuntimeMessage::Ready => return Ok(()),
+                    RuntimeMessage::Error { message } => return Err(message),
+                    other => eprintln!(
+                        "[shell] runtime {runtime_id}: mensaje ignorado durante ready: {other:?}"
+                    ),
+                },
+                Ok(event) => self.handle_background_event(&event),
+                Err(RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= deadline {
+                        return Err("tiempo agotado esperando ready del runtime".to_string());
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("canal de eventos del runtime cerrado".to_string());
+                }
+            }
+        }
+    }
+
     /// Starts a new runtime generation, restores the active snapshot and begins the update lens.
     /// The active runtime keeps running and keeps its frame on screen during preparation.
     fn begin_update(&mut self) {
@@ -272,7 +307,18 @@ impl Host {
             self.swapping = false;
             return;
         }
-        let Some(new_frame) = target.frames.wait_first(Duration::from_secs(12)) else {
+        if let Err(error) = self.wait_ready(target.id, Duration::from_secs(12)) {
+            eprintln!("[shell] la nueva generación no quedó lista ({error}); se descarta");
+            target.retire();
+            self.swapping = false;
+            return;
+        }
+        let new_frame = target
+            .frames
+            .latest()
+            .map(|latest| latest.frame)
+            .or_else(|| target.frames.wait_first(Duration::from_secs(2)));
+        let Some(new_frame) = new_frame else {
             eprintln!("[shell] la nueva generación no entregó su primer frame; se descarta");
             target.retire();
             self.swapping = false;
@@ -521,12 +567,18 @@ impl ApplicationHandler for Host {
                 let (x, y) = self.cursor;
                 self.forward_input(InputEvent::Wheel { x, y, delta_y });
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed
                     && !event.repeat
-                    && matches!(event.logical_key, Key::Named(NamedKey::F5))
+                    && matches!(event.logical_key, Key::Named(WindowNamedKey::F5))
                 {
                     self.swap_requested = true;
+                } else {
+                    let wire = translate_key_event(&event, self.modifiers);
+                    self.forward_input(wire);
                 }
             }
             WindowEvent::CursorLeft { .. } => {
@@ -559,6 +611,87 @@ impl ApplicationHandler for Host {
         }
         std::thread::sleep(Duration::from_millis(8));
     }
+}
+
+fn translate_key_event(event: &winit::keyboard::KeyEvent, modifiers: ModifiersState) -> InputEvent {
+    let key = match &event.logical_key {
+        Key::Character(value) => KeyValue::Character {
+            value: value.to_string(),
+        },
+        Key::Named(named) => match window_named_key(named) {
+            Some(key) => KeyValue::Named { key },
+            None => KeyValue::Unknown,
+        },
+        _ => KeyValue::Unknown,
+    };
+    let pressed = event.state == ElementState::Pressed;
+    InputEvent::Key {
+        key,
+        text: if pressed {
+            event.text.as_ref().map(|text| text.to_string())
+        } else {
+            None
+        },
+        mods: KeyModifiers {
+            shift: modifiers.shift_key(),
+            ctrl: modifiers.control_key(),
+            alt: modifiers.alt_key(),
+            logo: modifiers.super_key(),
+        },
+        repeat: event.repeat,
+        pressed,
+    }
+}
+
+fn window_named_key(named: &WindowNamedKey) -> Option<NamedKey> {
+    Some(match named {
+        WindowNamedKey::Enter => NamedKey::Enter,
+        WindowNamedKey::Backspace => NamedKey::Backspace,
+        WindowNamedKey::Delete => NamedKey::Delete,
+        WindowNamedKey::ArrowLeft => NamedKey::Left,
+        WindowNamedKey::ArrowRight => NamedKey::Right,
+        WindowNamedKey::ArrowUp => NamedKey::Up,
+        WindowNamedKey::ArrowDown => NamedKey::Down,
+        WindowNamedKey::Home => NamedKey::Home,
+        WindowNamedKey::End => NamedKey::End,
+        WindowNamedKey::PageUp => NamedKey::PageUp,
+        WindowNamedKey::PageDown => NamedKey::PageDown,
+        WindowNamedKey::Insert => NamedKey::Insert,
+        WindowNamedKey::Escape => NamedKey::Escape,
+        WindowNamedKey::Tab => NamedKey::Tab,
+        WindowNamedKey::Space => NamedKey::Space,
+        WindowNamedKey::ContextMenu => NamedKey::ContextMenu,
+        WindowNamedKey::PrintScreen => NamedKey::PrintScreen,
+        WindowNamedKey::CapsLock => NamedKey::CapsLock,
+        WindowNamedKey::NumLock => NamedKey::NumLock,
+        WindowNamedKey::ScrollLock => NamedKey::ScrollLock,
+        WindowNamedKey::Pause => NamedKey::Pause,
+        WindowNamedKey::F1 => NamedKey::Function(1),
+        WindowNamedKey::F2 => NamedKey::Function(2),
+        WindowNamedKey::F3 => NamedKey::Function(3),
+        WindowNamedKey::F4 => NamedKey::Function(4),
+        WindowNamedKey::F5 => NamedKey::Function(5),
+        WindowNamedKey::F6 => NamedKey::Function(6),
+        WindowNamedKey::F7 => NamedKey::Function(7),
+        WindowNamedKey::F8 => NamedKey::Function(8),
+        WindowNamedKey::F9 => NamedKey::Function(9),
+        WindowNamedKey::F10 => NamedKey::Function(10),
+        WindowNamedKey::F11 => NamedKey::Function(11),
+        WindowNamedKey::F12 => NamedKey::Function(12),
+        WindowNamedKey::F13 => NamedKey::Function(13),
+        WindowNamedKey::F14 => NamedKey::Function(14),
+        WindowNamedKey::F15 => NamedKey::Function(15),
+        WindowNamedKey::F16 => NamedKey::Function(16),
+        WindowNamedKey::F17 => NamedKey::Function(17),
+        WindowNamedKey::F18 => NamedKey::Function(18),
+        WindowNamedKey::F19 => NamedKey::Function(19),
+        WindowNamedKey::F20 => NamedKey::Function(20),
+        WindowNamedKey::F21 => NamedKey::Function(21),
+        WindowNamedKey::F22 => NamedKey::Function(22),
+        WindowNamedKey::F23 => NamedKey::Function(23),
+        WindowNamedKey::F24 => NamedKey::Function(24),
+        _ => return None,
+    })
 }
 
 fn main() {

@@ -55,6 +55,7 @@ Rune's `FrameSink` output.
 | `hello` | `protocol, runtimeVersion, capabilities` | Handshake answer. Protocol mismatch is fatal for that runtime. |
 | `snapshot` | `requestId, snapshot` | Snapshot answer. |
 | `drained` | `requestId` | Drain answer. |
+| `ready` | — | Sent once after `start` when the runtime is ready to be revealed (images settled, catalog loaded or 6 s fallback, content-ready post-restore frame already emitted). |
 | `updateRequested` | — | User accepted an available update in the runtime UI; the shell owns staging and the lens. |
 | `error` | `message` | Non-fatal diagnostic surfaced by the shell. |
 
@@ -68,6 +69,12 @@ scale), the units Rune's runtime API expects:
   is `primary`, `secondary` or `middle`
 - `wheel { x, y, deltaY }` (vertical wheel delta in points; one line = 32 pt in
   the shell spike)
+- `key { key, text, mods, repeat, pressed }`: `key` is a layout character,
+  a standardized named key (`enter`, `backspace`, arrows, `pageUp`, `f1..f24`,
+  etc.) or `unknown`; `text` is the OS layout-resolved text produced by the
+  press (if any); `mods` carries `shift/ctrl/alt/logo`. The runtime maps
+  primary-modifier chords to Rune `Key::Command(c)` and text input to
+  `Key::Text`.
 - `cursorLeft`
 - `focus { focused }`
 
@@ -80,15 +87,23 @@ scale), the units Rune's runtime API expects:
 - `version` is the envelope schema (`SNAPSHOT_SCHEMA = 1`). Readers refuse a
   newer schema instead of guessing; the caller can fall back to persisted
   preferences.
-- The app owns `payload` and versions its own fields.
+- The app owns `payload` and versions its own fields. In the integrated
+  runtime v1 snapshot (`crates/lumon-runtime/src/snapshot.rs`) it carries the
+  current role, section/tab, storefront/product view, cart, orders, search and
+  draft text, theme/appearance, map prefs, favorites, recents and account
+  email/role. Cloud tokens, fleet secrets, merchant drafts, in-flight checkout
+  flow, image caches and updater state are rebuilt by the new runtime or
+  intentionally omitted.
 - **Never include secrets:** passwords, bearer tokens, invite codes/QR
-  secrets, API keys or credential-manager material must stay in the shell's
-  session vault and be injected separately into the new runtime. Only
-  non-sensitive UI/domain state (current screen, tab, filters, cart, drafts
-  permitted by product rules) belongs in a snapshot.
-- The replacement runtime receives `restore` then `start`; the shell accepts
-  its first frame only after that, so a pre-restore default frame cannot leak
-  into the lens.
+  secrets, API keys or credential-manager material must stay out of snapshots.
+  Session persistence currently still lives in the app store/Credential
+  Manager read by the new runtime; moving it into a shell-owned vault is a
+  remaining production phase. Only non-sensitive UI/domain state belongs in a
+  snapshot.
+- The replacement runtime receives `restore` then `start`, answers `ready`
+  once content is presentable, and the shell waits for `ready` before starting
+  the lens so the lens never reveals a loading screen. A pre-restore default
+  frame cannot leak into the lens.
 
 ## Lifecycle
 
@@ -119,7 +134,8 @@ shell                                   runtime v1            runtime v2
   │── resize ──────────────────────────────────────────────────▶│
   │── restore { snapshot } ────────────────────────────────────▶│
   │── start ───────────────────────────────────────────────────▶│
-  │◀──────────────────────────── first post-restore frame ──────│   v1 still on screen
+  │◀──────────────────────────── frames … ──────────────────────│   v1 still on screen
+  │◀──────────────────────────── ready ─────────────────────────│   content presentable
   │ start 1.7 s lens over frozen old/new frames                  │
   │ at progress ≥ 0.13 bind new frame as lens `new_tex`         │
   │ lens complete: switch live source to v2                      │

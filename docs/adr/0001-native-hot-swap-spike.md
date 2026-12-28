@@ -1,6 +1,6 @@
 # ADR 0001: Persistent native shell with versioned runtime processes
 
-- **Status:** Accepted for Phase 1; spike validated, production integration pending
+- **Status:** Accepted; Phase 1 spike and Phase 2 real-app hosting validated, production updater integration pending
 - **Date:** 2026-12-27
 - **Scope:** Windows x64 desktop (`lumon-desktop`)
 
@@ -73,6 +73,19 @@ runtime becomes live. The window, its handle and its process never change.
   frames, and switched the same shell process/window to v2; input sent to v2
   continued to work. Shell and child processes were verified by logs and
   screenshots; unit tests enforce shader/timing parity with the app lens.
+- **Phase 2 real-app hosting validated:** `crates/lumon-runtime` now compiles
+  the real `src/` application modules via path includes, so the shell displays
+  the actual Lumon UI (signed-in Cliente session, live catalog, photos) with
+  pointer, wheel and keyboard/text input forwarded over IPC. A F5-triggered
+  hot swap starts a second real runtime, restores a schema-versioned app
+  snapshot (role, section/tab, product/storefront view, cart, orders, query
+  text, theme, map prefs, favorites, recents, account email/role), waits for
+  `ready` (catalog loaded, never revealing a loading screen), runs the same
+  lens and switches the same window/process to v2. The verified swap kept the
+  Explorar tab, the "cafe" query and its 6-result filter, and the signed-in
+  session. The old legacy updater is disabled inside shell-hosted runtimes;
+  update acceptance is routed to the shell (currently exercised by F5 because
+  the shell-side signed updater/manifest v2 is not implemented yet).
 - **Unsafe boundary:** the spike has one documented `unsafe` call in
   `crates/lumon-shell/src/main.rs` to attach Rune to the window's raw handles.
   Production work moves that behind a safe `lumon-platform` wrapper.
@@ -82,11 +95,15 @@ runtime becomes live. The window, its handle and its process never change.
 - **Startup/freeze:** the spike prepares the next runtime synchronously in the
   event loop; the old frame stays on screen but its animation pauses for the
   preparation window. Production work makes preparation fully asynchronous.
-- **Missing production pieces:** real app migration into the runtime crate,
-  shell-owned session vault, signed manifest v2 + version store/rollback,
-  custom titlebar drag/resize/minimize/close hit-testing, IME/clipboard/
-  accessibility/clipboard/drag-drop bridges, GPU-device-loss recovery and
-  runtime crash auto-restart.
+- **Missing production pieces:** shell-owned session vault (session currently
+  still loads from the app store/Credential Manager in each runtime), signed
+  manifest v2 + version store/rollback + real update staging/trigger,
+  custom titlebar drag/resize/minimize/close hit-testing (the shell currently
+  keeps OS decorations), IME composition/clipboard/accessibility/drag-drop
+  bridges, GPU-device-loss recovery, runtime crash auto-restart, async
+  preparation (the current `begin_update` blocks the shell loop while the next
+  runtime loads), and stable product/business IDs in snapshots instead of
+  catalog indices.
 - **Migration release:** existing 0.2.2 clients understand only manifest
   schema 1 and relaunch on update. One bridge release must move them to the
   new layout; subsequent app updates no longer close the window.

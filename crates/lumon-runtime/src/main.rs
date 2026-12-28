@@ -1,10 +1,101 @@
-//! LUMON versioned Rune runtime (native hot-swap Phase 1).
+//! LUMON versioned Rune runtime hosted by `lumon-shell`.
 //!
-//! This process owns no top-level window. Rune renders the app offscreen through
-//! `HeadlessStepper`, and every stepped frame is sent to the persistent shell as an RGBA8 frame
-//! packet over the inherited stdout pipe. Input, resize, snapshot/restore and shutdown travel the
-//! other way over stdin. The same protocol works for the real Lumon app once its modules move
-//! here; this binary is the Phase 1 vertical slice with a small demo view.
+//! The real desktop application modules live under `src/` and are shared with
+//! the standalone `lumon-desktop` binary. This crate root compiles the same
+//! module tree into a windowless runtime: Rune's `HeadlessStepper` renders the
+//! app offscreen on the GPU, a frame sink sends RGBA8 frames to the shell over
+//! stdout, and input/resize/snapshot/restore/quit arrive over stdin.
+
+#![forbid(unsafe_code)]
+// Keep the spawned runtime console-free in release; debug builds retain logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[path = "../../../src/agency.rs"]
+mod agency;
+#[path = "../../../src/agency_ops.rs"]
+mod agency_ops;
+#[path = "../../../src/auth.rs"]
+mod auth;
+#[path = "../../../src/auth_validate.rs"]
+mod auth_validate;
+#[path = "../../../src/catalog.rs"]
+mod catalog;
+#[path = "../../../src/catalog_cache.rs"]
+mod catalog_cache;
+#[path = "../../../src/chat.rs"]
+mod chat;
+#[path = "../../../src/cloud.rs"]
+mod cloud;
+#[path = "../../../src/deals.rs"]
+mod deals;
+#[path = "../../../src/dev_env.rs"]
+mod dev_env;
+#[path = "../../../src/explore.rs"]
+mod explore;
+#[path = "../../../src/fleet_node/mod.rs"]
+mod fleet_node;
+#[path = "../../../src/fonts.rs"]
+mod fonts;
+#[path = "../../../src/home.rs"]
+mod home;
+#[path = "../../../src/host_mode.rs"]
+mod host_mode;
+#[path = "../../../src/icons.rs"]
+mod icons;
+#[path = "../../../src/index.rs"]
+mod index;
+#[path = "../../../src/landing.rs"]
+mod landing;
+#[path = "../../../src/location.rs"]
+mod location;
+#[path = "../../../src/map_cache.rs"]
+mod map_cache;
+#[path = "../../../src/map_tiles.rs"]
+mod map_tiles;
+#[path = "../../../src/marketplace_ui.rs"]
+mod marketplace_ui;
+#[path = "../../../src/merchant.rs"]
+mod merchant;
+#[path = "../../../src/merchant_ui.rs"]
+mod merchant_ui;
+#[path = "../../../src/notifications.rs"]
+mod notifications;
+#[path = "../../../src/onboarding.rs"]
+mod onboarding;
+#[path = "../../../src/palette.rs"]
+mod palette;
+#[path = "../../../src/persistence.rs"]
+mod persistence;
+#[path = "../../../src/photos.rs"]
+mod photos;
+#[path = "../../../src/roles.rs"]
+mod roles;
+#[path = "../../../src/settings.rs"]
+mod settings;
+#[path = "../../../src/shop.rs"]
+mod shop;
+#[path = "../../../src/state.rs"]
+mod state;
+#[path = "../../../src/storefront.rs"]
+mod storefront;
+#[path = "../../../src/theme.rs"]
+mod theme;
+#[path = "../../../src/toasts.rs"]
+mod toasts;
+#[path = "../../../src/tracking.rs"]
+mod tracking;
+#[path = "../../../src/transition.rs"]
+mod transition;
+#[path = "../../../src/ui.rs"]
+mod ui;
+#[path = "../../../src/updater/mod.rs"]
+mod updater;
+#[path = "../../../src/view.rs"]
+mod view;
+
+mod snapshot;
+
+pub use state::*;
 
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -12,117 +103,29 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use lumon_protocol::{
-    read_packet, write_frame, write_runtime_message, FrameHeader, InputEvent, PointerButton,
-    RuntimeMessage, ShellMessage, SnapshotEnvelope, PROTOCOL_VERSION,
+    FrameHeader, InputEvent, KeyModifiers, KeyValue, NamedKey, PROTOCOL_VERSION, PointerButton,
+    RuntimeMessage, ShellMessage, read_packet, write_frame, write_runtime_message,
 };
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{col, oklch, text, Cx, El, TextStyle};
+use rune::{KeyEvent as RuneKeyEvent, Mods as RuneMods};
+
+use crate::photos::Photos;
 
 const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 800.0;
-const TARGET_FPS: f64 = 30.0;
 
 static RUNTIME_LABEL: OnceLock<String> = OnceLock::new();
-static OUTPUT: OnceLock<Output> = OnceLock::new();
 
-fn label() -> &'static str {
-    RUNTIME_LABEL.get().map(String::as_str).unwrap_or("v1")
+fn runtime_label() -> &'static str {
+    RUNTIME_LABEL.get().map(String::as_str).unwrap_or("runtime")
 }
 
-/// Demo update action: reports `UpdateRequested` to the shell, which owns the lens and staging.
-fn request_update(_s: &mut DemoState) {
-    if let Some(out) = OUTPUT.get() {
-        let _ = out.message(&RuntimeMessage::UpdateRequested);
-    }
-}
-
-/// UI state owned by the runtime and handed to the next generation through a snapshot.
-struct DemoState {
-    label: String,
-    clicks: u32,
-    clock: f64,
-}
-
-impl Default for DemoState {
-    fn default() -> Self {
-        Self {
-            label: label().to_string(),
-            clicks: 0,
-            clock: 0.0,
-        }
-    }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
-struct DemoSnapshot {
-    clicks: u32,
-}
-
-fn view(s: &DemoState, _: &mut Cx<DemoState>) -> El {
-    let pulse = ((s.clock * 2.0).sin() * 0.5 + 0.5) as f32;
-    let accent = oklch(0.62, 0.16, 250.0 + pulse * 40.0);
-    col()
-        .key("root")
-        .w_full()
-        .h_full()
-        .padding(36.0)
-        .gap(18.0)
-        .fill(oklch(0.16, 0.02, 265.0))
-        .child(text("LUMON native hot-swap runtime").font(TextStyle::new(24.0, 650.0)))
-        .child(text(format!("Generation: {}", s.label)).font(TextStyle::new(18.0, 500.0)))
-        .child(text(format!("Runtime clock: {:.2}s", s.clock)).font(TextStyle::new(14.0, 400.0)))
-        .child(
-            col()
-                .key("spike-button")
-                .w(300.0)
-                .h(64.0)
-                .radius(16.0)
-                .center()
-                .fill(accent)
-                .on_press(|s: &mut DemoState| s.clicks += 1)
-                .child(
-                    text(format!("Clicks: {} (click me)", s.clicks))
-                        .font(TextStyle::new(17.0, 600.0)),
-                ),
-        )
-        .child(
-            col()
-                .key("pulse")
-                .w(300.0)
-                .h(10.0)
-                .radius(5.0)
-                .fill(oklch(0.32, 0.03, 265.0))
-                .child(
-                    col()
-                        .absolute(pulse * 260.0, 0.0)
-                        .w(40.0)
-                        .h(10.0)
-                        .radius(5.0)
-                        .fill(oklch(0.86, 0.10, 205.0)),
-                ),
-        )
-        .child(
-            col()
-                .key("update-button")
-                .w(360.0)
-                .h(52.0)
-                .radius(14.0)
-                .center()
-                .fill(oklch(0.36, 0.05, 265.0))
-                .on_press(|s: &mut DemoState| request_update(s))
-                .child(
-                    text("Solicitar actualización (hot swap)").font(TextStyle::new(15.0, 500.0)),
-                ),
-        )
-        .child(
-            text("Input arrives from the shell over stdin; frames return over stdout.")
-                .font(TextStyle::new(12.0, 400.0)),
-        )
-}
-
-fn poll(s: &mut DemoState, t: f64, _tx: &mut rune::Tx) -> bool {
-    s.clock = t;
-    true
+fn target_fps() -> f64 {
+    std::env::var("LUMON_RUNTIME_FPS")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|fps| fps.is_finite() && (1.0..=120.0).contains(fps))
+        .unwrap_or(30.0)
 }
 
 /// Shared stdout writer. Frames and control messages are serialized under one lock so packets
@@ -156,6 +159,32 @@ impl Output {
     }
 }
 
+fn setup(s: &mut State, waker: rune::Waker) {
+    s.photos = Some(Photos::load(waker));
+    persistence::load_into(s);
+    cloud::install_tls();
+    s.cloud.enable();
+    auth::load_into(s);
+    // A saved session opens directly instead of replaying the landing cover; the
+    // shell also restores the outgoing runtime's snapshot after setup.
+    s.landing = s.account.is_none();
+    cloud::startup(s);
+    fleet_node::startup(s);
+    s.finish_swap();
+}
+
+fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
+    let a = toasts::poll(s);
+    let b = s.advance_swap(t, tx);
+    let c = agency::advance(s, t, tx);
+    let d = cloud::poll(s, tx);
+    let e = persistence::autosave(s);
+    let f = fleet_node::poll(s, tx);
+    cloud::ensure_map(s);
+    let g = updater::poll(s, tx);
+    a || b || c || d || e || f || g
+}
+
 fn parse_label() -> String {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -174,20 +203,36 @@ fn parse_label() -> String {
 fn main() {
     let label = parse_label();
     let _ = RUNTIME_LABEL.set(label.clone());
+    crate::host_mode::set_shell_hosted();
     let out = Output::new();
-    let _ = OUTPUT.set(out.clone());
 
-    // Build the Rune app with the frame sink that ships each stepped frame to the shell.
+    // Update acceptance in the UI asks the shell to stage/swap generations; the
+    // runtime never runs the legacy relaunch updater while hosted.
+    let update_out = out.clone();
+    crate::host_mode::set_update_requester(move || {
+        let _ = update_out.message(&RuntimeMessage::UpdateRequested);
+    });
+
+    let startup_font = persistence::startup_font_family();
+    let startup_family: &'static str = Box::leak(fonts::css_family(&startup_font).into_boxed_str());
+    let fps = target_fps();
+
     let frame_out = out.clone();
-    let app = rune::App::new(rune::AppSpec::<DemoState> {
+    let app = rune::App::new(rune::AppSpec::<State> {
+        min_size: Some((960.0, 600.0)),
+        fonts: BUNDLED_FONTS,
+        families: (startup_family, startup_family),
+        setup: Some(setup),
         poll: Some(poll),
+        on_key: Some(on_key),
         ..rune::AppSpec::new(
-            "LUMON Runtime",
+            "Lumon",
             (DEFAULT_WIDTH, DEFAULT_HEIGHT),
-            DemoState::default,
-            view,
+            State::default,
+            view::view,
         )
     })
+    .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .on_captured_frame(move |frame| {
         let header = FrameHeader {
             seq: frame.index as u64,
@@ -204,15 +249,15 @@ fn main() {
         HeadlessStepperConfig::default()
             .size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
             .scale(1.0)
-            .fps(TARGET_FPS)
+            .fps(fps)
             .gpu_timestamps(false),
     ) {
         Ok(stepper) => stepper,
         Err(error) => {
             let _ = out.message(&RuntimeMessage::Error {
-                message: format!("cannot start headless Rune runtime: {error}"),
+                message: format!("no se pudo iniciar el runtime Rune: {error}"),
             });
-            eprintln!("lumon-runtime: {error}");
+            eprintln!("lumon-runtime {label}: {error}");
             std::process::exit(2);
         }
     };
@@ -231,11 +276,13 @@ fn main() {
                                 break;
                             }
                         }
-                        Err(error) => eprintln!("lumon-runtime: bad shell message: {error}"),
+                        Err(error) => {
+                            eprintln!("lumon-runtime: mensaje del shell inválido: {error}")
+                        }
                     },
                     Ok(None) => break,
                     Err(error) => {
-                        eprintln!("lumon-runtime: stdin error: {error}");
+                        eprintln!("lumon-runtime: error de stdin: {error}");
                         break;
                     }
                 }
@@ -250,46 +297,45 @@ fn main() {
                 if protocol != PROTOCOL_VERSION {
                     let _ = out.message(&RuntimeMessage::Error {
                         message: format!(
-                            "protocol mismatch: shell {protocol}, runtime {}",
-                            PROTOCOL_VERSION
+                            "protocolo incompatible: shell {protocol}, runtime {PROTOCOL_VERSION}"
                         ),
                     });
                     std::process::exit(3);
                 }
                 if let Err(error) = out.message(&RuntimeMessage::Hello {
                     protocol: PROTOCOL_VERSION,
-                    runtime_version: label.clone(),
-                    capabilities: vec!["frames.rgba8".into(), "pointer".into(), "wheel".into()],
+                    runtime_version: format!("{}-{label}", env!("CARGO_PKG_VERSION")),
+                    capabilities: vec![
+                        "frames.rgba8".into(),
+                        "pointer".into(),
+                        "wheel".into(),
+                        "keyboard".into(),
+                        "snapshot".into(),
+                        "restore".into(),
+                    ],
                 }) {
-                    eprintln!("lumon-runtime: handshake write failed: {error}");
+                    eprintln!("lumon-runtime {label}: hello falló: {error}");
                     return;
                 }
                 break;
             }
-            Ok(other) => eprintln!("lumon-runtime: message before hello ignored: {other:?}"),
+            Ok(other) => eprintln!("lumon-runtime {label}: mensaje antes de hello: {other:?}"),
             Err(_) => return,
         }
     }
 
-    let frame_interval = Duration::from_secs_f64(1.0 / TARGET_FPS);
+    let frame_interval = Duration::from_secs_f64(1.0 / fps);
     let mut next_frame = Instant::now();
     let mut dirty = true;
     let mut started = false;
-    let mut pending_snapshot: Option<u64> = None;
+    let mut started_at: Option<Instant> = None;
+    let mut ready_sent = false;
 
     'main: loop {
-        // Drain all queued messages without blocking first.
         loop {
             match rx.try_recv() {
                 Ok(message) => {
-                    if !handle_message(
-                        message,
-                        &mut stepper,
-                        &out,
-                        &mut started,
-                        &mut pending_snapshot,
-                        &mut dirty,
-                    ) {
+                    if !handle_message(message, &mut stepper, &out, &mut started, &mut dirty) {
                         break 'main;
                     }
                 }
@@ -299,32 +345,27 @@ fn main() {
         }
 
         let now = Instant::now();
+        if started && started_at.is_none() {
+            started_at = Some(now);
+        }
         if started && (now >= next_frame || dirty) {
-            if let Some(request_id) = pending_snapshot.take() {
-                let snapshot = DemoSnapshot {
-                    clicks: stepper.state().clicks,
-                };
-                let message = match SnapshotEnvelope::new(&snapshot) {
-                    Ok(snapshot) => RuntimeMessage::Snapshot {
-                        request_id,
-                        snapshot,
-                    },
-                    Err(error) => RuntimeMessage::Error {
-                        message: format!("cannot encode snapshot: {error}"),
-                    },
-                };
-                if let Err(error) = out.message(&message) {
-                    eprintln!("lumon-runtime: snapshot write failed: {error}");
-                    break 'main;
-                }
-            }
             if let Err(error) = stepper.step_frame() {
                 // A closed shell pipe surfaces here through the frame sink.
-                eprintln!("lumon-runtime: frame step failed: {error}");
+                eprintln!("lumon-runtime {label}: step falló: {error}");
                 break 'main;
             }
             dirty = false;
             next_frame = now + frame_interval;
+            if !ready_sent
+                && (content_ready(stepper.state())
+                    || started_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(6)))
+            {
+                if let Err(error) = out.message(&RuntimeMessage::Ready) {
+                    eprintln!("lumon-runtime {label}: ready falló: {error}");
+                    break 'main;
+                }
+                ready_sent = true;
+            }
         }
 
         let wait = if started {
@@ -334,14 +375,7 @@ fn main() {
         };
         match rx.recv_timeout(wait.min(Duration::from_millis(50))) {
             Ok(message) => {
-                if !handle_message(
-                    message,
-                    &mut stepper,
-                    &out,
-                    &mut started,
-                    &mut pending_snapshot,
-                    &mut dirty,
-                ) {
+                if !handle_message(message, &mut stepper, &out, &mut started, &mut dirty) {
                     break;
                 }
             }
@@ -353,13 +387,18 @@ fn main() {
     let _ = stepper.finish();
 }
 
+/// The runtime is ready to be revealed once images are settled and the live
+/// catalog (when enabled) has loaded, so a swap lens never reveals a loading screen.
+fn content_ready(state: &State) -> bool {
+    state.photos_ready() && (!state.cloud.enabled || state.cloud.catalog_loaded)
+}
+
 /// Applies one shell message. Returns `false` when the runtime should exit.
 fn handle_message(
     message: ShellMessage,
-    stepper: &mut HeadlessStepper<DemoState>,
+    stepper: &mut HeadlessStepper<State>,
     out: &Output,
     started: &mut bool,
-    pending_snapshot: &mut Option<u64>,
     dirty: &mut bool,
 ) -> bool {
     match message {
@@ -368,20 +407,29 @@ fn handle_message(
             *started = true;
             *dirty = true;
         }
-        ShellMessage::Restore { snapshot } => match snapshot.decode::<DemoSnapshot>() {
-            Ok(restored) => {
-                stepper.state_mut().clicks = restored.clicks;
-                *dirty = true;
-            }
+        ShellMessage::Restore { snapshot } => match snapshot::apply(stepper.state_mut(), &snapshot)
+        {
+            Ok(()) => *dirty = true,
             Err(error) => {
                 let _ = out.message(&RuntimeMessage::Error {
-                    message: format!("cannot restore snapshot: {error}"),
+                    message: format!("no se pudo restaurar el snapshot: {error}"),
                 });
             }
         },
         ShellMessage::SnapshotRequest { request_id } => {
-            *pending_snapshot = Some(request_id);
-            *dirty = true;
+            let message = match snapshot::capture(stepper.state()) {
+                Ok(snapshot) => RuntimeMessage::Snapshot {
+                    request_id,
+                    snapshot,
+                },
+                Err(error) => RuntimeMessage::Error {
+                    message: format!("no se pudo capturar el snapshot: {error}"),
+                },
+            };
+            if let Err(error) = out.message(&message) {
+                eprintln!("lumon-runtime: snapshot falló: {error}");
+                return false;
+            }
         }
         ShellMessage::Input { event } => {
             apply_input(stepper.runtime_mut(), &event);
@@ -408,28 +456,103 @@ fn handle_message(
         }
         ShellMessage::Drain { request_id } => {
             let _ = out.message(&RuntimeMessage::Drained { request_id });
-            return false;
         }
         ShellMessage::Quit => return false,
     }
     true
 }
 
-fn apply_input(rt: &mut rune::Runtime<DemoState>, event: &InputEvent) {
-    match *event {
-        InputEvent::PointerMove { x, y } => rt.pointer_move(x, y),
+fn apply_input(rt: &mut rune::Runtime<State>, event: &InputEvent) {
+    match event {
+        InputEvent::PointerMove { x, y } => rt.pointer_move(*x, *y),
         InputEvent::PointerDown { x, y, button } => match button {
-            PointerButton::Primary => rt.pointer_down(x, y),
-            PointerButton::Secondary => rt.button_down(x, y, rune::PointerButton::Secondary),
-            PointerButton::Middle => rt.button_down(x, y, rune::PointerButton::Middle),
+            PointerButton::Primary => rt.pointer_down(*x, *y),
+            PointerButton::Secondary => rt.button_down(*x, *y, rune::PointerButton::Secondary),
+            PointerButton::Middle => rt.button_down(*x, *y, rune::PointerButton::Middle),
         },
         InputEvent::PointerUp { x, y, button } => match button {
-            PointerButton::Primary => rt.pointer_up(x, y),
-            PointerButton::Secondary => rt.button_up(x, y, rune::PointerButton::Secondary),
-            PointerButton::Middle => rt.button_up(x, y, rune::PointerButton::Middle),
+            PointerButton::Primary => rt.pointer_up(*x, *y),
+            PointerButton::Secondary => rt.button_up(*x, *y, rune::PointerButton::Secondary),
+            PointerButton::Middle => rt.button_up(*x, *y, rune::PointerButton::Middle),
         },
-        InputEvent::Wheel { x, y, delta_y } => rt.wheel(x, y, delta_y),
+        InputEvent::Wheel { x, y, delta_y } => rt.wheel(*x, *y, *delta_y),
+        InputEvent::Key {
+            key,
+            text,
+            mods,
+            repeat,
+            pressed,
+        } => {
+            if let Some(event) = map_key_event(key, text.as_deref(), mods) {
+                if *pressed {
+                    if *repeat {
+                        rt.repeat_key(event);
+                    } else {
+                        rt.key(event);
+                    }
+                } else {
+                    rt.key_up(event);
+                }
+            }
+        }
         InputEvent::CursorLeft => rt.pointer_leave(),
         InputEvent::Focus { .. } => {}
     }
+}
+
+fn map_key_event(key: &KeyValue, text: Option<&str>, mods: &KeyModifiers) -> Option<RuneKeyEvent> {
+    use rune::Key as Rk;
+    let rune_mods = RuneMods {
+        shift: mods.shift,
+        cmd: mods.ctrl,
+        alt: mods.alt,
+        ctrl: mods.ctrl,
+        logo: mods.logo,
+    };
+    let command = mods.ctrl;
+    let rune_key = match key {
+        KeyValue::Character { value } => {
+            if command {
+                let chars: Vec<char> = value.chars().collect();
+                if chars.len() == 1 && chars[0] == ' ' {
+                    Rk::Text(" ".to_string())
+                } else if chars.len() == 1 && chars[0].is_ascii_alphanumeric() {
+                    Rk::Command(chars[0].to_ascii_lowercase())
+                } else {
+                    Rk::Text(text.unwrap_or(value).to_string())
+                }
+            } else {
+                Rk::Text(text.unwrap_or(value).to_string())
+            }
+        }
+        KeyValue::Named { key } => match key {
+            NamedKey::Enter => Rk::Enter,
+            NamedKey::Backspace => Rk::Backspace,
+            NamedKey::Delete => Rk::Delete,
+            NamedKey::Left => Rk::Left,
+            NamedKey::Right => Rk::Right,
+            NamedKey::Up => Rk::Up,
+            NamedKey::Down => Rk::Down,
+            NamedKey::Home => Rk::Home,
+            NamedKey::End => Rk::End,
+            NamedKey::PageUp => Rk::PageUp,
+            NamedKey::PageDown => Rk::PageDown,
+            NamedKey::Insert => Rk::Insert,
+            NamedKey::Escape => Rk::Escape,
+            NamedKey::Tab => Rk::Tab,
+            NamedKey::Space => Rk::Text(" ".to_string()),
+            NamedKey::ContextMenu => Rk::ContextMenu,
+            NamedKey::PrintScreen => Rk::PrintScreen,
+            NamedKey::CapsLock => Rk::CapsLock,
+            NamedKey::NumLock => Rk::NumLock,
+            NamedKey::ScrollLock => Rk::ScrollLock,
+            NamedKey::Pause => Rk::Pause,
+            NamedKey::Function(n) => Rk::Function(*n),
+        },
+        KeyValue::Unknown => return None,
+    };
+    Some(RuneKeyEvent {
+        key: rune_key,
+        mods: rune_mods,
+    })
 }

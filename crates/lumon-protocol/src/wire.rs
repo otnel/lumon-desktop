@@ -290,6 +290,29 @@ mod tests {
                     delta_y: -48.0,
                 },
             },
+            ShellMessage::Input {
+                event: InputEvent::Key {
+                    key: crate::KeyValue::Character { value: "k".into() },
+                    text: Some("k".into()),
+                    mods: crate::KeyModifiers {
+                        ctrl: true,
+                        ..Default::default()
+                    },
+                    repeat: false,
+                    pressed: true,
+                },
+            },
+            ShellMessage::Input {
+                event: InputEvent::Key {
+                    key: crate::KeyValue::Named {
+                        key: crate::NamedKey::Enter,
+                    },
+                    text: None,
+                    mods: crate::KeyModifiers::default(),
+                    repeat: false,
+                    pressed: true,
+                },
+            },
             ShellMessage::Resize {
                 width: 1280.0,
                 height: 800.0,
@@ -323,6 +346,7 @@ mod tests {
                 snapshot,
             },
             RuntimeMessage::Drained { request_id: 4 },
+            RuntimeMessage::Ready,
             RuntimeMessage::UpdateRequested,
             RuntimeMessage::Error {
                 message: "demo".into(),

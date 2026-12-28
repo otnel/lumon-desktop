@@ -39,16 +39,27 @@ pub fn early_lifecycle() -> Lifecycle {
 
 /// Called from interactive setup to start the automatic check.
 pub fn startup(state: &mut crate::State) {
+    // Shell-hosted runtimes never download or relaunch the legacy artifact; the
+    // persistent shell owns update staging and the generation swap.
+    if crate::host_mode::is_shell_hosted() {
+        return;
+    }
     worker::startup(state);
 }
 
 /// Called from setup after the new version has initialized.
 pub fn confirm_launch() {
+    if crate::host_mode::is_shell_hosted() {
+        return;
+    }
     install::confirm_launch();
 }
 
 /// Manual "Buscar actualizaciones" action.
 pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
+    if crate::host_mode::is_shell_hosted() {
+        return;
+    }
     worker::check_now(state);
     if state.updater.is_busy() {
         tx.wake_after(std::time::Duration::from_millis(120));
@@ -57,6 +68,9 @@ pub fn check_now(state: &mut crate::State, tx: &mut rune::Tx) {
 
 /// Drain worker events and schedule periodic checks.
 pub fn poll(state: &mut crate::State, tx: &mut rune::Tx) -> bool {
+    if crate::host_mode::is_shell_hosted() {
+        return false;
+    }
     let mut changed = worker::poll(state, tx);
     if !state.updater.is_busy() && state.updater.prepared.is_none() {
         let before = state.updater.status.clone();
@@ -70,11 +84,17 @@ pub fn poll(state: &mut crate::State, tx: &mut rune::Tx) -> bool {
 }
 
 pub fn has_prepared(state: &crate::State) -> bool {
+    if crate::host_mode::is_shell_hosted() {
+        return false;
+    }
     state.updater.prepared.is_some()
 }
 
 /// Commit the staged update and spawn the relaunch helper. After `Ok(())` the
 /// caller can quit; on `Err` the old version remains active.
 pub fn launch_prepared(state: &mut crate::State) -> Result<(), String> {
+    if crate::host_mode::is_shell_hosted() {
+        return Err("La actualización la aplica el shell persistente.".to_string());
+    }
     install::launch_prepared(state)
 }

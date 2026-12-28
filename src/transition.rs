@@ -112,6 +112,14 @@ impl State {
     /// origin at the bottom-left action and plays the restart sequence. Reduce
     /// Motion cuts to the notice without blackout or lens.
     pub fn accept_update(&mut self) {
+        // Shell-hosted runtimes hand the swap to the persistent shell: it owns
+        // the lens and the generation change, so no local mask plays here.
+        if crate::host_mode::request_update() {
+            self.update_available = false;
+            self.update_apply_pending = false;
+            self.finish_swap();
+            return;
+        }
         let applying = crate::updater::has_prepared(self);
         self.update_available = false;
         self.update_apply_pending = applying;

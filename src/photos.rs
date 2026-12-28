@@ -139,8 +139,8 @@ impl Photos {
             _cache: cache,
         };
         // Rune settles snapshots before the first virtual tile is mounted.
-        // Warm the bounded fixture window only for headless runs.
-        if rune::is_headless() {
+        // Warm the bounded fixture window only for snapshot/headless test runs.
+        if crate::host_mode::is_snapshot_mode() {
             for idx in 0..catalog::products().len().min(96) {
                 photos.thumbnail(false, idx);
             }

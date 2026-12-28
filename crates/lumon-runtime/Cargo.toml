@@ -1,7 +1,8 @@
 [package]
 name = "lumon-runtime"
 version.workspace = true
-edition.workspace = true
+# The shared app modules use Rust 2024 let-chains like the root desktop crate.
+edition = "2024"
 license-file.workspace = true
 publish.workspace = true
 description = "LUMON versioned Rune runtime (windowless offscreen renderer for the native shell)"
@@ -9,9 +10,23 @@ description = "LUMON versioned Rune runtime (windowless offscreen renderer for t
 [[bin]]
 name = "lumon-runtime"
 path = "src/main.rs"
+# The runtime reuses the desktop app modules via path includes; their unit
+# tests belong to the lumon-desktop package. Protocol/snapshot behavior is
+# covered by lumon-protocol and shell-side tests.
+test = false
 
 [dependencies]
 lumon-protocol = { workspace = true }
 rune.workspace = true
-serde.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+ring.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+fleet-protocol.workspace = true
+tungstenite.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-future.workspace = true
+keyring.workspace = true

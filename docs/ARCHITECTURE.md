@@ -93,30 +93,35 @@ Core is not part of this repository; see [Self-hosting](SELF_HOSTING.md).
   runs the update-only 1.7 s Rune compositor lens sequence; normal navigation
   and theme changes never mask the UI.
 
-### Native hot-swap shell/runtime (Phase 1)
+### Native hot-swap shell/runtime (Phases 1–2)
 
 A separate native-Rust path for updating without closing the window lives in
 three new workspace crates and is not yet wired into the shipped
 `lumon-desktop.exe` release:
 
-- `crates/lumon-protocol` — versioned IPC messages, snapshot envelope and
-  framed RGBA8 frames.
+- `crates/lumon-protocol` — versioned IPC messages (including pointer, wheel
+  and keyboard input), snapshot envelope and framed RGBA8 frames.
 - `crates/lumon-shell` — persistent native shell: owns the top-level window,
   attaches Rune through `embed::LayerHost`, receives runtime frames, renders
-  them in its compositor and runs the update lens with the verbatim
-  `src/transition.rs` shader.
+  them in its compositor, forwards input and runs the update lens with the
+  verbatim `src/transition.rs` shader.
 - `crates/lumon-runtime` — versioned windowless Rune process rendered through
-  `rune::tooling::HeadlessStepper`; Phase 1 contains a demo view to validate
-  handshake, input, snapshot/restore, first-frame gating and swap.
+  `rune::tooling::HeadlessStepper`. It compiles the real application modules
+  from `src/` via path includes (shared with the standalone binary), loads the
+  signed-in session, restores a versioned app snapshot, emits `ready` once
+  content is presentable and answers snapshot/drain/quit.
 
-The spike swaps generations v1 → v2 in the same shell process/window and
-restores UI state before playing the lens. Design rationale is in
+The validated flow swaps real-app generations v1 → v2 in the same shell
+process/window while keeping the active Explorar search and signed-in session.
+The legacy update popup/updater is disabled inside shell-hosted runtimes and
+update acceptance is routed to the shell; until the shell-side signed updater
+and manifest v2 land, the swap is triggered with F5. Design rationale is in
 [`adr/0001-native-hot-swap-spike.md`](adr/0001-native-hot-swap-spike.md) and
 the wire/lifecycle contract in
 [`HANDOFF_PROTOCOL.md`](HANDOFF_PROTOCOL.md). Production integration still
-requires moving the app modules into the runtime crate, shell-owned session
-vault, manifest/schema v2, version store/rollback and the full window/input/
-accessibility bridge.
+requires a shell-owned session vault, signed manifest v2 + version
+store/rollback, async runtime preparation, custom titlebar/window chrome and
+the full IME/clipboard/accessibility bridge.
 
 ### Module map (high level)
 

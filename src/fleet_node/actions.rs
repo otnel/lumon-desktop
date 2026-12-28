@@ -372,7 +372,7 @@ fn maybe_refresh_order_metrics(s: &mut State) {
 /// Fetch the selected courier's rolling ten-minute trail from the node.
 /// Interval comes from the persisted map sync preference (`0` = manual).
 fn maybe_refresh_trail(s: &mut State) {
-    if rune::is_headless() || !s.fleet.online() {
+    if crate::host_mode::is_snapshot_mode() || !s.fleet.online() {
         return;
     }
     let Some(member_id) = s
@@ -421,7 +421,7 @@ fn maybe_refresh_trail(s: &mut State) {
 /// the node does not already show that name; failures stay silent and are
 /// retried after the next rename or launch.
 pub fn sync_fleet_identity(s: &mut State) {
-    if rune::is_headless() {
+    if crate::host_mode::is_snapshot_mode() {
         return;
     }
     let Some(config) = s.fleet.config.clone() else {
@@ -823,7 +823,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         maybe_auto_refresh(s);
         maybe_refresh_order_metrics(s);
         maybe_refresh_trail(s);
-        if !rune::is_headless() {
+        if !crate::host_mode::is_snapshot_mode() {
             tx.wake_after(Duration::from_millis(POLL_WAKE_MS));
         }
     }

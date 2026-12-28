@@ -22,6 +22,16 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   spike; the shipped `lumon-desktop.exe` updater and manifest are unchanged
   until the remaining production phases land (see `docs/HANDOFF_PROTOCOL.md`
   and `docs/adr/0001-native-hot-swap-spike.md`).
+- **Real app hosted in the native runtime** - `lumon-runtime` now compiles and
+  runs the real Lumon application modules windowlessly through Rune's
+  `HeadlessStepper`; `lumon-shell` displays it in the persistent window with
+  pointer, wheel and keyboard/text input forwarded over IPC. A hot swap starts
+  the next runtime, restores a versioned app snapshot (navigation, search and
+  draft text, cart, orders, theme, favorites, account), waits for the runtime
+  to report `ready`, plays the verbatim lens and switches generations in the
+  same window while keeping the signed-in session. The legacy relaunch updater
+  is disabled inside shell-hosted runtimes; shell-side signed update staging
+  and the session vault remain follow-up work.
 
 ## [0.2.2] - 2026-12-27
 

@@ -1009,10 +1009,18 @@ dependencies = [
 name = "lumon-runtime"
 version = "0.2.2"
 dependencies = [
+ "fleet-protocol",
+ "keyring",
  "lumon-protocol",
+ "reqwest",
+ "ring",
  "rune",
+ "rustls",
  "serde",
  "serde_json",
+ "tungstenite 0.30.0",
+ "windows",
+ "windows-future",
 ]
 
 [[package]]

@@ -24,7 +24,10 @@ mod snapshot;
 mod wire;
 
 pub use frame::{FrameHeader, FramePacket, MAX_FRAME_BYTES, MAX_FRAME_DIMENSION};
-pub use messages::{InputEvent, PointerButton, RuntimeMessage, ShellMessage, PROTOCOL_VERSION};
+pub use messages::{
+    InputEvent, KeyModifiers, KeyValue, NamedKey, PointerButton, RuntimeMessage, ShellMessage,
+    PROTOCOL_VERSION,
+};
 pub use snapshot::{SnapshotEnvelope, SNAPSHOT_SCHEMA};
 pub use wire::{
     read_packet, read_runtime_packet, write_frame, write_json, write_runtime_message,

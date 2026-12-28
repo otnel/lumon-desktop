@@ -17,6 +17,54 @@ pub enum PointerButton {
     Middle,
 }
 
+/// Modifier keys held when a key event was produced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyModifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub logo: bool,
+}
+
+/// Hardware-independent named keys forwarded from the shell window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NamedKey {
+    Enter,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Escape,
+    Tab,
+    Space,
+    ContextMenu,
+    PrintScreen,
+    CapsLock,
+    NumLock,
+    ScrollLock,
+    Pause,
+    /// Function key F1..=F24.
+    Function(u8),
+}
+
+/// Logical key identity. Character carries the layout-resolved text; named keys are standardized.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum KeyValue {
+    Character { value: String },
+    Named { key: NamedKey },
+    Unknown,
+}
+
 /// Normalized input forwarded from the shell's window loop to the runtime UI.
 ///
 /// Coordinates are logical window points (physical pixels divided by the display scale), matching
@@ -42,6 +90,14 @@ pub enum InputEvent {
         x: f32,
         y: f32,
         delta_y: f32,
+    },
+    /// Key press or release. `text` is the OS layout-resolved text produced by the press (if any).
+    Key {
+        key: KeyValue,
+        text: Option<String>,
+        mods: KeyModifiers,
+        repeat: bool,
+        pressed: bool,
     },
     CursorLeft,
     Focus {
@@ -91,6 +147,9 @@ pub enum RuntimeMessage {
     },
     /// Drain answer to [`ShellMessage::Drain`].
     Drained { request_id: u64 },
+    /// Sent once after `start` when the runtime is ready to be revealed by the shell
+    /// (initial content loaded and first post-restore frame emitted).
+    Ready,
     /// The user accepted an available update in the runtime UI. The shell decides when to stage
     /// the next generation and start the lens.
     UpdateRequested,
