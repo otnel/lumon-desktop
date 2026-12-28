@@ -309,6 +309,17 @@ impl State {
         self.favorite_product_ids().iter().any(|favorite| favorite == &id)
     }
 
+    /// Explicit consent action for Ajustes: enables personalized learning.
+    pub fn enable_personalization_learning(&mut self) {
+        self.personalization.set_learning(true);
+    }
+
+    /// Consent withdrawal / delete action for Ajustes: disables learning and
+    /// drops every buffered account-scoped learning event.
+    pub fn delete_personalization_data(&mut self) {
+        self.personalization.set_learning(false);
+    }
+
     /// Toggles a favorite by stable product id (falling back to position for
     /// local/offline products). Returns true when the product ends favorited.
     pub fn toggle_favorite(&mut self, idx: usize) -> bool {
