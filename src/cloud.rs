@@ -1561,6 +1561,16 @@ pub fn clear_personalization_data(state: &mut State) {
     });
 }
 
+/// Debounced search/filter change: cancels an in-flight page request by
+/// advancing the generation, then asks for the next catalog page if available.
+pub fn refresh_catalog_page_now(state: &mut State) {
+    if state.cloud.catalog_page_loading {
+        state.cloud.catalog_generation = state.cloud.catalog_generation.wrapping_add(1);
+        state.cloud.catalog_page_loading = false;
+    }
+    request_next_catalog_page(state);
+}
+
 /// Requests the next catalog page on demand (scroll/search "Cargar más").
 /// Debounced by `catalog_page_loading`; stale responses are rejected by the
 /// catalog generation in `poll`.
@@ -4569,6 +4579,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 next_cursor,
             } => {
                 if generation != s.cloud.catalog_generation {
+                    s.cloud.catalog_page_loading = false;
                     continue;
                 }
                 s.cloud.catalog_loading = false;

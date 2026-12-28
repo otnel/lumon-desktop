@@ -573,6 +573,7 @@ fn layout_picker(s: &State, t: &Tokens) -> El {
 
 fn restart_results(state: &mut State, tx: &mut Tx) {
     state.explore_limit = PAGE_SIZE;
+    crate::cloud::refresh_catalog_page_now(state);
     if state.selected == 1 {
         tx.scroll_to_instant("explore-results-scroll", 0.0, 0.0);
     }

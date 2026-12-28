@@ -692,8 +692,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
         placeholder,
         |state, _| {
             state.explore_limit = PAGE_SIZE;
-            state.cloud.catalog_generation = state.cloud.catalog_generation.wrapping_add(1);
-            crate::cloud::request_next_catalog_page(state);
+            crate::cloud::refresh_catalog_page_now(state);
         },
     )
     .min_w(178.0);
