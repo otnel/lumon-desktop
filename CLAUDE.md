@@ -137,7 +137,12 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   back on next launch. `auto_check` is persisted; `LUMON_UPDATE_INSTALL_ROOT`
   overrides the install root for tests/dev. Never persists secrets or
   downloaded paths; no `unsafe`. `current_version()` is the crate version.
-- `src/catalog.rs` — runtime catalog: live API catalog + local overlay
+- `src/shell_identity.rs` - stable Windows AppUserModelID
+  (`lat.pymeshub.desktop`) registered by the desktop and `lumon-shell` before
+  any window opens; installer shortcuts carry the same ID so taskbar pins stay
+  on the stable root launcher across updates instead of a `versions/<version>/`
+  executable.
+- `src/catalog.rs` - runtime catalog: live API catalog + local overlay
   (`set_live()` / `clear_live()` / `set_local()` / `products()` /
   `businesses()` / `business_base()` / `product_base()` / `revision()`),
   thread-local so state stays isolated per app/test thread. Production builds

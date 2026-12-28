@@ -26,6 +26,8 @@ repository = "https://github.com/otnel/lumon-desktop"
 rune = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
 # Raw windowing/host event loop for the persistent shell (same pinned Rune workspace).
 rune-window = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
+# Safe Windows AppUserModelID registration for stable taskbar grouping and pins.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "705c95710c6ed650dcb5888081542f3efbd27a1e" }
 lumon-protocol = { path = "crates/lumon-protocol" }
 fleet-protocol = { path = "fleet/crates/fleet-protocol" }
 fleet-node = { path = "fleet/crates/fleet-node" }
@@ -83,6 +85,7 @@ fleet-protocol.workspace = true
 tungstenite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+rune-notify.workspace = true
 windows.workspace = true
 windows-future.workspace = true
 keyring.workspace = true

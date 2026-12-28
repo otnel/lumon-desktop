@@ -12,6 +12,13 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 
 ### Added
 
+- **Stable taskbar pin across updates** - the desktop and `lumon-shell`
+  register the explicit Windows AppUserModelID `lat.pymeshub.desktop` before
+  creating a window, and the personal installer (`resources/windows/setup.iss`)
+  and managed MSI (`resources/windows/managed.wxs`) stamp the same ID on their
+  shortcuts. Windows now pins the stable root launcher instead of a
+  `versions/<version>/` executable, so a pinned LUMON icon keeps working after
+  updates without re-pinning.
 - **Opt-in Fleet Node database encryption** - the Fleet Node is built with
   SQLCipher; self-hosted operators configure `FLEET_DB_KEY_FILE` /
   `FLEET_DB_KEY` (with in-place plaintext migration, fail-closed wrong key,

@@ -50,6 +50,8 @@ Current version is 0.3.1; official releases are published on GitHub Releases.
   toasts, images, icons, prefs and catalog overlay; `src/catalog_cache.rs` caches the live API catalog and media.
 - `src/transition.rs`, `src/updater/` — update-only WGSL transition and signed
   GitHub Releases updater (manifest signature, SHA-256, staging, rollback).
+  `src/shell_identity.rs` registers the shared Windows AppUserModelID so
+  taskbar pins resolve to the stable root launcher, not `versions/<version>/`.
 - `src/merchant.rs`, `src/merchant_ui.rs`, `src/roles.rs`, `src/settings.rs` —
   Negocio console, shared operations primitives, role panels, Ajustes.
 - `src/agency.rs`, `src/agency_ops.rs`, `src/fleet_node/` — Courier admin
@@ -179,6 +181,12 @@ Read before changing code or UI:
   with `lumon-desktop.exe` + `fleet-node.exe`; a version that fails to confirm
   setup rolls back on next launch, and local config, SQLite DBs and sessions
   live outside versioned install dirs and must stay untouched by updates.
+  Taskbar pins must stay on the stable root launcher: the desktop and
+  `lumon-shell` register the explicit Windows AppUserModelID
+  `lat.pymeshub.desktop` before creating any window, and the personal installer
+  shortcuts (`resources/windows/setup.iss`) and managed MSI shortcut
+  (`resources/windows/managed.wxs`) stamp the same ID, so pins never target a
+  `versions/<version>/` executable.
 - **Orders, cart, chat messages and addresses** are session-local until the
   order/merchant write APIs are wired. Interactive auth uses the LUMON API
   (`api.pymeshub.lat`, `LUMON_API_URL` override); headless snapshots/scripts

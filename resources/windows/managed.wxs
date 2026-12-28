@@ -32,7 +32,9 @@
       <Component>
         <File Id="DesktopExe" Source="$(var.BinDir)\lumon-desktop.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="LUMON Desktop"
-                    WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Lumon.ico" />
+                    WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Lumon.ico">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="lat.pymeshub.desktop" />
+          </Shortcut>
         </File>
       </Component>
       <Component>

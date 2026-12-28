@@ -58,8 +58,8 @@ Source: "{#Repo}\PRIVACY.md"; DestDir: "{app}\legal"; Flags: ignoreversion
 Source: "{#Repo}\SECURITY.md"; DestDir: "{app}\legal"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\LUMON Desktop"; Filename: "{app}\lumon-desktop.exe"
-Name: "{userdesktop}\LUMON Desktop"; Filename: "{app}\lumon-desktop.exe"; Tasks: desktopicon
+Name: "{userprograms}\LUMON Desktop"; Filename: "{app}\lumon-desktop.exe"; AppUserModelID: "lat.pymeshub.desktop"
+Name: "{userdesktop}\LUMON Desktop"; Filename: "{app}\lumon-desktop.exe"; Tasks: desktopicon; AppUserModelID: "lat.pymeshub.desktop"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\pymeshub"; ValueType: string; ValueData: "URL:LUMON Desktop"

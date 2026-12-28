@@ -22,6 +22,9 @@ mod frames;
 mod runtime_proc;
 mod updater;
 
+#[path = "../../../src/shell_identity.rs"]
+mod shell_identity;
+
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -915,6 +918,7 @@ fn window_named_key(named: &WindowNamedKey) -> Option<NamedKey> {
 }
 
 fn main() {
+    shell_identity::register();
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(error) => {

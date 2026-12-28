@@ -44,7 +44,12 @@ and the managed MSI before uploading the release artifact. The managed MSI is ma
 `%ProgramFiles%\Lumon\managed.install`; `lumon-desktop.exe` detects that marker
 and disables its self-updater, updates card and protocol registration. The
 personal setup installs the stable launcher, the versioned directory expected
-by the updater and the `pymeshub` protocol handler under HKCU.
+by the updater and the `pymeshub` protocol handler under HKCU. Both installers
+stamp the Start Menu/Desktop shortcuts with the AppUserModelID
+`lat.pymeshub.desktop`, which the desktop and `lumon-shell` register on every
+launch (`src/shell_identity.rs`); Windows therefore pins the stable root
+launcher instead of a `versions/<version>/` executable, so taskbar pins survive
+self-updates.
 
 Legal attachments (staged from `dist/legal/`):
 

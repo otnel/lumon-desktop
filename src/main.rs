@@ -37,6 +37,7 @@ mod personalization;
 mod photos;
 mod roles;
 mod settings;
+mod shell_identity;
 mod shop;
 mod state;
 mod storefront;
@@ -385,6 +386,7 @@ fn main() {
     let _ = rune::set_app_icon(include_bytes!("../assets/icons/lumon-app-icon-512.png").to_vec());
 
     if !rune::is_headless() {
+        shell_identity::register();
         rune::url_schemes(["pymeshub"]);
         // Debug builds may run a second preview instance alongside another
         // installed/dev copy; release builds keep the fixed single-instance id.
