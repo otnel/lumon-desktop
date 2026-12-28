@@ -61,6 +61,14 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
 
+      - name: Put native Perl first for OpenSSL/SQLCipher
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl_dir="/c/Strawberry/perl/bin"
+          test -x "$perl_dir/perl.exe"
+          echo "$perl_dir" >> "$GITHUB_PATH"
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -202,6 +210,14 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
+
+      - name: Put native Perl first for OpenSSL/SQLCipher
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl_dir="/c/Strawberry/perl/bin"
+          test -x "$perl_dir/perl.exe"
+          echo "$perl_dir" >> "$GITHUB_PATH"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
