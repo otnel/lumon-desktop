@@ -1407,6 +1407,38 @@ mod tests {
     }
 
     #[test]
+    fn settings_personalization_toggle_and_clear_controls_work() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        open_settings_section(&mut rt, 9);
+        assert!(rt.find("settings-personalization-card").is_some());
+        assert!(!rt.state.personalization.learning_enabled);
+        press(&mut rt, "settings-personalization-toggle");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.personalization.learning_enabled);
+        let event = crate::personalization::InteractionEvent {
+            account: "cliente@lumon.cr".into(),
+            request_id: "req-1".into(),
+            product_id: "product-1".into(),
+            kind: crate::personalization::InteractionKind::View,
+            occurred_at: 100,
+        };
+        assert!(rt.state.personalization.record(event, 100));
+        press(&mut rt, "settings-personalization-clear");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.personalization.learning_enabled);
+        assert!(rt.state.personalization.events.is_empty());
+    }
+
+    #[test]
     fn settings_updates_card_renders_and_toggles_auto_check() {
         let mut rt = Runtime::new(
             State {
