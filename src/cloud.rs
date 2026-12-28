@@ -2782,27 +2782,41 @@ fn fetch_live_catalog(
     token: Option<&str>,
     tx: &Sender<CloudEvent>,
 ) -> bool {
-    let mut cards: Vec<Value> = Vec::new();
-    let mut cursor: Option<String> = None;
-    for _ in 0..20 {
-        let mut input = json!({ "limit": 50 });
-        if let Some(next) = cursor.as_deref() {
+    let mut business_pages: crate::catalog_paging::PagedWindow<Value> =
+        crate::catalog_paging::PagedWindow::new(1000);
+    let generation = business_pages.begin_generation();
+    for _ in 0..50 {
+        let mut input = json!({ "limit": crate::catalog_paging::MAX_PAGE_SIZE });
+        if let Some(next) = business_pages.next_cursor().map(str::to_string) {
             input["cursor"] = json!(next);
         }
         let Ok(page) = trpc_query_value(client, base, token, "businesses.list", Some(&input)) else {
             return false;
         };
-        if let Some(items) = page.get("items").and_then(Value::as_array) {
-            cards.extend(items.iter().cloned());
+        let paged = crate::catalog_paging::Page {
+            items: page
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+            next_cursor: page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        };
+        if business_pages
+            .apply_page(generation, paged, |card| {
+                card.get("id").and_then(Value::as_str).unwrap_or("")
+            })
+            .is_err()
+        {
+            return false;
         }
-        cursor = page
-            .get("nextCursor")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        if cursor.is_none() {
+        if business_pages.exhausted() || !business_pages.can_load_more() {
             break;
         }
     }
+    let cards: Vec<Value> = business_pages.items().cloned().collect();
     if cards.is_empty() {
         return false;
     }

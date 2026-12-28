@@ -43,10 +43,12 @@ fn ranked_picks(s: &State, affinity: &[String]) -> Vec<(usize, i32)> {
         special.insert(idx, 1);
     }
     for item in &s.cart {
-        special.insert(
-            item.product_idx,
-            i32::from(s.favorites.contains(&item.product_idx)) - 2,
-        );
+        let idx = if item.product_id.is_empty() {
+            item.product_idx
+        } else {
+            crate::catalog::product_index_by_id(&item.product_id).unwrap_or(item.product_idx)
+        };
+        special.insert(idx, i32::from(s.favorites.contains(&idx)) - 2);
     }
     let mut scored = Vec::new();
     for (pos, category) in crate::index::categories().iter().enumerate() {
