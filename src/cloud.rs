@@ -4903,6 +4903,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stale_catalog_generation_is_ignored_and_next_cursor_is_kept() {
+        let mut state = State::default();
+        state.cloud.enabled = true;
+        state.cloud.catalog_loading = true;
+        state.cloud.catalog_generation = 5;
+        state
+            .cloud
+            .tx
+            .send(CloudEvent::LiveCatalog {
+                generation: 4,
+                businesses: Vec::new(),
+                products: Vec::new(),
+                next_cursor: Some("stale-cursor".into()),
+            })
+            .unwrap();
+        let mut tx = rune::Tx::default();
+        let _ = poll(&mut state, &mut tx);
+        assert!(state.cloud.catalog_cursor.is_none());
+        assert!(state.cloud.catalog_loading, "stale response must not settle the active request");
+        state
+            .cloud
+            .tx
+            .send(CloudEvent::LiveCatalog {
+                generation: 5,
+                businesses: Vec::new(),
+                products: Vec::new(),
+                next_cursor: Some("next-cursor".into()),
+            })
+            .unwrap();
+        let _ = poll(&mut state, &mut tx);
+        assert_eq!(state.cloud.catalog_cursor.as_deref(), Some("next-cursor"));
+        assert!(!state.cloud.catalog_loading);
+    }
+
+    #[test]
     fn friendly_checkout_errors_are_actionable() {
         let wait = json!({
             "error": {
