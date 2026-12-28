@@ -70,6 +70,8 @@ mod onboarding;
 mod palette;
 #[path = "../../../src/persistence.rs"]
 mod persistence;
+#[path = "../../../src/personalization.rs"]
+mod personalization;
 #[path = "../../../src/photos.rs"]
 mod photos;
 #[path = "../../../src/roles.rs"]

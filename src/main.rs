@@ -33,6 +33,7 @@ mod notifications;
 mod onboarding;
 mod palette;
 mod persistence;
+mod personalization;
 mod photos;
 mod roles;
 mod settings;

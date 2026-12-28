@@ -122,6 +122,8 @@ pub struct State {
     /// Renderer preference for the next launch: automatic or CPU-only.
     pub renderer_mode: persistence::RendererMode,
     pub diagnostics: crate::diagnostics::Diagnostics,
+    /// Opt-in personalization consent and account-scoped learning events.
+    pub personalization: crate::personalization::PersonalizationState,
     pub(crate) next_prefs_check: Option<std::time::Instant>,
     /// Interface font family (OpenMono by default, or any bundled/installed family).
     pub font_family: String,
@@ -236,6 +238,7 @@ impl Default for State {
             reduce_motion: false,
             renderer_mode: persistence::RendererMode::Auto,
             diagnostics: Default::default(),
+            personalization: Default::default(),
             next_prefs_check: None,
             font_family: fonts::DEFAULT_FONT_FAMILY.to_string(),
             font_picker_open: false,
