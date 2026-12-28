@@ -84,8 +84,11 @@ runtime becomes live. The window, its handle and its process never change.
   lens and switches the same window/process to v2. The verified swap kept the
   Explorar tab, the "cafe" query and its 6-result filter, and the signed-in
   session. The old legacy updater is disabled inside shell-hosted runtimes;
-  update acceptance is routed to the shell (currently exercised by F5 because
-  the shell-side signed updater/manifest v2 is not implemented yet).
+  the shell announces availability with `updateAvailable`, the real app's
+  update prompt ("Reiniciar") answers `updateRequested`, and the shell runs
+  the snapshot/lens/swap sequence (`LUMON_SPIKE_UPDATE_AVAILABLE=1` or F5
+  exercises it in development). The shell-side signed updater/manifest v2
+  that will replace the environment trigger is not implemented yet.
 - **Unsafe boundary:** the spike has one documented `unsafe` call in
   `crates/lumon-shell/src/main.rs` to attach Rune to the window's raw handles.
   Production work moves that behind a safe `lumon-platform` wrapper.

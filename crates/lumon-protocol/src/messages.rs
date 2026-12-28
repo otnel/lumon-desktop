@@ -119,6 +119,9 @@ pub enum ShellMessage {
     /// Ask for a snapshot of the current UI state, answered with
     /// [`RuntimeMessage::Snapshot`] carrying the same `request_id`.
     SnapshotRequest { request_id: u64 },
+    /// The shell's updater found (or dismissed) a newer runtime. The runtime
+    /// shows or hides its update prompt; accepting it answers `UpdateRequested`.
+    UpdateAvailable { available: bool },
     /// Forwarded user input. The runtime drives its own Rune pointer/keyboard state from it.
     Input { event: InputEvent },
     /// New logical viewport size and display scale.

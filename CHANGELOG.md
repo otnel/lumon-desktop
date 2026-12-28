@@ -29,9 +29,11 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   the next runtime, restores a versioned app snapshot (navigation, search and
   draft text, cart, orders, theme, favorites, account), waits for the runtime
   to report `ready`, plays the verbatim lens and switches generations in the
-  same window while keeping the signed-in session. The legacy relaunch updater
-  is disabled inside shell-hosted runtimes; shell-side signed update staging
-  and the session vault remain follow-up work.
+  same window while keeping the signed-in session. The shell announces
+  availability (`updateAvailable`), the real app prompt accepts it
+  (`updateRequested`) and the legacy relaunch updater is disabled inside
+  shell-hosted runtimes; shell-side signed update staging and the session
+  vault remain follow-up work.
 
 ## [0.2.2] - 2026-12-27
 

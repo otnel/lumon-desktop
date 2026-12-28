@@ -276,6 +276,7 @@ mod tests {
             },
             ShellMessage::Start,
             ShellMessage::SnapshotRequest { request_id: 7 },
+            ShellMessage::UpdateAvailable { available: true },
             ShellMessage::Input {
                 event: InputEvent::PointerDown {
                     x: 120.5,

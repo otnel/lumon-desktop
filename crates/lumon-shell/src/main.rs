@@ -69,6 +69,8 @@ struct Host {
     lens_active: bool,
     swapping: bool,
     swap_requested: bool,
+    announce_update_on_ready: bool,
+    update_announced: bool,
     generation: u32,
     snapshot_seq: u64,
     auto_swap_after: Option<Duration>,
@@ -98,6 +100,9 @@ impl Host {
             lens_active: false,
             swapping: false,
             swap_requested: false,
+            announce_update_on_ready: std::env::var("LUMON_SPIKE_UPDATE_AVAILABLE")
+                .is_ok_and(|value| matches!(value.trim(), "1" | "true" | "yes")),
+            update_announced: false,
             generation: 1,
             snapshot_seq: 0,
             auto_swap_after,
@@ -405,6 +410,19 @@ impl Host {
                 continue;
             }
             match event.message {
+                RuntimeMessage::Ready => {
+                    if self.announce_update_on_ready && !self.update_announced {
+                        if let Some(active) = self.active.as_ref() {
+                            if active
+                                .send(&ShellMessage::UpdateAvailable { available: true })
+                                .is_ok()
+                            {
+                                self.update_announced = true;
+                                eprintln!("[shell] actualización disponible anunciada al runtime");
+                            }
+                        }
+                    }
+                }
                 RuntimeMessage::UpdateRequested => {
                     eprintln!("[shell] el runtime pidió actualizar");
                     self.swap_requested = true;

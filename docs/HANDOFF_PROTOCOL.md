@@ -43,6 +43,7 @@ Rune's `FrameSink` output.
 | `restore` | `snapshot: { version, payload }` | Replace UI state with a snapshot from the previous generation. |
 | `start` | — | Begin emitting frames. Sent after `resize` (fresh runtime) or after `restore` (replacement), preventing stale pre-restore frames. |
 | `snapshotRequest` | `requestId` | Ask for a state snapshot; answered by `snapshot` with the same id. |
+| `updateAvailable` | `available` | Shell's updater found (or cleared) a newer runtime; the runtime shows/hides its update prompt and answers `updateRequested` when accepted. |
 | `input` | `event` | Normalized input event (see below). |
 | `resize` | `width, height, scale` | Logical viewport in points and device pixels per point. |
 | `drain` | `requestId` | Stop accepting new work and flush; answered by `drained`. |

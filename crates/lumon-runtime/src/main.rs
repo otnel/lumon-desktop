@@ -416,6 +416,10 @@ fn handle_message(
                 });
             }
         },
+        ShellMessage::UpdateAvailable { available } => {
+            stepper.state_mut().update_available = available;
+            *dirty = true;
+        }
         ShellMessage::SnapshotRequest { request_id } => {
             let message = match snapshot::capture(stepper.state()) {
                 Ok(snapshot) => RuntimeMessage::Snapshot {
