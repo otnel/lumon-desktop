@@ -436,6 +436,7 @@ pub fn sync_catalog(state: &mut State) {
         true
     };
     state.favorites.retain_mut(remap);
+    state.migrate_favorites_to_ids();
     state.recent.retain_mut(remap);
     state.cart.retain_mut(|item| remap(&mut item.product_idx));
     if let Some(view) = state.product_view.as_mut()
@@ -2641,7 +2642,8 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
         .iter()
         .filter(|order| {
             order.items.iter().any(|item| {
-                owns_product(s, item.product_idx)
+                item.resolved_index()
+                    .is_some_and(|idx| owns_product(s, idx))
             })
         })
         .collect();
@@ -2650,8 +2652,9 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
     let mut product_totals: Vec<(String, i64, i64)> = Vec::new();
     for order in &orders {
         for item in &order.items {
-            if let Some(product) = catalog::products().get(item.product_idx)
-                && owns_product(s, item.product_idx)
+            if let Some(idx) = item.resolved_index()
+                && let Some(product) = catalog::products().get(idx)
+                && owns_product(s, idx)
             {
                 let line = item.unit_price * item.qty as i64;
                 revenue += line;

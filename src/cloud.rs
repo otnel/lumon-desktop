@@ -3744,6 +3744,7 @@ fn apply_live_catalog_remap(
         }
     };
     s.favorites.retain_mut(&mut remap);
+    s.migrate_favorites_to_ids();
     s.recent.retain_mut(&mut remap);
     s.cart.retain_mut(|item| {
         if !item.product_id.is_empty() {
@@ -5727,6 +5728,115 @@ mod tests {
 
         let without_proof = place_input(&request, None);
         assert!(without_proof.get("paymentProofId").is_none());
+    }
+
+    #[test]
+    fn live_catalog_remap_keeps_stable_favorite_cart_and_order_ids() {
+        use crate::catalog::{
+            RemoteBusinessInput, RemoteProductInput, clear_live, set_live,
+        };
+        let business = |id: &str, name: &str| RemoteBusinessInput {
+            id: id.into(),
+            name: name.into(),
+            city: "Limon".into(),
+            category: "Comercios".into(),
+            prep_minutes: 20,
+            rating: 0.0,
+            rating_count: 0,
+            address: "Limon".into(),
+            lat: 9.99,
+            lng: -83.03,
+            image_url: None,
+            is_open: Some(true),
+        };
+        let product = |business_id: &str, business: &str, id: &str, name: &str| {
+            RemoteProductInput {
+                id: id.into(),
+                business_id: business_id.into(),
+                name: name.into(),
+                description: String::new(),
+                price: 1500,
+                business: business.into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            }
+        };
+        let snapshot = || -> (usize, usize, Vec<(String, String)>) {
+            (
+                crate::catalog::business_base(),
+                crate::catalog::product_base(),
+                crate::catalog::products()
+                    .iter()
+                    .map(|p| (p.business.to_string(), p.name.to_string()))
+                    .collect(),
+            )
+        };
+        let (old_biz, old_prod, old_products) = snapshot();
+        set_live(
+            vec![business("biz-a", "Alfa"), business("biz-b", "Beta")],
+            vec![
+                product("biz-a", "Alfa", "prod-a", "Producto A"),
+                product("biz-b", "Beta", "prod-b", "Producto B"),
+            ],
+        );
+        let (new_biz, new_prod, _) = snapshot();
+        let mut state = State::default();
+        state.favorite_ids = vec!["prod-b".into()];
+        state.cart.push(crate::shop::CartItem {
+            product_idx: 1,
+            product_id: "prod-b".into(),
+            qty: 1,
+            choices: Vec::new(),
+            unit_price: 1500,
+        });
+        state.orders.push(crate::shop::PlacedOrder {
+            number: "LM-1".into(),
+            items: state.cart.clone(),
+            fulfillment: crate::shop::Fulfillment::Pickup,
+            payment: crate::shop::Payment::Cash,
+            address: String::new(),
+            payment_note: String::new(),
+            subtotal: 1500,
+            fee: 0,
+            service_fee: 0,
+            total: 1500,
+        });
+        apply_live_catalog_remap(
+            &mut state,
+            old_biz,
+            old_prod,
+            &old_products,
+            new_biz,
+            new_prod,
+        );
+        assert_eq!(state.favorite_ids, vec!["prod-b".to_string()]);
+        assert_eq!(state.favorite_indices(), vec![1]);
+        assert!(state.is_favorite(1));
+
+        // Reorder the live catalog: stable ids resolve to the new positions.
+        let (reorder_biz, reorder_prod, reorder_products) = snapshot();
+        set_live(
+            vec![business("biz-b", "Beta"), business("biz-a", "Alfa")],
+            vec![
+                product("biz-b", "Beta", "prod-b", "Producto B"),
+                product("biz-a", "Alfa", "prod-a", "Producto A"),
+            ],
+        );
+        let (swapped_biz, swapped_prod, _) = snapshot();
+        apply_live_catalog_remap(
+            &mut state,
+            reorder_biz,
+            reorder_prod,
+            &reorder_products,
+            swapped_biz,
+            swapped_prod,
+        );
+        assert_eq!(state.favorite_indices(), vec![0]);
+        assert_eq!(state.cart[0].resolved_index(), Some(0));
+        assert_eq!(state.orders[0].items[0].resolved_index(), Some(0));
+        clear_live();
     }
 
     #[test]

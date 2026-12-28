@@ -75,6 +75,9 @@ pub struct State {
     /// IDs in the currently published local slice, after the bundled products.
     pub local_product_ids: Vec<u32>,
     pub favorites: Vec<usize>,
+    /// Stable server product ids for favorites; survived catalog reloads and
+    /// resolve to current positions only when rendering or scoring.
+    pub favorite_ids: Vec<String>,
     pub active_order: Option<ActiveOrder>,
     pub photos: Option<Photos>,
     pub product_view: Option<ProductView>,
@@ -208,6 +211,7 @@ impl Default for State {
             results: Default::default(),
             local_product_ids: Vec::new(),
             favorites: Vec::new(),
+            favorite_ids: Vec::new(),
             active_order: None,
             photos: None,
             product_view: None,
@@ -287,29 +291,77 @@ impl State {
         self.photos.as_ref().is_some_and(|photos| photos.ready())
     }
 
-    /// Stable ids of server-backed favorite products. Local/offline products
-    /// keep their positional index so existing preferences stay usable.
+    /// Stable ids of favorite products. Server products use their product id;
+    /// local/offline products keep a positional token until they can be
+    /// resolved by the catalog.
     pub fn favorite_product_ids(&self) -> Vec<String> {
-        self.favorites
-            .iter()
-            .map(|&idx| {
-                crate::catalog::remote_product(idx)
-                    .map(|(id, _)| id)
-                    .unwrap_or_else(|| idx.to_string())
-            })
-            .collect()
+        let mut ids = self.favorite_ids.clone();
+        for &idx in &self.favorites {
+            let id = crate::catalog::remote_product(idx)
+                .map(|(id, _)| id)
+                .unwrap_or_else(|| idx.to_string());
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// Current catalog positions for favorites, resolving stable ids first.
+    pub fn favorite_indices(&self) -> Vec<usize> {
+        let mut indices = Vec::new();
+        for id in &self.favorite_ids {
+            if let Some(idx) = catalog::product_index_by_id(id)
+                && !indices.contains(&idx)
+            {
+                indices.push(idx);
+            }
+        }
+        let total = catalog::products().len();
+        for &idx in &self.favorites {
+            if idx < total && !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+        indices
     }
 
     /// Whether the product at `idx` is favorited, resolving its stable id
     /// first so catalog reordering does not detach favorites in memory.
     pub fn is_favorite(&self, idx: usize) -> bool {
-        if self.favorites.contains(&idx) {
-            return true;
+        if let Some((id, _)) = crate::catalog::remote_product(idx) {
+            return self.favorite_ids.iter().any(|saved| saved == &id)
+                || self.favorites.iter().any(|&saved| {
+                    crate::catalog::remote_product(saved)
+                        .is_some_and(|(saved_id, _)| saved_id == id)
+                });
         }
-        let Some((id, _)) = crate::catalog::remote_product(idx) else {
-            return false;
-        };
-        self.favorite_product_ids().iter().any(|favorite| favorite == &id)
+        self.favorites.contains(&idx)
+    }
+
+    pub fn clear_favorites(&mut self) {
+        self.favorites.clear();
+        self.favorite_ids.clear();
+    }
+
+    /// Promote positional favorites to stable ids when the current catalog
+    /// knows their server product id.
+    pub fn migrate_favorites_to_ids(&mut self) {
+        if self.favorites.is_empty() {
+            return;
+        }
+        let mut retained = Vec::with_capacity(self.favorites.len());
+        for idx in self.favorites.drain(..) {
+            match crate::catalog::remote_product(idx) {
+                Some((id, _)) if !id.is_empty() => {
+                    if !self.favorite_ids.contains(&id) {
+                        self.favorite_ids.push(id);
+                    }
+                }
+                _ => retained.push(idx),
+            }
+        }
+        self.favorites = retained;
     }
 
     /// Explicit consent action for Ajustes: enables personalized learning.
@@ -326,14 +378,32 @@ impl State {
     /// Toggles a favorite by stable product id (falling back to position for
     /// local/offline products). Returns true when the product ends favorited.
     pub fn toggle_favorite(&mut self, idx: usize) -> bool {
-        let stable_id = crate::catalog::remote_product(idx).map(|(id, _)| id);
-        let existing = self.favorites.iter().position(|saved| {
-            *saved == idx
-                || stable_id.as_deref().is_some_and(|id| {
-                    crate::catalog::remote_product(*saved).is_some_and(|(saved_id, _)| saved_id == id)
-                })
-        });
-        if let Some(pos) = existing {
+        let stable_id = crate::catalog::remote_product(idx)
+            .map(|(id, _)| id)
+            .filter(|id| !id.is_empty());
+        if let Some(id) = stable_id {
+            let id_pos = self.favorite_ids.iter().position(|saved| saved == &id);
+            let legacy_pos = self.favorites.iter().position(|&saved| {
+                crate::catalog::remote_product(saved).is_some_and(|(saved_id, _)| saved_id == id)
+            });
+            if id_pos.is_some() || legacy_pos.is_some() {
+                if let Some(pos) = id_pos {
+                    self.favorite_ids.remove(pos);
+                }
+                if let Some(pos) = legacy_pos {
+                    self.favorites.remove(pos);
+                }
+                false
+            } else {
+                self.favorite_ids.push(id);
+                crate::cloud::record_personalization_feedback(
+                    self,
+                    idx,
+                    crate::personalization::InteractionKind::Favorite,
+                );
+                true
+            }
+        } else if let Some(pos) = self.favorites.iter().position(|saved| *saved == idx) {
             self.favorites.remove(pos);
             false
         } else {

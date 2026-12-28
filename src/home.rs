@@ -1302,8 +1302,7 @@ pub fn favorites_panel(s: &State, t: &Tokens, width: f32) -> El {
     if catalog::products().is_empty() || catalog::businesses().is_empty() {
         return panel_shell("panel-left", t).child(catalog_wait_panel(s, t));
     }
-    let total = catalog::products().len();
-    let favs: std::rc::Rc<[usize]> = s.favorites.iter().copied().filter(|&i| i < total).collect();
+    let favs: std::rc::Rc<[usize]> = s.favorite_indices().into();
     let count = match favs.len() {
         1 => "1 favorito".to_string(),
         n => format!("{n} favoritos"),
@@ -1355,7 +1354,7 @@ pub fn favorites_panel(s: &State, t: &Tokens, width: f32) -> El {
                                     .hover_fill(t.control_strong)
                                     .press(t.press)
                                     .on_press(|state: &mut State, tx: &mut rune::Tx| {
-                                        state.favorites.clear();
+                                        state.clear_favorites();
                                         toasts::push(
                                             state,
                                             tx,

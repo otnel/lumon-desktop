@@ -626,7 +626,7 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.cart.clear();
     state.orders.clear();
     state.order_seq = 0;
-    state.favorites.clear();
+    state.clear_favorites();
     state.personalization.clear(None);
     state.personalization.set_learning(false);
     state.recent.clear();

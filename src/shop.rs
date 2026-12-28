@@ -169,6 +169,17 @@ pub struct CartItem {
     pub unit_price: i64,
 }
 
+impl CartItem {
+    /// Resolves the current catalog position by stable product id when known;
+    /// historical rows without an id keep their validated positional index.
+    pub fn resolved_index(&self) -> Option<usize> {
+        if !self.product_id.is_empty() {
+            return catalog::product_index_by_id(&self.product_id);
+        }
+        (self.product_idx < catalog::products().len()).then_some(self.product_idx)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PlacedOrder {
     pub number: String,
@@ -294,7 +305,7 @@ pub fn remote_order_items(s: &State) -> Vec<RemoteOrderItem> {
         .iter()
         .filter_map(|item| {
             let items = catalog::products();
-            let product = items.get(item.product_idx)?;
+            let product = items.get(item.resolved_index()?)?;
             Some(RemoteOrderItem {
                 product_name: product.name.to_string(),
                 business_name: product.business.to_string(),
@@ -441,7 +452,10 @@ fn business_index(name: &str) -> Option<usize> {
 fn order_business_names(items: &[CartItem]) -> Vec<String> {
     let mut names: Vec<String> = items
         .iter()
-        .filter_map(|i| catalog::products().get(i.product_idx).map(|p| p.business.clone()))
+        .filter_map(|item| {
+            item.resolved_index()
+                .and_then(|idx| catalog::products().get(idx).map(|p| p.business.clone()))
+        })
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -1535,8 +1549,11 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
             .gap(10.0)
             .pb(6.0);
         for (idx, item) in s.cart.iter().enumerate() {
-            let product = &catalog::products()[item.product_idx];
-            let photo = s.photos.as_ref().and_then(|p| p.product(item.product_idx));
+            let Some(product_idx) = item.resolved_index() else {
+                continue;
+            };
+            let product = &catalog::products()[product_idx];
+            let photo = s.photos.as_ref().and_then(|p| p.product(product_idx));
             let choices = item
                 .choices
                 .iter()
@@ -2528,7 +2545,10 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         if idx > 0 {
             items = items.child(el().w_full().h(1.0).fill(t.panel_border));
         }
-        let product = &catalog::products()[item.product_idx];
+        let Some(product_idx) = item.resolved_index() else {
+            continue;
+        };
+        let product = &catalog::products()[product_idx];
         let choices = item
             .choices
             .iter()
@@ -3109,7 +3129,10 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
             let count: u32 = order.items.iter().map(|i| i.qty).sum();
             let mut names = col().key("order-names").gap(3.0);
             for item in order.items.iter().take(3) {
-                let name = catalog::products().get(item.product_idx).map_or_else(|| "Producto no disponible".to_owned(), |p| p.name.clone());
+                let name = item
+                    .resolved_index()
+                    .and_then(|idx| catalog::products().get(idx).map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Producto no disponible".to_owned());
                 names = names.child(
                     text(format!("{} × {}", item.qty, name))
                         .font(theme::BODY)
@@ -3124,8 +3147,17 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                         .color(t.text_secondary),
                 );
             }
-            let can_reorder = order.items.iter().all(|i| i.product_idx < catalog::products().len());
-            let reorder_items = order.items.clone();
+            let reorder_items: Vec<CartItem> = order
+                .items
+                .iter()
+                .filter_map(|item| {
+                    let idx = item.resolved_index()?;
+                    let mut item = item.clone();
+                    item.product_idx = idx;
+                    Some(item)
+                })
+                .collect();
+            let can_reorder = reorder_items.len() == order.items.len();
             let reorder_number = order.number.clone();
             let reorder_total = order.total;
             let reorder = control(

@@ -193,17 +193,30 @@ pub fn encode(s: &State) -> String {
         Appearance::Dark => "dark",
     };
     let seen = !s.onboarding;
-    let favorites = s
-        .favorites
-        .iter()
-        .filter_map(|&idx| match idx.checked_sub(catalog::product_base()) {
+    let mut favorite_tokens: Vec<String> = Vec::new();
+    for id in &s.favorite_ids {
+        if id.is_empty() {
+            continue;
+        }
+        let token = format!("product:{id}");
+        if !favorite_tokens.contains(&token) {
+            favorite_tokens.push(token);
+        }
+    }
+    for &idx in &s.favorites {
+        let token = match idx.checked_sub(catalog::product_base()) {
             None => catalog::remote_product(idx)
                 .map(|(id, _)| format!("product:{id}"))
                 .or_else(|| Some(idx.to_string())),
             Some(i) => s.local_product_ids.get(i).map(|id| format!("local:{id}")),
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+        };
+        if let Some(token) = token
+            && !favorite_tokens.contains(&token)
+        {
+            favorite_tokens.push(token);
+        }
+    }
+    let favorites = favorite_tokens.join(",");
 
     let mut out = String::new();
     out.push_str(&format!("theme_style={style}\n"));
@@ -1054,24 +1067,37 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
     // The favorites line can precede the local catalog records in older files.
     if let Some(saved) = saved_favorites {
         state.favorites.clear();
+        state.favorite_ids.clear();
+        let mut count = 0usize;
         for token in saved.split(',').map(str::trim) {
-            let idx = if let Some(raw) = token.strip_prefix("local:") {
-                let Ok(id) = raw.parse::<u32>() else { continue };
-                let Some(pos) = state.local_product_ids.iter().position(|&v| v == id) else { continue };
-                catalog::product_base() + pos
-            } else if let Some(raw) = token.strip_prefix("product:") {
-                let Some(idx) = catalog::product_index_by_id(raw) else { continue };
-                idx
+            if let Some(raw) = token.strip_prefix("product:") {
+                if raw.is_empty() || raw.len() > 128 {
+                    continue;
+                }
+                if !state.favorite_ids.iter().any(|id| id == raw) {
+                    state.favorite_ids.push(raw.to_string());
+                    count += 1;
+                }
             } else {
-                // Legacy numeric positional references from older prefs files.
-                let Ok(idx) = token.parse::<usize>() else { continue };
-                idx
-            };
-            if idx < catalog::products().len() && !state.favorites.contains(&idx) {
-                state.favorites.push(idx);
-                if state.favorites.len() == 64 { break; }
+                let idx = if let Some(raw) = token.strip_prefix("local:") {
+                    let Ok(id) = raw.parse::<u32>() else { continue };
+                    let Some(pos) = state.local_product_ids.iter().position(|&v| v == id) else { continue };
+                    catalog::product_base() + pos
+                } else {
+                    // Legacy numeric positional references from older prefs files.
+                    let Ok(idx) = token.parse::<usize>() else { continue };
+                    idx
+                };
+                if idx < catalog::products().len() && !state.favorites.contains(&idx) {
+                    state.favorites.push(idx);
+                    count += 1;
+                }
+            }
+            if count == 64 {
+                break;
             }
         }
+        state.migrate_favorites_to_ids();
     }
 }
 
@@ -1206,15 +1232,62 @@ mod tests {
     }
 
     #[test]
-    fn stable_product_favorite_tokens_ignore_unknown_ids_and_keep_legacy_indices() {
+    fn stable_product_favorite_tokens_keep_unknown_ids_and_legacy_indices() {
         let mut state = State::default();
         apply_text(
             &mut state,
             "favorites=product:missing-product,3,product:,2\n",
         );
         assert_eq!(state.favorites, vec![3, 2]);
-        // Encoding without a live server catalog keeps legacy positions usable.
-        assert!(encode(&state).contains("favorites=3,2"));
+        assert_eq!(state.favorite_ids, vec!["missing-product".to_string()]);
+        assert!(encode(&state).contains("favorites=product:missing-product,3,2"));
+    }
+
+    #[test]
+    fn product_id_favorites_resolve_and_round_trip_with_live_catalog() {
+        use crate::catalog::{RemoteBusinessInput, RemoteProductInput, clear_live, set_live};
+        set_live(
+            vec![RemoteBusinessInput {
+                id: "biz-coffee".into(),
+                name: "Cafe Central".into(),
+                city: "Limon".into(),
+                category: "Comercios".into(),
+                prep_minutes: 15,
+                rating: 4.5,
+                rating_count: 3,
+                address: "Limon".into(),
+                lat: 9.99,
+                lng: -83.03,
+                image_url: None,
+                is_open: Some(true),
+            }],
+            vec![RemoteProductInput {
+                id: "prod-coffee".into(),
+                business_id: "biz-coffee".into(),
+                name: "Cafe Negro".into(),
+                description: String::new(),
+                price: 2500,
+                business: "Cafe Central".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            }],
+        );
+        let mut state = State::default();
+        assert!(state.toggle_favorite(0));
+        assert!(state.favorites.is_empty(), "server favorite lives in stable ids");
+        assert_eq!(state.favorite_ids, vec!["prod-coffee".to_string()]);
+        let encoded = encode(&state);
+        assert!(encoded.contains("favorites=product:prod-coffee"));
+
+        let mut loaded = State::default();
+        apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.favorite_ids, vec!["prod-coffee".to_string()]);
+        assert_eq!(loaded.favorite_indices(), vec![0]);
+        assert!(loaded.is_favorite(0));
+        assert_eq!(loaded.favorite_product_ids(), vec!["prod-coffee".to_string()]);
+        clear_live();
     }
 
     #[test]

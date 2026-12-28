@@ -65,7 +65,7 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             state.explore_distance = 0;
             state.location_draft = Default::default();
             state.sort = 0;
-            state.favorites.clear();
+            state.clear_favorites();
             state.business_view = None;
             state.chat_collapsed = false;
             state.onboarding = false;
@@ -83,7 +83,7 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
         }
         Reset::Session => {
             state.cart.clear();
-            state.favorites.clear();
+            state.clear_favorites();
             state.orders.clear();
             state.recent.clear();
             crate::explore::clear_browsing_session(state);
@@ -1995,6 +1995,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.user_location.is_some()
         || s.sort != 0
         || !s.favorites.is_empty()
+        || !s.favorite_ids.is_empty()
         || s.onboarding
         || !s.merchant.products.is_empty()
         || !s.merchant.local_businesses.is_empty()
@@ -2015,6 +2016,7 @@ fn session_card(s: &State, t: &Tokens) -> El {
         || s.agency.next_audit_id > 1;
     let session_dirty = !s.cart.is_empty()
         || !s.favorites.is_empty()
+        || !s.favorite_ids.is_empty()
         || !s.orders.is_empty()
         || !s.recent.is_empty()
         || !s.recent_searches.is_empty()

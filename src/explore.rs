@@ -118,7 +118,7 @@ impl<T> Cached<T> {
             price: s.explore_price,
             distance: s.explore_distance,
             origin: location::user_point(s),
-            favorites: s.only_favorites.then(|| s.favorites.clone()),
+            favorites: s.only_favorites.then(|| s.favorite_indices()),
             cloud_search,
         };
         self.get_by(key, compute)
@@ -311,7 +311,7 @@ fn collect_results(s: &State) -> Matches {
 
     let favorites = s
         .only_favorites
-        .then(|| s.favorites.iter().copied().collect::<HashSet<_>>());
+        .then(|| s.favorite_indices().into_iter().collect::<HashSet<_>>());
     let mut visible: Vec<(usize, f32)> = Vec::new();
     for idx in candidates {
         let Some(product) = products.get(idx) else {
@@ -1496,7 +1496,7 @@ impl DiscoveryView {
                 "Quita los filtros y conserva la búsqueda.",
                 format!("Ver {}", product_count_label(matches.query_count)),
             )
-        } else if s.only_favorites && s.favorites.is_empty() && s.search.text.trim().is_empty() {
+        } else if s.only_favorites && s.favorite_indices().is_empty() && s.search.text.trim().is_empty() {
             (
                 &HEART_ICON,
                 "Sin favoritos todavía",

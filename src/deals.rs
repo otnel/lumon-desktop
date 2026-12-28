@@ -35,23 +35,25 @@ fn product_count_label(count: usize) -> String {
     }
 }
 
-fn item_product_idx(item: &crate::shop::CartItem) -> usize {
-    if item.product_id.is_empty() {
-        item.product_idx
-    } else {
-        crate::catalog::product_index_by_id(&item.product_id).unwrap_or(item.product_idx)
-    }
-}
 fn ranked_picks(s: &State, affinity: &[String]) -> Vec<(usize, i32)> {
     // Within a category all ordinary items have equal weight. Only its
-    // first six can win a tie. Score favorites and cart items separately.
+    // first six can win a tie. Score favorites, cart items and server
+    // recommendations separately, all resolved through stable product ids.
+    let favorites = s.favorite_indices();
     let mut special = std::collections::HashMap::<usize, i32>::new();
-    for &idx in &s.favorites {
+    for &idx in &favorites {
         special.insert(idx, 1);
     }
     for item in &s.cart {
-        let idx = item_product_idx(item);
-        special.insert(idx, i32::from(s.favorites.contains(&idx)) - 2);
+        let Some(idx) = item.resolved_index() else {
+            continue;
+        };
+        special.insert(idx, i32::from(favorites.contains(&idx)) - 2);
+    }
+    for id in &s.cloud.recommendations {
+        if let Some(idx) = catalog::product_index_by_id(id) {
+            special.entry(idx).and_modify(|score| *score += 1).or_insert(1);
+        }
     }
     let mut scored = Vec::new();
     for (pos, category) in crate::index::categories().iter().enumerate() {
@@ -100,8 +102,8 @@ fn indexed_picks_match_full_ranking() {
     let products = catalog::products();
     for favorites in [vec![], vec![0, 42, products.len() - 1], (0..30).collect()] {
         state.favorites = favorites;
-        let mut affinity: Vec<_> = state
-            .favorites
+        let favorite_indices = state.favorite_indices();
+        let mut affinity: Vec<_> = favorite_indices
             .iter()
             .map(|&i| products[i].category.clone())
             .collect();
@@ -120,8 +122,8 @@ fn indexed_picks_match_full_ranking() {
                             .any(|c| c.name == product.category),
                     )
                 };
-                let score = base + i32::from(state.favorites.contains(&i))
-                    - 2 * i32::from(state.cart.iter().any(|line| line.product_idx == i));
+                let score = base + i32::from(favorite_indices.contains(&i))
+                    - 2 * i32::from(state.cart.iter().any(|line| line.resolved_index() == Some(i)));
                 (i, score)
             })
             .collect();
@@ -129,6 +131,79 @@ fn indexed_picks_match_full_ranking() {
         full.truncate(MAX_PICKS);
         assert_eq!(ranked_picks(&state, &affinity), full);
     }
+}
+
+#[test]
+fn picks_resolve_favorite_and_recommendation_product_ids() {
+    use crate::catalog::{
+        RemoteBusinessInput, RemoteProductInput, clear_live, set_live,
+    };
+    set_live(
+        vec![RemoteBusinessInput {
+            id: "biz-deals".into(),
+            name: "Deals".into(),
+            city: "Limon".into(),
+            category: "Comercios".into(),
+            prep_minutes: 15,
+            rating: 4.0,
+            rating_count: 2,
+            address: "Limon".into(),
+            lat: 9.99,
+            lng: -83.03,
+            image_url: None,
+            is_open: Some(true),
+        }],
+        vec![
+            RemoteProductInput {
+                id: "prod-a".into(),
+                business_id: "biz-deals".into(),
+                name: "Producto A".into(),
+                description: String::new(),
+                price: 1000,
+                business: "Deals".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            },
+            RemoteProductInput {
+                id: "prod-b".into(),
+                business_id: "biz-deals".into(),
+                name: "Producto B".into(),
+                description: String::new(),
+                price: 1200,
+                business: "Deals".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            },
+            RemoteProductInput {
+                id: "prod-c".into(),
+                business_id: "biz-deals".into(),
+                name: "Producto C".into(),
+                description: String::new(),
+                price: 1400,
+                business: "Deals".into(),
+                category: "Comercios".into(),
+                sector: "Comercios".into(),
+                options: Vec::new(),
+                image_url: None,
+            },
+        ],
+    );
+    let mut state = State::default();
+    state.favorite_ids = vec!["prod-b".into()];
+    state.cloud.recommendations = vec!["prod-c".into()];
+    assert!(state.is_favorite(1));
+    assert_eq!(state.favorite_indices(), vec![1]);
+    let scored = ranked_picks(&state, &[]);
+    let b = scored.iter().position(|(idx, _)| *idx == 1);
+    let c = scored.iter().position(|(idx, _)| *idx == 2);
+    assert!(b.is_some(), "favorite id resolved in picks");
+    assert!(c.is_some(), "recommended id resolved in picks");
+    assert!(b < c, "favorite keeps its boost over a plain recommendation");
+    clear_live();
 }
 
 fn offer_business_idx(s: &State, offer: &crate::cloud::DiscoveryOffer) -> Option<usize> {
@@ -303,8 +378,8 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     // Affinity set: categories of favorite products and ordered products.
     let mut affinity: Vec<String> = Vec::new();
     let mut has_favorites = false;
-    for idx in &s.favorites {
-        if let Some(product) = catalog::products().get(*idx) {
+    for idx in s.favorite_indices() {
+        if let Some(product) = catalog::products().get(idx) {
             has_favorites = true;
             affinity.push(product.category.clone());
         }
@@ -312,7 +387,10 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     let mut has_orders = false;
     for order in &s.orders {
         for item in &order.items {
-            if let Some(product) = catalog::products().get(item_product_idx(item)) {
+            let Some(idx) = item.resolved_index() else {
+                continue;
+            };
+            if let Some(product) = catalog::products().get(idx) {
                 has_orders = true;
                 affinity.push(product.category.clone());
             }
@@ -642,7 +720,9 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     let mut items: Vec<usize> = Vec::new();
     for order in &s.orders {
         for item in &order.items {
-            let idx = item_product_idx(item);
+            let Some(idx) = item.resolved_index() else {
+                continue;
+            };
             if catalog::products().get(idx).is_some() && !items.contains(&idx) {
                 items.push(idx);
                 if items.len() == MAX_REORDER {
