@@ -178,8 +178,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test -s dist/Lumon-Setup-x64.exe
+          test -s dist/Lumon-x64.msi
           gh release create "$GITHUB_REF_NAME" \
             dist/lumon-desktop.exe \
+            dist/Lumon-Setup-x64.exe \
+            dist/Lumon-x64.msi \
             dist/fleet-node.exe \
             dist/update/manifest.json \
             dist/update/manifest.sig \

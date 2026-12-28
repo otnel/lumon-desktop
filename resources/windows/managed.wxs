@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="LUMON Desktop" Manufacturer="LUMON" Version="$(Version)"
+  <Package Name="LUMON Desktop" Manufacturer="LUMON" Version="$(var.Version)"
            Language="3082" Codepage="1252" Scope="perMachine" InstallerVersion="500"
            UpgradeCode="7E166679-62B5-41B6-ACD9-E4C5F850D0F8">
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="Ya hay una versión más reciente de LUMON Desktop." />
     <MediaTemplate EmbedCab="yes" />
-    <Icon Id="Lumon.ico" SourceFile="$(IconPath)" />
+    <Icon Id="Lumon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="Lumon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/otnel/lumon-desktop" />
     <Property Id="PERSONALINSTALL">
@@ -30,16 +30,16 @@
     </Feature>
     <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
       <Component>
-        <File Id="DesktopExe" Source="$(BinDir)\lumon-desktop.exe" KeyPath="yes">
+        <File Id="DesktopExe" Source="$(var.BinDir)\lumon-desktop.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="LUMON Desktop"
                     WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Lumon.ico" />
         </File>
       </Component>
       <Component>
-        <File Id="FleetNode" Source="$(BinDir)\fleet-node.exe" />
+        <File Id="FleetNode" Source="$(var.BinDir)\fleet-node.exe" />
       </Component>
       <Component>
-        <File Id="ManagedMarker" Source="$(WorkDir)\managed.install" />
+        <File Id="ManagedMarker" Source="$(var.WorkDir)\managed.install" />
       </Component>
       <Component Id="Protocol" Guid="65221754-C703-4220-9093-2764C679E627">
         <RegistryKey Root="HKLM" Key="Software\Classes\pymeshub">
@@ -52,12 +52,12 @@
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="Notices" Directory="Legal">
-      <Component><File Source="$(Repo)\LICENSE" /></Component>
-      <Component><File Source="$(Repo)\NOTICE.md" /></Component>
-      <Component><File Source="$(Repo)\ACKNOWLEDGEMENTS.md" /></Component>
-      <Component><File Source="$(Repo)\THIRD_PARTY_NOTICES.md" /></Component>
-      <Component><File Source="$(Repo)\PRIVACY.md" /></Component>
-      <Component><File Source="$(Repo)\SECURITY.md" /></Component>
+      <Component><File Source="$(var.Repo)\LICENSE" /></Component>
+      <Component><File Source="$(var.Repo)\NOTICE.md" /></Component>
+      <Component><File Source="$(var.Repo)\ACKNOWLEDGEMENTS.md" /></Component>
+      <Component><File Source="$(var.Repo)\THIRD_PARTY_NOTICES.md" /></Component>
+      <Component><File Source="$(var.Repo)\PRIVACY.md" /></Component>
+      <Component><File Source="$(var.Repo)\SECURITY.md" /></Component>
     </ComponentGroup>
   </Package>
 </Wix>

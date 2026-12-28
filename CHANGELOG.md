@@ -12,6 +12,18 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 
 ### Added
 
+- **Premium discovery and performance groundwork** - promotion cards from
+  `catalog.promotionDiscovery` now load and render in commercial discovery
+  surfaces; catalog storage uses `Arc`-backed owned records with stable
+  business/product IDs in cache and index; Ajustes → Rendimiento exposes live
+  resource measurements; the update lens no longer captures full-window
+  textures outside updates; Windows installers include
+  `resources/windows/setup.iss` (Inno Setup) and `managed.wxs` (WiX) built by
+  pinned CI toolchains via `scripts/build_installers.ps1`.
+
+
+### Added
+
 - **Native hot-swap Phase 1 spike** - new workspace crates `lumon-protocol`,
   `lumon-shell` and `lumon-runtime` validate a persistent native Rust shell
   (window owned for the full process lifetime, Rune attached through

@@ -20,9 +20,20 @@ The workflow's `Publish GitHub Release` step currently attaches:
 Update assets:
 
 - `lumon-desktop.exe`
+- `Lumon-Setup-x64.exe` (personal install with the signed updater)
+- `Lumon-x64.msi` (machine-wide managed install; self-updater disabled)
 - `fleet-node.exe`
 - `manifest.json`
 - `manifest.sig`
+
+The Windows CI job builds `Lumon-Setup-x64.exe` with pinned Inno Setup 6.4.3
+from `resources/windows/setup.iss` and `Lumon-x64.msi` with pinned WiX 5.0.2
+from `resources/windows/managed.wxs` via `scripts/build_installers.ps1` after
+staging the verified release executables. The managed MSI is marked by
+`%ProgramFiles%\Lumon\managed.install`; `lumon-desktop.exe` detects that marker
+and disables its self-updater, updates card and protocol registration. The
+personal setup installs the stable launcher, the versioned directory expected
+by the updater and the `pymeshub` protocol handler under HKCU.
 
 Legal attachments (staged from `dist/legal/`):
 

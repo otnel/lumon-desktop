@@ -84,6 +84,14 @@ jobs:
           LUMON_FLEET_NODE_BIN: target/release/fleet-node.exe
         run: cargo build --release --locked --features bundled-sidecar
 
+      - name: Install pinned Windows installer toolchains
+        shell: pwsh
+        run: |
+          choco install innosetup --version=6.4.3 --no-progress -y
+          dotnet tool install --global wix --version 5.0.2
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) { throw 'ISCC not found' }
+          if (-not (Test-Path "$env:USERPROFILE\.dotnet\tools\wix.exe")) { throw 'WiX tool not found' }
+
       - name: Stage release artifacts for tag reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
@@ -99,6 +107,20 @@ jobs:
             fi
             cp "$doc" "dist/legal/$doc"
           done
+
+      - name: Build signed-update-ready Windows installers
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          & pwsh scripts/build_installers.ps1 `
+            -Version $version `
+            -BinDir dist `
+            -OutDir dist `
+            -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
+            -Wix "$env:USERPROFILE\.dotnet\tools\wix.exe"
+          if (-not (Test-Path dist/Lumon-Setup-x64.exe)) { throw 'Lumon-Setup-x64.exe missing' }
+          if (-not (Test-Path dist/Lumon-x64.msi)) { throw 'Lumon-x64.msi missing' }
 
       - name: Upload release artifact for tag reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
