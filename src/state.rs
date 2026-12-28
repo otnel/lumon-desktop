@@ -281,6 +281,31 @@ impl State {
         self.photos.as_ref().is_some_and(|photos| photos.ready())
     }
 
+    /// Stable ids of server-backed favorite products. Local/offline products
+    /// keep their positional index so existing preferences stay usable.
+    pub fn favorite_product_ids(&self) -> Vec<String> {
+        self.favorites
+            .iter()
+            .map(|&idx| {
+                crate::catalog::remote_product(idx)
+                    .map(|(id, _)| id)
+                    .unwrap_or_else(|| idx.to_string())
+            })
+            .collect()
+    }
+
+    /// Whether the product at `idx` is favorited, resolving its stable id
+    /// first so catalog reordering does not detach favorites in memory.
+    pub fn is_favorite(&self, idx: usize) -> bool {
+        if self.favorites.contains(&idx) {
+            return true;
+        }
+        let Some((id, _)) = crate::catalog::remote_product(idx) else {
+            return false;
+        };
+        self.favorite_product_ids().iter().any(|favorite| favorite == &id)
+    }
+
     /// Opens the product window and records the product in Recientes.
     pub fn open_product(&mut self, idx: usize) {
         if idx < catalog::products().len() {
