@@ -2919,11 +2919,33 @@ fn fetch_live_catalog(
                 )
                 .ok()
             });
+            let mut product_pages: crate::catalog_paging::PagedWindow<Value> =
+                crate::catalog_paging::PagedWindow::new(1000);
+            let product_generation = product_pages.begin_generation();
             let mut rounds = 0;
             while let Some(current) = page {
-                let next = collect_live_product_page(&current, business, base, &mut seeds, &mut urls);
+                let next = current
+                    .get("nextCursor")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let paged = crate::catalog_paging::Page {
+                    items: current
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                    next_cursor: next.clone(),
+                };
+                if product_pages
+                    .apply_page(product_generation, paged, |item| {
+                        item.get("id").and_then(Value::as_str).unwrap_or("")
+                    })
+                    .is_err()
+                {
+                    break;
+                }
                 rounds += 1;
-                if rounds > 20 {
+                if rounds > 20 || product_pages.exhausted() || !product_pages.can_load_more() {
                     break;
                 }
                 page = next.and_then(|cursor| {
@@ -2934,7 +2956,7 @@ fn fetch_live_catalog(
                         "products.list",
                         Some(&json!({
                             "businessId": business.id,
-                            "limit": 50,
+                            "limit": crate::catalog_paging::MAX_PAGE_SIZE,
                             "sort": "newest",
                             "sortDirection": "desc",
                             "cursor": cursor,
@@ -2943,6 +2965,10 @@ fn fetch_live_catalog(
                     .ok()
                 });
             }
+            let collected = json!({
+                "items": product_pages.items().cloned().collect::<Vec<_>>(),
+            });
+            collect_live_product_page(&collected, business, base, &mut seeds, &mut urls);
         }
     }
 
