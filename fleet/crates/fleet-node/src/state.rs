@@ -4,7 +4,7 @@ use fleet_protocol::tokens::unix_millis;
 use fleet_protocol::types::FleetEvent;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{broadcast, Semaphore};
+use tokio::sync::{broadcast, Notify, Semaphore};
 use tokio::task::JoinError;
 
 use crate::auth::IssuerKeys;
@@ -59,6 +59,8 @@ pub struct AppState {
     pub live: LiveHub,
     /// Bounded concurrent admin WebSocket connections.
     pub live_permits: Arc<Semaphore>,
+    /// Graceful shutdown trigger used by the admin maintenance endpoint.
+    pub shutdown: Arc<Notify>,
     pub started_at: Instant,
 }
 
@@ -89,6 +91,7 @@ impl AppState {
             keys: Arc::new(keys),
             live,
             live_permits: permits,
+            shutdown: Arc::new(Notify::new()),
             started_at: Instant::now(),
         })
     }

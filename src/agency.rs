@@ -136,6 +136,10 @@ pub struct AgencyState {
     pub admin_check_pending: bool,
     pub admin_check_ok: Option<bool>,
     pub admin_check_at: Option<i64>,
+    /// Session-only database protection action state.
+    pub admin_security_pending: bool,
+    pub admin_security_error: Option<String>,
+    pub admin_security_key_missing: bool,
     /// Session-only manual map view. `None` follows the live auto-fit.
     pub map_center: Option<(f32, f32)>,
     pub map_zoom: Option<u8>,
@@ -183,6 +187,9 @@ impl Default for AgencyState {
             admin_check_pending: false,
             admin_check_ok: None,
             admin_check_at: None,
+            admin_security_pending: false,
+            admin_security_error: None,
+            admin_security_key_missing: false,
             map_center: None,
             map_zoom: None,
             map_drag_start: None,
@@ -201,6 +208,10 @@ pub fn bind_owner(state: &mut State, email: &str) {
     let previous_owner = state.agency.owner.is_some();
     let mut fresh = AgencyState::default();
     fresh.owner = Some(email.to_string());
+    // Local database protection state is machine-level, not account data.
+    fresh.admin_security_pending = state.agency.admin_security_pending;
+    fresh.admin_security_error = state.agency.admin_security_error.clone();
+    fresh.admin_security_key_missing = state.agency.admin_security_key_missing;
     if !previous_owner && state.agency.owner.is_none() {
         // Loaded agency without an owner tag (legacy local file): keep its
         // roster but claim ownership for this account.
@@ -241,6 +252,9 @@ pub fn bind_owner(state: &mut State, email: &str) {
             admin_check_pending: false,
             admin_check_ok: None,
             admin_check_at: None,
+            admin_security_pending: state.agency.admin_security_pending,
+            admin_security_error: state.agency.admin_security_error.clone(),
+            admin_security_key_missing: state.agency.admin_security_key_missing,
             map_center: None,
             map_zoom: None,
             map_drag_start: None,

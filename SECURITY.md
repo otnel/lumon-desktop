@@ -136,6 +136,13 @@ to another API, web origin, Fleet node or install root.
   token are stored in `fleet-node.json` under the user configuration directory,
   which is protected with user-profile permissions (0600 on Unix). Tokens
   supplied through the environment for a remote node remain in memory.
+- Database encryption is opt-in. In the managed desktop node, **Administración
+  → Protección de datos** generates a random 256-bit key, stores it in Windows
+  Credential Manager (`lat.pymeshub.desktop` / `fleet-db-key`), restarts the
+  sidecar with the key over stdin (`FLEET_DB_KEY_STDIN`, never in
+  `fleet-node.json`, environment variables, arguments or logs) and lets the
+  node encrypt an existing plaintext database in place. Self-hosted nodes use
+  `FLEET_DB_KEY_FILE` (recommended) or `FLEET_DB_KEY`.
 - Admin authentication is a single bearer secret, **not** multi-user RBAC. The
   role preview in the Administration view is session-only UI state, not an
   authentication boundary, an OS security boundary, or a substitute for
@@ -144,10 +151,27 @@ to another API, web origin, Fleet node or install root.
   behind an HTTPS reverse proxy that sets an authoritative public origin. Never
   rely on `X-Forwarded-*` headers, loopback peer addresses, or a tunnel hostname
   for authorization.
-- SQLite, WAL/SHM files, and backups are not encrypted by the Node. Protect them
-  with OS permissions, a separate service account where possible, and volume
-  encryption. Keep the database on local disk; WAL mode is not safe on network
-  filesystems.
+- Database encryption (`rusqlite` with SQLCipher + vendored OpenSSL) is
+  **opt-in**; the managed desktop exposes it as a one-click action. Without a
+  key the node runs plaintext SQLite, logs a startup warning, and restricts
+  database files to 0600 on Unix; keep the database on local disk (WAL mode is
+  not safe on network filesystems).
+- With a key configured the node applies `PRAGMA key` to every connection,
+  requires SQLCipher support, fails closed on a missing or wrong key (never
+  recreating or deleting the database), and migrates a plaintext database in
+  place through `sqlcipher_export()` into an atomically renamed encrypted file
+  (the original is left intact on failure, no plaintext backup is kept).
+- Losing the key makes the encrypted database unrecoverable. Backups use
+  SQLite's backup API (`fleet backup`, WAL-safe) and keep the source
+  encryption; store the key separately from the backup. `fleet decrypt` and the
+  sidecar maintenance mode `fleet-node decrypt-db` (key over stdin) decrypt in
+  place for operator/support flows; encrypting or decrypting requires stopping
+  the node first.
+- The authenticated admin endpoints `GET /fleet/v1/admin/storage` (reports
+  `encrypted`) and `POST /fleet/v1/admin/shutdown` (graceful stop used by the
+  managed desktop restart) require the admin bearer token. Volume encryption,
+  a separate service account where possible, OS permissions, and protected
+  backups remain required for plaintext deployments.
 
 ### Courier credentials: JWS and DPoP
 
@@ -286,9 +310,11 @@ These are deliberate current limits, not hidden guarantees:
 - The Node's HTTP listener requires a TLS-terminating proxy or OpenTunnel for
   public deployments. Keep it on loopback unless the surrounding network is
   trusted.
-- Local configuration, tokens, and SQLite databases are not encrypted by the
-  application; OS permissions and volume encryption are required for
-  at-rest protection.
+- Local configuration and token files are not encrypted by the application;
+  OS permissions and volume encryption are required for at-rest protection. The
+  Fleet Node SQLite database is encrypted only when the opt-in SQLCipher key is
+  configured (or the managed desktop's one-click protection is enabled); its
+  key lives in Windows Credential Manager on the managed node.
 - The account/marketplace Backend is not part of this repository. Its operator
   is responsible for server-side authentication, authorization, logging,
   retention, patching, and incident response. A self-hosted Fleet Node operator

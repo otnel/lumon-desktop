@@ -22,7 +22,7 @@ API catalog + disk cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
-Current version is 0.2.2; official releases are published on GitHub Releases.
+Current version is 0.3.1; official releases are published on GitHub Releases.
 
 ## Module map (fast reference)
 
@@ -117,7 +117,18 @@ Read before changing code or UI:
   pin or presented as current. Invite tokens/QR stay in memory and are never
   persisted or logged. The generated admin token for a managed local node is
   stored only in the user config dir (never in the repo/prefs); env-supplied
-  remote tokens stay in memory. Reports copy CSV to the clipboard with
+  remote tokens stay in memory. Fleet Node SQLite encryption is **opt-in**:
+  self-hosted nodes use `FLEET_DB_KEY_FILE`/`FLEET_DB_KEY` (or stdin via
+  `FLEET_DB_KEY_STDIN`); managed desktop admins enable it with one click in
+  Administración → Protección de datos, which stores the key in Windows
+  Credential Manager (`lat.pymeshub.desktop` / `fleet-db-key`) and passes it to
+  the sidecar over stdin (never in `fleet-node.json`, env, args or logs). The
+  node must fail closed on a missing/wrong key, never recreate or delete an
+  existing database, warn at startup when plaintext, restrict DB/WAL/SHM to 0600
+  on Unix, and migrate plaintext in place via `sqlcipher_export()` without
+  leaving plaintext backups. Backups use the SQLite backup API (`fleet backup`)
+  and keep source encryption; `fleet decrypt` / `fleet-node decrypt-db` require
+  the key and a stopped node. Reports copy CSV to the clipboard with
   formula-injection mitigation (no disk CSV export; fleet CSV excludes lat/lng;
   the GPS trail is never included in CSV). Revoking a courier (the node's
   courier revoke endpoint, which also closes devices/sessions and ends the
@@ -156,7 +167,7 @@ Read before changing code or UI:
   fallback. Map markers are the documented accent-fill colour exception via one
   shared descriptor + legend (§5 of `DESIGN.md`). No map shimmer, no hero glow,
   no zone ring.
-- **Signed updates only**: current version 0.2.2. The
+- **Signed updates only**: current version 0.3.1. The
   updater (`src/updater/`) checks GitHub Releases `manifest.json` +
   `manifest.sig`, verifies the embedded Ed25519 public key, then checks each
   artifact's SHA-256 and exact size before staging under

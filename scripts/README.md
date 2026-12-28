@@ -1,7 +1,7 @@
 # Scripts
 
 Utility scripts and headless automation inputs for Lumon Desktop. Current
-version: `0.3.0` (root `Cargo.toml`); official releases are published on GitHub
+version: `0.3.1` (root `Cargo.toml`); official releases are published on GitHub
 Releases. See [`docs/RELEASING.md`](../docs/RELEASING.md) and
 [`docs/BUILDING.md`](../docs/BUILDING.md).
 
@@ -72,7 +72,7 @@ the required legal documents.
 
 Runs the real Windows installer verification used by the main CI desktop job:
 personal Inno Setup install, upgrade from the published previous release
-(`0.2.2`), repair, uninstall and `pymeshub://` deep-link checks, then managed
+(`0.3.0`), repair, uninstall and `pymeshub://` deep-link checks, then managed
 WiX MSI install, upgrade, repair, cross-edition guards, uninstall and deep-link
 checks. Both editions also verify legal files, `setup.json`/`managed.install`
 metadata, bundled hashes, and that user data outside the install directories is
@@ -84,10 +84,10 @@ never paste a real key into shared shell history):
 ```powershell
 $env:UPDATE_SIGNING_KEY = "<base64-key>"
 node scripts/release_manifest.mjs build `
-  --version 0.3.0 --tag v0.3.0 `
+  --version 0.3.1 --tag v0.3.1 `
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe `
   --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe `
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.0 `
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.1 `
   --out dist/update
 ```
 
@@ -95,15 +95,15 @@ The same command as a POSIX shell one-liner:
 
 ```sh
 UPDATE_SIGNING_KEY=<base64-key> node scripts/release_manifest.mjs build \
-  --version 0.3.0 --tag v0.3.0 \
+  --version 0.3.1 --tag v0.3.1 \
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe \
   --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe \
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.0 \
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.1 \
   --out dist/update
 ```
 
 The version must match `Cargo.toml` exactly (tag without the `v`); the examples
-above use the current `0.3.0` version. The tag workflow verifies this before
+above use the current `0.3.1` version. The tag workflow verifies this before
 building.
 
 `node scripts/release_manifest.mjs keygen` prints a new `UPDATE_PUBLIC_KEY_HEX` and

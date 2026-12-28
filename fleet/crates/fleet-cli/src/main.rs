@@ -14,6 +14,11 @@ const USAGE: &str = "Usage: fleet [--url URL] <command>\n\
 \n\
 Commands:\n\
   serve                                  Run the Fleet Node using FLEET_* env vars\n\
+  key generate --out PATH                Generate a random 64-hex SQLCipher key file (0600)\n\
+  backup --db PATH --out PATH [--key-file FILE | --key HEX]\n\
+                                         WAL-safe backup (keeps encryption if source is encrypted)\n\
+  decrypt --db PATH (--key-file FILE | --key HEX)\n\
+                                         Decrypt an encrypted database in place\n\
   capabilities                           Show public node capabilities\n\
   invite create [--note TEXT] [--ttl SECONDS]\n\
   invite list\n\
@@ -60,6 +65,9 @@ fn main() -> ExitCode {
         }
         return serve();
     }
+    if matches!(args[0].as_str(), "key" | "backup" | "decrypt") {
+        return run_db_command(&args);
+    }
 
     let token = env::var("FLEET_ADMIN_TOKEN")
         .ok()
@@ -75,6 +83,84 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn take_db_key(args: &mut Vec<String>) -> Result<Option<fleet_node::DbKey>, String> {
+    let key_file = take_flag(args, "--key-file")?;
+    let inline = take_flag(args, "--key")?;
+    if key_file.is_some() && inline.is_some() {
+        return Err("use either --key-file or --key, not both".to_string());
+    }
+    if let Some(path) = key_file {
+        return fleet_node::db_tools::load_key_file(std::path::Path::new(&path))
+            .map(Some)
+            .map_err(|err| err.to_string());
+    }
+    if let Some(hex) = inline {
+        return fleet_node::db_tools::parse_key_hex(&hex)
+            .map(Some)
+            .map_err(|err| err.to_string());
+    }
+    Ok(None)
+}
+
+fn run_db_command(args: &[String]) -> ExitCode {
+    let mut args: Vec<String> = args.to_vec();
+    let command = args.remove(0);
+    let result = (|| -> Result<(), String> {
+        match command.as_str() {
+            "key" => {
+                if args.first().map(String::as_str) != Some("generate") {
+                    return Err("key requires generate --out PATH".to_string());
+                }
+                args.remove(0);
+                let out = take_required(&mut args, "--out")?;
+                if !args.is_empty() {
+                    return Err("unexpected arguments for key generate".to_string());
+                }
+                fleet_node::db_key::generate_key_file(std::path::Path::new(&out))
+                    .map_err(|err| err.to_string())?;
+                println!("key written to {out}");
+                Ok(())
+            }
+            "backup" => {
+                let db = take_required(&mut args, "--db")?;
+                let out = take_required(&mut args, "--out")?;
+                let key = take_db_key(&mut args)?;
+                if !args.is_empty() {
+                    return Err("unexpected arguments for backup".to_string());
+                }
+                fleet_node::db_tools::backup_database(
+                    std::path::Path::new(&db),
+                    std::path::Path::new(&out),
+                    key.as_ref(),
+                )
+                .map_err(|err| err.to_string())?;
+                println!("backup written to {out}");
+                Ok(())
+            }
+            "decrypt" => {
+                let db = take_required(&mut args, "--db")?;
+                let key = take_db_key(&mut args)?
+                    .ok_or_else(|| "decrypt requires --key-file or --key".to_string())?;
+                if !args.is_empty() {
+                    return Err("unexpected arguments for decrypt".to_string());
+                }
+                fleet_node::db_tools::decrypt_database(std::path::Path::new(&db), &key)
+                    .map_err(|err| err.to_string())?;
+                println!("database decrypted at {db}");
+                Ok(())
+            }
+            _ => Err(format!("unknown database command `{command}`")),
+        }
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{err}");
             ExitCode::FAILURE

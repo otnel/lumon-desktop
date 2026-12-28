@@ -134,7 +134,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
-          PREVIOUS_VERSION: "0.2.2"
+          PREVIOUS_VERSION: "0.3.0"
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/lumon-previous"
@@ -151,7 +151,7 @@ jobs:
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'lumon-previous'
           & pwsh scripts/build_installers.ps1 `
-            -Version '0.2.2' `
+            -Version '0.3.0' `
             -BinDir (Join-Path $root 'bin') `
             -OutDir (Join-Path $root 'out') `
             -WorkDir (Join-Path $root 'work') `
@@ -172,7 +172,7 @@ jobs:
             -MsiPath 'dist\Lumon-x64.msi' `
             -DesktopSource 'dist\lumon-desktop.exe' `
             -FleetSource 'dist\fleet-node.exe' `
-            -PreviousVersion '0.2.2' `
+            -PreviousVersion '0.3.0' `
             -PreviousSetupPath (Join-Path $previous 'out\Lumon-Setup-x64.exe') `
             -PreviousMsiPath (Join-Path $previous 'out\Lumon-x64.msi') `
             -PreviousDesktop (Join-Path $previous 'bin\lumon-desktop.exe') `

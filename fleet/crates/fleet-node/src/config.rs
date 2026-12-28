@@ -6,6 +6,9 @@
 
 use std::env;
 use std::fmt;
+use std::path::Path;
+
+use crate::db_key::{self, DbKey};
 
 /// Default loopback listener.
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8788";
@@ -75,6 +78,12 @@ pub struct Config {
     pub core_url: Option<String>,
     /// Optional per-node bearer token for `/fleet/v1/ingest` (`FLEET_CORE_TOKEN`).
     pub core_token: Option<String>,
+    /// Optional path to a 64-hex-character SQLCipher key file.
+    pub db_key_file: Option<String>,
+    /// Optional inline SQLCipher key (`FLEET_DB_KEY`). Redacted in `Debug`.
+    pub db_key_inline: Option<DbKey>,
+    /// When true, read the SQLCipher key from one stdin line at startup.
+    pub db_key_stdin: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -117,6 +126,12 @@ impl std::fmt::Debug for Config {
                 "core_token",
                 &self.core_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("db_key_file", &self.db_key_file)
+            .field(
+                "db_key_inline",
+                &self.db_key_inline.as_ref().map(|_| "<redacted>"),
+            )
+            .field("db_key_stdin", &self.db_key_stdin)
             .finish()
     }
 }
@@ -126,6 +141,10 @@ fn env_opt(name: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+fn env_flag(name: &str) -> bool {
+    env_opt(name).map(|value| value != "0").unwrap_or(false)
 }
 
 fn env_parse<T: std::str::FromStr>(name: &str) -> Result<Option<T>, ConfigError> {
@@ -178,7 +197,35 @@ impl Config {
             opentunnel_proxy_protocol: false,
             core_url: None,
             core_token: None,
+            db_key_file: None,
+            db_key_inline: None,
+            db_key_stdin: false,
         }
+    }
+
+    /// Resolve the configured database key, if any. Rejects conflicting
+    /// sources and never includes the key in error messages.
+    pub fn resolve_db_key(&self) -> Result<Option<DbKey>, ConfigError> {
+        let sources = self.db_key_file.is_some() as u8
+            + self.db_key_inline.is_some() as u8
+            + self.db_key_stdin as u8;
+        if sources > 1 {
+            return Err(ConfigError(
+                "configure only one of FLEET_DB_KEY_FILE, FLEET_DB_KEY or FLEET_DB_KEY_STDIN"
+                    .to_string(),
+            ));
+        }
+        if self.db_key_stdin {
+            return db_key::read_key_from_stdin()
+                .map(Some)
+                .map_err(|err| ConfigError(err.to_string()));
+        }
+        if let Some(path) = &self.db_key_file {
+            return db_key::load_key_file(Path::new(path))
+                .map(Some)
+                .map_err(|err| ConfigError(format!("FLEET_DB_KEY_FILE: {err}")));
+        }
+        Ok(self.db_key_inline.clone())
     }
 
     /// Load configuration from `FLEET_*` environment variables.
@@ -252,6 +299,23 @@ impl Config {
         }
         cfg.core_url = env_opt("FLEET_CORE_URL").map(|u| u.trim_end_matches('/').to_string());
         cfg.core_token = env_opt("FLEET_CORE_TOKEN");
+        cfg.db_key_file = env_opt("FLEET_DB_KEY_FILE");
+        cfg.db_key_stdin = env_flag("FLEET_DB_KEY_STDIN");
+        if let Some(text) = env_opt("FLEET_DB_KEY") {
+            cfg.db_key_inline = Some(
+                DbKey::from_hex(&text)
+                    .map_err(|_| ConfigError("FLEET_DB_KEY has an invalid format".to_string()))?,
+            );
+        }
+        let key_sources = cfg.db_key_file.is_some() as u8
+            + cfg.db_key_inline.is_some() as u8
+            + cfg.db_key_stdin as u8;
+        if key_sources > 1 {
+            return Err(ConfigError(
+                "configure only one of FLEET_DB_KEY_FILE, FLEET_DB_KEY or FLEET_DB_KEY_STDIN"
+                    .to_string(),
+            ));
+        }
         Ok(cfg)
     }
 
@@ -335,7 +399,7 @@ mod tests {
     // touch FLEET_* variables in-process.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    const KEYS: [&str; 12] = [
+    const KEYS: [&str; 15] = [
         "FLEET_BIND_ADDR",
         "FLEET_DB_PATH",
         "FLEET_NODE_ID",
@@ -348,6 +412,9 @@ mod tests {
         "FLEET_PUBLIC_URL",
         "FLEET_ALLOWED_ORIGINS",
         "FLEET_HEARTBEAT_SECS",
+        "FLEET_DB_KEY_FILE",
+        "FLEET_DB_KEY",
+        "FLEET_DB_KEY_STDIN",
     ];
 
     fn clear_env() {

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use fleet_protocol::types::{
     AuditListResponse, Capabilities, CourierListResponse, IncidentListResponse,
-    InviteListResponse, LiveDelta, LiveHeartbeat, LiveSnapshot, Metrics,
+    InviteListResponse, LiveDelta, LiveHeartbeat, LiveSnapshot, Metrics, StorageStatus,
 };
 use fleet_protocol::Problem;
 use reqwest::blocking::Client;
@@ -144,6 +144,7 @@ pub(super) fn fetch_all(config: &FleetConfig) -> Result<RestBundle, String> {
         get_json::<IncidentListResponse>(&client, config, "/fleet/v1/admin/incidents?limit=200")?;
     let invites = get_json::<InviteListResponse>(&client, config, "/fleet/v1/admin/invites")?;
     let audit = fetch_audit_all(&client, config)?;
+    let storage = get_json::<StorageStatus>(&client, config, "/fleet/v1/admin/storage").ok();
     Ok(RestBundle {
         capabilities,
         couriers,
@@ -151,6 +152,7 @@ pub(super) fn fetch_all(config: &FleetConfig) -> Result<RestBundle, String> {
         incidents,
         invites,
         audit,
+        storage,
     })
 }
 

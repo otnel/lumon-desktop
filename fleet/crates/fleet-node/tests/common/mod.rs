@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use fleet_node::{build_router, AppState, Config, KeySource, Store};
+use fleet_node::{build_router, AppState, Config, DbKey, KeySource, Store};
 use fleet_protocol::test_keys::EphemeralP256Key;
 use fleet_protocol::tokens::{generate_uuid_v4, unix_secs};
 use fleet_protocol::types::*;
@@ -62,7 +62,7 @@ impl TestEnv {
     where
         F: FnOnce(&mut Config, SocketAddr),
     {
-        Self::start_impl(tweak, None).await
+        Self::start_impl(tweak, None, None).await
     }
 
     /// Start a node backed by a real SQLite file at `db_path`.
@@ -70,10 +70,23 @@ impl TestEnv {
     where
         F: FnOnce(&mut Config, SocketAddr),
     {
-        Self::start_impl(tweak, Some(db_path.to_string())).await
+        Self::start_impl(tweak, Some(db_path.to_string()), None).await
     }
 
-    async fn start_impl<F>(tweak: F, file_path: Option<String>) -> Self
+    /// Start a node backed by an encrypted SQLite file at `db_path`.
+    pub async fn start_file_with_key<F>(db_path: &str, key_hex: &str, tweak: F) -> Self
+    where
+        F: FnOnce(&mut Config, SocketAddr),
+    {
+        Self::start_impl(tweak, Some(db_path.to_string()), Some(key_hex.to_string())).await
+    }
+
+    /// True once the graceful-shutdown server task has finished.
+    pub fn is_stopped(&self) -> bool {
+        self.server.is_finished()
+    }
+
+    async fn start_impl<F>(tweak: F, file_path: Option<String>, key_hex: Option<String>) -> Self
     where
         F: FnOnce(&mut Config, SocketAddr),
     {
@@ -94,14 +107,23 @@ impl TestEnv {
         config.max_live_connections = 8;
         config.bind_addr = addr.to_string();
         tweak(&mut config, addr);
-        let store = match &file_path {
-            Some(path) => Store::open(path).unwrap(),
-            None => Store::open_in_memory().unwrap(),
+        let store = match (&file_path, &key_hex) {
+            (Some(path), Some(hex)) => {
+                let key = DbKey::from_hex(hex).unwrap();
+                Store::open_with_key(path, Some(&key)).unwrap()
+            }
+            (Some(path), None) => Store::open(path).unwrap(),
+            (None, _) => Store::open_in_memory().unwrap(),
         };
         let state = AppState::new(config, store).await.unwrap();
+        let shutdown = state.shutdown.clone();
         let app = build_router(state.clone());
         let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    shutdown.notified().await;
+                })
+                .await;
         });
         let http = reqwest::Client::builder().build().unwrap();
         Self {

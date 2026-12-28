@@ -17,7 +17,7 @@ no webview and no JavaScript runtime.
   [`lumon-desktop.exe`](https://github.com/otnel/lumon-desktop/releases/latest/download/lumon-desktop.exe)
   from the [latest GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
   The executable includes the Fleet Node sidecar.
-- **Current version:** `0.3.0` (root `Cargo.toml`); release notes are in
+- **Current version:** `0.3.1` (root `Cargo.toml`); release notes are in
   [`CHANGELOG.md`](CHANGELOG.md) and [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Supported platform:** Windows x64 (Windows 10/11, MSVC toolchain). Linux
   and macOS builds are not supported release targets.
@@ -573,8 +573,9 @@ Other network peers used at runtime:
 |---|---|
 | `%APPDATA%\lumon-desktop\prefs.txt` | Local prefs and local merchant/legacy Fleet console records (not encrypted). |
 | Windows Credential Manager (`lat.pymeshub.desktop` / `api-bearer`) | API bearer token for the signed-in account, encrypted by Windows. Legacy `cloud-token.txt` is migrated once and deleted. |
-| `%APPDATA%\lumon-desktop\fleet-node.json` | Managed local node config: admin token, ids, port, DB path, OpenTunnel settings, optional Core ingest token. Protect this file. |
-| `%APPDATA%\lumon-desktop\fleet-node.sqlite3` (+ WAL/SHM) | Managed node SQLite database; no GPS history older than 10 minutes. |
+| `%APPDATA%\lumon-desktop\fleet-node.json` | Managed local node config: admin token, ids, port, DB path, OpenTunnel settings, optional Core ingest token. Protect this file; it never contains the database encryption key. |
+| Windows Credential Manager (`lat.pymeshub.desktop` / `fleet-db-key`) | Optional managed-node database encryption key, created only when **Administración → Protección de datos** is enabled; encrypted by Windows. |
+| `%APPDATA%\lumon-desktop\fleet-node.sqlite3` (+ WAL/SHM) | Managed node SQLite database; no GPS history older than 10 minutes. Plaintext unless opt-in **Protección de datos** (SQLCipher) is enabled. |
 | `%APPDATA%\lumon-desktop\fleet-node.log` | Managed node process output. |
 | `%APPDATA%\lumon-desktop\opentunnel-data\` | Stable managed OpenTunnel identity/config/state. |
 | `%APPDATA%\lumon-desktop\map-cache\` | Persisted public raster tiles. |
@@ -604,6 +605,15 @@ Node** / **Activar servicio**:
 5. LUMON Core owns the signing identity; the desktop never generates an issuer
    or invents a fake identity/metrics.
 
+**Protección de datos (opt-in):** in **Administración** press **Proteger mis
+datos**. The desktop generates the SQLCipher key, stores it in Windows
+Credential Manager, restarts the sidecar (key over stdin) so the node encrypts
+the existing database in place, and shows plain-language states ("Activada",
+"Sin cifrar", key lost, retry). No key, path or technical term is shown to the
+admin. A lost key cannot be recovered; the app offers **Empezar de nuevo**
+keeping the old files renamed (never deleted), and **Desactivar protección**
+decrypts in place with confirmation.
+
 Developers can override with `LUMON_FLEET_NODE_URL` +
 `LUMON_FLEET_ADMIN_TOKEN`. Without a node the console keeps honest "Sin
 servicio" / "Solo datos locales" states. Packaging must place `fleet-node.exe`
@@ -612,15 +622,16 @@ beside `lumon-desktop.exe`; see [`fleet/README.md`](fleet/README.md) and
 
 ## Release and updates
 
-`Cargo.toml` is the version source. Current version: `0.3.0`; official releases
-(`v0.2.0`, `v0.2.1`) are published on GitHub Releases. Publishing a release:
+`Cargo.toml` is the version source. Current version: `0.3.1`; official releases
+(`v0.3.0`, `v0.2.2`, `v0.2.1`, `v0.2.0`) are published on GitHub Releases.
+Publishing a release:
 
 1. Bump `version` in `Cargo.toml` and `Cargo.lock`, update the changelog and
    release docs, and commit.
 2. Push `main` and wait for the `main` CI run for that exact commit to pass and
    upload its `windows-release-assets` artifact.
 3. Push a tag matching the crate version, e.g.
-   `git tag v0.3.0 && git push origin v0.3.0`.
+   `git tag v0.3.1 && git push origin v0.3.1`.
 
 `.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, checks
 the legal/asset release gates, downloads the verified same-commit `main` CI

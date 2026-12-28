@@ -7,8 +7,9 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** official `v0.2.0` and `v0.2.1` releases are published on
-GitHub Releases, and the root `Cargo.toml` is `0.3.0`. The release workflow
+**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.3.0` releases
+are published on GitHub Releases, and the root `Cargo.toml` is `0.3.1`. The
+release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
 `manifest-v2.json`/`manifest-v2.sig` (schema 2), verifies both signatures and
@@ -37,7 +38,7 @@ from `resources/windows/setup.iss` and `Lumon-x64.msi` with pinned WiX 5.0.2
 from `resources/windows/managed.wxs` via `scripts/build_installers.ps1` after
 staging the verified release executables. It then runs
 `scripts/verify_installers.ps1` on a real Windows runner to exercise install,
-upgrade from the published `0.2.2` release, repair, cross-edition guards,
+upgrade from the published `0.3.0` release, repair, cross-edition guards,
 uninstall and `pymeshub://` deep-link registration for both the personal setup
 and the managed MSI before uploading the release artifact. The managed MSI is marked by
 `%ProgramFiles%\Lumon\managed.install`; `lumon-desktop.exe` detects that marker
@@ -100,7 +101,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.3.0`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.3.1`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -359,8 +360,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- Official `v0.2.0` and `v0.2.1` releases are published on GitHub Releases; the
-  current root version is `0.3.0`.
+- Official `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.3.0` releases are published on
+  GitHub Releases; the current root version is `0.3.1`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

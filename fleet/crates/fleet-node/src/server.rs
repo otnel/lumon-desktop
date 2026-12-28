@@ -79,6 +79,8 @@ pub fn build_router(state: AppState) -> Router {
             "/fleet/v1/admin/retention/apply",
             post(admin::retention_apply),
         )
+        .route("/fleet/v1/admin/storage", get(admin::storage))
+        .route("/fleet/v1/admin/shutdown", post(admin::shutdown))
         .route("/fleet/v1/admin/live", get(live::admin_live))
         .layer(middleware::from_fn(request_id_middleware))
         .layer(TraceLayer::new_for_http())
@@ -90,6 +92,16 @@ pub fn build_router(state: AppState) -> Router {
 /// Open storage, build state and serve until shutdown.
 pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     config.validate()?;
+    // Resolve the key and open/migrate storage before binding or starting any
+    // transport, so a missing/wrong key or failed migration never exposes a
+    // half-started node.
+    let db_key = config.resolve_db_key()?;
+    let store = Store::open_with_key(&config.db_path, db_key.as_ref())?;
+    if !store.is_encrypted() {
+        tracing::warn!(
+            "Fleet Node database is not encrypted; set FLEET_DB_KEY_FILE or FLEET_DB_KEY to enable SQLCipher"
+        );
+    }
     let listener = TcpListener::bind(&config.bind_addr).await?;
     let local_addr = listener.local_addr()?;
     let transport: Option<std::sync::Arc<dyn fleet_transport::TransportProvider>> =
@@ -117,8 +129,8 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
             let _ = provider.start().await?;
             Some(std::sync::Arc::new(provider))
         };
-    let store = Store::open(&config.db_path)?;
     let state = AppState::new(config, store).await?;
+    let shutdown = state.shutdown.clone();
     spawn_origin_report(&state);
     spawn_core_relay(&state);
     tracing::info!(
@@ -128,7 +140,14 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error + S
         "LUMON Fleet Node listening"
     );
     axum::serve(listener, build_router(state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = shutdown_signal() => {}
+                _ = shutdown.notified() => {
+                    tracing::info!("shutdown requested by admin");
+                }
+            }
+        })
         .await?;
     if let Some(transport) = transport {
         let _ = transport.stop().await;

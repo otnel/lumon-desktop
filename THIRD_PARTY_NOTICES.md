@@ -46,7 +46,7 @@ limit, or modify those licenses.
 | OpenTunnel | `opentunnel` 0.6.2 | MIT | Optional Fleet Node transport |
 | ring / BoringSSL / once_cell | `ring` 0.17.14 | Apache-2.0 AND ISC; BoringSSL Apache-2.0; once_cell MIT OR Apache-2.0 | Cryptography and TLS |
 | rustls family | `rustls` 0.23.49, `rustls-webpki` 0.103.17, `webpki-root-certs` 1.0.12 | Apache-2.0 OR ISC OR MIT; ISC; CDLA-Permissive-2.0 | TLS and certificate verification |
-| SQLite / rusqlite | SQLite bundled via `rusqlite` 0.44.0 (`libsqlite3-sys` 0.41.0) | SQLite public domain; rusqlite/libsqlite3-sys MIT | Fleet Node storage |
+| SQLite / SQLCipher / rusqlite | SQLCipher via `rusqlite` 0.44.0 (`libsqlite3-sys` 0.41.0, `bundled-sqlcipher-vendored-openssl`, `sqlcipher-src` 421.0.0) + OpenSSL (`openssl-sys` 0.9.116, `openssl-src` 300.6.1+3.6.3) | SQLite public domain; SQLCipher BSD-3-Clause-style; `sqlcipher-src` MIT AND BSD-3-Clause AND blessing AND WTFPL; OpenSSL Apache-2.0; rusqlite/libsqlite3-sys/openssl-src MIT | Fleet Node storage |
 | ICU4X / Unicode | ICU4X 2.4.0 family | Unicode-3.0 | IDNA and normalization |
 | Tokio / Axum / Tower / Hyper | `tokio` 1.55.0, `axum` 0.8.9, `tower` 0.5.3, `hyper` 1.13.1 | MIT / MIT OR Apache-2.0 | Async runtime and Fleet HTTP/WebSocket |
 | Rust crate ecosystem | 341 root `Cargo.lock` entries (including 5 workspace crates) | Mixed permissive licenses (see below) | Root workspace (desktop + Fleet crates) |
@@ -394,9 +394,20 @@ OpenTunnel).
 ## 6. SQLite and storage
 
 - **SQLite** — public domain. SQLite is embedded through
-  `libsqlite3-sys`'s `bundled` feature. Copyright page:
-  <https://www.sqlite.org/copyright.html>. SQLite is not open-source
+  `libsqlite3-sys`'s `bundled-sqlcipher-vendored-openssl` feature. Copyright
+  page: <https://www.sqlite.org/copyright.html>. SQLite is not open-source
   licensed; it is dedicated to the public domain.
+- **SQLCipher** — BSD-3-Clause-style license (Copyright (c) 2008-2012 Zetetic
+  LLC). Bundled and compiled by `libsqlite3-sys` for opt-in Fleet Node
+  database encryption through **sqlcipher-src 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2**
+  (crate license metadata: MIT AND BSD-3-Clause AND blessing AND WTFPL;
+  includes SQLCipher, SQLite and LibTomCrypt sources). License:
+  <https://www.zetetic.net/sqlcipher/license/>. The vendored build uses the
+  OpenSSL crypto provider below.
+- **OpenSSL 3.6.3** (via **openssl-sys 0.9.116** and **openssl-src
+  300.6.1+3.6.3**, MIT/Apache-2.0) — Apache-2.0 License, Copyright the OpenSSL
+  Project. Vendored build dependency of SQLCipher:
+  <https://www.openssl.org/source/license.html>.
 - **rusqlite 0.44.0** and **libsqlite3-sys 0.41.0** — MIT License,
   Copyright (c) 2014 The rusqlite developers
   (<https://github.com/rusqlite/rusqlite>). MIT text in Appendix A.
@@ -431,6 +442,8 @@ archive (usually `LICENSE*` in the package).
 - **Fleet crates (root `Cargo.toml` workspace → root lock):** axum 0.8.9,
   tokio 1.55.0, tokio-tungstenite 0.29.0 (dev), tower 0.5.3 (dev),
   tower-http 0.6.11, serde 1.0.230, serde_json 1.0.157, rusqlite 0.44.0,
+  zeroize 1.9.2, sqlcipher-src 421.0.0 (SQLCipher 4.21.0),
+  openssl-sys 0.9.116, openssl-src 300.6.1+3.6.3 (build),
   ring 0.17.14, base64 0.22.1, qrcode 0.15.0, url 2.5.9, tracing 0.1.45,
   tracing-subscriber 0.3.24, reqwest 0.13.5, rustls 0.23.49,
   futures-util 0.3.34, opentunnel 0.6.2.
@@ -442,7 +455,7 @@ archive (usually `LICENSE*` in the package).
 | Async runtime, HTTP, WebSocket | tokio, tokio-macros, tokio-util, tokio-rustls, tokio-tungstenite, axum, axum-core, tower, tower-http, tower-layer, tower-service, hyper, hyper-util, hyper-rustls, h2, http, http-body, http-body-util, httparse, httpdate, mio, socket2, bytes, futures-*, want, try-lock, tungstenite, matchit | MIT (tokio, axum, tower, hyper, h2, http-body*, bytes); MIT OR Apache-2.0 (http, httparse, httpdate, socket2, futures-*, tungstenite, pin-project-lite, want, try-lock); Apache-2.0 OR ISC OR MIT (hyper-rustls, tokio-rustls); MIT AND BSD-3-Clause (matchit) |
 | Serialization, parsing, macros | serde, serde_core, serde_derive, serde_json, serde_path_to_error, serde_urlencoded, toml, toml_datetime, toml_parser, toml_writer, serde_spanned, semver, syn, quote, proc-macro2, thiserror, thiserror-impl, synstructure, rustc_version, version_check, autocfg, winnow, nom, minimal-lexical, unicode-ident, zmij, itoa, ryu, memchr, aho-corasick | Mostly MIT OR Apache-2.0; MIT for some (generic-array, winnow, zmij); Unlicense OR MIT (memchr, aho-corasick); Apache-2.0 OR BSL-1.0 (ryu); MIT/Apache-2.0 (version_check); (MIT OR Apache-2.0) AND Unicode-3.0 (unicode-ident) |
 | TLS, crypto, certificates | ring, rustls, rustls-webpki, rustls-pki-types, rustls-native-certs, rustls-platform-verifier, webpki-root-certs, subtle, untrusted, zeroize, base64, data-encoding, sha1, digest, crypto-common, block-buffer, generic-array, typenum, hybrid-array, cpufeatures, rand, rand_chacha, rand_core, getrandom, ppv-lite86, chacha20, rcgen, x509-parser, asn1-rs, der-parser, oid-registry, pem, yasna, const-oid, rusticata-macros, r-efi | ring Apache-2.0 AND ISC; rustls family Apache-2.0 OR ISC OR MIT; rustls-webpki/untrusted ISC; subtle BSD-3-Clause; webpki-root-certs CDLA-Permissive-2.0; r-efi MIT OR Apache-2.0 OR LGPL-2.1-or-later; most others MIT OR Apache-2.0 or Apache-2.0 OR MIT |
-| SQLite and storage | rusqlite, libsqlite3-sys, hashlink, fallible-iterator, fallible-streaming-iterator, hashbrown, foldhash, rsqlite-vfs, sqlite-wasm-rs, smallvec, bitflags, vcpkg, pkg-config, shlex, cc, find-msvc-tools | rusqlite/libsqlite3-sys/rsqlite-vfs/sqlite-wasm-rs MIT; SQLite public domain; hashlink/hashbrown/smallvec/bitflags MIT OR Apache-2.0; foldhash Zlib; vcpkg MIT/Apache-2.0 |
+| SQLite and storage | rusqlite, libsqlite3-sys, fallible-iterator, fallible-streaming-iterator, hashbrown, rsqlite-vfs, sqlite-wasm-rs, smallvec, bitflags, vcpkg, pkg-config, shlex, cc, find-msvc-tools, sqlcipher-src, openssl-sys, openssl-src | rusqlite/libsqlite3-sys/rsqlite-vfs/sqlite-wasm-rs MIT; SQLite public domain; SQLCipher BSD-3-Clause-style; sqlcipher-src MIT AND BSD-3-Clause AND blessing AND WTFPL; OpenSSL Apache-2.0; openssl-sys/openssl-src MIT OR Apache-2.0; hashbrown/smallvec/bitflags MIT OR Apache-2.0; vcpkg MIT/Apache-2.0 |
 | Observability, time, utilities | tracing, tracing-attributes, tracing-core, tracing-log, tracing-subscriber, matchers, regex-automata, regex-syntax, sharded-slab, thread_local, nu-ansi-term, valuable, log, lazy_static, humantime, time, time-core, time-macros, deranged, num-conv, powerfmt, fnv, sync_wrapper, slab, indexmap, equivalent, bit-vec, qrcode, embed-resource, winreg, vswhom, vswhom-sys | Mostly MIT OR Apache-2.0; valuable MIT; fnv Apache-2.0/MIT; sync_wrapper Apache-2.0; qrcode MIT OR Apache-2.0; embed-resource/winreg/vswhom/vswhom-sys MIT; bit-vec Apache-2.0 OR MIT; lazy_static/humantime/time family MIT OR Apache-2.0 |
 | Unicode and internationalization | ICU4X 2.4.0 family (icu_collections, icu_locale_core, icu_normalizer, icu_normalizer_data, icu_properties, icu_properties_data, icu_provider, litemap, potential_utf, tinystr, writeable, yoke, yoke-derive, zerofrom, zerofrom-derive, zerotrie, zerovec, zerovec-derive), unicode-ident, idna, idna_adapter, url, form_urlencoded, percent-encoding, utf8_iter, utf_types, simdutf8, simd_cesu8 | Unicode-3.0 (ICU4X family); unicode-ident (MIT OR Apache-2.0) AND Unicode-3.0; idna/url/etc. MIT OR Apache-2.0 or Apache-2.0 OR MIT |
 | Windows platform | windows 0.62.2, windows-core 0.62.2, windows-future 0.3.2, windows-sys 0.52.0/0.61.2, windows-targets 0.52.6, windows_* target crates, windows-link, windows-collections, windows-implement, windows-interface, windows-numerics, windows-result, windows-strings, windows-threading, schannel 0.1.31 | windows-rs crates MIT OR Apache-2.0; schannel MIT; note Rune's own derived windows-sys/windows-link bindings are separately MIT (© Microsoft Corporation) |
@@ -857,6 +870,8 @@ exact version from the linked source before shipping a public release:
 - Rune repository, license, and third-party notices (pinned revision):
   <https://github.com/anomalyco/rune/tree/705c95710c6ed650dcb5888081542f3efbd27a1e>
 - SQLite copyright: <https://www.sqlite.org/copyright.html>
+- SQLCipher license: <https://www.zetetic.net/sqlcipher/license/>
+- OpenSSL license: <https://www.openssl.org/source/license.html>
 - Zlib, BSL-1.0, BSD-2-Clause, Unlicense, LGPL-2.1:
   <https://opensource.org/license/zlib>,
   <https://opensource.org/license/bsl-1-0>,

@@ -526,6 +526,43 @@ pub async fn events(
     json_response(StatusCode::OK, &req_id, uri.path(), result)
 }
 
+/// `GET /fleet/v1/admin/storage` — report whether the database is encrypted.
+pub async fn storage(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let result: Result<StorageStatus, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        Ok(StorageStatus {
+            encrypted: state.store.is_encrypted(),
+        })
+    }
+    .await;
+    json_response(StatusCode::OK, &req_id, uri.path(), result)
+}
+
+/// `POST /fleet/v1/admin/shutdown` — request a graceful node shutdown.
+/// Used by the managed desktop node to restart cleanly after enabling or
+/// disabling database encryption. Requires the admin bearer token.
+pub async fn shutdown(
+    State(state): State<AppState>,
+    req_id: RequestId,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let result: Result<ShutdownResponse, ApiError> = async {
+        require_admin_headers(&state, &headers)?;
+        state.shutdown.notify_one();
+        Ok(ShutdownResponse {
+            shutting_down: true,
+        })
+    }
+    .await;
+    json_response(StatusCode::ACCEPTED, &req_id, uri.path(), result)
+}
+
 /// `POST /fleet/v1/admin/retention/apply` — apply retention policy in one
 /// transaction. Optional `now` is for deterministic maintenance/tests.
 pub async fn retention_apply(

@@ -8,7 +8,7 @@ use fleet_protocol::types::{
     IncidentListResponse, InviteCreated, InviteDeleteResponse, InviteListResponse,
     InviteRevokeResponse, InviteSummary,
     LiveDelta, LiveHeartbeat, LiveSnapshot, LocationSample, LocationTrailResponse, Metrics,
-    RetentionReport,
+    RetentionReport, StorageStatus,
 };
 use fleet_protocol::Problem;
 use serde::{Deserialize, Serialize};
@@ -184,6 +184,7 @@ pub struct RestBundle {
     pub incidents: IncidentListResponse,
     pub invites: InviteListResponse,
     pub audit: AuditListResponse,
+    pub storage: Option<StorageStatus>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +233,8 @@ pub struct FleetState {
     pub live: bool,
     pub node_id: Option<String>,
     pub agency_id: Option<String>,
+    /// Database encryption reported by the node's admin storage endpoint.
+    pub db_encrypted: Option<bool>,
     /// Public fleet identity & place last reported by the node's capabilities.
     pub fleet_profile: Option<fleet_protocol::types::FleetProfile>,
     /// Last agency name sent to the node, to avoid repeated profile PUTs.
@@ -295,6 +298,7 @@ impl Default for FleetState {
             live: false,
             node_id: None,
             agency_id: None,
+            db_encrypted: None,
             fleet_profile: None,
             identity_synced_name: None,
             couriers: Vec::new(),
@@ -394,6 +398,7 @@ impl FleetState {
         self.incidents = bundle.incidents.incidents;
         self.invites = bundle.invites.invites;
         self.audit = bundle.audit.events;
+        self.db_encrypted = bundle.storage.map(|status| status.encrypted);
         self.audit.sort_by_key(|event| event.id);
         let server_time = self
             .metrics

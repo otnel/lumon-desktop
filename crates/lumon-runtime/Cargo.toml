@@ -25,6 +25,7 @@ serde_json.workspace = true
 serde.workspace = true
 fleet-protocol.workspace = true
 tungstenite.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

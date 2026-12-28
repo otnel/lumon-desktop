@@ -220,8 +220,9 @@ Windows or an XDG/home cache directory elsewhere.
 | `email-outbox.txt` | Local verification-email preview with email and code | Local/headless fallback only. |
 | `session.txt` | Signed-in email and role (or email in local fallback) | Removed on sign-out. |
 | `cloud-token.txt` | Legacy plain-text Backend bearer token | Migrated once to Windows Credential Manager and deleted; only used on non-Windows config fallback. |
-| `fleet-node.json` | Managed node admin token, agency/node IDs, issuer/JWKS URLs, loopback address, SQLite path, transport settings, optional report-ingest token | Sensitive credential file; 0600 permissions are set on Unix; Windows relies on user-profile access controls. |
-| `fleet-node.sqlite3` (+ WAL/SHM) | Fleet Node operational data: members/devices, hashed invites and sessions, shifts, latest positions, ten-minute trail, incidents, audit, metrics, replay/idempotency state, and the outbound report queue | Not encrypted by the app; keep on local disk and protect with OS permissions and volume encryption. The path may be different for a separately deployed node. |
+| `fleet-node.json` | Managed node admin token, agency/node IDs, issuer/JWKS URLs, loopback address, SQLite path, transport settings, optional report-ingest token | Sensitive credential file; 0600 permissions are set on Unix; Windows relies on user-profile access controls. Never contains the database encryption key. |
+| Windows Credential Manager (`lat.pymeshub.desktop` / `fleet-db-key`) | Optional Fleet Node database encryption key for the managed node | Stored only after the admin enables **Administración → Protección de datos**; encrypted by Windows for the signed-in user. Outside Windows the key is a 0600 key file. |
+| `fleet-node.sqlite3` (+ WAL/SHM) | Fleet Node operational data: members/devices, hashed invites and sessions, shifts, latest positions, ten-minute trail, incidents, audit, metrics, replay/idempotency state, and the outbound report queue | Opt-in SQLCipher encryption: plaintext by default (protected with OS permissions and volume encryption), encrypted when protection is enabled in the app or `FLEET_DB_KEY_FILE`/`FLEET_DB_KEY` is configured. The path may be different for a separately deployed node. |
 | `fleet-node.log` | Local sidecar runtime diagnostics | Review and redact before sharing; tokens and GPS trails are not intentionally logged, but operational metadata may appear. |
 | `map-cache/` | Public raster map tiles keyed by layer and numeric tile coordinates | No user input reaches file paths; the cache reveals viewed map areas locally. |
 | `catalog-cache/` | API catalog JSON (businesses, products, option groups, image URLs) and cached remote media keyed by a hash of the URL | Catalog cache expires after 12 hours and is bounded (8 MiB catalog, 2 MiB per image); it reveals marketplace data you viewed locally. |
@@ -229,9 +230,13 @@ Windows or an XDG/home cache directory elsewhere.
 | `%LOCALAPPDATA%\Lumon` | Versioned app binaries, verified staging files, `update-state.json`, `update.log` | Local install/update state; config, SQLite, and sessions are kept separate. |
 
 Hex-encoded or otherwise transformed fields in local files are not a substitute
-for encryption. The app does not encrypt these files at rest. Use OS account
-protection, full-disk or volume encryption, screen lock, and prudent backups;
-do not sync or share token files or `fleet-node.json`.
+for encryption. The app does not encrypt preferences, token files or session
+files at rest; the managed Fleet Node database is only encrypted when the
+opt-in **Protección de datos** action is enabled. Use OS account protection,
+full-disk or volume encryption, screen lock, and prudent backups; do not sync or
+share token files, `fleet-node.json`, or database backups without their key.
+Losing the key (for example after resetting the Windows credential store or
+changing the Windows account) makes an encrypted database unreadable.
 
 ## Retention and erasure
 
@@ -252,7 +257,10 @@ You can control local data in several ways:
   as `prefs.txt`, `accounts.txt`, `email-outbox.txt`, `session.txt`,
   `cloud-token.txt`, `map-cache`, `catalog-cache`, `fleet-node.json`, `fleet-node.sqlite3` with
   its WAL/SHM files, `fleet-node.log`, and `opentunnel-data`. Uninstalling the
-  app may leave configuration and data directories behind.
+  app may leave configuration and data directories behind. If **Protección de
+  datos** was enabled, deleting the `lat.pymeshub.desktop` / `fleet-db-key`
+  Windows credential (or the key file outside Windows) makes the encrypted
+  `fleet-node.sqlite3` unreadable; delete or back up both together.
 - **Fleet Administration:** use retention sweeps and the scoped manual delete
   controls to remove selected retained datasets (locations, sessions, invites,
   events, audit, incidents) on the connected Fleet Node or local console store.

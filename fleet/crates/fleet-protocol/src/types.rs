@@ -38,6 +38,20 @@ pub struct HealthResponse {
     pub server_time: i64,
 }
 
+/// Admin-only storage status (never includes keys, paths or file names).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStatus {
+    pub encrypted: bool,
+}
+
+/// Admin-only acknowledgement for a graceful shutdown request.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShutdownResponse {
+    pub shutting_down: bool,
+}
+
 /// Public capability limits.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

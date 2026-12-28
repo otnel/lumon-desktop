@@ -550,6 +550,8 @@ pub enum ConfirmKind {
     RemoveNodeCourier(String),
     DeleteNodeCourier(String),
     ApplyRetention,
+    DisableProtection,
+    StartFreshAfterKeyLoss,
 }
 
 pub struct ConfirmDraft {
@@ -2276,9 +2278,15 @@ pub fn save_confirm(s: &mut State) -> bool {
     let reason = draft.reason.text.trim().to_string();
     // Node retention is applied with the server's own policy and takes no
     // operator reason, so the local reason requirement does not apply there.
+    // Protection confirmations are also reason-less by design.
     let node_retention =
         matches!(&kind, ConfirmKind::ApplyRetention) && s.fleet.configured();
-    if !node_retention {
+    let reason_optional = node_retention
+        || matches!(
+            &kind,
+            ConfirmKind::DisableProtection | ConfirmKind::StartFreshAfterKeyLoss
+        );
+    if !reason_optional {
         if reason.is_empty() {
             if let Some(draft) = s.agency.confirm_modal.as_mut() {
                 draft.error = Some("Ingresa un motivo.".to_string());
@@ -2425,6 +2433,42 @@ pub fn save_confirm(s: &mut State) -> bool {
                     draft.error = Some(error);
                 }
                 ok
+            }
+        }
+        ConfirmKind::DisableProtection => {
+            if !can(s.agency.role_view, FleetAction::ManageAgency) {
+                if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                    draft.error = Some("Sin permiso para cambiar la protección.".to_string());
+                }
+                false
+            } else {
+                match fleet_node::disable_protection(s) {
+                    Ok(()) => true,
+                    Err(message) => {
+                        if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                            draft.error = Some(message);
+                        }
+                        false
+                    }
+                }
+            }
+        }
+        ConfirmKind::StartFreshAfterKeyLoss => {
+            if !can(s.agency.role_view, FleetAction::ManageAgency) {
+                if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                    draft.error = Some("Sin permiso para cambiar la protección.".to_string());
+                }
+                false
+            } else {
+                match fleet_node::start_fresh_after_key_loss(s) {
+                    Ok(()) => true,
+                    Err(message) => {
+                        if let Some(draft) = s.agency.confirm_modal.as_mut() {
+                            draft.error = Some(message);
+                        }
+                        false
+                    }
+                }
             }
         }
     };
@@ -5352,6 +5396,178 @@ fn admin_selected_scopes(s: &State, node: bool) -> usize {
         .count()
 }
 
+fn security_card(s: &State, t: &Tokens) -> Option<El> {
+    let view = fleet_node::protection_view(s);
+    if matches!(view, fleet_node::ProtectionView::Hidden) {
+        return None;
+    }
+    let can_manage = can(s.agency.role_view, FleetAction::ManageAgency);
+    let mut card = tonal_card("agency-security-card", t)
+        .child(card_header_row(&SHIELD_ICON, "Protección de datos", None, t));
+    match view {
+        fleet_node::ProtectionView::Hidden => return None,
+        fleet_node::ProtectionView::Pending => {
+            card = card.child(keyed_info_note(
+                "agency-security-pending",
+                "Protegiendo tus datos…",
+                t,
+            ));
+        }
+        fleet_node::ProtectionView::Checking => {
+            card = card.child(hint("Comprobando el estado de la protección…", t));
+        }
+        fleet_node::ProtectionView::Plaintext => {
+            card = card.child(hint(
+                "Cifra los datos de tu flota en este equipo. Solo tu cuenta de Windows podrá abrirlos. No tienes que recordar ninguna contraseña.",
+                t,
+            ));
+            if can_manage {
+                card = card.child(
+                    row().w_full().justify_end().child(tx_button(
+                        "agency-security-enable".to_string(),
+                        "Proteger mis datos",
+                        Some(&SHIELD_ICON),
+                        true,
+                        t,
+                        |state, tx| match fleet_node::enable_protection(state) {
+                            Ok(()) => {
+                                toasts::push(state, tx, "Protegiendo tus datos…", ToastKind::Info)
+                            }
+                            Err(message) => {
+                                toasts::push(state, tx, message, ToastKind::Error)
+                            }
+                        },
+                    )),
+                );
+            } else {
+                card = card.child(denied_row(
+                    "agency-security-denied",
+                    "Sin permiso para cambiar la protección en tu vista actual.",
+                    t,
+                ));
+            }
+        }
+        fleet_node::ProtectionView::Active => {
+            card = card
+                .child(
+                    row()
+                        .key("agency-security-status")
+                        .w_full()
+                        .flex_wrap()
+                        .center_y()
+                        .gap(8.0)
+                        .child(keyed_badge(
+                            "agency-security-badge".to_string(),
+                            "Activada",
+                            Tone::Success,
+                            t,
+                        ))
+                        .child(
+                            text("Tus datos están protegidos en este equipo.")
+                                .font(theme::CHIP_TITLE)
+                                .color(t.text)
+                                .wrap()
+                                .grow(1.0),
+                        ),
+                )
+                .child(hint("Solo tu cuenta de Windows puede abrir estos datos.", t));
+            if can_manage {
+                card = card.child(row().w_full().justify_end().child(ui::button(
+                    "agency-security-disable",
+                    "Desactivar protección",
+                    None,
+                    ButtonTone::Secondary,
+                    ButtonSize::Regular,
+                    None,
+                    t,
+                    |state| {
+                        if can(state.agency.role_view, FleetAction::ManageAgency) {
+                            state.agency.confirm_modal =
+                                Some(ConfirmDraft::new(ConfirmKind::DisableProtection));
+                        }
+                    },
+                )));
+            }
+        }
+        fleet_node::ProtectionView::KeyMissing => {
+            card = card
+                .child(merchant_ui::modal_error(
+                    "agency-security-key-missing",
+                    "Windows ya no tiene la llave de estos datos, así que no se pueden abrir.",
+                    t,
+                ))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(tx_button(
+                            "agency-security-retry".to_string(),
+                            "Reintentar",
+                            None,
+                            false,
+                            t,
+                            |state, tx| match fleet_node::retry_key_missing(state) {
+                                Ok(()) => {
+                                    toasts::push(state, tx, "Abriendo tus datos…", ToastKind::Info)
+                                }
+                                Err(message) => {
+                                    toasts::push(state, tx, message, ToastKind::Error)
+                                }
+                            },
+                        ))
+                        .child(ui::button(
+                            "agency-security-fresh",
+                            "Empezar de nuevo",
+                            None,
+                            ButtonTone::Danger,
+                            ButtonSize::Regular,
+                            (!can_manage)
+                                .then_some("Sin permiso para cambiar la protección."),
+                            t,
+                            |state| {
+                                if can(state.agency.role_view, FleetAction::ManageAgency) {
+                                    state.agency.confirm_modal = Some(ConfirmDraft::new(
+                                        ConfirmKind::StartFreshAfterKeyLoss,
+                                    ));
+                                }
+                            },
+                        )),
+                );
+            if !can_manage {
+                card = card.child(denied_row(
+                    "agency-security-denied",
+                    "Sin permiso para cambiar la protección en tu vista actual.",
+                    t,
+                ));
+            }
+        }
+        fleet_node::ProtectionView::Error(message) => {
+            card = card
+                .child(merchant_ui::modal_error(
+                    "agency-security-error",
+                    &message,
+                    t,
+                ))
+                .child(
+                    row().w_full().justify_end().child(tx_button(
+                        "agency-security-retry".to_string(),
+                        "Reintentar",
+                        None,
+                        false,
+                        t,
+                        |state, tx| match fleet_node::retry_security_action(state) {
+                            Ok(()) => toasts::push(state, tx, "Comprobando…", ToastKind::Info),
+                            Err(message) => toasts::push(state, tx, message, ToastKind::Error),
+                        },
+                    )),
+                );
+        }
+    }
+    Some(card)
+}
+
 pub fn administration_panel(s: &State, t: &Tokens) -> El {
     let node = s.fleet.configured();
     let (status_tone, status_title, status_detail) = friendly_admin_status(s);
@@ -5653,6 +5869,9 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
         service_card = service_card.child(tech).child(diag_card);
     }
     scroll = scroll.child(service_card);
+    if let Some(card) = security_card(s, t) {
+        scroll = scroll.child(card);
+    }
 
     // 2. Privacidad y datos
     let can_retention = can(s.agency.role_view, FleetAction::ApplyRetention);
@@ -6230,13 +6449,27 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
                 )
             }
         }
+        ConfirmKind::DisableProtection => (
+            "Desactivar protección",
+            "Desactivar",
+            "Los datos de tu flota quedarán sin cifrar en este equipo. Cualquiera con acceso a tu cuenta de Windows podrá abrirlos. Puedes volver a activarla cuando quieras.".to_string(),
+        ),
+        ConfirmKind::StartFreshAfterKeyLoss => (
+            "Empezar de nuevo",
+            "Empezar de nuevo",
+            "Los datos actuales están protegidos y Windows ya no tiene su llave, así que no se pueden abrir. Se guardarán aparte en este equipo sin borrarlos y empezarás con datos nuevos. Esta acción no se puede deshacer desde la app.".to_string(),
+        ),
+    };
+    let modal_icon = match draft.kind {
+        ConfirmKind::DisableProtection | ConfirmKind::StartFreshAfterKeyLoss => &SHIELD_ICON,
+        _ => &TRASH_ICON,
     };
 
     let mut body = merchant_ui::modal_shell(
         "agency-confirm-form",
         "CONFIRMACIÓN",
         title,
-        &TRASH_ICON,
+        modal_icon,
         460.0,
         "agency-confirm-close",
         close_confirm,
@@ -6279,9 +6512,22 @@ pub fn confirm_modal(s: &State, t: &Tokens) -> El {
         .child(text(description.clone()).font(theme::BODY).color(t.text).wrap());
     let node_retention =
         matches!(&draft.kind, ConfirmKind::ApplyRetention) && s.fleet.configured();
+    let protection_confirm = matches!(
+        &draft.kind,
+        ConfirmKind::DisableProtection | ConfirmKind::StartFreshAfterKeyLoss
+    );
     if node_retention {
         body = body.child(hint(
             "El Fleet Node aplica su propia configuración de retención y registra el evento en su auditoría. No se requiere un motivo local.",
+            t,
+        ));
+    } else if protection_confirm {
+        body = body.child(hint(
+            if matches!(&draft.kind, ConfirmKind::DisableProtection) {
+                "Para volver a activarla solo tendrás que pulsar un botón."
+            } else {
+                "Si necesitas esos datos, restaura una copia de seguridad cuando tengas la llave."
+            },
             t,
         ));
     } else {

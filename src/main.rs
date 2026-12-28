@@ -4289,6 +4289,56 @@ mod tests {
     }
 
     #[test]
+    fn administration_security_card_states_and_confirm_flow() {
+        let mut rt = courier_runtime(6, false);
+        assert!(rt.find("agency-security-card").is_none());
+        rt.update(|state, _| {
+            state.fleet.config_error = Some("sin conexión".to_string());
+            state.fleet.db_encrypted = Some(false);
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-card").is_some());
+        assert!(rt.find("agency-security-enable").is_some());
+
+        rt.update(|state, _| state.fleet.db_encrypted = Some(true));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-badge").is_some());
+        assert!(rt.find("agency-security-disable").is_some());
+
+        rt.update(|state, _| {
+            state.fleet.db_encrypted = None;
+            state.agency.admin_security_key_missing = true;
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-key-missing").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("agency-admin-scroll", 0.0, 420.0));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "agency-security-fresh");
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state
+                .agency
+                .confirm_modal
+                .as_ref()
+                .map(|draft| &draft.kind),
+            Some(agency_ops::ConfirmKind::StartFreshAfterKeyLoss)
+        ));
+        assert!(rt.find("agency-confirm-form").is_some());
+        press(&mut rt, "agency-confirm-cancel");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.agency.confirm_modal.is_none());
+
+        rt.update(|state, _| {
+            state.agency.admin_security_key_missing = false;
+            state.agency.admin_security_error =
+                Some("No se pudieron proteger los datos.".to_string());
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("agency-security-error").is_some());
+        assert!(rt.find("agency-security-retry").is_some());
+    }
+
+    #[test]
     fn admin_diagnostics_retention_and_role_preview() {
         let mut rt = courier_runtime(6, true);
         assert!(rt.find("agency-node-card").is_some());

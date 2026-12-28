@@ -219,6 +219,7 @@
                 next_cursor: None,
                 server_time: now,
             },
+            storage: None,
         });
         assert_eq!(initial.status, FleetStatus::Reconnecting);
         assert!(initial.rest_loaded);
@@ -596,6 +597,7 @@
                 next_cursor: None,
                 server_time: now,
             },
+            storage: None,
         };
         // Live state advanced while the worker's request was in flight.
         state.fleet.live_revision = 5;

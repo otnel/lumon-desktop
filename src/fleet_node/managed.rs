@@ -9,6 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -23,6 +24,10 @@ use crate::State;
 mod bundled_sidecar {
     include!(concat!(env!("OUT_DIR"), "/bundled_sidecar.rs"));
 }
+
+/// Child handle for the managed sidecar started in this app session, used to
+/// wait for its exact exit before restarting after a protection change.
+static MANAGED_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 fn default_transport() -> String {
     "opentunnel".to_string()
@@ -60,7 +65,7 @@ pub(super) struct ManagedConfig {
     pub core_token: Option<String>,
 }
 
-fn config_dir() -> Option<PathBuf> {
+pub(super) fn config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(appdata).join("lumon-desktop"));
@@ -127,7 +132,7 @@ fn random_bytes(len: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn random_hex(len: usize) -> Result<String, String> {
+pub(super) fn random_hex(len: usize) -> Result<String, String> {
     let bytes = random_bytes(len)?;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -486,7 +491,7 @@ fn node_healthy(base_url: &str) -> bool {
         .is_ok_and(|response| response.status().is_success())
 }
 
-fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
+pub(super) fn spawn_node(config: &ManagedConfig, db_key: Option<&str>) -> Result<(), String> {
     let binary = node_binary().ok_or_else(|| {
         "No se encontró el componente Fleet Node. Reinstala LUMON Desktop.".to_string()
     })?;
@@ -515,9 +520,15 @@ fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
         .env("FLEET_OPENTUNNEL_PROFILE", &config.opentunnel_profile)
         .env("FLEET_OPENTUNNEL_ROUTE", &config.opentunnel_route)
         .env("FLEET_CORE_URL", crate::cloud::api_base_url())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
         .stderr(Stdio::from(log_err));
+    if db_key.is_some() {
+        command
+            .env("FLEET_DB_KEY_STDIN", "1")
+            .stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
     // Pin the tunnel identity and its auxiliary XDG state under the app's own
     // config directory so a restart, crash, different shell or cleaned temp
     // folder can never rotate the public hostname.
@@ -538,9 +549,145 @@ fn spawn_node(config: &ManagedConfig) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    command
+    let mut child = command
         .spawn()
         .map_err(|_| "No se pudo iniciar el Fleet Node local.".to_string())?;
+    if let Some(key) = db_key {
+        use std::io::Write as _;
+        let write_result = child.stdin.take().map_or(Err(()), |mut stdin| {
+            let result = stdin
+                .write_all(key.as_bytes())
+                .and_then(|_| stdin.write_all(b"\n"));
+            result.map_err(|_| ())
+        });
+        if write_result.is_err() {
+            let _ = child.kill();
+            return Err("No se pudo iniciar el Fleet Node local.".to_string());
+        }
+    }
+    if let Ok(mut slot) = MANAGED_CHILD.lock() {
+        *slot = Some(child);
+    }
+    Ok(())
+}
+
+fn wait_child_exit(child: &mut std::process::Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+pub(super) fn connect_config(state: &mut State, config: &ManagedConfig) -> Result<(), String> {
+    let fleet = FleetConfig::from_parts(Some(&config.base_url), Some(&config.admin_token))?
+        .ok_or_else(|| "No se pudo preparar la conexión con el Fleet Node.".to_string())?;
+    super::actions::connect(state, fleet);
+    state.fleet.action_error = None;
+    state.fleet.config_error = None;
+    Ok(())
+}
+
+pub(super) fn load_config_for_security() -> Result<Option<ManagedConfig>, String> {
+    load_managed_config()
+}
+
+/// Ask the managed node to shut down gracefully and wait until it stops
+/// answering health checks. A node that is already down is treated as stopped.
+pub(super) fn shutdown_node(config: &ManagedConfig) -> Result<(), String> {
+    let mut child = MANAGED_CHILD.lock().ok().and_then(|mut slot| slot.take());
+    if !node_healthy(&config.base_url) {
+        if let Some(child) = child.as_mut() {
+            if !wait_child_exit(child, Duration::from_secs(3)) {
+                return Err("No se pudo reiniciar el servicio de tu agencia.".to_string());
+            }
+        }
+        return Ok(());
+    }
+    let fleet = FleetConfig::from_parts(Some(&config.base_url), Some(&config.admin_token))?
+        .ok_or_else(|| "No se pudo preparar la conexión con el Fleet Node.".to_string())?;
+    super::client::install_tls();
+    let client = super::client::http_client()?;
+    let _ = client
+        .post(format!(
+            "{}/fleet/v1/admin/shutdown",
+            config.base_url.trim_end_matches('/')
+        ))
+        .header(reqwest::header::AUTHORIZATION, fleet.bearer())
+        .timeout(Duration::from_secs(5))
+        .send();
+    if let Some(child) = child.as_mut() {
+        // Wait for the exact process we started so its SQLite handles and
+        // tunnel are released before the replacement node starts.
+        return if wait_child_exit(child, Duration::from_secs(8)) {
+            Ok(())
+        } else {
+            Err("No se pudo reiniciar el servicio de tu agencia.".to_string())
+        };
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        if !node_healthy(&config.base_url) {
+            // Node from a previous app session: give it a moment to finish
+            // graceful shutdown and close its SQLite handles.
+            std::thread::sleep(Duration::from_millis(500));
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    Err("No se pudo reiniciar el servicio de tu agencia.".to_string())
+}
+
+pub(super) fn restart_node_with_key(
+    config: &ManagedConfig,
+    db_key: Option<&str>,
+) -> Result<(), String> {
+    spawn_node(config, db_key)?;
+    wait_for_node(&config.base_url)
+}
+
+/// Spawn the sidecar's maintenance mode to decrypt the database in place.
+pub(super) fn decrypt_node_db(config: &ManagedConfig, key: &str) -> Result<(), String> {
+    let binary = node_binary().ok_or_else(|| {
+        "No se encontró el componente Fleet Node. Reinstala LUMON Desktop.".to_string()
+    })?;
+    let mut command = Command::new(&binary);
+    command
+        .arg("decrypt-db")
+        .env("FLEET_DB_PATH", &config.db_path)
+        .env("FLEET_DB_KEY_STDIN", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|_| "No se pudieron desproteger los datos.".to_string())?;
+    {
+        use std::io::Write as _;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin
+                .write_all(key.as_bytes())
+                .and_then(|_| stdin.write_all(b"\n"));
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|_| "No se pudieron desproteger los datos.".to_string())?;
+    if !status.success() {
+        return Err("No se pudieron desproteger los datos.".to_string());
+    }
     Ok(())
 }
 
@@ -561,17 +708,12 @@ fn ensure_running(config: &ManagedConfig) -> Result<(), String> {
     if node_healthy(&config.base_url) {
         return Ok(());
     }
-    spawn_node(config)?;
+    let key = super::security::load_db_key()?;
+    if key.is_none() && super::security::db_looks_encrypted(Path::new(&config.db_path)) {
+        return Err("Windows ya no tiene la llave de estos datos.".to_string());
+    }
+    spawn_node(config, key.as_deref().map(String::as_str))?;
     wait_for_node(&config.base_url)
-}
-
-fn connect_config(state: &mut State, config: &ManagedConfig) -> Result<(), String> {
-    let fleet = FleetConfig::from_parts(Some(&config.base_url), Some(&config.admin_token))?
-        .ok_or_else(|| "No se pudo preparar la conexión con el Fleet Node.".to_string())?;
-    super::actions::connect(state, fleet);
-    state.fleet.action_error = None;
-    state.fleet.config_error = None;
-    Ok(())
 }
 
 /// Start a managed node on app launch when a previous one-click setup exists.
@@ -602,9 +744,25 @@ pub(super) fn start_on_launch(state: &mut State) -> bool {
             }
         }
     }
+    if let Ok(None) = super::security::load_db_key() {
+        if super::security::db_looks_encrypted(Path::new(&config.db_path)) {
+            state.agency.admin_security_key_missing = true;
+            let message = "Windows ya no tiene la llave de estos datos.".to_string();
+            state.fleet.config_error = Some(message.clone());
+            state.fleet.status = FleetStatus::Error(message);
+            return true;
+        }
+    }
     match ensure_running(&config).and_then(|_| connect_config(state, &config)) {
-        Ok(()) => {}
+        Ok(()) => {
+            state.agency.admin_security_key_missing = false;
+        }
         Err(message) => {
+            if super::security::db_looks_encrypted(Path::new(&config.db_path))
+                && matches!(super::security::load_db_key(), Ok(None))
+            {
+                state.agency.admin_security_key_missing = true;
+            }
             state.fleet.config_error = Some(message.clone());
             state.fleet.status = FleetStatus::Error(message);
         }
@@ -634,7 +792,8 @@ fn activate_local_inner(state: &mut State) -> Result<(), String> {
         }
         None => {
             let created = create_managed_config(state.cloud.token.as_deref())?;
-            spawn_node(&created)?;
+            let key = super::security::load_db_key()?;
+            spawn_node(&created, key.as_deref().map(String::as_str))?;
             wait_for_node(&created.base_url)?;
             save_managed_config(&created)?;
             created

@@ -176,6 +176,8 @@ and snapshots. A full change history lives in [`CHANGELOG.md`](CHANGELOG.md).
 - **Fleet crates (root workspace):** `fleet-protocol` (shared with the desktop by path),
   `fleet-node`, `fleet-transport` (direct + pinned OpenTunnel `=0.6.2`), and
   `fleet-cli`; SQLite WAL with serialized writes and schema migrations;
+  opt-in SQLCipher database encryption (env key for self-hosted, one-click
+  Credential Manager key on the managed desktop) plus WAL-safe backups;
   ES256 JWS + RFC 9449 DPoP verification with persisted replay protection;
   one-time invites; retention; live WebSocket snapshots/deltas/heartbeats.
 

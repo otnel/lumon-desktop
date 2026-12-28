@@ -66,10 +66,14 @@ open-source software; these acknowledgements do not change any license.
   [boringssl.googlesource.com/boringssl](https://boringssl.googlesource.com/boringssl/)).
 - **The rustls, webpki, and webpki-root-certs maintainers** — thank you for
   the Rust TLS stack and the Mozilla root certificate store it relies on.
-- **SQLite and the rusqlite maintainers** — thank you for SQLite, placed in
-  the public domain, and for `rusqlite` and `libsqlite3-sys`, which bring it
-  to Rust ([sqlite.org](https://www.sqlite.org/),
+- **SQLite, SQLCipher and the rusqlite maintainers** — thank you for SQLite,
+  placed in the public domain, SQLCipher for opt-in database encryption, and
+  `rusqlite` and `libsqlite3-sys`, which bring them to Rust
+  ([sqlite.org](https://www.sqlite.org/),
+  [zetetic.net/sqlcipher](https://www.zetetic.net/sqlcipher/),
   [github.com/rusqlite/rusqlite](https://github.com/rusqlite/rusqlite)).
+- **The OpenSSL Project** — thank you for OpenSSL, used as the vendored crypto
+  provider for SQLCipher ([openssl.org](https://www.openssl.org/)).
 - **Tokio, Axum, Tower, Hyper, and the async Rust community** — thank you for
   the runtime, HTTP, and WebSocket building blocks used by Fleet Node and the
   desktop networking layer

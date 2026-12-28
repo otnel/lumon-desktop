@@ -16,6 +16,7 @@ mod client;
 mod config;
 mod managed;
 mod model;
+mod security;
 
 pub use actions::{
     create_incident, create_invite, delete_courier, delete_invite, patch_incident, poll,
@@ -24,6 +25,10 @@ pub use actions::{
 };
 pub use config::{FleetConfig, FUTURE_SKEW_MS, LAST_KNOWN_AFTER_MS, STALE_AFTER_MS};
 pub use managed::activate_local;
+pub use security::{
+    disable_protection, enable_protection, protection_view, retry_key_missing,
+    retry_security_action, start_fresh_after_key_loss, ProtectionView,
+};
 pub use model::{
     ActionKind, CourierFix, CreatedInvite, FleetEvent, FleetState, FleetStatus, LastKnown,
     LiveFrame, RestBundle, courier_fix, courier_label, courier_last_known,

@@ -8,6 +8,20 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.3.1] - 2026-12-28
+
+### Added
+
+- **Opt-in Fleet Node database encryption** - the Fleet Node is built with
+  SQLCipher; self-hosted operators configure `FLEET_DB_KEY_FILE` /
+  `FLEET_DB_KEY` (with in-place plaintext migration, fail-closed wrong key,
+  0600 file permissions, startup warning when plaintext, `fleet key generate`,
+  WAL-safe `fleet backup` and `fleet decrypt`, plus `fleet-node decrypt-db`),
+  while managed desktop admins get a one-click **Administración → Protección de
+  datos** action that stores the key in Windows Credential Manager and passes it
+  to the sidecar over stdin. New authenticated admin routes
+  `/fleet/v1/admin/storage` and `/fleet/v1/admin/shutdown`.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

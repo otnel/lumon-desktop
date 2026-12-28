@@ -15,9 +15,12 @@ use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+
+use crate::db_key::DbKey;
 
 /// Number of reader connections in the pool for file-backed databases.
 const READER_POOL_SIZE: usize = 2;
@@ -339,6 +342,7 @@ pub struct Store {
     write: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
     is_memory: bool,
+    encrypted: bool,
 }
 
 /// Result of redeeming an invite (new or idempotent replay).
@@ -479,6 +483,102 @@ pub struct SnapshotOutcome {
     pub snapshot: LiveSnapshot,
 }
 
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// On-disk database file classification (independent of any key).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DbFileState {
+    MissingOrEmpty,
+    Plaintext,
+    Encrypted,
+}
+
+/// Classify a database file by reading its first 16 bytes.
+pub(crate) fn detect_file_state(path: &Path) -> StoreResult<DbFileState> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DbFileState::MissingOrEmpty);
+        }
+        Err(err) => return Err(StoreError::Io(err)),
+    };
+    let mut header = [0u8; 16];
+    let mut filled = 0usize;
+    loop {
+        match file.read(&mut header[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                if filled == header.len() {
+                    break;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(StoreError::Io(err)),
+        }
+    }
+    if filled == 0 {
+        return Ok(DbFileState::MissingOrEmpty);
+    }
+    if filled == SQLITE_HEADER.len() && &header == SQLITE_HEADER {
+        Ok(DbFileState::Plaintext)
+    } else {
+        Ok(DbFileState::Encrypted)
+    }
+}
+
+/// Apply a SQLCipher key to a fresh connection and require SQLCipher support.
+pub(crate) fn apply_key(conn: &Connection, key: &DbKey) -> StoreResult<()> {
+    let hex = key.sqlcipher_hex();
+    conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";", hex = hex.as_str()))?;
+    conn.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+    let version: Option<String> = conn
+        .query_row("PRAGMA cipher_version", [], |row| row.get(0))
+        .optional()?;
+    if version.unwrap_or_default().trim().is_empty() {
+        return Err(StoreError::Storage(
+            "SQLCipher support is not available in this build".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Restrict database sidecar files to the current user on Unix.
+pub(crate) fn restrict_db_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let base = path.as_os_str();
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut candidate = base.to_os_string();
+            candidate.push(suffix);
+            let candidate = std::path::PathBuf::from(candidate);
+            if candidate.exists() {
+                let _ = std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn open_raw_connection(path: &str) -> StoreResult<Connection> {
+    if path.starts_with("file:") {
+        use rusqlite::OpenFlags;
+        Ok(Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?)
+    } else {
+        Ok(Connection::open(path)?)
+    }
+}
+
 fn configure_connection(conn: &Connection, file_backed: bool, read_only: bool) -> StoreResult<()> {
     conn.busy_timeout(Duration::from_millis(5_000))?;
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;")?;
@@ -522,50 +622,96 @@ fn run_migrations(conn: &mut Connection) -> StoreResult<()> {
 }
 
 impl Store {
-    /// Open (creating if necessary) a SQLite database at `path`. Use
-    /// `":memory:"` for an in-memory store in tests.
+    /// Open (creating if necessary) a plaintext SQLite database at `path`.
+    /// Use `":memory:"` for an in-memory store in tests.
     pub fn open(path: &str) -> StoreResult<Self> {
+        Self::open_with_key(path, None)
+    }
+
+    /// Open (creating if necessary) a SQLite database, optionally encrypted
+    /// with SQLCipher. A plaintext file plus a key is migrated in place; an
+    /// encrypted file without a key or with a wrong key fails closed.
+    pub fn open_with_key(path: &str, key: Option<&DbKey>) -> StoreResult<Self> {
         let is_memory = path == ":memory:";
-        if !is_memory && !path.starts_with("file:") {
-            if let Some(parent) = Path::new(path).parent() {
+        let is_uri = path.starts_with("file:");
+        let file_path = Path::new(path);
+        let mut encrypted = false;
+        if !is_memory && !is_uri {
+            if let Some(parent) = file_path.parent() {
                 if !parent.as_os_str().is_empty() {
                     std::fs::create_dir_all(parent)?;
                 }
             }
+            let state = detect_file_state(file_path)?;
+            match (state, key) {
+                (DbFileState::Plaintext, Some(db_key)) => {
+                    crate::db_tools::encrypt_database_in_place(file_path, db_key)
+                        .map_err(|err| StoreError::Storage(err.to_string()))?;
+                    encrypted = true;
+                }
+                (DbFileState::Encrypted, None) => {
+                    return Err(StoreError::Storage(
+                        "database is encrypted; configure FLEET_DB_KEY_FILE or FLEET_DB_KEY"
+                            .to_string(),
+                    ));
+                }
+                (DbFileState::Encrypted, Some(_)) => encrypted = true,
+                (DbFileState::MissingOrEmpty, Some(_)) => encrypted = true,
+                (DbFileState::MissingOrEmpty | DbFileState::Plaintext, None) => {}
+            }
+        } else if !is_memory && is_uri {
+            encrypted = key.is_some();
         }
-        let mut write = if path.starts_with("file:") {
-            use rusqlite::OpenFlags;
-            Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_WRITE
-                    | OpenFlags::SQLITE_OPEN_CREATE
-                    | OpenFlags::SQLITE_OPEN_URI
-                    | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )?
-        } else {
-            Connection::open(path)?
-        };
+
+        let mut write = open_raw_connection(path)?;
+        if let Some(db_key) = key {
+            apply_key(&write, db_key)?;
+            if !is_memory {
+                if write
+                    .query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .is_err()
+                {
+                    return Err(StoreError::Storage(
+                        "database key is incorrect or file is corrupt".to_string(),
+                    ));
+                }
+            }
+        }
         configure_connection(&write, !is_memory, false)?;
         run_migrations(&mut write)?;
 
         let mut readers = Vec::new();
         if !is_memory {
             for _ in 0..READER_POOL_SIZE {
-                let reader = Connection::open(path)?;
+                let reader = open_raw_connection(path)?;
+                if let Some(db_key) = key {
+                    apply_key(&reader, db_key)?;
+                }
                 configure_connection(&reader, true, true)?;
                 readers.push(reader);
             }
+        }
+        if !is_memory && !is_uri {
+            restrict_db_permissions(file_path);
         }
         Ok(Self {
             write: Mutex::new(write),
             readers: Mutex::new(readers),
             is_memory,
+            encrypted: encrypted && !is_memory,
         })
     }
 
     /// Open an in-memory store.
     pub fn open_in_memory() -> StoreResult<Self> {
         Self::open(":memory:")
+    }
+
+    /// True when the database file is encrypted with SQLCipher.
+    pub fn is_encrypted(&self) -> bool {
+        self.encrypted
     }
 
     /// Schema version from `PRAGMA user_version`.

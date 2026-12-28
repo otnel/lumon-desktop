@@ -137,6 +137,9 @@ trusted. The managed desktop node defaults to OpenTunnel instead.
 | `FLEET_OPENTUNNEL_ROUTE` | `fleet` | OpenTunnel route name; public URL is `https://<route>.<tunnel-hostname>` |
 | `FLEET_OPENTUNNEL_PROXY_PROTOCOL` | `false` | Enable OpenTunnel PROXY v2 to the loopback listener (only if trusted listener) |
 | `FLEET_DB_PATH` | `fleet-node.sqlite3` | SQLite file (local disk only; WAL is not safe on network filesystems) |
+| `FLEET_DB_KEY_FILE` | unset | Path to a 64-hex-character SQLCipher key file (opt-in encryption; recommended). 0600 on Unix |
+| `FLEET_DB_KEY` | unset | Inline 64-hex-character SQLCipher key (dev/containers). Mutually exclusive with the other key variables |
+| `FLEET_DB_KEY_STDIN` | unset | `1` reads one key line (≤128 bytes) from stdin at startup; used by the managed desktop sidecar |
 | `FLEET_NODE_ID` | `node-local` | Node identifier; must match credential `node_id` and the database `node_config` |
 | `FLEET_AGENCY_ID` | `agency-local` | Agency identifier; must match credential `agency_id` and `node_config` |
 | `FLEET_ADMIN_TOKEN` | unset | Admin Bearer secret. When unset the admin API returns `503 admin_not_configured` |
@@ -473,6 +476,8 @@ token is unset they return `503 admin_not_configured`.
 | `GET` | `/fleet/v1/admin/audit?after=&limit=` | Audit cursor feed |
 | `GET` | `/fleet/v1/admin/events?cursor=&limit=&types=` | Durable event feed with resync detection |
 | `POST` | `/fleet/v1/admin/retention/apply` | Run retention sweep or scoped manual purge; optional `now` (epoch ms) for maintenance/tests |
+| `GET` | `/fleet/v1/admin/storage` | Report `{"encrypted": bool}` for the current database |
+| `POST` | `/fleet/v1/admin/shutdown` | Graceful node shutdown used by the managed desktop restart |
 | `GET` | `/fleet/v1/admin/live` | Admin WebSocket (upgrade) |
 
 `PATCH /fleet/v1/admin/couriers/{id}` accepts `{"status":"revoked","reason":"..."}`.
@@ -532,6 +537,33 @@ Tables: `node_config` (including public fleet profile fields), `members`,
 `incidents`, `audit_events`, `idempotency`, `outbox`, `dpop_replay`,
 `revocation_state`, and `events` (durable admin feed/delta cursor). There is no
 GPS history beyond the ten-minute window.
+
+### Database encryption and backups (opt-in)
+
+The node is built with SQLCipher (`rusqlite` feature
+`bundled-sqlcipher-vendored-openssl`). Encryption is opt-in:
+
+- Configure a 32-byte key as 64 hex characters with `FLEET_DB_KEY_FILE`
+  (recommended) or `FLEET_DB_KEY`. Generate one with
+  `fleet key generate --out fleet-db.key` (0600 on Unix; never printed).
+- Without a key the node keeps plaintext SQLite, logs a startup warning, and
+  restricts database files to 0600 on Unix.
+- With a key, every connection runs `PRAGMA key`, SQLCipher support is required,
+  and an existing plaintext database is migrated in place via
+  `sqlcipher_export()` (atomic rename, integrity check, old plaintext sidecars
+  removed, original intact on failure). A missing or wrong key fails closed and
+  never recreates or deletes the database.
+- `fleet backup --db PATH --out PATH [--key-file FILE | --key HEX]` uses
+  SQLite's backup API (WAL-safe), keeps the source encryption and refuses to
+  overwrite. Keep the key separate from the backup: an encrypted backup without
+  its key is unrecoverable.
+- `fleet decrypt --db PATH (--key-file FILE | --key HEX)` or the sidecar
+  maintenance mode `fleet-node decrypt-db` (key via stdin/env, `FLEET_DB_PATH`)
+  decrypts in place. Stop the node before encrypting/decrypting.
+- The managed desktop exposes this as one click in **Administración →
+  Protección de datos**; the key lives in Windows Credential Manager
+  (`lat.pymeshub.desktop` / `fleet-db-key`) and is passed to the sidecar over
+  stdin, never in `fleet-node.json`, arguments or logs.
 
 `POST /fleet/v1/admin/retention/apply` runs in one transaction and reports counts.
 The optional `scopes` object lets an admin delete only selected retained
@@ -690,6 +722,8 @@ admin routes need the Bearer token.
 - Shared courier profiles are voluntary display/contact data and optional
   self-reported metrics; they are never used for authentication or
   authorization and can be withdrawn at any time.
-- `FLEET_ADMIN_TOKEN` should be a high-entropy secret, and the SQLite file,
-  WAL/SHM files and backups must be protected with OS permissions and volume
-  encryption; WAL itself does not encrypt data.
+- `FLEET_ADMIN_TOKEN` should be a high-entropy secret. Database encryption is
+  opt-in (`FLEET_DB_KEY_FILE`/`FLEET_DB_KEY`, or the desktop's one-click
+  protection); plaintext databases, WAL/SHM files, keys and backups must still
+  be protected with OS permissions and volume encryption, and backups need
+  separate key custody.
