@@ -35,8 +35,10 @@ cached catalog.
   onboarding (Mono/Ultramar + “Más temas” reveals Esmeralda/Atardecer/Violeta),
   and the palette cycle.
 - Depth is **tonal only**: canvas → panel → control → control_strong, with a
-  1px hairline border. **Zero drop shadows**, no glassmorphism, no neon glow.
-  Glass/effects research is proposed, not shipped — do not implement it.
+  1px hairline border. **Zero drop shadows**, no glassmorphism, no neon glow,
+  except the landing cover's subtle glass pills and ambient glow (see
+  `DESIGN.md` 1.1 Landing cover). Glass/effects research elsewhere is proposed,
+  not shipped - do not implement it on operational surfaces.
 - Accent is reserved for: primary CTA, selected navigation/category/tab, active
   step, focus ring, badges that mean action, interactive highlights and the
   documented map-marker exception. Never use accent as decoration or for large
@@ -99,13 +101,16 @@ Each profile has its own home and content. Role-specific data only.
   "© OpenStreetMap contributors", or "© OpenStreetMap contributors") in the map
   caption and Ajustes → Datos.
 - Location is user-entered (label + lat/lng, Nominatim, Windows Geolocator);
-  no hardcoded zone presets, zone pills, pulsing zone rings or map shimmer.
+  the location modal map is interactive for every role (drag pan, wheel / +/−
+  zoom, click pick with placeholder + optional reverse geocode); no hardcoded
+  zone presets, zone pills, pulsing zone rings or map shimmer.
 - Tiles fetch one zoom above logical zoom for 2× sharpness, center-out on a
   bounded parallel pool (6 Esri / 2 OSM), cached on disk (layer key + numeric
   z/x/y), with cached parent/child fallback while loading. The bundled Limón
   raster is offline/headless fallback only.
 - Negocio maps drag live, +/− and Ctrl+scroll zoom (11..layer max), click picks
-  lat/lng. Fleet map auto-fits or manual 9..17; selected courier shows a
+  lat/lng; modal maps outside Negocio use the same drag plus plain-wheel zoom
+  and click pick. Fleet map auto-fits or manual 9..17; selected courier shows a
   rolling 10-minute decimated trail (≤120 inert dots, head accent 95%).
 - **Pin marker exception**: markers are the only accent-filled non-CTA
   elements via one shared descriptor + legend (`node_marker`): live 24 text,

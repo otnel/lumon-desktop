@@ -26,9 +26,10 @@ pub fn valid_signup_email(value: &str) -> bool {
     if local.is_empty() || domain.is_empty() || local.contains('@') {
         return false;
     }
-    if !local.chars().all(|c| {
-        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')
-    }) {
+    if !local
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))
+    {
         return false;
     }
     let labels: Vec<&str> = domain.split('.').collect();
@@ -90,6 +91,50 @@ pub fn valid_password(value: &str) -> bool {
     value.chars().count() >= PASSWORD_MIN_CHARS
 }
 
+/// Costa Rican cédula jurídica: ten digits, optionally 3-101-123456.
+pub fn valid_legal_id(value: &str) -> bool {
+    let bytes = value.trim().as_bytes();
+    if bytes.len() == 10 {
+        return bytes.iter().all(|b| b.is_ascii_digit()) && bytes[0] != b'0';
+    }
+    if bytes.len() == 12 {
+        return bytes[0].is_ascii_digit()
+            && bytes[0] != b'0'
+            && bytes[1] == b'-'
+            && bytes[2..5].iter().all(|b| b.is_ascii_digit())
+            && bytes[5] == b'-'
+            && bytes[6..12].iter().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+/// Costa Rican phone: eight digits (2..8 leading), optional +506 and separators.
+pub fn valid_phone(value: &str) -> bool {
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '.'))
+        .collect();
+    let digits = if let Some(rest) = cleaned.strip_prefix("+506") {
+        rest
+    } else if cleaned.len() == 11 && cleaned.starts_with("506") {
+        &cleaned[3..]
+    } else {
+        cleaned.as_str()
+    };
+    let bytes = digits.as_bytes();
+    bytes.len() == 8 && matches!(bytes[0], b'2'..=b'8') && bytes.iter().all(|b| b.is_ascii_digit())
+}
+
+/// Legal/commercial organization name for business profiles.
+pub fn valid_org_name(value: &str) -> bool {
+    (2..=80).contains(&value.trim().chars().count())
+}
+
+/// Address or coverage zone text for business profiles.
+pub fn valid_place(value: &str) -> bool {
+    (5..=160).contains(&value.trim().chars().count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +168,26 @@ mod tests {
         assert!(!valid_password("secreto123"));
         assert!(valid_password("secreto12345"));
         assert_eq!(compose_name("Ana", "", "Rojas", "Solís"), "Ana Rojas Solís");
+    }
+
+    #[test]
+    fn business_contract_fields_validate_and_keep_lengths() {
+        assert!(valid_legal_id("3-101-123456"));
+        assert!(valid_legal_id("3101123456"));
+        assert!(!valid_legal_id("3-101-12345"));
+        assert!(!valid_legal_id("0101123456"));
+        assert!(!valid_legal_id("abc"));
+        assert!(valid_phone("8888 8888"));
+        assert!(valid_phone("2222-2222"));
+        assert!(valid_phone("+506 8888 8888"));
+        assert!(valid_phone("50688888888"));
+        assert!(!valid_phone("8888 888"));
+        assert!(!valid_phone("1888 8888"));
+        assert!(valid_org_name("Panadería La Espiga S.A."));
+        assert!(!valid_org_name("A"));
+        assert!(!valid_org_name(&"x".repeat(81)));
+        assert!(valid_place("Limón centro, 100 m norte"));
+        assert!(!valid_place("x"));
+        assert!(!valid_place(&"x".repeat(161)));
     }
 }

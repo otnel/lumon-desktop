@@ -275,3 +275,129 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutdown signal received");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::KeySource;
+    use axum::extract::State as AxumState;
+    use axum::http::StatusCode;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use fleet_protocol::test_keys::EphemeralP256Key;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    type MockCore = (Arc<Mutex<Vec<Value>>>, Arc<AtomicUsize>);
+
+    async fn mock_ingest(
+        AxumState((captured, attempts)): AxumState<MockCore>,
+        Json(body): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        captured.lock().unwrap().push(body);
+        let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "core unavailable" })),
+            )
+        } else {
+            (StatusCode::OK, Json(json!({ "accepted": true })))
+        }
+    }
+
+    #[tokio::test]
+    async fn core_5xx_retries_same_outbox_event_ids_until_acknowledged() {
+        let issuer = EphemeralP256Key::generate(Some("issuer-test-1"));
+        let captured: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route("/fleet/v1/ingest", post(mock_ingest))
+            .with_state((captured.clone(), attempts.clone()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        let mock_server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut config = Config::local(
+            "agency-1",
+            "node-1",
+            "https://identity.test",
+            KeySource::Static(issuer.public_jwks_json()),
+        );
+        config.db_path = ":memory:".into();
+        config.admin_token = Some("admin-token".into());
+        config.core_url = Some(format!("http://{core_addr}"));
+        config.core_token = Some("core-token".into());
+        let state = AppState::new(config, Store::open_in_memory().unwrap())
+            .await
+            .unwrap();
+        let now = fleet_protocol::unix_millis();
+        state.store.enqueue_metrics_snapshot(now).unwrap();
+        state.store.enqueue_metrics_snapshot(now + 1).unwrap();
+        let initial_pending = state.store.metrics(now).unwrap().outbox_pending;
+        assert_eq!(initial_pending, 2);
+
+        spawn_core_relay(&state);
+
+        // First relay tick receives the 5xx from Core. The rows must stay in
+        // the outbox with the same stable report ids and a retry scheduled.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while captured.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "Core never received the first batch");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let first_body = captured.lock().unwrap()[0].clone();
+        let first_events = first_body["events"].as_array().unwrap().clone();
+        assert!(!first_events.is_empty());
+        let first_ids: Vec<String> = first_events
+            .iter()
+            .map(|event| event["id"].as_str().unwrap().to_string())
+            .collect();
+        let pending_after_5xx = state
+            .store
+            .metrics(fleet_protocol::unix_millis())
+            .unwrap()
+            .outbox_pending;
+        assert!(
+            pending_after_5xx >= first_events.len() as i64,
+            "5xx must not acknowledge or lose outbox rows"
+        );
+
+        // The relay retries on its next 5s tick; Core now accepts with 200 and
+        // the same event ids are delivered exactly as before (at-least-once,
+        // stable ids for Core dedupe), then removed from the outbox.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while captured.lock().unwrap().len() < 2 {
+            assert!(Instant::now() < deadline, "Core never received the retry");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let bodies = captured.lock().unwrap().clone();
+        let retry_events = bodies[1]["events"].as_array().unwrap();
+        let retry_ids: Vec<String> = retry_events
+            .iter()
+            .map(|event| event["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            retry_ids, first_ids,
+            "retry must replay the same stable outbox ids"
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let pending = state
+                .store
+                .metrics(fleet_protocol::unix_millis())
+                .unwrap()
+                .outbox_pending;
+            if pending == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "acknowledged outbox rows were not removed");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        mock_server.abort();
+    }
+}

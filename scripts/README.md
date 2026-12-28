@@ -34,6 +34,29 @@ The run prints scripted frame timings. **The check passes only when it reports
 60 Hz. A non-zero over-budget count blocks claiming UI or performance work
 done; report the number instead of rounding it down.
 
+## `fleet_capacity_bench.mjs`
+
+Capacity benchmark for the local Fleet Node sidecar (Node.js 24, no npm
+dependencies). It starts the real `fleet-node` binary with a temporary SQLite
+database, creates ephemeral ES256 courier credentials and DPoP proofs, then
+measures courier registration, admin roster latency/bytes, live WebSocket
+snapshot and delta latency, burst location ingestion, and closed-loop
+saturation throughput at increasing active-courier counts.
+
+```powershell
+node scripts/fleet_capacity_bench.mjs `
+  --bin target/release/fleet-node.exe `
+  --couriers 100,500,1000 `
+  --rounds 3 --concurrency 64 --seconds 5 `
+  --out fleet-bench.json
+```
+
+The JSON report contains per-courier-count latency percentiles, request rates,
+error counts, live snapshot size, RSS, database size and server metrics. This
+benchmark measures the Fleet Node (couriers, location writes, roster and live
+fan-out); it does not exercise LUMON Core, D1, push delivery or the desktop
+renderer, which have no load harness in this repository.
+
 ## `release_manifest.mjs`
 
 Builds and signs the update manifests used by GitHub Releases (schema 1 for

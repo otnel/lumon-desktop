@@ -129,6 +129,11 @@ pub enum CloudEvent {
         lng: f32,
         label: String,
     },
+    UserReverseGeocodeResult {
+        lat: f32,
+        lng: f32,
+        label: String,
+    },
     UserGeocodeError(String),
     DeviceLocationResult {
         lat: f32,
@@ -1834,7 +1839,11 @@ pub fn ensure_map(s: &mut State) {
     s.cloud
         .tile_failures
         .retain(|_, deadline| *deadline > now);
-    let (lat, lng, display_zoom) = if s.role == Role::CourierAdmin {
+    let (lat, lng, display_zoom) = if s.location_modal {
+        let zoom = crate::location::location_view_zoom(s);
+        let (lat, lng) = crate::location::location_view_center(s);
+        (lat, lng, zoom)
+    } else if s.role == Role::CourierAdmin {
         crate::agency::map_view(s)
     } else {
         let max_z = s.map_layer.max_display_zoom();
@@ -3972,6 +3981,7 @@ fn sign_in(s: &mut State) {
     }
     s.auth.error = None;
     s.auth.notice = None;
+    s.auth.contract_pending = false;
     let base = s.cloud.base_url.clone();
     spawn(s, move |tx| {
         let Ok(client) = http_client() else {
@@ -4020,6 +4030,7 @@ fn sign_up(s: &mut State) {
     let role = s.auth.role;
     s.auth.error = None;
     s.auth.notice = None;
+    s.auth.contract_pending = false;
     if !auth_validate::valid_name_part(&first_name) {
         s.auth.error = Some("Ingresa tu primer nombre (2–60 caracteres).".to_string());
         return;
@@ -4052,6 +4063,10 @@ fn sign_up(s: &mut State) {
         s.auth.error = Some("Ingresa tu cédula (ej.: 1-0260-0953 o 102600953).".to_string());
         return;
     }
+    if let Some(message) = crate::auth::business_validation_error(&s.auth) {
+        s.auth.error = Some(message);
+        return;
+    }
     if !s.auth.age_confirmed {
         s.auth.error = Some("Debes confirmar que tienes 18 años o más.".to_string());
         return;
@@ -4065,6 +4080,7 @@ fn sign_up(s: &mut State) {
             Some("Debes autorizar el uso de tus datos según la Política de Privacidad.".to_string());
         return;
     }
+    s.auth.contract_pending = role != Role::Cliente;
     let base = s.cloud.base_url.clone();
     spawn(s, move |tx| {
         let Ok(client) = http_client() else {
@@ -4651,6 +4667,49 @@ pub fn geocode_user_location(state: &mut State) {
     });
 }
 
+/// Reverse-geocode a map click with OpenStreetMap Nominatim. The modal keeps
+/// its placeholder label until a real place name arrives; failures are silent
+/// so the user can still apply the picked coordinates.
+pub fn reverse_geocode_user_location(state: &mut State, lat: f32, lng: f32) {
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || {
+        let Ok(client) = http_client() else {
+            return;
+        };
+        let url = format!(
+            "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=es&lat={lat:.6}&lon={lng:.6}"
+        );
+        let response = client
+            .get(&url)
+            .header(
+                "User-Agent",
+                "lumon-desktop/0.2 (https://github.com/otnel/lumon-desktop)",
+            )
+            .timeout(Duration::from_secs(10))
+            .send();
+        let Ok(response) = response else {
+            return;
+        };
+        if !response.status().is_success() {
+            return;
+        }
+        let Ok(body) = response.json::<Value>() else {
+            return;
+        };
+        let label = body
+            .get("display_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !label.trim().is_empty() {
+            send_event(
+                &tx,
+                CloudEvent::UserReverseGeocodeResult { lat, lng, label },
+            );
+        }
+    });
+}
+
 /// Ask the OS for location permission and read the current device location.
 /// Windows uses the WinRT Geolocator (OS consent prompt); other targets return
 /// an honest unavailable error.
@@ -4898,6 +4957,10 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 s.cloud.busy = false;
                 s.cloud.status = CloudStatus::Online;
                 store_token(&token);
+                if s.auth.contract_pending {
+                    crate::auth::record_contract_request(&crate::auth::Store::config(), &email, s);
+                    s.auth.contract_pending = false;
+                }
                 crate::auth::apply_cloud_session(s, &email, role);
                 if let Some(name) = name {
                     s.cloud_user_name = Some(name);
@@ -4919,6 +4982,10 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             CloudEvent::NeedsVerify { email, notice } => {
                 s.cloud.busy = false;
+                if s.auth.contract_pending {
+                    crate::auth::record_contract_request(&crate::auth::Store::config(), &email, s);
+                    s.auth.contract_pending = false;
+                }
                 s.auth.screen = crate::auth::Screen::Verify;
                 s.auth.pending_email = Some(email.clone());
                 s.auth.local_code = None;
@@ -4941,6 +5008,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             CloudEvent::AuthError(message) => {
                 s.cloud.busy = false;
+                s.auth.contract_pending = false;
                 s.cloud.status = CloudStatus::Error(message.clone());
                 s.auth.error = Some(message);
                 s.auth.notice = None;
@@ -5344,11 +5412,19 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             CloudEvent::UserGeocodeResult { lat, lng, label } => {
                 s.location_draft.lat.replace_text(format!("{lat:.6}"));
                 s.location_draft.lng.replace_text(format!("{lng:.6}"));
-                if s.location_draft.label.text.trim().is_empty() && !label.trim().is_empty() {
+                let current = s.location_draft.label.text.trim().to_string();
+                if (current.is_empty()
+                    || s.location_draft.label_auto
+                    || current == crate::location::MAP_PICK_LABEL)
+                    && !label.trim().is_empty()
+                {
                     s.location_draft.label.replace_text(
                         label.split(',').take(2).collect::<Vec<_>>().join(","),
                     );
+                    s.location_draft.label_auto = true;
                 }
+                s.location_draft.map_center = Some((lat, lng));
+                s.location_draft.map_drag_start = None;
                 s.location_draft.error = None;
                 crate::toasts::push(
                     s,
@@ -5357,15 +5433,25 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     crate::toasts::ToastKind::Success,
                 );
             }
+            CloudEvent::UserReverseGeocodeResult { lat, lng, label } => {
+                crate::location::apply_reverse_geocode(s, lat, lng, &label);
+            }
             CloudEvent::UserGeocodeError(message) => {
                 s.location_draft.error = Some(message);
             }
             CloudEvent::DeviceLocationResult { lat, lng } => {
                 s.location_draft.lat.replace_text(format!("{lat:.6}"));
                 s.location_draft.lng.replace_text(format!("{lng:.6}"));
-                if s.location_draft.label.text.trim().is_empty() {
+                let current = s.location_draft.label.text.trim().to_string();
+                if current.is_empty()
+                    || s.location_draft.label_auto
+                    || current == crate::location::MAP_PICK_LABEL
+                {
                     s.location_draft.label.replace_text("Mi ubicación");
+                    s.location_draft.label_auto = true;
                 }
+                s.location_draft.map_center = Some((lat, lng));
+                s.location_draft.map_drag_start = None;
                 s.location_draft.error = None;
                 crate::toasts::push(
                     s,

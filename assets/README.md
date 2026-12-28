@@ -12,6 +12,10 @@ grant trademark rights.
   - `map-limon.webp` — static OpenStreetMap raster map of Limón used by the
     location picker and delivery step (`src/location.rs`, `src/photos.rs`).
     The UI keeps the required "© OpenStreetMap contributors" attribution.
+  - `coconut.webp` — source Limón coconut-world artwork for the landing cover.
+  - `landing/coconut-town.webp`, `landing/coconut-base.webp`,
+    `landing/coconut-scooter.webp` — alpha-partitioned parallax layers derived
+    from `coconut.webp` (town/palms, coconut body + road, delivery scooter).
 
 Marketplace product, business, and category photos, the legacy hero photo,
 the `media/` captures, and the old catalog generator are no longer bundled:

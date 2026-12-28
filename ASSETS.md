@@ -30,7 +30,8 @@ map terms are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 |---|---|---|---|
 | `assets/icons/*` | 28 image files (+ `README.md`) | **Project brand** | B3 Beacon mark, vector marks, app icons, favicons (`favicon.ico`), Windows icon (`icon.ico`), touch icon, and Android adaptive layers. Original LUMON Desktop brand assets; see [`assets/icons/README.md`](assets/icons/README.md). Also covers the `BEACON` constant in `src/icons.rs` and icon embedding via `rune.toml`, `build.rs`/`resources/windows/lumon.rc`, and `src/main.rs`. No registered-trademark claim; no third-party logo or mark is used. |
 | `assets/photos/map-limon.webp` | 1 | **OpenStreetMap-derived** | Static raster map of Limón rendered from OpenStreetMap tiles (used by `src/location.rs` / `src/photos.rs`). Keep "© OpenStreetMap contributors" attribution; document tile source/date/provider; verify ODbL produced-work and tile-provider terms before redistribution. |
-| `assets/photos/coconut.webp` | 1 | **Project artwork** | Limón coconut-world landing artwork from the LUMON marketing set (same file as the web `pipa.webp`); bundled for the desktop landing cover (`src/landing.rs`, loaded by `src/photos.rs`). |
+| `assets/photos/coconut.webp` | 1 | **Project artwork** | Source Limón coconut-world landing artwork from the LUMON marketing set (same file as the web `pipa.webp`); kept as the canonical source artwork. |
+| `assets/photos/landing/coconut-{town,base,scooter}.webp` | 3 | **Project artwork** | Alpha-partitioned parallax layers derived from `assets/photos/coconut.webp` for the landing cover (`src/landing.rs`, loaded by `src/photos.rs`): town/palms behind, coconut body + road in the middle, delivery scooter in front. Same provenance/trademark status as the source artwork; do not redistribute until confirmed. |
 | `assets/fonts/OpenMono-*.ttf` + `OFL.txt` | 5 TTFs + license | **Documented third-party** | OpenMono Regular, Medium, SemiBold, Bold and ExtraBold (Anomaly, SIL OFL 1.1; upstream `anomalyco/openmono` dev commit `6a91729ee0fcdd22894bac658db77145cf128401`). Bundled UI typeface; see `THIRD_PARTY_NOTICES.md` and `assets/fonts/OFL.txt`. |
 | `assets/fonts/SpaceGrotesk.ttf` + `OFL-SpaceGrotesk.txt` | 1 TTF + license | **Documented third-party** | Space Grotesk variable display face (The Space Grotesk Project Authors, SIL OFL 1.1; `google/fonts` `ofl/spacegrotesk`). Landing wordmark only; see `THIRD_PARTY_NOTICES.md` and `assets/fonts/OFL-SpaceGrotesk.txt`. |
 | `src/icons.rs` (stroke glyphs) | source | **Documented third-party** | Lucide ISC + Feather MIT icon geometry; recorded in `THIRD_PARTY_NOTICES.md` section 2. The `BEACON` constant in the same file is the project brand mark. |
@@ -41,10 +42,10 @@ map terms are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 | Legacy `assets/photos/landing-hero.webp` | removed | **Removed** | Hero now uses the live catalog product photo; the old bundled photo was deleted from the current tree. Historical copies remain in git history. |
 | Legacy `assets/media/*` | removed | **Removed** | Demo/marketing captures (`lumon-desktop.png`, `lumon-update-wave.mp4`) deleted from the current tree. Historical copies remain in git history. |
 
-**Bundled file counts:** 2 files under `assets/photos/` (`map-limon.webp`,
-`coconut.webp`), 6 fonts plus 2 license texts under `assets/fonts/`, no files
-under `assets/media/`, and 28 icon image files plus `assets/icons/README.md`
-under `assets/icons/`.
+**Bundled file counts:** 5 files under `assets/photos/` (`map-limon.webp`,
+`coconut.webp`, and the 3 parallax layers under `landing/`), 6 fonts plus 2
+license texts under `assets/fonts/`, no files under `assets/media/`, and 28
+icon image files plus `assets/icons/README.md` under `assets/icons/`.
 
 ## Removed history
 

@@ -112,7 +112,9 @@ impl LruImages {
 pub struct Photos {
     _cache: ImageCache,
     map: Image,
-    landing: Image,
+    landing_town: Image,
+    landing_base: Image,
+    landing_scooter: Image,
     thumbnails: RefCell<VecDeque<((bool, usize), Image)>>,
     /// Encoded media received for remote URLs, kept so evicted images can be decoded again.
     remote_bytes: HashMap<String, Arc<[u8]>>,
@@ -125,11 +127,31 @@ pub struct Photos {
 impl Photos {
     pub fn load(waker: Waker) -> Self {
         let cache = ImageCache::new(waker);
-        let map = cache.load_scaled(&include_bytes!("../assets/photos/map-limon.webp")[..], 768.0, 2.0);
-        let landing = cache.load_scaled(&include_bytes!("../assets/photos/coconut.webp")[..], 480.0, 2.0);
+        let map = cache.load_scaled(
+            &include_bytes!("../assets/photos/map-limon.webp")[..],
+            768.0,
+            2.0,
+        );
+        let landing_town = cache.load_scaled(
+            &include_bytes!("../assets/photos/landing/coconut-town.webp")[..],
+            480.0,
+            2.0,
+        );
+        let landing_base = cache.load_scaled(
+            &include_bytes!("../assets/photos/landing/coconut-base.webp")[..],
+            480.0,
+            2.0,
+        );
+        let landing_scooter = cache.load_scaled(
+            &include_bytes!("../assets/photos/landing/coconut-scooter.webp")[..],
+            480.0,
+            2.0,
+        );
         let photos = Self {
             map,
-            landing,
+            landing_town,
+            landing_base,
+            landing_scooter,
             thumbnails: RefCell::default(),
             remote_bytes: HashMap::new(),
             remote_cards: RefCell::default(),
@@ -155,8 +177,16 @@ impl Photos {
         &self.map
     }
 
-    pub fn landing(&self) -> &Image {
-        &self.landing
+    pub fn landing_town(&self) -> &Image {
+        &self.landing_town
+    }
+
+    pub fn landing_base(&self) -> &Image {
+        &self.landing_base
+    }
+
+    pub fn landing_scooter(&self) -> &Image {
+        &self.landing_scooter
     }
 
     /// Stores encoded remote media without decoding it. Tiles keep their own
@@ -188,7 +218,8 @@ impl Photos {
         {
             return;
         }
-        self.remote_bytes.insert(key.to_string(), Arc::<[u8]>::from(bytes));
+        self.remote_bytes
+            .insert(key.to_string(), Arc::<[u8]>::from(bytes));
         self.remote_cards.borrow_mut().remove(key);
         self.remote_large.borrow_mut().remove(key);
     }
@@ -291,8 +322,14 @@ impl Photos {
     pub fn ready(&self) -> bool {
         let done = |img: &Image| img.size().is_some() || img.error().is_some();
         done(&self.map)
-            && done(&self.landing)
-            && self.thumbnails.borrow().iter().all(|(_, image)| done(image))
+            && done(&self.landing_town)
+            && done(&self.landing_base)
+            && done(&self.landing_scooter)
+            && self
+                .thumbnails
+                .borrow()
+                .iter()
+                .all(|(_, image)| done(image))
     }
 }
 
@@ -302,6 +339,19 @@ mod tests {
 
     const ICON_48: &[u8] = include_bytes!("../assets/icons/lumon-app-icon-48.png");
     const ICON_64: &[u8] = include_bytes!("../assets/icons/lumon-app-icon-64.png");
+
+    #[test]
+    fn landing_layers_are_valid_webp_assets() {
+        for bytes in [
+            &include_bytes!("../assets/photos/landing/coconut-town.webp")[..],
+            &include_bytes!("../assets/photos/landing/coconut-base.webp")[..],
+            &include_bytes!("../assets/photos/landing/coconut-scooter.webp")[..],
+        ] {
+            assert!(bytes.len() > 4_000);
+            assert_eq!(&bytes[..4], b"RIFF".as_slice());
+            assert_eq!(&bytes[8..12], b"WEBP".as_slice());
+        }
+    }
 
     fn test_photos() -> Photos {
         let waker: Waker = Arc::new(|| {});

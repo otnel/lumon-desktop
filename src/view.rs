@@ -213,12 +213,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The launch cover fills the entire client area. Avoid building a hidden
     // catalog, loading its photos or advancing its animations underneath it.
     if s.landing && !s.onboarding {
+        let reduced_motion = cx.is_reduced_motion();
+        let glass = cx.blur_allowed();
         return col()
             .key("window")
             .w_full()
             .h_full()
             .fill(t.canvas)
-            .child(crate::landing::overlay(s, window_w, window_h, insets.trailing))
+            .child(crate::landing::overlay(
+                s,
+                window_w,
+                window_h,
+                insets.trailing,
+                reduced_motion,
+                glass,
+            ))
             .child(toasts::view(s, &t));
     }
     let sidebar_w = if s.sidebar_open {

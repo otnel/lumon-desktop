@@ -110,6 +110,7 @@ keys, or account data.
 | `LUMON_UPDATE_SIGNATURE_URL` | Updater test/dev signature URL. Defaults to the manifest URL with `manifest.sig` next to it. |
 | `LUMON_UPDATE_INSTALL_ROOT` | Overrides `%LOCALAPPDATA%\Lumon` for updater tests/development. |
 | `LUMON_UPDATE_AVAILABLE` | Development prompt flag for the update UI. Not a substitute for a verified update. |
+| `LUMON_INSTANCE_ID` | Debug-only single-instance id; lets a preview build run alongside another dev/installed copy. Release builds keep the fixed `lumon-desktop` id. |
 
 Example: point the desktop at a locally running node for manual bridge work
 (only if you already have a node token; do not paste real secrets into shared
@@ -139,7 +140,7 @@ it on loopback with OpenTunnel as the managed default transport.
 | `%APPDATA%\lumon-desktop\opentunnel-data\` | Stable managed OpenTunnel identity/state. |
 | `%APPDATA%\lumon-desktop\map-cache\` | Persisted public raster map tiles. |
 | `%APPDATA%\lumon-desktop\catalog-cache\` | API catalog JSON (8 MiB cap, 12-hour TTL) and cached remote media (2 MiB per image cap). |
-| `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt` | Local fallback auth store used by headless snapshots and tests. |
+| `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt`, `contract-requests.txt` | Local fallback auth store used by headless snapshots and tests, plus pending Negocio / Courier admin contract-verification records. |
 | `%LOCALAPPDATA%\Lumon\` | Versioned install root used by the signed updater: root launcher, `update-state.json`, `versions\<version>\`, `staging\`, `update.log`. |
 
 `%APPDATA%` is the roaming user app-data folder; `%LOCALAPPDATA%` is the local

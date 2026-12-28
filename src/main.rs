@@ -386,7 +386,11 @@ fn main() {
 
     if !rune::is_headless() {
         rune::url_schemes(["pymeshub"]);
-        if !rune::single_instance("lumon-desktop") {
+        // Debug builds may run a second preview instance alongside another
+        // installed/dev copy; release builds keep the fixed single-instance id.
+        let instance = dev_env::var("LUMON_INSTANCE_ID")
+            .unwrap_or_else(|| "lumon-desktop".to_string());
+        if !rune::single_instance(&instance) {
             return;
         }
     }
@@ -3493,6 +3497,15 @@ mod tests {
         state.auth.password.replace_text(password);
         state.auth.confirm.replace_text(password);
         state.auth.cedula.replace_text("1-0260-0953");
+        state.auth.business_legal_name.replace_text("Panadería La Espiga S.A.");
+        state.auth.business_tax_id.replace_text("3-101-123456");
+        state.auth.business_phone.replace_text("8888 8888");
+        state.auth.business_address.replace_text("Limón centro, 100 m norte");
+        state.auth.agency_name.replace_text("Rápido Limón");
+        state.auth.agency_tax_id.replace_text("3-101-654321");
+        state.auth.agency_phone.replace_text("2222 2222");
+        state.auth.agency_coverage.replace_text("Limón centro y Siquirres");
+        state.auth.verification_accepted = true;
         state.auth.age_confirmed = true;
         state.auth.terms_accepted = true;
         state.auth.privacy_accepted = true;
@@ -3737,6 +3750,216 @@ mod tests {
             Some("Ya existe una cuenta con ese correo.")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auth_business_profiles_require_contract_data_and_queue_verification() {
+        let (store, dir) = test_auth_store("business-contract");
+        let mut state = State::default();
+
+        // Negocio: legal entity data plus verification consent are required.
+        fill_registration(&mut state, "negocio@lumon.cr", "secreto12345");
+        state.auth.role = Role::Negocio;
+        state.auth.business_legal_name.replace_text("");
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Register);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ingresa la razón social de tu negocio (2–80 caracteres).")
+        );
+        state.auth.business_legal_name.replace_text("Panadería La Espiga S.A.");
+        state.auth.verification_accepted = false;
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Debes autorizar la verificación de los datos de tu negocio.")
+        );
+        state.auth.verification_accepted = true;
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        let contracts =
+            std::fs::read_to_string(dir.join("contract-requests.txt")).expect("contract requests");
+        assert!(contracts.contains(
+            "negocio@lumon.cr\tnegocio\tPanadería La Espiga S.A.\t3-101-123456\t8888 8888\tLimón centro, 100 m norte\tpendiente\t"
+        ));
+        let code = state.auth.local_code.clone().expect("code");
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert_eq!(state.role, Role::Negocio);
+        auth::sign_out_in(&mut state, &store);
+
+        // Courier admin: agency contract details.
+        fill_registration(&mut state, "courier@lumon.cr", "secreto12345");
+        state.auth.role = Role::CourierAdmin;
+        state.auth.agency_name.replace_text("");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ingresa el nombre de tu agencia (2–80 caracteres).")
+        );
+        state.auth.agency_name.replace_text("Rápido Limón");
+        state.auth.agency_phone.replace_text("123");
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ingresa un teléfono de 8 dígitos (ej.: 8888 8888).")
+        );
+        state.auth.agency_phone.replace_text("2222 2222");
+        state.auth.verification_accepted = false;
+        auth::register_in(&mut state, &store);
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Debes autorizar la verificación de los datos de tu agencia.")
+        );
+        state.auth.verification_accepted = true;
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        let contracts =
+            std::fs::read_to_string(dir.join("contract-requests.txt")).expect("contract requests");
+        assert!(contracts.contains(
+            "courier@lumon.cr\tcourier\tRápido Limón\t3-101-654321\t2222 2222\tLimón centro y Siquirres\tpendiente\t"
+        ));
+        let code = state.auth.local_code.clone().expect("code");
+        state.auth.code.replace_text(&code);
+        auth::verify_in(&mut state, &store);
+        assert_eq!(state.role, Role::CourierAdmin);
+
+        // Cliente registration never needs or writes contract data.
+        auth::sign_out_in(&mut state, &store);
+        fill_registration(&mut state, "cliente@lumon.cr", "secreto12345");
+        state.auth.role = Role::Cliente;
+        state.auth.verification_accepted = false;
+        state.auth.business_legal_name.replace_text("");
+        auth::register_in(&mut state, &store);
+        assert_eq!(state.auth.screen, auth::Screen::Verify);
+        let contracts =
+            std::fs::read_to_string(dir.join("contract-requests.txt")).expect("contract requests");
+        assert!(!contracts.contains("cliente@lumon.cr"));
+
+        // The cloud sign-up path applies the same gate before any network call.
+        auth::sign_out_in(&mut state, &store);
+        fill_registration(&mut state, "cloud-negocio@lumon.cr", "secreto12345");
+        state.auth.role = Role::Negocio;
+        state.auth.business_tax_id.replace_text("");
+        state.cloud.enabled = true;
+        state.cloud.base_url = "http://127.0.0.1:1".to_string();
+        auth::submit_active(&mut state);
+        assert!(
+            !state.cloud.busy,
+            "validation stops before spawning a request"
+        );
+        assert_eq!(
+            state.auth.error.as_deref(),
+            Some("Ingresa la cédula jurídica (ej.: 3-101-123456).")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auth_register_business_roles_reveal_contract_and_verification_fields() {
+        let mut rt = Runtime::new(
+            State {
+                auth: auth::AuthState {
+                    open: true,
+                    screen: auth::Screen::Register,
+                    ..auth::AuthState::default()
+                },
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("auth-business").is_none());
+        assert!(rt.find("auth-go-signin").is_some());
+        assert!(rt.find("auth-submit").is_some());
+
+        press(&mut rt, "auth-role-negocio");
+        rt.frame(0.0);
+        assert!(rt.find("auth-business").is_some());
+        for key in [
+            "auth-business-name",
+            "auth-business-tax-id",
+            "auth-business-phone",
+            "auth-business-address",
+            "auth-verify",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("auth-agency-name").is_none());
+        rt.update(|_, tx| tx.scroll_to_instant("auth-form-scroll", 0.0, 520.0));
+        rt.frame(0.0);
+        press(&mut rt, "auth-verify");
+        rt.frame(0.0);
+        assert!(rt.state.auth.verification_accepted);
+
+        rt.update(|_, tx| tx.scroll_to_instant("auth-form-scroll", 0.0, 0.0));
+        rt.frame(0.0);
+        press(&mut rt, "auth-role-courier");
+        rt.frame(0.0);
+        assert!(
+            !rt.state.auth.verification_accepted,
+            "switching profile clears the business verification consent"
+        );
+        for key in [
+            "auth-agency-name",
+            "auth-agency-tax-id",
+            "auth-agency-phone",
+            "auth-agency-coverage",
+            "auth-verify",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("auth-business-name").is_none());
+
+        rt.update(|_, tx| tx.scroll_to_instant("auth-form-scroll", 0.0, 0.0));
+        rt.frame(0.0);
+        press(&mut rt, "auth-role-cliente");
+        rt.frame(0.0);
+        assert!(rt.find("auth-business").is_none());
+    }
+
+    #[test]
+    fn auth_dialog_renders_in_every_theme_and_appearance() {
+        for dark in [false, true] {
+            for style in [
+                crate::theme::ThemeStyle::Mono,
+                crate::theme::ThemeStyle::Color,
+                crate::theme::ThemeStyle::Emerald,
+                crate::theme::ThemeStyle::Sunset,
+                crate::theme::ThemeStyle::Violet,
+            ] {
+                let state = State {
+                    theme_style: style,
+                    auth: auth::AuthState {
+                        open: true,
+                        screen: auth::Screen::SignIn,
+                        ..auth::AuthState::default()
+                    },
+                    ..State::default()
+                };
+                let mut rt =
+                    Runtime::new(state, view::view, (1280.0, 800.0), Env::new(dark, 1.0));
+                rt.frame(0.0);
+                for key in [
+                    "auth-dialog",
+                    "auth-brand-rail",
+                    "auth-panel",
+                    "auth-form-scroll",
+                    "auth-actions",
+                    "auth-email",
+                    "auth-password",
+                    "auth-submit",
+                    "auth-go-register",
+                ] {
+                    assert!(
+                        rt.find(key).is_some(),
+                        "{key} missing for {style:?} dark={dark}"
+                    );
+                }
+            }
+        }
     }
 
     fn node_test_metrics(now: i64) -> fleet_protocol::types::Metrics {
@@ -5149,5 +5372,108 @@ mod tests {
         let loc = rt.state.user_location.as_ref().expect("location saved");
         assert_eq!(loc.label, "Oficina central");
         assert!(rt.find("user-location-label").is_some());
+    }
+
+    #[test]
+    fn location_modal_map_supports_mouse_pan_zoom_and_pick() {
+        let mut state = State::default();
+        location::open_modal(&mut state);
+        state.location_draft.lat.replace_text("9.9912");
+        state.location_draft.lng.replace_text("-83.0341");
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("location-dialog").is_some());
+        assert!(rt.find("location-map-zoom-in").is_some());
+        assert!(rt.find("location-map-zoom-out").is_some());
+        let (mx, my) = rt.find("osm-map").expect("map rendered");
+
+        // Zoom controls work for Cliente, not only Negocio.
+        let z0 = location::location_view_zoom(&rt.state);
+        let max_z = rt.state.map_layer.max_display_zoom();
+        press(&mut rt, "location-map-zoom-in");
+        rt.frame(0.0);
+        assert_eq!(
+            location::location_view_zoom(&rt.state),
+            (z0 + 1).min(max_z)
+        );
+        press(&mut rt, "location-map-zoom-out");
+        rt.frame(0.0);
+        assert_eq!(location::location_view_zoom(&rt.state), z0);
+
+        // Plain mouse wheel zooms the location map without Ctrl.
+        rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(mx, my));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            location::location_view_zoom(&rt.state),
+            (z0 + 1).min(max_z)
+        );
+        rt.wheel_event(rune::WheelEvent::new(0.0, 40.0).at(mx, my));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(location::location_view_zoom(&rt.state), z0);
+
+        // Clicking the map picks coordinates and labels an empty place name.
+        rt.pointer_down(mx + 40.0, my + 12.0);
+        rt.pointer_up(mx + 40.0, my + 12.0);
+        for _ in 0..2 {
+            rt.frame(1.0 / 60.0);
+        }
+        let picked_lat: f32 = rt
+            .state
+            .location_draft
+            .lat
+            .text
+            .parse()
+            .expect("lat picked");
+        let picked_lng: f32 = rt
+            .state
+            .location_draft
+            .lng
+            .text
+            .parse()
+            .expect("lng picked");
+        assert!(location::valid_coords(picked_lat, picked_lng));
+        assert!(
+            (picked_lat - 9.9912).abs() > 1e-5 || (picked_lng + 83.0341).abs() > 1e-5,
+            "click moved the picked point"
+        );
+        assert_eq!(rt.state.location_draft.label.text, "Ubicación en el mapa");
+        let picked = (picked_lat, picked_lng);
+        assert!(rt.state.location_draft.map_center.is_some());
+
+        // Dragging pans the viewport live without overwriting the picked point.
+        let before_pan = rt.state.location_draft.map_center;
+        rt.pointer_down(mx, my);
+        rt.pointer_move(mx + 60.0, my + 12.0);
+        rt.frame(1.0 / 60.0);
+        let live_center = rt
+            .state
+            .location_draft
+            .map_center
+            .expect("panned center");
+        assert_ne!(
+            Some(live_center),
+            before_pan,
+            "map pans live while dragging"
+        );
+        rt.pointer_up(mx + 60.0, my + 12.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.location_draft.map_center,
+            Some(live_center),
+            "releasing keeps the panned center"
+        );
+        let lat_after: f32 = rt.state.location_draft.lat.text.parse().unwrap();
+        let lng_after: f32 = rt.state.location_draft.lng.text.parse().unwrap();
+        assert_eq!(
+            (lat_after, lng_after),
+            picked,
+            "dragging does not overwrite the picked point"
+        );
+
+        press(&mut rt, "location-apply");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("location-dialog").is_none());
+        let saved = rt.state.user_location.expect("saved location");
+        assert_eq!((saved.lat, saved.lng), picked);
     }
 }

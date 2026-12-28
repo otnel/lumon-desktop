@@ -27,6 +27,8 @@ pub const MAX_NOTE_LEN: usize = 512;
 pub const MAX_DESCRIPTION_LEN: usize = 2000;
 /// Maximum incident category length.
 pub const MAX_CATEGORY_LEN: usize = 64;
+/// Maximum pending report rows kept in the local outbox.
+const MAX_OUTBOX_ROWS: i64 = 2000;
 
 fn retention_scope_names(scopes: RetentionScopes) -> Vec<&'static str> {
     let mut names = Vec::new();
@@ -479,7 +481,7 @@ pub struct SnapshotOutcome {
 
 fn configure_connection(conn: &Connection, file_backed: bool, read_only: bool) -> StoreResult<()> {
     conn.busy_timeout(Duration::from_millis(5_000))?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;")?;
     if file_backed {
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON;")?;
@@ -491,8 +493,13 @@ fn configure_connection(conn: &Connection, file_backed: bool, read_only: bool) -
                     "database refused WAL journal mode".to_string(),
                 ));
             }
-            conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;")?;
+            conn.execute_batch(
+                "PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON; PRAGMA wal_autocheckpoint = 1000;",
+            )?;
         }
+    } else {
+        // In-memory stores still benefit from zeroing deleted payload pages.
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
     }
     Ok(())
 }
@@ -2083,23 +2090,7 @@ impl Store {
     /// Admin roster with devices, active shift, latest location and active
     /// session count.
     pub fn list_couriers(&self, now_ms: i64) -> StoreResult<Vec<CourierSummary>> {
-        self.with_read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, pairwise_sub, status, verification_epoch, joined_at, revoked_at
-                 FROM members ORDER BY joined_at DESC, id DESC",
-            )?;
-            let mut members: Vec<MemberSummary> = stmt
-                .query_map([], member_summary_from_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for member in &mut members {
-                member.profile = query_member_profile(conn, &member.id)?;
-            }
-            let mut out = Vec::with_capacity(members.len());
-            for member in members {
-                out.push(courier_summary_conn(conn, member, now_ms)?);
-            }
-            Ok(out)
-        })
+        self.with_read(|conn| load_courier_summaries(conn, now_ms))
     }
 
     /// Revoke a courier membership: sessions and devices are revoked, active
@@ -2328,10 +2319,11 @@ impl Store {
             let value = serde_json::to_value(&metrics)
                 .map_err(|_| StoreError::Storage("metrics encoding failed".into()))?;
             insert_outbox(conn, "metrics.snapshot", &value, now_ms)?;
-            // Keep the local queue bounded even when no Core token is configured.
+            // Keep the local queue bounded even when no Core token is
+            // configured (insert_outbox already enforces the same cap).
             conn.execute(
-                "DELETE FROM outbox WHERE id NOT IN (SELECT id FROM outbox ORDER BY id DESC LIMIT 2000)",
-                [],
+                "DELETE FROM outbox WHERE id NOT IN (SELECT id FROM outbox ORDER BY id DESC LIMIT ?1)",
+                params![MAX_OUTBOX_ROWS],
             )?;
             Ok(())
         })
@@ -2647,20 +2639,7 @@ impl Store {
         self.with_read(|conn| {
             let cursor: i64 =
                 conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
-            let mut courier_stmt = conn.prepare(
-                "SELECT id, pairwise_sub, status, verification_epoch, joined_at, revoked_at
-                 FROM members ORDER BY joined_at DESC, id DESC",
-            )?;
-            let mut members: Vec<MemberSummary> = courier_stmt
-                .query_map([], member_summary_from_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for member in &mut members {
-                member.profile = query_member_profile(conn, &member.id)?;
-            }
-            let mut couriers = Vec::with_capacity(members.len());
-            for member in members {
-                couriers.push(courier_summary_conn(conn, member, now_ms)?);
-            }
+            let couriers = load_courier_summaries(conn, now_ms)?;
             let open_incidents = {
                 let mut stmt = conn.prepare(
                     "SELECT id, member_id, shift_id, severity, category, description, status,
@@ -3071,7 +3050,147 @@ fn insert_outbox(conn: &Connection, kind: &str, payload: &Value, now_ms: i64) ->
          VALUES (?1, ?2, 0, ?3, ?3)",
         params![kind, payload_text, now_ms],
     )?;
+    let id = conn.last_insert_rowid();
+    if id > MAX_OUTBOX_ROWS {
+        // Keep the queue bounded even when Core is unavailable. Oldest rows
+        // are dropped first; stable ids of retained rows never change.
+        conn.execute(
+            "DELETE FROM outbox WHERE id <= ?1",
+            params![id - MAX_OUTBOX_ROWS],
+        )?;
+    }
     Ok(())
+}
+
+/// Load every courier summary in a constant number of queries instead of
+/// issuing profile/devices/shift/location/session queries per member.
+fn load_courier_summaries(
+    conn: &Connection,
+    now_ms: i64,
+) -> StoreResult<Vec<CourierSummary>> {
+    let members: Vec<MemberSummary> = {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.pairwise_sub, m.status, m.verification_epoch, m.joined_at, m.revoked_at,
+                    p.member_id, p.display_name, p.cedula, p.email, p.phone, p.vehicle_name,
+                    p.vehicle_plate, p.service_area, p.shared_at, p.deliveries_total,
+                    p.deliveries_last_30_days, p.rating_average, p.rating_count
+             FROM members m
+             LEFT JOIN member_profiles p ON p.member_id = m.id
+             ORDER BY m.joined_at DESC, m.id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let has_profile: Option<String> = row.get(6)?;
+            let profile = if has_profile.is_some() {
+                let metrics = SharedMetrics {
+                    deliveries_total: row.get(15)?,
+                    deliveries_last_30_days: row.get(16)?,
+                    rating_average: row.get(17)?,
+                    rating_count: row.get(18)?,
+                };
+                Some(MemberProfile {
+                    display_name: row.get(7)?,
+                    cedula: row.get(8)?,
+                    email: row.get(9)?,
+                    phone: row.get(10)?,
+                    vehicle_name: row.get(11)?,
+                    vehicle_plate: row.get(12)?,
+                    service_area: row.get(13)?,
+                    shared_at: row.get(14)?,
+                    metrics: (!metrics.is_empty()).then_some(metrics),
+                })
+            } else {
+                None
+            };
+            Ok(MemberSummary {
+                id: row.get(0)?,
+                pairwise_sub: row.get(1)?,
+                status: row.get(2)?,
+                verification_epoch: row.get::<_, i64>(3)?.max(0) as u64,
+                joined_at: row.get(4)?,
+                revoked_at: row.get(5)?,
+                profile,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut devices_by_member: HashMap<String, Vec<DeviceSummary>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, member_id, key_thumbprint, epoch, created_at, revoked_at
+             FROM devices
+             ORDER BY member_id ASC, epoch DESC, created_at DESC",
+        )?;
+        let rows = stmt.query_map([], device_summary_from_row)?;
+        for row in rows {
+            let device = row?;
+            devices_by_member
+                .entry(device.member_id.clone())
+                .or_default()
+                .push(device);
+        }
+    }
+
+    let mut active_shifts: HashMap<String, Shift> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, member_id, device_id, status, started_at, ended_at,
+                    last_heartbeat_at, last_accepted_seq
+             FROM shifts WHERE status = 'active'",
+        )?;
+        let rows = stmt.query_map([], shift_from_row)?;
+        for row in rows {
+            let shift = row?;
+            active_shifts
+                .entry(shift.member_id.clone())
+                .or_insert(shift);
+        }
+    }
+
+    let mut latest_locations: HashMap<String, LatestLocation> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT member_id, shift_id, seq, observed_at, received_at, lat, lng, accuracy_m
+             FROM location_latest",
+        )?;
+        let rows = stmt.query_map([], latest_location_from_row)?;
+        for row in rows {
+            let location = row?;
+            latest_locations.insert(location.member_id.clone(), location);
+        }
+    }
+
+    let mut active_sessions: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT member_id, COUNT(*) FROM sessions
+             WHERE revoked_at IS NULL AND expires_at > ?1
+             GROUP BY member_id",
+        )?;
+        let rows = stmt.query_map(params![now_ms], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (member_id, count) = row?;
+            active_sessions.insert(member_id, count);
+        }
+    }
+
+    let mut out = Vec::with_capacity(members.len());
+    for member in members {
+        let devices = devices_by_member.remove(&member.id).unwrap_or_default();
+        let active_shift = active_shifts.remove(&member.id);
+        let latest_location = latest_locations.remove(&member.id);
+        let active_session_count = active_sessions.remove(&member.id).unwrap_or(0);
+        out.push(CourierSummary {
+            member,
+            devices,
+            active_shift,
+            latest_location,
+            active_session_count,
+        });
+    }
+    Ok(out)
 }
 
 fn courier_summary_conn(
@@ -3456,4 +3575,35 @@ fn location_event_hash(shift_id: &str, event: &LocationEvent) -> String {
         "accuracyMeters": event.accuracy_meters,
     });
     sha256_hex(canonical.to_string().as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outbox_queue_stays_bounded_when_core_is_unavailable() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .with_write(|conn| {
+                let secure_delete: i64 =
+                    conn.query_row("PRAGMA secure_delete", [], |r| r.get(0))?;
+                assert_eq!(secure_delete, 1);
+                let total = MAX_OUTBOX_ROWS + 7;
+                for i in 0..total {
+                    insert_outbox(conn, "test.event", &json!({ "i": i }), i)?;
+                }
+                let count: i64 =
+                    conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?;
+                assert_eq!(count, MAX_OUTBOX_ROWS);
+                let min_id: i64 =
+                    conn.query_row("SELECT MIN(id) FROM outbox", [], |r| r.get(0))?;
+                assert_eq!(min_id, 8);
+                let max_id: i64 =
+                    conn.query_row("SELECT MAX(id) FROM outbox", [], |r| r.get(0))?;
+                assert_eq!(max_id, total);
+                Ok(())
+            })
+            .unwrap();
+    }
 }

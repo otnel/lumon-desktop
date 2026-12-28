@@ -1699,52 +1699,45 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
         live: bool,
         lat: f64,
         lng: f64,
-        label: String,
-        short: String,
         courier: &'a fleet_protocol::types::CourierSummary,
     }
-    let mut entries: Vec<MarkerEntry> = Vec::new();
+    let mut entries: Vec<MarkerEntry> = Vec::with_capacity(s.fleet.couriers.len());
     for (idx, courier) in s.fleet.couriers.iter().enumerate() {
         let selected = selected_idx == Some(idx);
-        let label = fleet_node::courier_label(courier);
-        let short = map_courier_label(courier);
-        match fleet_node::courier_fix(courier, now, online) {
-            CourierFix::Live { lat, lng } => entries.push(MarkerEntry {
+        let fix = fleet_node::courier_fix(courier, now, online);
+        if let CourierFix::Live { lat, lng } = fix {
+            entries.push(MarkerEntry {
                 idx,
                 selected,
                 live: true,
                 lat,
                 lng,
-                label,
-                short,
                 courier,
-            }),
-            _ => {
-                if courier.member.status == "active"
-                    && let Some(known) = fleet_node::courier_last_known(courier, now)
-                {
-                    entries.push(MarkerEntry {
-                        idx,
-                        selected,
-                        live: false,
-                        lat: known.lat,
-                        lng: known.lng,
-                        label,
-                        short,
-                        courier,
-                    });
-                }
-            }
+            });
+        } else if courier.member.status == "active"
+            && let Some(known) = fleet_node::courier_last_known(courier, now)
+        {
+            entries.push(MarkerEntry {
+                idx,
+                selected,
+                live: false,
+                lat: known.lat,
+                lng: known.lng,
+                courier,
+            });
         }
     }
     // Non-selected first; the selected courier paints last so nothing covers it.
-    entries.sort_by_key(|entry| entry.selected);
-
     let label_limit = 6usize;
     let show_all_labels = entries.len() <= label_limit;
 
     for entry in entries.iter().filter(|entry| !entry.selected) {
         let (x, y) = project(entry.lat as f32, entry.lng as f32);
+        // The map clips to its rounded frame; skip markers that project outside
+        // the visible map area instead of building off-screen elements.
+        if !(-0.1..=1.1).contains(&x) || !(-0.1..=1.1).contains(&y) {
+            continue;
+        }
         let style = node_marker(
             if entry.live {
                 NodeMarkerKind::Live
@@ -1753,6 +1746,7 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
             },
             t,
         );
+        let label = fleet_node::courier_label(entry.courier);
         let member_id = entry.courier.member.id.clone();
         let pin_key = if entry.live {
             format!("agency-node-pin-{}", entry.idx)
@@ -1760,9 +1754,9 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
             format!("agency-node-ghost-pin-{}", entry.idx)
         };
         let full = if entry.live {
-            format!("{} · En vivo", entry.label)
+            format!("{} · En vivo", label)
         } else {
-            format!("{} · Última señal", entry.label)
+            format!("{} · Última señal", label)
         };
         map = map.child(
             interactive(
@@ -1793,10 +1787,10 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
                     ),
             ),
         );
-        if show_all_labels && entry.live || entry.selected {
+        if show_all_labels && entry.live {
             let (ox, oy) = node_label_offsets(x, y, entry.selected);
             let member_id = entry.courier.member.id.clone();
-            let short = entry.short.clone();
+            let short = map_courier_label(entry.courier);
             let label_key = if entry.live {
                 format!("agency-node-label-{}", entry.idx)
             } else {
@@ -1807,7 +1801,7 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
                     row()
                         .key(label_key)
                         .role("button")
-                        .label(format!("Seleccionar {}", entry.label))
+                        .label(format!("Seleccionar {label}"))
                         .checked(false)
                         .focusable(true)
                         .press_on_return()
@@ -1841,6 +1835,8 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
     // Selected halo + selected pin/label last.
     if let Some(entry) = entries.iter().find(|entry| entry.selected) {
         let (x, y) = project(entry.lat as f32, entry.lng as f32);
+        let label = fleet_node::courier_label(entry.courier);
+        let short = map_courier_label(entry.courier);
         let selected_style = node_marker(
             if entry.live {
                 NodeMarkerKind::Selected
@@ -1868,9 +1864,9 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
             format!("agency-node-ghost-pin-{}", entry.idx)
         };
         let full = if entry.live {
-            format!("{} · En vivo", entry.label)
+            format!("{} · En vivo", label)
         } else {
-            format!("{} · Última señal", entry.label)
+            format!("{} · Última señal", label)
         };
         map = map.child(
             interactive(
@@ -1906,7 +1902,6 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
         );
         let (ox, oy) = node_label_offsets(x, y, true);
         let member_id = entry.courier.member.id.clone();
-        let short = entry.short.clone();
         let label_key = if entry.live {
             format!("agency-node-label-{}", entry.idx)
         } else {
@@ -1917,7 +1912,7 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
                 row()
                     .key(label_key)
                     .role("button")
-                    .label(format!("Seleccionar {}", entry.label))
+                    .label(format!("Seleccionar {label}"))
                     .checked(true)
                     .focusable(true)
                     .press_on_return()
@@ -2371,36 +2366,47 @@ fn node_roster_active_ids(state: &State) -> Vec<String> {
     let query = crate::index::fold(state.roster_query.text.trim());
     let online = state.fleet.online();
     let now = state.fleet.node_now_ms();
-    let mut couriers: Vec<&fleet_protocol::types::CourierSummary> = state
+    struct Entry<'a> {
+        courier: &'a fleet_protocol::types::CourierSummary,
+        label: String,
+        live: bool,
+    }
+    let mut couriers: Vec<Entry<'_>> = state
         .fleet
         .couriers
         .iter()
         .filter(|courier| courier.member.status == "active")
-        .filter(|courier| {
-            query.is_empty()
-                || crate::index::fold(&fleet_node::courier_label(courier)).contains(&query)
-                || crate::index::fold(&courier.member.id).contains(&query)
+        .filter_map(|courier| {
+            let label = fleet_node::courier_label(courier);
+            if !query.is_empty()
+                && !crate::index::fold(&label).contains(&query)
+                && !crate::index::fold(&courier.member.id).contains(&query)
+            {
+                return None;
+            }
+            let live = matches!(
+                fleet_node::courier_fix(courier, now, online),
+                CourierFix::Live { .. }
+            );
+            Some(Entry {
+                courier,
+                label,
+                live,
+            })
         })
         .collect();
     couriers.sort_by(|a, b| {
-        let a_live = matches!(
-            fleet_node::courier_fix(a, now, online),
-            CourierFix::Live { .. }
-        );
-        let b_live = matches!(
-            fleet_node::courier_fix(b, now, online),
-            CourierFix::Live { .. }
-        );
-        b.active_shift
+        b.courier
+            .active_shift
             .is_some()
-            .cmp(&a.active_shift.is_some())
-            .then_with(|| b_live.cmp(&a_live))
-            .then_with(|| fleet_node::courier_label(a).cmp(&fleet_node::courier_label(b)))
-            .then_with(|| a.member.id.cmp(&b.member.id))
+            .cmp(&a.courier.active_shift.is_some())
+            .then_with(|| b.live.cmp(&a.live))
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.courier.member.id.cmp(&b.courier.member.id))
     });
     couriers
         .into_iter()
-        .map(|courier| courier.member.id.clone())
+        .map(|entry| entry.courier.member.id.clone())
         .collect()
 }
 

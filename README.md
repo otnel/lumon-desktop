@@ -291,7 +291,10 @@ no sample fleet in product builds.
 - **User-entered location:** no hardcoded zone presets. The location modal
   accepts a place/address label plus lat/lng, "Buscar dirección" geocodes via
   Nominatim (country code CR), and "Usar mi ubicación" uses the Windows OS
-  Geolocator permission flow (denied/unavailable states shown inline).
+  Geolocator permission flow (denied/unavailable states shown inline). Its map
+  is interactive for every role: drag to pan, mouse wheel or the +/− controls to
+  zoom, and click to pick coordinates (empty labels get a placeholder and an
+  optional Nominatim reverse geocode).
   Distances use haversine from the chosen point; when unset the UI reads
   "Sin ubicación" / "Elegir ubicación". Courier admin can also change the
   agency location.
@@ -319,6 +322,15 @@ no sample fleet in product builds.
   validation, role, age, terms and privacy consent, 6-digit
   email verification/resend, session bearer storage, sign-out, and role
   resolution via `users.me`.
+- **Business profiles (Negocio and Courier admin):** choosing either role in
+  registration reveals `auth-business` with its contract details (Negocio:
+  razón social, cédula jurídica, teléfono, dirección comercial; Courier admin:
+  nombre de la agencia, cédula jurídica, teléfono, zona de cobertura) plus the
+  required `auth-verify` consent to verify those details for the profile
+  contract. Details are recorded as pending in `contract-requests.txt` for
+  local and cloud sign-ups until the API exposes contract fields; Cliente
+  registrations skip this block. Provider buttons (Google, Apple, Passkey) always
+  sit below the email/password form and actions in the pinned auth footer.
 - **Social and passkey handoffs:** Google (`pymeshub://auth/google`), Apple
   (public-site `/auth/desktop/start`), and Passkey browser sign-in return
   through `pymeshub://auth/desktop` and exchange a short-lived, attempt-bound
@@ -512,6 +524,7 @@ signing keys, or account data.
 | `LUMON_UPDATE_SIGNATURE_URL` | Updater signature URL override (default `manifest.sig` next to the manifest). |
 | `LUMON_UPDATE_INSTALL_ROOT` | Overrides `%LOCALAPPDATA%\Lumon` for updater tests/development. |
 | `LUMON_UPDATE_AVAILABLE` | Development prompt flag for the update UI; not a substitute for a verified update. |
+| `LUMON_INSTANCE_ID` | Debug-only single-instance id; lets a preview build run alongside another dev/installed copy. Release builds keep the fixed `lumon-desktop` id. |
 
 Other network peers used at runtime:
 
@@ -566,7 +579,7 @@ Other network peers used at runtime:
 | `%APPDATA%\lumon-desktop\opentunnel-data\` | Stable managed OpenTunnel identity/config/state. |
 | `%APPDATA%\lumon-desktop\map-cache\` | Persisted public raster tiles. |
 | `%APPDATA%\lumon-desktop\catalog-cache\` | API catalog JSON (8 MiB cap, 12-hour TTL, keyed by API base) and cached remote media (2 MiB per image cap). |
-| `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt` | Local fallback auth store (headless/tests/local fallback). |
+| `%APPDATA%\lumon-desktop\accounts.txt`, `session.txt`, `email-outbox.txt`, `contract-requests.txt` | Local fallback auth store (headless/tests/local fallback) and pending Negocio / Courier admin contract-verification records (tabs: email, role, org, tax id, phone, area, status, timestamp). |
 | `%LOCALAPPDATA%\Lumon\` | Versioned updater install root: root launcher, `update-state.json`, `versions\<version>\`, `staging\`, `update.log`. |
 
 ## Fleet Node (one click)

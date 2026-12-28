@@ -93,6 +93,40 @@ view, fewer words, restrained accent, generous rhythm.
   surfaces”); everywhere else the quiet accent rule applies.
 - The current sections 1.1 and 15 supersede legacy component descriptions.
 
+### Landing cover (launch / signed out)
+
+`src/landing.rs` is the full-window branded cover shown on launch and after
+sign-out, not an operational workspace. It keeps the centered composition and
+copy ("Tu barrio es un mundo."), and is the **sole surface** allowed the
+following effects:
+
+- The Ultramar field may use layered ambient radial glows with slow breathing,
+  and the bundled coconut-world artwork is split into three internal parallax
+  layers: town/palms (`coconut-town.webp`, back), coconut body and road
+  (`coconut-base.webp`, mid) and the delivery scooter (`coconut-scooter.webp`,
+  front). `coconut.webp` remains the source artwork.
+- Pointer-reactive depth uses `Live` bindings (`on_pointer_move_local` +
+  `tx.live_only()`): far/mid fields, glow, world offset/tilt and the internal
+  art layers respond to the pointer without view rebuilds or layout. Leaving
+  the window resets them.
+- The two action pills may use subtle backdrop-blur glass
+  (`BackdropBlur::new(18.0)` + translucent tint, hairline and top highlight)
+  only when `cx.blur_allowed()`; otherwise they fall back to a higher-alpha
+  opaque treatment. Hover/press uses a short scale spring (1.018 / 0.974) and
+  120-180 ms curves.
+- Entrance choreography is one-shot (wordmark, tagline, actions, world, field;
+  under ~1.2 s). Loops are limited to slow breathing, beacons/citrus rotation
+  and a tiny scooter idle bob. Reduce Motion disables pointer parallax, holds
+  loops at their calm pose and snaps the entrance to its final pose; controls
+  remain usable immediately.
+- Keep stable keys: `landing`, `landing-wordmark`, `landing-tagline`,
+  `landing-coconut`, `landing-version`, `landing-primary`,
+  `landing-secondary`, `landing-drag`, plus
+  `landing-coconut-{town,base,scooter}`.
+
+No glass, blur, glow or parallax layer is allowed over operational data,
+panels, dialogs or forms; this exception ends at the landing cover.
+
 ## 2. Themes
 
 Five theme styles in Ajustes (`src/settings.rs`), onboarding and the command
@@ -367,10 +401,17 @@ map panel (768×310, radius 16, layers + attribution), then user input form
 (`location-label`, `location-lat`, `location-lng`; 40 px inputs, helper copy),
 "Buscar dirección" (Nominatim geocode), "Usar mi ubicación" (Windows OS
 permission via WinRT Geolocator; error shown inline when denied/unavailable) and
-draft summary (`location-draft-summary`). No hardcoded zone pills or pulsing
-zone ring. Footer "Cancelar" + "Usar esta ubicación" validates label + lat/lng
-and saves the user location. Location is user-entered everywhere (Cliente,
-checkout, tracking, Negocio maps); distances derive from it.
+draft summary (`location-draft-summary`). The modal map is interactive for every
+role: drag pans live (`location_draft.map_center`), plain wheel or the
+`location-map-zoom-in` / `location-map-zoom-out` controls zoom 11..layer max
+(`location_draft.map_zoom`), and a click picks `location_draft.lat/lng`
+(placeholder label "Ubicación en el mapa" plus optional Nominatim reverse
+geocode, never overwriting a typed label). The map pill reads "Arrastra · scroll
+para zoom · clic para fijar"; search, device location and typed coordinates
+recenter the view. No hardcoded zone pills or pulsing zone ring. Footer "Cancelar"
++ "Usar esta ubicación" validates label + lat/lng and saves the user location.
+Location is user-entered everywhere (Cliente, checkout, tracking, Negocio maps);
+distances derive from it.
 
 **Layers** (`src/map_tiles.rs`): four raster basemaps, labeled in Ajustes —
 **Mínimo** (default; Esri light gray canvas, few labels/POIs), **Oscuro** (Esri
@@ -392,9 +433,12 @@ zooming never flashes a bare background. The bundled Limón raster
 (`map-limon.webp`) is only the offline/headless fallback.
 
 **Zoom and picking**: Negocio maps drag live with incremental missing-tile
-prefetch, +/− buttons and Ctrl+scroll clamped 11..layer max, and click/tap picks
-into the business lat/lng fields (single focus marker). Cliente map panels are
-read-only. The Fleet map auto-fits around fresh fixes + selected trail (or
+prefetch, +/− buttons (`map-zoom-in` / `map-zoom-out`) and Ctrl+scroll clamped
+11..layer max, and click/tap picks into the business lat/lng fields (single focus
+marker). The location modal map is interactive for all roles (drag pan, plain
+wheel / +/− zoom, click pick); static Cliente/Courier admin preview panels
+outside the modal stay read-only. The Fleet map auto-fits around fresh fixes +
+selected trail (or
 honest fallbacks), or uses manual center/zoom clamped 9..layer max (manual max
 17) when the admin pans/zooms.
 
@@ -804,32 +848,54 @@ SemiBold/Bold).
   account. Signing in or registering binds the session to one role (Cliente,
   Courier admin or Negocio), and profile/theme changes reset section selection,
   left tab, search and draft. Never mix content between profiles.
-- **Accounts and verification** — centered auth dialog (480 px, radius 20, panel
-  + hairline, no outside dismiss) with Inicia sesión / Elige tu perfil / Verifica
-  tu correo states. Interactive launches connect to the LUMON API for Better
-  Auth email/password sign-in, registration (four-part legal name `auth-name` /
-  `auth-middle-name` / `auth-last-name` / `auth-second-last-name`, email,
-  12-character password + confirmation with reveal toggles, Costa Rican cédula
-  `auth-cedula`, role pills `auth-role-cliente` / `auth-role-courier` /
+- **Accounts and verification** — centered split auth dialog (`auth-dialog`,
+  840 px, radius 20, panel + hairline, no outside dismiss) with Inicia sesión /
+  Crea tu cuenta / Verifica tu correo states. A 256 px brand rail
+  (`auth-brand-rail`: canvas surface, clipped linear accent wash, Beacon, LUMON
+  wordmark, "Tu barrio es un mundo." and the dynamic version line) sits on the
+  left; the right form column (`auth-panel`) has a fixed header, a scrollable
+  body (`auth-form-scroll`) and a pinned footer (`auth-actions`). The footer
+  carries the primary/secondary actions and, **always below the email/password
+  fields and actions**, the "O continúa con" provider row (`auth-social`: Google
+  `auth-google`, Apple `auth-apple`, Passkey `auth-passkey` as equal
+  text-only buttons; `signin-cloud` scene) — never above the form. Interactive
+  launches connect to the LUMON API for Better Auth email/password sign-in,
+  registration (four-part legal name `auth-name` / `auth-middle-name` /
+  `auth-last-name` / `auth-second-last-name`, email + cédula `auth-cedula`
+  in one two-column row, 12-character password + confirmation with independent
+  Mostrar/Ocultar reveal toggles built on `.secure().revealed(…)`, segmented
+  role selector `auth-role-cliente` / `auth-role-courier` /
   `auth-role-negocio`, age `auth-age`, terms `auth-terms` and data-privacy
-  `auth-privacy` checkboxes), 6-digit email verification (`auth-code`, resend)
-  and bearer session storage. Shared validation lives in `src/auth_validate.rs`
-  and mirrors the API contract (delegated TLD email, cédula, four-part legal
-  name, 12-character password). The dialog exposes backend-supported Google
-  (`auth-google`, OAuth start + `pymeshub://auth/google` deep link), Apple
-  (`auth-apple`, public-site Apple OAuth start through `/auth/desktop/start`)
-  and Passkey (`auth-passkey`, public-site sign-in page on the WebAuthn RP host
-  and Windows Hello/passkey prompt) methods in `auth-social` (`signin-cloud`
-  scene). Apple/Passkey return through `pymeshub://auth/desktop?ticket=…` to a
-  one-time, attempt-bound ticket exchange that yields the same bearer session.
-  The app registers the `pymeshub` scheme per user at launch (Windows HKCU) so
-  browser returns reach the running instance. Signed-in accounts get **Passkeys
-  y seguridad** in the account menu (`account-passkeys`), in Ajustes →
-  Seguridad, to open the browser passkey creation/management page. Account
-  popover shows the server connection status. Headless snapshots/scripts and
-  unit tests keep the deterministic local account store (`auth.rs`):
-  PBKDF2-HMAC-SHA-256 digests, local outbox preview, `session.txt`. Sign out
-  clears protected UI/session data, the stored bearer and returns to auth.
+  `auth-privacy` check rows), 6-digit email verification (`auth-code`, resend;
+  `auth-back` in the header) and bearer session storage. Shared validation lives
+  in `src/auth_validate.rs` and mirrors the API contract (delegated-TLD email,
+  personal cédula, four-part legal name, 12-character password).
+- **Business profiles (Negocio and Courier admin)** — choosing
+  `auth-role-negocio` or `auth-role-courier` reveals the required
+  `auth-business` verification block before the consent rows; `auth-role-cliente`
+  hides it. Negocio asks for Razón social (`auth-business-name`), Cédula
+  jurídica (`auth-business-tax-id`), Teléfono (`auth-business-phone`) and
+  Dirección comercial (`auth-business-address`); Courier admin asks for Nombre
+  de la agencia (`auth-agency-name`), Cédula jurídica (`auth-agency-tax-id`),
+  Teléfono (`auth-agency-phone`) and Zona de cobertura (`auth-agency-coverage`).
+  Both require the `auth-verify` consent ("Autorizo la verificación para el
+  contrato de mi negocio/agencia"); switching role clears that consent.
+  Validation (`valid_legal_id`, `valid_phone`, `valid_org_name`,
+  `valid_place`) applies to local and cloud sign-up, and the Verify screen
+  repeats that the business data will also be verified for the contract. On
+  account creation the details are recorded as pending in
+  `contract-requests.txt` (local store and cloud hand-off) until the API
+  exposes contract fields. Apple/Passkey return through
+  `pymeshub://auth/desktop?ticket=…` to a one-time, attempt-bound ticket
+  exchange that yields the same bearer session. The app registers the `pymeshub`
+  scheme per user at launch (Windows HKCU) so browser returns reach the running
+  instance. Signed-in accounts get **Passkeys y seguridad** in the account menu
+  (`account-passkeys`), in Ajustes → Seguridad, to open the browser passkey
+  creation/management page. Account popover shows the server connection status.
+  Headless snapshots/scripts and unit tests keep the deterministic local account
+  store (`auth.rs`): PBKDF2-HMAC-SHA-256 digests, local outbox preview,
+  `session.txt`. Sign out clears protected UI/session data, the stored bearer and
+  returns to auth.
 - **Session reset** ("Borrar datos de sesión", destructive row) requires the
   explicit confirmation dialog, clears cart, favorites, orders, recent,
   searches, notifications, chat, open modals and toasts, resets `role_view`,
@@ -848,9 +914,10 @@ SemiBold/Bold).
   CUSTOMERS, SETTINGS, USER, CHEVRON_RIGHT, CHEVRON_LEFT, CHEVRON_DOWN, CHAT,
   SEARCH, MAP_PIN, ACTIVITY, STORE, X, BAG, MINUS, PLUS, CHECK, HEART, STAR,
   CLOCK, ARROW_RIGHT, ARROW_UP_DOWN, LOCATE, TRASH, BANKNOTE, CREDIT_CARD, TRUCK,
-  BELL, COMMAND, TAG, INFO, REPEAT, CHECK_CIRCLE, COPY, WALLET, SHIELD, SLIDERS,
-  SUN, MOON, MONITOR, PALETTE, LAYERS, COMPASS, FILTER, SHARE, DOWNLOAD, LOCK,
-  MAIL, PHONE, MESSAGE, SEND, EDIT, EYE, BOOKMARK, FLAME, GIFT, PERCENT, BOLT,
+  BELL, COMMAND, TAG, INFO, ALERT, REPEAT, CHECK_CIRCLE, COPY, WALLET, SHIELD,
+  SLIDERS, SUN, MOON, MONITOR, PALETTE, LAYERS, COMPASS, FILTER, SHARE, DOWNLOAD,
+  LOCK, MAIL, PHONE, MESSAGE, SEND, EDIT, EYE, BOOKMARK, FLAME, GIFT, PERCENT,
+  BOLT,
   CHEVRONS_RIGHT, USER_PLUS, LOADER, GRID, LIST, PIN, GLOBE. Need another? Add it
   to `icons.rs` first; never inline a second set.
 - **Sizes**: 11–13 inside chips, pills, badges, toasts and notifications; 14–15
@@ -870,9 +937,11 @@ SemiBold/Bold).
 
 - `interactive(el)` = `motion::SNAPPY` + press tween 0.05 s in / 0.09 s out
   (ease-out). Fast press feedback ≤ 90 ms on every control.
-- Hover feedback is colour/overlay only (`hover`, `hover_fill`, `hover_border`) —
+- Hover feedback is colour/overlay only (`hover`, `hover_fill`, `hover_border`) -
   no delayed hover tweens, no `press_scale` on rows or cards, no layout springs
-  on product, category, explore, pick or business grids.
+  on product, category, explore, pick or business grids. The landing cover is
+  the exception: it uses pointer-reactive `Live` parallax, one-shot entrance
+  choreography and short hover/press scale springs as documented in 1.1.
 - Mounts use `Transition::opacity()` with 0.12–0.18 s ease-out: toasts and
   notifications 0.16/0.12, `panel-right` 0.18/0.12, left-tab content 0.16/0.12.
   Dialog mounting is instant once opaque.
@@ -978,8 +1047,9 @@ SemiBold/Bold).
 - **Default framework look**: unstyled inputs, default blue links, native
   checkboxes, default spinners, generic system buttons or unstyled dialogs.
 - **Mixed or borrowed visuals**: emoji icons, mixed icon libraries, filled
-  cartoon icons, 3D illustrations, robot mascots, drop shadows, whole-row
-  `press_scale`, delayed hover tweens, layout springs on large grids.
+  cartoon icons, 3D illustrations outside the branded landing cover, robot
+  mascots, drop shadows, whole-row `press_scale`, delayed hover tweens, layout
+  springs on large grids.
 - **Fake personalization**: "Para ti" claims without history.
 - **Unlabelled icon buttons; click-inside dismiss bugs; missing Escape.**
 - **Hype or English copy**; prices without `₡` or dot thousands; stale
@@ -1050,9 +1120,11 @@ is pending.
 - Product photos, dense lists, tables, text blocks and form fields never receive
   an effect slot; the photo skeleton is the only shader a photo may have.
 - No glassmorphism over data (product, cart, order, KPI, timeline or settings
-  rows); no glow shadows, no neon, no gradient text.
-- No radial/conic background outside the onboarding band; the hero uses only its
-  wash. Decorative layers are `.inert()` and clipped to their surface.
+  rows); no glow shadows, no neon, no gradient text. The landing cover's subtle
+  glass pills and ambient glow are the documented exception.
+- No radial/conic background outside the onboarding band and landing cover; the
+  hero uses only its wash. Decorative layers are `.inert()` and clipped to their
+  surface.
 - No animated map sheen, no selected-zone pulse ring.
 
 ### 14.3 Proposed research — NOT shipped (do not implement without approval)

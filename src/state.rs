@@ -110,6 +110,8 @@ pub struct State {
     pub notice_seq: u64,
     /// Branded landing cover shown on launch and after sign-out.
     pub landing: bool,
+    /// Pointer-reactive landing scene values (live bindings; no view rebuilds).
+    pub landing_motion: crate::landing::LandingMotion,
     /// First-run welcome overlay; persisted once dismissed.
     pub onboarding: bool,
     /// Session-only "Más temas" disclosure in the onboarding sheet.
@@ -236,6 +238,7 @@ impl Default for State {
             notifications_open: false,
             notice_seq: 0,
             landing: false,
+            landing_motion: crate::landing::LandingMotion::default(),
             onboarding: false,
             onboarding_more_themes: false,
             order_tracking: None,

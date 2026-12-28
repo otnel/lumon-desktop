@@ -24,21 +24,47 @@ pub struct UserLocation {
 }
 
 /// Editable fields for the location modal.
-#[derive(Default)]
 pub struct LocationDraft {
     pub label: TextEdit,
     pub lat: TextEdit,
     pub lng: TextEdit,
     pub error: Option<String>,
+    /// Independent viewport for the interactive location-modal map.
+    pub map_center: Option<(f32, f32)>,
+    pub map_zoom: u8,
+    pub map_drag_start: Option<(f64, f64)>,
+    /// True when the label came from geocoding/device/map click rather than
+    /// being typed by the user, so a new map click may replace it.
+    pub label_auto: bool,
 }
 
-// Bounds of the bundled `map-limon.webp` (rows 135–445 of the stitched z14 tiles).
+impl Default for LocationDraft {
+    fn default() -> Self {
+        Self {
+            label: TextEdit::default(),
+            lat: TextEdit::default(),
+            lng: TextEdit::default(),
+            error: None,
+            map_center: None,
+            map_zoom: MAP_DEFAULT_ZOOM,
+            map_drag_start: None,
+            label_auto: false,
+        }
+    }
+}
+
+// Bounds of the bundled `map-limon.webp` (rows 135-445 of the stitched z14 tiles).
 const LON_WEST: f32 = -83.0786133;
 const LON_EAST: f32 = -83.0126953;
 const LAT_SOUTH: f32 = 9.97451;
 const LAT_NORTH: f32 = 10.00072;
 
 const MAP_RADIUS: f32 = 16.0;
+const MAP_MIN_ZOOM: u8 = 11;
+const MAP_DEFAULT_ZOOM: u8 = 14;
+/// Label written when a map click chooses a point and no place name exists yet.
+/// A reverse geocode response may replace it while the modal stays open.
+pub(crate) const MAP_PICK_LABEL: &str = "Ubicación en el mapa";
 
 /// Great-circle distance in kilometres between two WGS84 points (haversine).
 pub fn distance_km(lat1: f32, lng1: f32, lat2: f32, lng2: f32) -> f32 {
@@ -212,38 +238,374 @@ fn contrast_ratio(a: Color, b: Color) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// Focus point for the location modal map: valid draft coordinates, else the
+/// saved user location, else the centre of the bundled Limón raster.
+pub fn location_focus(s: &State) -> (f32, f32) {
+    if let Some((lat, lng)) = draft_coords(s) {
+        return (lat, lng);
+    }
+    if let Some(location) = &s.user_location {
+        return (location.lat, location.lng);
+    }
+    map_bounds_center()
+}
+
+/// Viewport centre of the location modal map (after dragging), independent of
+/// the point currently picked in the draft fields.
+pub fn location_view_center(s: &State) -> (f32, f32) {
+    s.location_draft
+        .map_center
+        .unwrap_or_else(|| location_focus(s))
+}
+
+/// Logical zoom for the location modal map.
+pub fn location_view_zoom(s: &State) -> u8 {
+    s.location_draft
+        .map_zoom
+        .clamp(MAP_MIN_ZOOM, s.map_layer.max_display_zoom())
+}
+
+/// Convert a fractional click point inside the map viewport to coordinates.
+fn pick_lat_lng(view_lat: f32, view_lng: f32, z: u8, fx: f32, fy: f32) -> (f32, f32) {
+    let (cx, cy) = focus_px(view_lat, view_lng, z);
+    let wx = cx + (fx as f64 - 0.5) * 768.0;
+    let wy = cy + (fy as f64 - 0.5) * 310.0;
+    lat_lng_from_px(wx, wy, z)
+}
+
+/// Set the draft coordinates from a map click. Existing labels are preserved;
+/// an empty label gets a temporary placeholder and, when online, a reverse
+/// geocode that replaces it with the nearest address.
+pub(crate) fn pick_location_draft(state: &mut State, lat: f32, lng: f32) {
+    let lat = lat.clamp(-85.0511, 85.0511);
+    let lng = lng.clamp(-180.0, 180.0);
+    state.location_draft.lat.replace_text(format!("{lat:.6}"));
+    state.location_draft.lng.replace_text(format!("{lng:.6}"));
+    state.location_draft.error = None;
+    let label = state.location_draft.label.text.trim().to_string();
+    let needs_place = label.is_empty()
+        || state.location_draft.label_auto
+        || label == MAP_PICK_LABEL;
+    if needs_place {
+        state.location_draft.label_auto = true;
+        if label.is_empty() || label != MAP_PICK_LABEL {
+            state.location_draft.label.replace_text(MAP_PICK_LABEL);
+        }
+        if state.cloud.enabled {
+            crate::cloud::reverse_geocode_user_location(state, lat, lng);
+        }
+    }
+}
+
+/// Apply a reverse-geocoded place name only if the user has not typed a
+/// custom label and the picked point is still the one that was requested.
+pub(crate) fn apply_reverse_geocode(state: &mut State, lat: f32, lng: f32, raw: &str) {
+    if !state.location_modal {
+        return;
+    }
+    let current = state.location_draft.label.text.trim().to_string();
+    if !state.location_draft.label_auto
+        && !current.is_empty()
+        && current != MAP_PICK_LABEL
+    {
+        return;
+    }
+    let Some((draft_lat, draft_lng)) = draft_coords(state) else {
+        return;
+    };
+    if (draft_lat - lat).abs() > 0.0002 || (draft_lng - lng).abs() > 0.0002 {
+        return;
+    }
+    let short = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !short.is_empty() {
+        state.location_draft.label.replace_text(short);
+        state.location_draft.label_auto = true;
+    }
+}
+
+fn location_map_wheel(state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx) -> bool {
+    if !state.location_modal || e.dy == 0.0 {
+        return false;
+    }
+    let current = location_view_zoom(state);
+    let max_z = state.map_layer.max_display_zoom();
+    let next = if e.dy < 0.0 {
+        (current + 1).min(max_z)
+    } else {
+        current.saturating_sub(1).max(MAP_MIN_ZOOM)
+    };
+    if next != current {
+        state.location_draft.map_zoom = next;
+        crate::cloud::ensure_map(state);
+    }
+    // Keep the wheel over the map from scrolling the modal body.
+    true
+}
+
+fn location_map_drag(state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx) {
+    if !state.location_modal {
+        return;
+    }
+    let z = location_view_zoom(state);
+    match d.phase {
+        rune::Phase::Down => {
+            let (view_lat, view_lng) = location_view_center(state);
+            let (cx, cy) = focus_px(view_lat, view_lng, z);
+            state.location_draft.map_drag_start = Some((cx, cy));
+        }
+        rune::Phase::Move => {
+            if d.w > 0.0
+                && d.h > 0.0
+                && let Some((start_cx, start_cy)) = state.location_draft.map_drag_start
+            {
+                let dx = (d.dx / d.w) as f64 * 768.0;
+                let dy = (d.dy / d.h) as f64 * 310.0;
+                let (lat, lng) = lat_lng_from_px(start_cx - dx, start_cy - dy, z);
+                state.location_draft.map_center = Some((lat, lng));
+                crate::cloud::ensure_map(state);
+            }
+        }
+        rune::Phase::Up => {
+            let start = state.location_draft.map_drag_start.take();
+            if d.cancelled() {
+                if let Some((start_cx, start_cy)) = start {
+                    let (lat, lng) = lat_lng_from_px(start_cx, start_cy, z);
+                    state.location_draft.map_center = Some((lat, lng));
+                }
+                crate::cloud::ensure_map(state);
+                return;
+            }
+            let moved = d.dx.abs() + d.dy.abs();
+            if moved < 6.0 && d.w > 0.0 && d.h > 0.0 {
+                let (view_lat, view_lng) = location_view_center(state);
+                let (lat, lng) = pick_lat_lng(view_lat, view_lng, z, d.x / d.w, d.y / d.h);
+                state.location_draft.map_center = Some((view_lat, view_lng));
+                pick_location_draft(state, lat, lng);
+            }
+            crate::cloud::ensure_map(state);
+        }
+    }
+}
+
+fn business_map_wheel(state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx) -> bool {
+    if state.role != crate::Role::Negocio || !(e.mods.ctrl || e.mods.cmd) {
+        return false;
+    }
+    if e.dy < 0.0 {
+        let max_z = state.map_layer.max_display_zoom();
+        state.merchant.map_zoom = (state.merchant.map_zoom + 1).min(max_z);
+    } else if e.dy > 0.0 {
+        state.merchant.map_zoom = state.merchant.map_zoom.saturating_sub(1).max(11);
+    } else {
+        return false;
+    }
+    crate::cloud::ensure_map(state);
+    true
+}
+
+fn business_map_drag(state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx) {
+    if state.role != crate::Role::Negocio {
+        return;
+    }
+    let z = state
+        .merchant
+        .map_zoom
+        .clamp(11, state.map_layer.max_display_zoom());
+    match d.phase {
+        rune::Phase::Down => {
+            let (view_lat, view_lng) = map_view_center(state);
+            let (cx, cy) = focus_px(view_lat, view_lng, z);
+            state.merchant.map_drag_start = Some((cx, cy));
+            state.merchant.map_pan = (0.0, 0.0);
+        }
+        rune::Phase::Move => {
+            if d.w > 0.0
+                && d.h > 0.0
+                && let Some((start_cx, start_cy)) = state.merchant.map_drag_start
+            {
+                let dx = (d.dx / d.w) as f64 * 768.0;
+                let dy = (d.dy / d.h) as f64 * 310.0;
+                let (lat, lng) = lat_lng_from_px(start_cx - dx, start_cy - dy, z);
+                state.merchant.map_center = Some((lat, lng));
+                crate::cloud::ensure_map(state);
+            }
+        }
+        rune::Phase::Up => {
+            let start = state.merchant.map_drag_start;
+            if d.cancelled() {
+                if let Some((start_cx, start_cy)) = start {
+                    let (lat, lng) = lat_lng_from_px(start_cx, start_cy, z);
+                    state.merchant.map_center = Some((lat, lng));
+                }
+                state.merchant.map_pan = (0.0, 0.0);
+                state.merchant.map_drag_start = None;
+                crate::cloud::ensure_map(state);
+                return;
+            }
+            let moved = d.dx.abs() + d.dy.abs();
+            if moved < 6.0 && map_picking(state) && d.w > 0.0 && d.h > 0.0 {
+                let (view_lat, view_lng) = map_view_center(state);
+                let (lat, lng) = pick_lat_lng(view_lat, view_lng, z, d.x / d.w, d.y / d.h);
+                state
+                    .merchant
+                    .business_draft
+                    .lat
+                    .replace_text(format!("{lat:.6}"));
+                state
+                    .merchant
+                    .business_draft
+                    .lng
+                    .replace_text(format!("{lng:.6}"));
+                state.merchant.business_draft.error = None;
+                state.merchant.map_center = Some((view_lat, view_lng));
+            }
+            state.merchant.map_pan = (0.0, 0.0);
+            state.merchant.map_drag_start = None;
+            crate::cloud::ensure_map(state);
+        }
+    }
+}
+
+fn map_zoom_button(
+    key: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    t: &Tokens,
+    on_press: fn(&mut State),
+) -> El {
+    interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .size(30.0, 30.0)
+            .radius(15.0)
+            .center()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover(t.hover)
+            .press(t.press)
+            .on_press(on_press)
+            .child(text(glyph).font(theme::NUMERIC).color(t.text)),
+    )
+}
+
+fn location_zoom_in(state: &mut State) {
+    let max_z = state.map_layer.max_display_zoom();
+    state.location_draft.map_zoom = (location_view_zoom(state) + 1).min(max_z);
+    crate::cloud::ensure_map(state);
+}
+
+fn location_zoom_out(state: &mut State) {
+    state.location_draft.map_zoom = location_view_zoom(state)
+        .saturating_sub(1)
+        .max(MAP_MIN_ZOOM);
+    crate::cloud::ensure_map(state);
+}
+
+fn business_zoom_in(state: &mut State) {
+    let max_z = state.map_layer.max_display_zoom();
+    state.merchant.map_zoom = (state.merchant.map_zoom + 1).min(max_z);
+    crate::cloud::ensure_map(state);
+}
+
+fn business_zoom_out(state: &mut State) {
+    state.merchant.map_zoom = state.merchant.map_zoom.saturating_sub(1).max(11);
+    crate::cloud::ensure_map(state);
+}
+
+fn zoom_controls(
+    key: &'static str,
+    in_key: &'static str,
+    out_key: &'static str,
+    t: &Tokens,
+    zoom_in: fn(&mut State),
+    zoom_out: fn(&mut State),
+) -> El {
+    col()
+        .key(key)
+        .absolute_frac(0.94, 0.12)
+        .gap(6.0)
+        .child(map_zoom_button(in_key, "Acercar mapa", "+", t, zoom_in))
+        .child(map_zoom_button(out_key, "Alejar mapa", "−", t, zoom_out))
+}
+
 /// Map card: OSM raster + city pill + business pins + selected-zone pin with a
-/// pulsing ring + hairline frame + attribution row.
+/// pulsing ring + hairline frame + attribution row. Business maps are
+/// interactive for Negocio; preview maps stay static.
 pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
-    let (focus_lat, focus_lng) = map_focus(s);
-    let (view_lat, view_lng) = map_view_center(s);
-    let business_draft = map_picking(s);
-    let owned_business = s.role == crate::Role::Negocio
-        && crate::merchant::owned_business_index(s).is_some_and(|idx| {
-            catalog::businesses()
-                .get(idx)
-                .is_some_and(|b| b.lat != 0.0 || b.lng != 0.0)
-        }) || business_draft;
+    map_panel_inner(s, t, false)
+}
+
+/// Interactive map used inside the location modal for every role: drag to pan,
+/// wheel or the +/- controls to zoom, click to pick the draft point.
+pub fn location_map_panel(s: &State, t: &Tokens) -> El {
+    map_panel_inner(s, t, true)
+}
+
+fn map_panel_inner(s: &State, t: &Tokens, location_mode: bool) -> El {
+    let (focus_lat, focus_lng) = if location_mode {
+        location_focus(s)
+    } else {
+        map_focus(s)
+    };
+    let (view_lat, view_lng) = if location_mode {
+        location_view_center(s)
+    } else {
+        map_view_center(s)
+    };
+    let business_draft = !location_mode && map_picking(s);
+    let owned_business = !location_mode
+        && (s.role == crate::Role::Negocio
+            && crate::merchant::owned_business_index(s).is_some_and(|idx| {
+                catalog::businesses()
+                    .get(idx)
+                    .is_some_and(|b| b.lat != 0.0 || b.lng != 0.0)
+            })
+            || business_draft);
     let focus_is_business = owned_business;
-    let user_pin = if owned_business {
+    let draft_pin = if location_mode {
+        draft_coords(s).map(|(lat, lng)| {
+            let label = s.location_draft.label.text.trim();
+            (
+                lat,
+                lng,
+                if label.is_empty() {
+                    "Ubicación seleccionada".to_string()
+                } else {
+                    label.to_string()
+                },
+            )
+        })
+    } else {
         None
-    } else if s.location_modal && let Some((lat, lng)) = draft_coords(s) {
-        let label = s.location_draft.label.text.trim();
-        Some((
-            lat,
-            lng,
-            if label.is_empty() {
-                "Ubicación seleccionada".to_string()
-            } else {
-                label.to_string()
-            },
-        ))
+    };
+    let user_pin = if location_mode {
+        draft_pin.clone()
+    } else if owned_business {
+        None
     } else {
         s.user_location
             .as_ref()
             .map(|location| (location.lat, location.lng, location.label.clone()))
     };
-    let focus_name = if owned_business {
+    let focus_name = if location_mode {
+        let label = s.location_draft.label.text.trim();
+        if label.is_empty() {
+            "Sin ubicación".to_string()
+        } else {
+            label.to_string()
+        }
+    } else if owned_business {
         if business_draft {
             let name = s.merchant.business_draft.name.text.trim();
             if name.is_empty() {
@@ -264,7 +626,9 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
             .unwrap_or_else(|| "Sin ubicación".to_string())
     };
     let max_z = s.map_layer.max_display_zoom();
-    let z = if s.role == crate::Role::Negocio {
+    let z = if location_mode {
+        location_view_zoom(s)
+    } else if s.role == crate::Role::Negocio {
         s.merchant.map_zoom.clamp(11, max_z)
     } else {
         15u8.min(max_z)
@@ -294,7 +658,9 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         .fill(t.control_strong);
     let mut map: El = view.layer(map, s, "map", "map-img");
 
-    let pin_point = if focus_is_business {
+    let pin_point = if location_mode {
+        draft_pin.clone()
+    } else if focus_is_business {
         Some((focus_lat, focus_lng, focus_name.clone()))
     } else {
         user_pin.clone()
@@ -324,6 +690,19 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
 
     // City label and hairline frame sit over the raster but never steal hover
     // from the business pins underneath.
+    let pill_text = if location_mode {
+        "Arrastra · scroll para zoom · clic para fijar".to_string()
+    } else if focus_is_business {
+        if map_picking(s) {
+            "Toca el mapa para fijar tu negocio".to_string()
+        } else {
+            "Ubicación real".to_string()
+        }
+    } else if user_pin.is_some() {
+        "Ubicación".to_string()
+    } else {
+        "Sin ubicación".to_string()
+    };
     let city_pill = row()
         .key("map-city-pill")
         .absolute(10.0, 10.0)
@@ -335,21 +714,7 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .inert()
-        .child(
-            text(if focus_is_business {
-                if map_picking(s) {
-                    "Toca el mapa para fijar tu negocio"
-                } else {
-                    "Ubicación real"
-                }
-            } else if user_pin.is_some() {
-                "Ubicación"
-            } else {
-                "Sin ubicación"
-            })
-            .font(theme::CHIP_SUB)
-            .color(t.text),
-        );
+        .child(text(pill_text).font(theme::CHIP_SUB).color(t.text));
 
     let frame = el()
         .key("map-border")
@@ -377,150 +742,38 @@ pub fn map_panel(s: &State, t: &Tokens, _show_businesses: bool) -> El {
                 .color(t.text_secondary),
         );
 
-    let map = map
+    let mut map = map
         .child(city_pill)
         .child(frame)
-        .touch_drags_at_once()
-        .on_wheel(
-            |state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx| -> bool {
-                if state.role != crate::Role::Negocio || !(e.mods.ctrl || e.mods.cmd) {
-                    return false;
-                }
-                if e.dy < 0.0 {
-                    let max_z = state.map_layer.max_display_zoom();
-                    state.merchant.map_zoom =
-                        (state.merchant.map_zoom + 1).min(max_z);
-                } else if e.dy > 0.0 {
-                    state.merchant.map_zoom = state.merchant.map_zoom.saturating_sub(1).max(11);
-                } else {
-                    return false;
-                }
-                crate::cloud::ensure_map(state);
-                true
-            },
-        )
-        .on_drag(
-        |state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
-            if state.role != crate::Role::Negocio {
-                return;
-            }
-            let z = state
-                .merchant
-                .map_zoom
-                .clamp(11, state.map_layer.max_display_zoom());
-            match d.phase {
-                rune::Phase::Down => {
-                    let (view_lat, view_lng) = map_view_center(state);
-                    let (cx, cy) = focus_px(view_lat, view_lng, z);
-                    state.merchant.map_drag_start = Some((cx, cy));
-                    state.merchant.map_pan = (0.0, 0.0);
-                }
-                rune::Phase::Move => {
-                    if d.w > 0.0
-                        && d.h > 0.0
-                        && let Some((start_cx, start_cy)) = state.merchant.map_drag_start
-                    {
-                        let dx = (d.dx / d.w) as f64 * 768.0;
-                        let dy = (d.dy / d.h) as f64 * 310.0;
-                        let (lat, lng) = lat_lng_from_px(start_cx - dx, start_cy - dy, z);
-                        state.merchant.map_center = Some((lat, lng));
-                        crate::cloud::ensure_map(state);
-                    }
-                }
-                rune::Phase::Up => {
-                    let start = state.merchant.map_drag_start;
-                    if d.cancelled() {
-                        if let Some((start_cx, start_cy)) = start {
-                            let (lat, lng) = lat_lng_from_px(start_cx, start_cy, z);
-                            state.merchant.map_center = Some((lat, lng));
-                        }
-                        state.merchant.map_pan = (0.0, 0.0);
-                        state.merchant.map_drag_start = None;
-                        crate::cloud::ensure_map(state);
-                        return;
-                    }
-                    let moved = d.dx.abs() + d.dy.abs();
-                    if moved < 6.0 {
-                        if map_picking(state) && d.w > 0.0 && d.h > 0.0 {
-                            let (view_lat, view_lng) = map_view_center(state);
-                            let (cx, cy) = focus_px(view_lat, view_lng, z);
-                            let wx = cx + ((d.x / d.w) as f64 - 0.5) * 768.0;
-                            let wy = cy + ((d.y / d.h) as f64 - 0.5) * 310.0;
-                            let (lat, lng) = lat_lng_from_px(wx, wy, z);
-                            state
-                                .merchant
-                                .business_draft
-                                .lat
-                                .replace_text(format!("{lat:.6}"));
-                            state
-                                .merchant
-                                .business_draft
-                                .lng
-                                .replace_text(format!("{lng:.6}"));
-                            state.merchant.business_draft.error = None;
-                            state.merchant.map_center = Some((view_lat, view_lng));
-                        }
-                    }
-                    state.merchant.map_pan = (0.0, 0.0);
-                    state.merchant.map_drag_start = None;
-                    crate::cloud::ensure_map(state);
-                }
-            }
-        },
-    );
+        .touch_drags_at_once();
+    if location_mode {
+        map = map
+            .on_wheel(location_map_wheel)
+            .on_drag(location_map_drag);
+    } else if s.role == crate::Role::Negocio {
+        map = map
+            .on_wheel(business_map_wheel)
+            .on_drag(business_map_drag);
+    }
 
-    let controls = if s.role == crate::Role::Negocio {
-        Some(
-            col()
-                .key("map-zoom-controls")
-                .absolute_frac(0.94, 0.12)
-                .gap(6.0)
-                .child(interactive(
-                    row()
-                        .key("map-zoom-in")
-                        .role("button")
-                        .label("Acercar mapa")
-                        .focusable(true)
-                        .press_on_return()
-                        .size(30.0, 30.0)
-                        .radius(15.0)
-                        .center()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .hover(t.hover)
-                        .press(t.press)
-                        .on_press(|state: &mut State| {
-                            let max_z = state.map_layer.max_display_zoom();
-                            state.merchant.map_zoom =
-                                (state.merchant.map_zoom + 1).min(max_z);
-                            crate::cloud::ensure_map(state);
-                        })
-                        .child(text("+").font(theme::NUMERIC).color(t.text)),
-                ))
-                .child(interactive(
-                    row()
-                        .key("map-zoom-out")
-                        .role("button")
-                        .label("Alejar mapa")
-                        .focusable(true)
-                        .press_on_return()
-                        .size(30.0, 30.0)
-                        .radius(15.0)
-                        .center()
-                        .fill(t.panel)
-                        .border(1.0, t.panel_border)
-                        .border_layout()
-                        .hover(t.hover)
-                        .press(t.press)
-                        .on_press(|state: &mut State| {
-                            state.merchant.map_zoom =
-                                state.merchant.map_zoom.saturating_sub(1).max(11);
-                            crate::cloud::ensure_map(state);
-                        })
-                        .child(text("−").font(theme::NUMERIC).color(t.text)),
-                )),
-        )
+    let controls = if location_mode {
+        Some(zoom_controls(
+            "location-map-zoom-controls",
+            "location-map-zoom-in",
+            "location-map-zoom-out",
+            t,
+            location_zoom_in,
+            location_zoom_out,
+        ))
+    } else if s.role == crate::Role::Negocio {
+        Some(zoom_controls(
+            "map-zoom-controls",
+            "map-zoom-in",
+            "map-zoom-out",
+            t,
+            business_zoom_in,
+            business_zoom_out,
+        ))
     } else {
         None
     };
@@ -646,6 +899,23 @@ fn location_input(
         .on_edit_opt(edit)
 }
 
+/// Manual coordinate edits recenter the map on the new point.
+fn edit_location_lat(state: &mut State) -> Option<&mut TextEdit> {
+    state.location_draft.map_center = None;
+    Some(&mut state.location_draft.lat)
+}
+
+fn edit_location_lng(state: &mut State) -> Option<&mut TextEdit> {
+    state.location_draft.map_center = None;
+    Some(&mut state.location_draft.lng)
+}
+
+/// Typing a place name marks the label as user-owned so map clicks keep it.
+fn edit_location_label(state: &mut State) -> Option<&mut TextEdit> {
+    state.location_draft.label_auto = false;
+    Some(&mut state.location_draft.label)
+}
+
 fn location_draft_summary(s: &State, t: &Tokens) -> El {
     let label = s.location_draft.label.text.trim();
     let lat = parse_coord(&s.location_draft.lat.text);
@@ -738,7 +1008,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
                             "Ej. 200 m norte de la iglesia…",
                             &s.location_draft.label,
                             t,
-                            |state| Some(&mut state.location_draft.label),
+                            edit_location_label,
                         )),
                 ),
         )
@@ -769,7 +1039,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
                                     "9.990700",
                                     &s.location_draft.lat,
                                     t,
-                                    |state| Some(&mut state.location_draft.lat),
+                                    edit_location_lat,
                                 )),
                         ),
                 )
@@ -795,7 +1065,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
                                     "-83.035900",
                                     &s.location_draft.lng,
                                     t,
-                                    |state| Some(&mut state.location_draft.lng),
+                                    edit_location_lng,
                                 )),
                         ),
                 ),
@@ -859,7 +1129,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
                         ),
                 ))
                 .child(
-                    text("Escribe una dirección o usa tu ubicación.")
+                    text("Escribe una dirección, usa tu ubicación o elige en el mapa.")
                         .font(theme::CHIP_SUB)
                         .color(t.text_secondary)
                         .wrap()
@@ -903,7 +1173,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .gap(10.0)
-                .child(map_panel(s, t, true))
+                .child(location_map_panel(s, t))
                 .child(form),
         );
 
@@ -1052,5 +1322,48 @@ mod user_location_tests {
         assert!(!apply_draft(&mut state));
         assert!(state.location_modal);
         assert!(state.location_draft.error.is_some());
+    }
+
+    #[test]
+    fn map_click_sets_placeholder_and_reverse_geocode_only_fills_it() {
+        let mut state = State::default();
+        state.location_modal = true;
+        pick_location_draft(&mut state, 9.9912, -83.0341);
+        let picked_lat: f32 = state.location_draft.lat.text.parse().unwrap();
+        let picked_lng: f32 = state.location_draft.lng.text.parse().unwrap();
+        assert!((picked_lat - 9.9912).abs() < 1e-5);
+        assert!((picked_lng + 83.0341).abs() < 1e-5);
+        assert_eq!(state.location_draft.label.text, MAP_PICK_LABEL);
+
+        // A stale reverse-geocode response for another point is ignored.
+        apply_reverse_geocode(&mut state, 9.9900, -83.0341, "Limón, Costa Rica");
+        assert_eq!(state.location_draft.label.text, MAP_PICK_LABEL);
+        apply_reverse_geocode(
+            &mut state,
+            9.9912,
+            -83.0341,
+            "Calle 1, Limón, Costa Rica, 70101",
+        );
+        assert_eq!(
+            state.location_draft.label.text,
+            "Calle 1, Limón, Costa Rica"
+        );
+
+        // An auto-resolved label is replaced on the next map pick...
+        pick_location_draft(&mut state, 9.9930, -83.0300);
+        assert_eq!(state.location_draft.label.text, MAP_PICK_LABEL);
+        assert!(state.location_draft.label_auto);
+        apply_reverse_geocode(&mut state, 9.9930, -83.0300, "Otro, Lugar");
+        assert_eq!(state.location_draft.label.text, "Otro, Lugar");
+
+        // ... while a user-typed label is preserved and stays user-owned.
+        state.location_draft.label.replace_text("Casa");
+        let _ = edit_location_label(&mut state);
+        assert!(!state.location_draft.label_auto);
+        pick_location_draft(&mut state, 9.9950, -83.0200);
+        assert_eq!(state.location_draft.label.text, "Casa");
+        assert!(!state.location_draft.label_auto);
+        let final_lat: f32 = state.location_draft.lat.text.parse().unwrap();
+        assert!((final_lat - 9.9950).abs() < 1e-5);
     }
 }

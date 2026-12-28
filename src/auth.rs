@@ -14,17 +14,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{
-    Align, Autofill, El, Icon, InputMode, ScrollSpec, TextEdit, col, el, icon, row, text,
-    text_input,
+    Align, Autofill, Color, El, Family, Icon, InputMode, ScrollSpec, TextEdit, TextStyle, col, el,
+    icon, row, text, text_input,
 };
 
-use crate::icons::{BEACON, CHECK_ICON, LOCK_ICON, MAIL_ICON, STORE_ICON, TRUCK_ICON, USER_ICON};
 use crate::auth_validate;
+use crate::icons::{
+    ALERT_ICON, BEACON, CHECK_ICON, CHEVRON_LEFT_ICON, INFO_ICON, LOCK_ICON, MAIL_ICON, STORE_ICON,
+    TRUCK_ICON, USER_ICON,
+};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
 
 const PBKDF2_ROUNDS: u32 = 4096;
+/// Brand rail width inside the split auth dialog.
+const BRAND_RAIL_W: f32 = 256.0;
+/// Auth dialog total width (rail + form column).
+const AUTH_DIALOG_W: f32 = 840.0;
+/// Form field labels: one step quieter than CARD_TITLE so dense rows breathe.
+const FIELD_LABEL: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -56,6 +65,20 @@ pub struct AuthState {
     pub privacy_accepted: bool,
     pub code: TextEdit,
     pub role: Role,
+    /// Negocio contract + verification details (required for Role::Negocio).
+    pub business_legal_name: TextEdit,
+    pub business_tax_id: TextEdit,
+    pub business_phone: TextEdit,
+    pub business_address: TextEdit,
+    /// Courier admin agency contract + verification details.
+    pub agency_name: TextEdit,
+    pub agency_tax_id: TextEdit,
+    pub agency_phone: TextEdit,
+    pub agency_coverage: TextEdit,
+    /// Business roles authorize data verification for their contract.
+    pub verification_accepted: bool,
+    /// Transient: a cloud sign-up carries contract data to record on success.
+    pub contract_pending: bool,
     pub error: Option<String>,
     pub notice: Option<String>,
     pub local_code: Option<String>,
@@ -81,6 +104,16 @@ impl Default for AuthState {
             privacy_accepted: false,
             code: TextEdit::default(),
             role: Role::Cliente,
+            business_legal_name: TextEdit::default(),
+            business_tax_id: TextEdit::default(),
+            business_phone: TextEdit::default(),
+            business_address: TextEdit::default(),
+            agency_name: TextEdit::default(),
+            agency_tax_id: TextEdit::default(),
+            agency_phone: TextEdit::default(),
+            agency_coverage: TextEdit::default(),
+            verification_accepted: false,
+            contract_pending: false,
             error: None,
             notice: None,
             local_code: None,
@@ -97,6 +130,50 @@ struct Account {
     salt: String,
     hash: String,
     code_hash: String,
+}
+
+/// Contract + verification details requested from business profiles.
+///
+/// Negocio profiles provide razón social, cédula jurídica, phone and commercial
+/// address; Courier admin profiles provide agency name, cédula jurídica, phone
+/// and coverage zone. `area` carries the role-specific place field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractDetails {
+    pub role: Role,
+    pub org_name: String,
+    pub tax_id: String,
+    pub phone: String,
+    pub area: String,
+}
+
+impl ContractDetails {
+    pub fn from_state(s: &State) -> Option<Self> {
+        let a = &s.auth;
+        let (role, org_name, tax_id, phone, area) = match a.role {
+            Role::Cliente => return None,
+            Role::Negocio => (
+                Role::Negocio,
+                a.business_legal_name.text.trim(),
+                a.business_tax_id.text.trim(),
+                a.business_phone.text.trim(),
+                a.business_address.text.trim(),
+            ),
+            Role::CourierAdmin => (
+                Role::CourierAdmin,
+                a.agency_name.text.trim(),
+                a.agency_tax_id.text.trim(),
+                a.agency_phone.text.trim(),
+                a.agency_coverage.text.trim(),
+            ),
+        };
+        Some(Self {
+            role,
+            org_name: org_name.to_string(),
+            tax_id: tax_id.to_string(),
+            phone: phone.to_string(),
+            area: area.to_string(),
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +203,62 @@ impl Store {
 
     fn outbox_path(&self) -> PathBuf {
         self.dir.join("email-outbox.txt")
+    }
+
+    fn contract_requests_path(&self) -> PathBuf {
+        self.dir.join("contract-requests.txt")
+    }
+
+    /// Persist a pending business contract/verification request keyed by email.
+    /// Written locally for both the deterministic local store and cloud sign-ups
+    /// (the current API accepts only the account fields); a later verification
+    /// pass can read the file without losing the data the user just typed.
+    pub fn save_contract_request(&self, email: &str, details: &ContractDetails) -> bool {
+        let email = normalize_email(email);
+        if email.is_empty() {
+            return false;
+        }
+        if fs::create_dir_all(&self.dir).is_err() {
+            return false;
+        }
+        let clean = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let role = role_code(details.role);
+        let line = format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\tpendiente\t{}",
+            email,
+            role,
+            clean(&details.org_name),
+            clean(&details.tax_id),
+            clean(&details.phone),
+            clean(&details.area),
+            stamp
+        );
+        let path = self.contract_requests_path();
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: Vec<String> = existing
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect();
+        let mut replaced = false;
+        for entry in lines.iter_mut() {
+            let mut parts = entry.split('\t');
+            if parts.next().is_some_and(|value| value == email) && parts.next() == Some(role) {
+                *entry = line.clone();
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            lines.push(line);
+        }
+        let mut out = lines.join("\n");
+        out.push('\n');
+        fs::write(path, out.as_bytes()).is_ok()
     }
 
     fn load_accounts(&self) -> Vec<Account> {
@@ -200,7 +333,12 @@ impl Store {
         }
         fs::write(
             self.session_path(),
-            format!("{}\t{}\n", email.trim().to_ascii_lowercase(), role_code(role)).as_bytes(),
+            format!(
+                "{}\t{}\n",
+                email.trim().to_ascii_lowercase(),
+                role_code(role)
+            )
+            .as_bytes(),
         )
         .is_ok()
     }
@@ -338,6 +476,65 @@ fn normalize_email(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
+/// Role-specific contract/verification gate shared by local and cloud sign-up.
+/// Cliente returns `None`; business profiles must supply their contract data
+/// and authorize its verification before the account is created.
+pub(crate) fn business_validation_error(auth: &AuthState) -> Option<String> {
+    match auth.role {
+        Role::Cliente => None,
+        Role::Negocio => {
+            if !auth_validate::valid_org_name(&auth.business_legal_name.text) {
+                return Some(
+                    "Ingresa la razón social de tu negocio (2–80 caracteres).".to_string(),
+                );
+            }
+            if !auth_validate::valid_legal_id(&auth.business_tax_id.text) {
+                return Some("Ingresa la cédula jurídica (ej.: 3-101-123456).".to_string());
+            }
+            if !auth_validate::valid_phone(&auth.business_phone.text) {
+                return Some("Ingresa un teléfono de 8 dígitos (ej.: 8888 8888).".to_string());
+            }
+            if !auth_validate::valid_place(&auth.business_address.text) {
+                return Some("Ingresa la dirección comercial (5–160 caracteres).".to_string());
+            }
+            if !auth.verification_accepted {
+                return Some(
+                    "Debes autorizar la verificación de los datos de tu negocio.".to_string(),
+                );
+            }
+            None
+        }
+        Role::CourierAdmin => {
+            if !auth_validate::valid_org_name(&auth.agency_name.text) {
+                return Some("Ingresa el nombre de tu agencia (2–80 caracteres).".to_string());
+            }
+            if !auth_validate::valid_legal_id(&auth.agency_tax_id.text) {
+                return Some("Ingresa la cédula jurídica (ej.: 3-101-123456).".to_string());
+            }
+            if !auth_validate::valid_phone(&auth.agency_phone.text) {
+                return Some("Ingresa un teléfono de 8 dígitos (ej.: 8888 8888).".to_string());
+            }
+            if !auth_validate::valid_place(&auth.agency_coverage.text) {
+                return Some("Ingresa la zona de cobertura (5–160 caracteres).".to_string());
+            }
+            if !auth.verification_accepted {
+                return Some(
+                    "Debes autorizar la verificación de los datos de tu agencia.".to_string(),
+                );
+            }
+            None
+        }
+    }
+}
+
+/// Persist the current business profile's pending contract request, if any.
+pub(crate) fn record_contract_request(store: &Store, email: &str, state: &State) -> bool {
+    let Some(details) = ContractDetails::from_state(state) else {
+        return false;
+    };
+    store.save_contract_request(email, &details)
+}
+
 fn valid_email(email: &str) -> bool {
     auth_validate::valid_signup_email(email)
 }
@@ -348,7 +545,10 @@ fn fresh_salt() -> [u8; 16] {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(1);
-    let mut seed = nanos ^ COUNTER.fetch_add(1, Ordering::SeqCst).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut seed = nanos
+        ^ COUNTER
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut out = [0u8; 16];
     for chunk in out.chunks_mut(8) {
         seed ^= seed << 13;
@@ -420,6 +620,7 @@ pub fn sign_in_in(state: &mut State, store: &Store) {
     }
     if !account.verified {
         state.auth.pending_email = Some(account.email.clone());
+        state.auth.role = account.role;
         state.auth.screen = Screen::Verify;
         let _ = resend_for(state, store, &account.email);
         return;
@@ -474,6 +675,10 @@ pub fn register_in(state: &mut State, store: &Store) {
         state.auth.error = Some("Ingresa tu cédula (ej.: 1-0260-0953 o 102600953).".to_string());
         return;
     }
+    if let Some(message) = business_validation_error(&state.auth) {
+        state.auth.error = Some(message);
+        return;
+    }
     if !state.auth.age_confirmed {
         state.auth.error = Some("Debes confirmar que tienes 18 años o más.".to_string());
         return;
@@ -483,8 +688,9 @@ pub fn register_in(state: &mut State, store: &Store) {
         return;
     }
     if !state.auth.privacy_accepted {
-        state.auth.error =
-            Some("Debes autorizar el uso de tus datos según la Política de Privacidad.".to_string());
+        state.auth.error = Some(
+            "Debes autorizar el uso de tus datos según la Política de Privacidad.".to_string(),
+        );
         return;
     }
     let mut accounts = store.load_accounts();
@@ -509,6 +715,7 @@ pub fn register_in(state: &mut State, store: &Store) {
         return;
     }
     store.write_outbox(&email, &code);
+    let _ = record_contract_request(store, &email, state);
     state.auth.pending_email = Some(email.clone());
     state.auth.local_code = Some(code);
     state.auth.screen = Screen::Verify;
@@ -642,6 +849,8 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.auth.notice = Some("Sesión cerrada.".to_string());
     state.auth.local_code = None;
     state.auth.pending_email = None;
+    state.auth.verification_accepted = false;
+    state.auth.contract_pending = false;
     state.auth.reveal = [false; 2];
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
@@ -675,7 +884,7 @@ fn field(
         .border(1.0, t.panel_border)
         .border_layout()
         .focus_within_ring(1.5, 0.0, t.focus)
-        .px(13.0)
+        .px(12.0)
         .gap(8.0)
         .center_y();
     if let Some(ic) = icon_ref {
@@ -689,12 +898,16 @@ fn field(
         .align_y(Align::Center)
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .h(38.0)
         .single_line()
         .on_edit_opt(bind)
         .on_submit(|state: &mut State, _tx: &mut rune::Tx| submit_active(state));
-    if secure && !revealed {
-        input = input.secure();
+    if secure {
+        // Keep the secure model (no copy/undo/IME, redacted buffers) and only
+        // switch its visible characters with `revealed`, so toggling Mostrar /
+        // Ocultar never drops back to an ordinary text input.
+        input = input.secure().revealed(revealed);
     }
     if let Some(mode) = input_mode {
         input = input.input_mode(mode);
@@ -714,21 +927,26 @@ fn field(
                 .checked(revealed)
                 .focusable(true)
                 .press_on_return()
-                .focus_ring(2.0, 0.0, t.accent_text)
+                .focus_ring(2.0, 0.0, t.focus)
                 .h(32.0)
-                .px(6.0)
+                .px(9.0)
                 .center_y()
-                .radius(crate::ui::CONTROL_RADIUS)
+                .radius(8.0)
                 .hover(t.hover)
                 .press(t.press)
                 .on_press(move |state: &mut State| state.auth.reveal[slot] = !revealed)
-                .child(text(action).font(theme::CAPTION).color(t.accent_text)),
+                .child(
+                    text(action)
+                        .font(TextStyle::new(12.0, 600.0).lh(16.0))
+                        .color(t.accent_text),
+                ),
         ));
     }
     col()
         .w_full()
-        .gap(6.0)
-        .child(text(label).font(theme::CARD_TITLE).color(t.text))
+        .min_w(0.0)
+        .gap(4.0)
+        .child(text(label).font(FIELD_LABEL).color(t.text))
         .child(capsule)
 }
 
@@ -751,24 +969,39 @@ fn role_pill(state: &State, role: Role, key: &'static str, t: &Tokens) -> El {
             .checked(active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(2.0, 2.0, t.focus)
+            .focus_ring(2.0, 1.0, t.focus)
+            .grow(1.0)
+            .min_w(0.0)
             .h(36.0)
-            .px(12.0)
             .gap(6.0)
-            .radius(crate::ui::CONTROL_RADIUS)
+            .radius(8.0)
             .center_y()
+            .justify_center()
             .fill(if active { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
+            .border(1.0, if active { t.panel_border } else { t.control })
             .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(move |state: &mut State| state.auth.role = role)
-            .child(icon(glyph, 14.0).color(if active { t.accent_text } else { t.text_secondary }))
-            .child(
-                text(role.label())
-                    .font(theme::TAB_LABEL)
-                    .color(if active { t.accent_text } else { t.text }),
-            ),
+            .hover_fill(if active {
+                t.accent_wash
+            } else {
+                t.control_strong
+            })
+            .press_fill(if active { t.accent_wash } else { t.press })
+            .on_press(move |state: &mut State| {
+                if state.auth.role != role {
+                    state.auth.role = role;
+                    state.auth.verification_accepted = false;
+                }
+            })
+            .child(icon(glyph, 14.0).color(if active {
+                t.accent_text
+            } else {
+                t.text_secondary
+            }))
+            .child(text(role.label()).font(theme::TAB_LABEL).color(if active {
+                t.accent_text
+            } else {
+                t.text_secondary
+            })),
     )
 }
 
@@ -779,14 +1012,30 @@ fn primary_button(
     t: &Tokens,
     on_press: fn(&mut State),
 ) -> El {
-    let retry = s.cloud.sign_in_retry_at
+    let retry = s
+        .cloud
+        .sign_in_retry_at
         .filter(|_| s.auth.screen == Screen::SignIn)
         .and_then(|until| until.checked_duration_since(std::time::Instant::now()));
     if s.cloud.enabled && (s.cloud.busy || retry.is_some()) {
-        let message = retry.map_or_else(|| "Conectando…".to_owned(), |delay|
-            format!("Reintentar en {} s", delay.as_secs_f64().ceil() as u64));
-        return row().key(key).role("button").label(message.clone()).disabled(true)
-            .h(44.0).px(18.0).center_y().radius(crate::ui::CONTROL_RADIUS).fill(t.control)
+        let message = retry.map_or_else(
+            || "Conectando…".to_owned(),
+            |delay| format!("Reintentar en {} s", delay.as_secs_f64().ceil() as u64),
+        );
+        return row()
+            .key(key)
+            .role("button")
+            .label(message.clone())
+            .disabled(true)
+            .grow(1.0)
+            .h(44.0)
+            .px(18.0)
+            .center_y()
+            .justify_center()
+            .radius(crate::ui::CONTROL_RADIUS)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
             .child(text(message).font(theme::BUTTON).color(t.text_secondary));
     }
     interactive(
@@ -798,6 +1047,7 @@ fn primary_button(
             .press_on_return()
             .default_button()
             .focus_ring(2.0, 2.0, t.focus)
+            .grow(1.0)
             .h(44.0)
             .px(18.0)
             .radius(crate::ui::CONTROL_RADIUS)
@@ -833,12 +1083,40 @@ fn secondary_button(
             .radius(crate::ui::CONTROL_RADIUS)
             .center_y()
             .justify_center()
+            .shrink()
             .fill(t.control)
             .border(1.0, t.panel_border)
             .border_layout()
-            .hover(t.hover)
-            .press(t.press)
+            .hover_fill(t.control_strong)
+            .press_fill(t.press)
             .on_press(move |state: &mut State| on_press(state))
+            .child(text(label).font(theme::BUTTON).color(t.text)),
+    )
+}
+
+/// Quiet header action for the Verify screen (returns to sign-in).
+fn back_button(label: &'static str, t: &Tokens, on_press: fn(&mut State)) -> El {
+    interactive(
+        row()
+            .key("auth-back")
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .h(32.0)
+            .px(10.0)
+            .gap(4.0)
+            .center_y()
+            .shrink()
+            .radius(9.0)
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .hover_fill(t.control_strong)
+            .press_fill(t.press)
+            .on_press(move |state: &mut State| on_press(state))
+            .child(icon(&CHEVRON_LEFT_ICON, 14.0).color(t.text_secondary))
             .child(text(label).font(theme::TAB_LABEL).color(t.text)),
     )
 }
@@ -848,6 +1126,8 @@ fn go_register(state: &mut State) {
     state.auth.error = None;
     state.auth.notice = None;
     state.auth.reveal = [false; 2];
+    state.auth.verification_accepted = false;
+    state.auth.contract_pending = false;
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
 }
@@ -857,6 +1137,7 @@ fn go_sign_in(state: &mut State) {
     state.auth.error = None;
     state.auth.notice = None;
     state.auth.reveal = [false; 2];
+    state.auth.contract_pending = false;
     state.auth.password.replace_text("");
     state.auth.confirm.replace_text("");
     state.auth.code.replace_text("");
@@ -900,24 +1181,32 @@ fn check_row(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .w_full()
-            .h(34.0)
-            .px(10.0)
-            .gap(8.0)
+            .min_h(32.0)
+            .px(4.0)
+            .py(3.0)
+            .gap(10.0)
             .center_y()
-            .radius(12.0)
-            .fill(t.control)
-            .border(1.0, if checked { t.accent } else { t.panel_border })
-            .border_layout()
+            .radius(9.0)
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State| on_press(state))
             .child(
-                el().size(16.0, 16.0)
+                el().size(18.0, 18.0)
+                    .shrink()
                     .radius(5.0)
                     .center()
-                    .fill(if checked { t.accent } else { t.control_strong })
+                    .fill(if checked { t.accent } else { t.panel })
+                    .border(
+                        1.5,
+                        if checked {
+                            t.accent
+                        } else {
+                            t.text_secondary.alpha(0.55)
+                        },
+                    )
+                    .border_layout()
                     .child(if checked {
-                        icon(&CHECK_ICON, 10.0).color(t.on_accent)
+                        icon(&CHECK_ICON, 11.0).color(t.on_accent)
                     } else {
                         el()
                     }),
@@ -926,6 +1215,8 @@ fn check_row(
                 text(label)
                     .font(theme::CHIP_TITLE)
                     .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .wrap(),
             ),
     )
@@ -934,6 +1225,7 @@ fn check_row(
 fn social_button(
     key: &'static str,
     label: &'static str,
+    aria: &'static str,
     t: &Tokens,
     on_press: fn(&mut State, &mut rune::Tx),
 ) -> El {
@@ -941,19 +1233,22 @@ fn social_button(
         row()
             .key(key)
             .role("button")
-            .label(label)
+            .label(aria)
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
             .h(40.0)
-            .radius(20.0)
-            .center()
+            .px(10.0)
+            .radius(crate::ui::CONTROL_RADIUS)
+            .center_y()
+            .justify_center()
             .fill(t.control)
             .border(1.0, t.panel_border)
             .border_layout()
-            .hover(t.hover)
-            .press(t.press)
+            .hover_fill(t.control_strong)
+            .press_fill(t.press)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| on_press(state, tx))
             .child(text(label).font(theme::TAB_LABEL).color(t.text)),
     )
@@ -986,6 +1281,10 @@ fn toggle_privacy(state: &mut State) {
     state.auth.privacy_accepted = !state.auth.privacy_accepted;
 }
 
+fn toggle_verification(state: &mut State) {
+    state.auth.verification_accepted = !state.auth.verification_accepted;
+}
+
 fn social_section(s: &State, t: &Tokens) -> Option<El> {
     if !s.cloud.enabled {
         return None;
@@ -996,127 +1295,447 @@ fn social_section(s: &State, t: &Tokens) -> Option<El> {
     if !show_google && !show_apple && !show_passkey {
         return None;
     }
-    let mut col = col()
-        .key("auth-social")
-        .w_full()
-        .gap(8.0)
-        .child(
-            text("O continúa con")
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
-        );
+    let mut providers = row().key("auth-providers").w_full().gap(8.0);
     if show_google {
-        col = col.child(social_button(
+        providers = providers.child(social_button(
             "auth-google",
+            "Google",
             "Continuar con Google",
             t,
             google_action,
         ));
     }
     if show_apple {
-        col = col.child(social_button(
+        providers = providers.child(social_button(
             "auth-apple",
+            "Apple",
             "Continuar con Apple",
             t,
             apple_action,
         ));
     }
     if show_passkey {
-        col = col.child(social_button(
+        providers = providers.child(social_button(
             "auth-passkey",
+            "Passkey",
             "Iniciar con Passkey",
             t,
             passkey_action,
         ));
     }
-    Some(col)
+    Some(
+        col()
+            .key("auth-social")
+            .w_full()
+            .gap(6.0)
+            .child(
+                text("O continúa con")
+                    .font(theme::CAPTION)
+                    .color(t.text_secondary),
+            )
+            .child(providers),
+    )
 }
 
-pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
-    let screen = s.auth.screen;
-    let (_eyebrow, title, body) = match screen {
-        Screen::SignIn => ("", "Inicia sesión", "Entra a tu cuenta.".to_string()),
-        Screen::Register => (
-            "",
-            "Crea tu cuenta",
-            "Elige tu perfil y verifica tu correo.".to_string(),
+/// Brand rail on the left of the auth dialog: tonal canvas surface, a soft
+/// accent wash clipped to the rail, the LUMON wordmark, the landing promise and
+/// the dynamic version line. Tokens drive every theme (monochrome stays gray).
+fn brand_rail(t: &Tokens) -> El {
+    let wash = el()
+        .key("auth-brand-wash")
+        .inert()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .linear_gradient(
+            2.3,
+            [
+                (0.0, t.accent_wash),
+                (0.55, t.accent.alpha(0.0)),
+                (1.0, t.accent.alpha(0.0)),
+            ],
+        );
+    let brand = row()
+        .key("auth-brand")
+        .center_y()
+        .gap(9.0)
+        .child(icon(&BEACON, 28.0).color(t.brand))
+        .child(
+            text("LUMON")
+                .font(
+                    TextStyle::new(21.0, 700.0)
+                        .family(Family::Named("Space Grotesk"))
+                        .lh(24.0)
+                        .tracking(0.3),
+                )
+                .color(t.text),
+        );
+    let statement = text("Tu barrio es un mundo.")
+        .key("auth-brand-tagline")
+        .font(
+            TextStyle::new(23.0, 600.0)
+                .family(Family::Named("Space Grotesk"))
+                .lh(28.0)
+                .tracking(-0.35),
+        )
+        .color(t.text)
+        .wrap();
+    let version = col()
+        .key("auth-brand-version")
+        .w_full()
+        .gap(2.0)
+        .child(
+            text(format!("v{}", crate::updater::current_version()))
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        )
+        .child(
+            text("Hecho para Limón y el mundo")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+    col()
+        .key("auth-brand-rail")
+        .w(BRAND_RAIL_W)
+        .h_full()
+        .shrink()
+        .fill(t.canvas)
+        .corners([crate::ui::DIALOG_RADIUS, 0.0, 0.0, crate::ui::DIALOG_RADIUS])
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
+        .child(wash)
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .px(26.0)
+                .py(28.0)
+                .justify_between()
+                .child(col().w_full().gap(28.0).child(brand).child(statement))
+                .child(version),
+        )
+}
+
+/// Inline error or status banner inside the scrollable form body.
+fn feedback(
+    key: &'static str,
+    role: &'static str,
+    message: &str,
+    glyph: &'static Icon,
+    tone: Color,
+    fill: Color,
+    border: Color,
+) -> El {
+    row()
+        .key(key)
+        .role(role)
+        .w_full()
+        .items_start()
+        .gap(8.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(10.0)
+        .fill(fill)
+        .border(1.0, border)
+        .border_layout()
+        .child(
+            el().size(16.0, 16.0)
+                .shrink()
+                .center()
+                .child(icon(glyph, 15.0).color(tone)),
+        )
+        .child(
+            text(message.to_string())
+                .font(theme::CHIP_TITLE)
+                .color(tone)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        )
+}
+
+/// Role-specific contract and verification block for Negocio and Courier admin.
+/// Cliente keeps the short form; business profiles must supply their legal
+/// entity data and authorize its verification before the account is created.
+fn business_section(s: &State, t: &Tokens) -> Option<El> {
+    let a = &s.auth;
+    let (title, caption, glyph, verify_label) = match a.role {
+        Role::Cliente => return None,
+        Role::Negocio => (
+            "Verificación del negocio",
+            "Estos datos se usan para verificar tu negocio y preparar su contrato.",
+            &STORE_ICON,
+            "Autorizo la verificación para el contrato de mi negocio",
         ),
-        Screen::Verify => (
-            "",
-            "Verifica tu correo",
-            format!(
-                "Código enviado a {}.",
-                s.auth
-                    .pending_email
-                    .as_deref()
-                    .unwrap_or(s.auth.email.text.as_str())
-            ),
+        Role::CourierAdmin => (
+            "Verificación de la agencia",
+            "Estos datos se usan para verificar tu agencia y preparar su contrato.",
+            &TRUCK_ICON,
+            "Autorizo la verificación para el contrato de mi agencia",
         ),
     };
-
     let header = row()
         .w_full()
+        .items_start()
         .gap(10.0)
-        .center_y()
-        .child(icon(&BEACON, 30.0).color(t.brand))
+        .child(
+            el().size(32.0, 32.0)
+                .shrink()
+                .radius(10.0)
+                .fill(t.accent_soft)
+                .center()
+                .child(icon(glyph, 16.0).color(t.accent_text)),
+        )
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(title).font(theme::PRODUCT_TITLE).color(t.text)),
-        );
-
-    let mut form = col().w_full().gap(12.0).child(
-        text(body)
-            .font(theme::BODY)
-            .color(t.text_secondary)
-            .wrap(),
-    );
-
-    if let Some(error) = &s.auth.error {
-        form = form.child(
-            row()
-                .key("auth-error")
-                .role("alert")
-                .w_full()
-                .px(12.0)
-                .py(9.0)
-                .radius(12.0)
-                .fill(t.danger_soft)
-                .border(1.0, t.danger)
-                .border_layout()
+                .child(text(title).font(theme::PANEL_TITLE).color(t.text))
                 .child(
-                    text(error.clone())
-                        .font(theme::CHIP_TITLE)
-                        .color(t.danger)
+                    text(caption)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
                         .wrap(),
                 ),
         );
+    let rows = match a.role {
+        Role::Negocio => col()
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .key("auth-business-org-row")
+                    .w_full()
+                    .gap(10.0)
+                    .child(field_cell(field(
+                        "auth-business-name",
+                        "Razón social",
+                        "Ej. La Espiga S.A.",
+                        t,
+                        &a.business_legal_name,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Organization),
+                        None,
+                        |state| Some(&mut state.auth.business_legal_name),
+                    )))
+                    .child(field_cell(field(
+                        "auth-business-tax-id",
+                        "Cédula jurídica",
+                        "3-101-123456",
+                        t,
+                        &a.business_tax_id,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Off),
+                        None,
+                        |state| Some(&mut state.auth.business_tax_id),
+                    ))),
+            )
+            .child(
+                row()
+                    .key("auth-business-contact-row")
+                    .w_full()
+                    .gap(10.0)
+                    .child(field_cell(field(
+                        "auth-business-phone",
+                        "Teléfono",
+                        "8888 8888",
+                        t,
+                        &a.business_phone,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Tel),
+                        Some(InputMode::Tel),
+                        |state| Some(&mut state.auth.business_phone),
+                    )))
+                    .child(field_cell(field(
+                        "auth-business-address",
+                        "Dirección comercial",
+                        "Ej. Limón centro",
+                        t,
+                        &a.business_address,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::StreetAddress),
+                        None,
+                        |state| Some(&mut state.auth.business_address),
+                    ))),
+            ),
+        Role::CourierAdmin => col()
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .key("auth-agency-org-row")
+                    .w_full()
+                    .gap(10.0)
+                    .child(field_cell(field(
+                        "auth-agency-name",
+                        "Nombre de la agencia",
+                        "Ej. Rápido Limón",
+                        t,
+                        &a.agency_name,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Organization),
+                        None,
+                        |state| Some(&mut state.auth.agency_name),
+                    )))
+                    .child(field_cell(field(
+                        "auth-agency-tax-id",
+                        "Cédula jurídica",
+                        "3-101-123456",
+                        t,
+                        &a.agency_tax_id,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Off),
+                        None,
+                        |state| Some(&mut state.auth.agency_tax_id),
+                    ))),
+            )
+            .child(
+                row()
+                    .key("auth-agency-contact-row")
+                    .w_full()
+                    .gap(10.0)
+                    .child(field_cell(field(
+                        "auth-agency-phone",
+                        "Teléfono",
+                        "8888 8888",
+                        t,
+                        &a.agency_phone,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Tel),
+                        Some(InputMode::Tel),
+                        |state| Some(&mut state.auth.agency_phone),
+                    )))
+                    .child(field_cell(field(
+                        "auth-agency-coverage",
+                        "Zona de cobertura",
+                        "Ej. Limón y Siquirres",
+                        t,
+                        &a.agency_coverage,
+                        None,
+                        false,
+                        false,
+                        Some(Autofill::Off),
+                        None,
+                        |state| Some(&mut state.auth.agency_coverage),
+                    ))),
+            ),
+        Role::Cliente => unreachable!(),
+    };
+    Some(
+        col()
+            .key("auth-business")
+            .w_full()
+            .gap(10.0)
+            .child(el().w_full().h(1.0).fill(t.divider))
+            .child(header)
+            .child(rows)
+            .child(check_row(
+                "auth-verify",
+                verify_label,
+                a.verification_accepted,
+                t,
+                toggle_verification,
+            )),
+    )
+}
+
+/// Split auth dialog: brand rail on the left; on the right a fixed header, a
+/// scrollable body keyed `auth-form-scroll`, and a pinned action footer so the
+/// primary action never scrolls out of reach on the long registration form.
+pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
+    let screen = s.auth.screen;
+    let (title, body) = match screen {
+        Screen::SignIn => ("Inicia sesión", "Entra a tu cuenta.".to_string()),
+        Screen::Register => (
+            "Crea tu cuenta",
+            "Elige tu perfil y verifica tu correo.".to_string(),
+        ),
+        Screen::Verify => (
+            "Verifica tu correo",
+            format!(
+                "Código enviado a {}.{}",
+                s.auth
+                    .pending_email
+                    .as_deref()
+                    .unwrap_or(s.auth.email.text.as_str()),
+                match s.auth.role {
+                    Role::Cliente => "",
+                    Role::Negocio =>
+                        " También verificaremos los datos de tu negocio para el contrato.",
+                    Role::CourierAdmin =>
+                        " También verificaremos los datos de tu agencia para el contrato.",
+                }
+            ),
+        ),
+    };
+    let dialog_h = match screen {
+        Screen::SignIn => (window_h - 80.0).clamp(476.0, 560.0),
+        Screen::Register => (window_h - 40.0).clamp(480.0, 720.0),
+        Screen::Verify => (window_h - 120.0).clamp(420.0, 500.0),
+    };
+
+    let title_col = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(5.0)
+        .child(text(title).font(theme::PRODUCT_TITLE).color(t.text))
+        .child(text(body).font(theme::BODY).color(t.text_secondary).wrap());
+    let mut header_row = row().key("auth-header").w_full().gap(12.0).items_start();
+    if screen == Screen::Verify {
+        header_row = header_row
+            .child(title_col)
+            .child(back_button("Volver", t, go_sign_in));
+    } else {
+        header_row = header_row.child(title_col);
+    }
+    let header = col().w_full().px(28.0).pt(24.0).pb(10.0).child(header_row);
+
+    let mut form = col().w_full().gap(8.0);
+    if let Some(error) = &s.auth.error {
+        form = form.child(feedback(
+            "auth-error",
+            "alert",
+            error,
+            &ALERT_ICON,
+            t.danger,
+            t.danger_soft,
+            t.danger.alpha(0.45),
+        ));
     }
     if screen == Screen::SignIn && s.auth.password.text.trim() != s.auth.password.text.as_str() {
-        form = form.child(text("Tu contraseña empieza o termina con un espacio.")
-            .font(theme::CAPTION).color(t.text_secondary).wrap());
+        form = form.child(
+            text("Tu contraseña empieza o termina con un espacio.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .wrap(),
+        );
     }
     if let Some(notice) = &s.auth.notice {
-        form = form.child(
-            row()
-                .key("auth-notice")
-                .role("status")
-                .w_full()
-                .px(12.0)
-                .py(9.0)
-                .radius(12.0)
-                .fill(t.accent_soft)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text(notice.clone())
-                        .font(theme::CHIP_TITLE)
-                        .color(t.accent_text)
-                        .wrap(),
-                ),
-        );
+        form = form.child(feedback(
+            "auth-notice",
+            "status",
+            notice,
+            &INFO_ICON,
+            t.accent_text,
+            t.accent_soft,
+            t.panel_border,
+        ));
     }
 
     match screen {
@@ -1147,23 +1766,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                     Some(Autofill::CurrentPassword),
                     None,
                     |state| Some(&mut state.auth.password),
-                ))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(primary_button(s, "auth-submit", "Iniciar sesión", t, submit_primary))
-                        .child(secondary_button(
-                            "auth-go-register",
-                            "Crear cuenta",
-                            t,
-                            go_register,
-                        )),
-                );
-            if let Some(social) = social_section(s, t) {
-                form = form.child(social);
-            }
+                ));
         }
         Screen::Register => {
             form = form
@@ -1171,7 +1774,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                     row()
                         .key("auth-name-row")
                         .w_full()
-                        .gap(8.0)
+                        .gap(10.0)
                         .child(field_cell(field(
                             "auth-name",
                             "Primer nombre",
@@ -1203,7 +1806,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                     row()
                         .key("auth-last-row")
                         .w_full()
-                        .gap(8.0)
+                        .gap(10.0)
                         .child(field_cell(field(
                             "auth-last-name",
                             "Primer apellido",
@@ -1231,24 +1834,43 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                             |state| Some(&mut state.auth.second_last_name),
                         ))),
                 )
-                .child(field(
-                    "auth-email",
-                    "Correo electrónico",
-                    "nombre@correo.com",
-                    t,
-                    &s.auth.email,
-                    Some(&MAIL_ICON),
-                    false,
-                    false,
-                    Some(Autofill::Email),
-                    Some(InputMode::Email),
-                    |state| Some(&mut state.auth.email),
-                ))
+                .child(
+                    row()
+                        .key("auth-contact-row")
+                        .w_full()
+                        .gap(10.0)
+                        .child(field_cell(field(
+                            "auth-email",
+                            "Correo electrónico",
+                            "nombre@correo.com",
+                            t,
+                            &s.auth.email,
+                            Some(&MAIL_ICON),
+                            false,
+                            false,
+                            Some(Autofill::Email),
+                            Some(InputMode::Email),
+                            |state| Some(&mut state.auth.email),
+                        )))
+                        .child(field_cell(field(
+                            "auth-cedula",
+                            "Cédula de Costa Rica",
+                            "1-2345-6789",
+                            t,
+                            &s.auth.cedula,
+                            None,
+                            false,
+                            false,
+                            Some(Autofill::Off),
+                            None,
+                            |state| Some(&mut state.auth.cedula),
+                        ))),
+                )
                 .child(
                     row()
                         .key("auth-pass-row")
                         .w_full()
-                        .gap(8.0)
+                        .gap(10.0)
                         .child(field_cell(field(
                             "auth-password",
                             "Contraseña (mín. 12)",
@@ -1276,80 +1898,56 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                             |state| Some(&mut state.auth.confirm),
                         ))),
                 )
-                .child(field(
-                    "auth-cedula",
-                    "Cédula de Costa Rica",
-                    "1-2345-6789",
-                    t,
-                    &s.auth.cedula,
-                    None,
-                    false,
-                    false,
-                    Some(Autofill::Off),
-                    None,
-                    |state| Some(&mut state.auth.cedula),
-                ))
                 .child(
                     col()
                         .w_full()
-                        .gap(6.0)
-                        .child(
-                            text("Perfil")
-                                .font(theme::CARD_TITLE)
-                                .color(t.text),
-                        )
+                        .gap(5.0)
+                        .child(text("Perfil").font(FIELD_LABEL).color(t.text))
                         .child(
                             row()
                                 .key("auth-role-pills")
                                 .w_full()
-                                .gap(8.0)
+                                .gap(3.0)
+                                .padding(3.0)
+                                .radius(12.0)
+                                .fill(t.control)
+                                .border(1.0, t.panel_border)
+                                .border_layout()
                                 .child(role_pill(s, Role::Cliente, "auth-role-cliente", t))
-                                .child(role_pill(
-                                    s,
-                                    Role::CourierAdmin,
-                                    "auth-role-courier",
-                                    t,
-                                ))
+                                .child(role_pill(s, Role::CourierAdmin, "auth-role-courier", t))
                                 .child(role_pill(s, Role::Negocio, "auth-role-negocio", t)),
                         ),
-                )
-                .child(check_row(
-                    "auth-age",
-                    "Confirmo que tengo 18 años o más",
-                    s.auth.age_confirmed,
-                    t,
-                    toggle_age,
-                ))
-                .child(check_row(
-                    "auth-terms",
-                    "Acepto los Términos de Servicio",
-                    s.auth.terms_accepted,
-                    t,
-                    toggle_terms,
-                ))
-                .child(check_row(
-                    "auth-privacy",
-                    "Autorizo el uso de mis datos según la Política de Privacidad",
-                    s.auth.privacy_accepted,
-                    t,
-                    toggle_privacy,
-                ))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(primary_button(s, "auth-submit", "Crear cuenta", t, submit_primary))
-                        .child(secondary_button(
-                            "auth-go-signin",
-                            "Ya tengo cuenta",
-                            t,
-                            go_sign_in,
-                        )),
                 );
-            if let Some(social) = social_section(s, t) {
-                form = form.child(social);
+            if let Some(business) = business_section(s, t) {
+                form = form.child(business);
             }
+            form = form.child(
+                col()
+                    .key("auth-consents")
+                    .w_full()
+                    .gap(2.0)
+                    .child(check_row(
+                        "auth-age",
+                        "Confirmo que tengo 18 años o más",
+                        s.auth.age_confirmed,
+                        t,
+                        toggle_age,
+                    ))
+                    .child(check_row(
+                        "auth-terms",
+                        "Acepto los Términos de Servicio",
+                        s.auth.terms_accepted,
+                        t,
+                        toggle_terms,
+                    ))
+                    .child(check_row(
+                        "auth-privacy",
+                        "Autorizo el uso de mis datos según la Política de Privacidad",
+                        s.auth.privacy_accepted,
+                        t,
+                        toggle_privacy,
+                    )),
+            );
         }
         Screen::Verify => {
             form = form.child(field(
@@ -1375,61 +1973,120 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
                         .gap(10.0)
                         .center_y()
                         .justify_between()
-                        .radius(12.0)
+                        .radius(10.0)
                         .fill(t.control)
                         .border(1.0, t.panel_border)
                         .border_layout()
                         .child(
-                            col()
-                                .gap(1.0)
-                                .child(
-                                    text("Código local (sin servidor)")
-                                        .font(theme::CAPTION)
-                                        .color(t.text_secondary),
-                                ),
+                            text("Código local (sin servidor)")
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary),
                         )
-                        .child(text(code.clone()).font(theme::NUMERIC).color(t.text)),
+                        .child(
+                            text(code.clone())
+                                .font(TextStyle::new(16.0, 700.0).lh(20.0).tracking(1.4))
+                                .color(t.text),
+                        ),
                 );
             }
-            form = form.child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .center_y()
-                    .child(primary_button(s, "auth-submit", "Verificar", t, submit_primary))
-                    .child(secondary_button(
-                        "auth-resend",
-                        "Reenviar código",
-                        t,
-                        resend_action,
-                    ))
-                    .child(secondary_button("auth-back", "Volver", t, go_sign_in)),
-            );
         }
     }
 
-    let form = col()
+    let scroll = col()
         .key("auth-form-scroll")
         .w_full()
-        .max_h((window_h - 132.0).min(600.0))
+        .grow(1.0)
+        .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .scroll_edge_fade(12.0)
-        .child(form);
+        .scroll_edge_fade(14.0)
+        .child(col().w_full().px(28.0).pt(0.0).pb(14.0).child(form));
 
-    let dialog = col()
+    let submit_label = match screen {
+        Screen::SignIn => "Iniciar sesión",
+        Screen::Register => "Crear cuenta",
+        Screen::Verify => "Verificar",
+    };
+    let mut actions = row()
+        .key("auth-actions")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(primary_button(
+            s,
+            "auth-submit",
+            submit_label,
+            t,
+            submit_primary,
+        ));
+    match screen {
+        Screen::SignIn => {
+            actions = actions.child(secondary_button(
+                "auth-go-register",
+                "Crear cuenta",
+                t,
+                go_register,
+            ));
+        }
+        Screen::Register => {
+            actions = actions.child(secondary_button(
+                "auth-go-signin",
+                "Ya tengo cuenta",
+                t,
+                go_sign_in,
+            ));
+        }
+        Screen::Verify => {
+            actions = actions.child(secondary_button(
+                "auth-resend",
+                "Reenviar código",
+                t,
+                resend_action,
+            ));
+        }
+    }
+    // Provider buttons stay below the email/password form and its actions, in
+    // every screen and theme (the user's stated order); the footer is pinned so
+    // they and the primary action remain reachable on long screens.
+    let mut footer_col = col()
+        .w_full()
+        .px(28.0)
+        .pt(12.0)
+        .pb(14.0)
+        .gap(12.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.divider)
+        .border_layout()
+        .child(actions);
+    if screen != Screen::Verify
+        && let Some(social) = social_section(s, t)
+    {
+        footer_col = footer_col.child(social);
+    }
+    let footer = footer_col;
+
+    let panel = col()
+        .key("auth-panel")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(header)
+        .child(scroll)
+        .child(footer);
+
+    let dialog = row()
         .key("auth-dialog")
         .role("dialog")
         .label(title)
-        .w(480.0)
+        .w(AUTH_DIALOG_W)
+        .h(dialog_h)
         .radius(crate::ui::DIALOG_RADIUS)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, |_state: &mut State, _tx: &mut rune::Tx| {})
-        .padding(24.0)
-        .gap(16.0)
-        .child(header)
-        .child(form);
+        .child(brand_rail(t))
+        .child(panel);
 
     row()
         .key("auth-scrim")
