@@ -576,6 +576,14 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         keywords: "datos version licencia creditos catalogo mapa rune openstreetmap esri",
         new_group: false,
     },
+    SettingsSection {
+        label: "Personalización",
+        title: "Personalización",
+        subtitle: "Recomendaciones opcionales y datos de aprendizaje.",
+        group: "Privacidad",
+        keywords: "personalizacion recomendaciones aprendizaje consentimiento privacidad borrar datos opt-in",
+        new_group: true,
+    },
 ];
 
 fn section_icon(section: usize) -> &'static Icon {
@@ -741,7 +749,8 @@ fn settings_section_body(
         5 => profile_card(s, t),
         6 => session_card(s, t),
         7 => shortcuts_card(t),
-        _ => data_card(s, t),
+        8 => data_card(s, t),
+        _ => personalization_card(s, t),
     };
     col()
         .key("settings-group")
@@ -2304,6 +2313,66 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
         }
     }
     panel
+}
+
+fn personalization_card(s: &State, t: &Tokens) -> El {
+    let enabled = s.personalization.learning_enabled;
+    let status = if enabled { "Activada" } else { "Desactivada" };
+    card("settings-personalization-card", t)
+        .child(setting_row(
+            "settings-personalization-status",
+            "Aprendizaje personalizado",
+            "Usa tus favoritos, pedidos y búsquedas para mejorar recomendaciones. Es opcional y puedes borrar los datos cuando quieras.",
+            setting_value(status.to_string(), t),
+            t,
+        ))
+        .child(hairline("settings-personalization-divider-1", t))
+        .child(setting_row(
+            "settings-personalization-toggle-row",
+            if enabled { "Desactivar aprendizaje" } else { "Activar aprendizaje" },
+            if enabled {
+                "Al desactivarlo se borran los eventos aprendidos de tu cuenta."
+            } else {
+                "Solo se aprende de tu cuenta si lo activas explícitamente."
+            },
+            pill(
+                "settings-personalization-toggle",
+                if enabled { "Desactivar" } else { "Activar" },
+                "Cambiar consentimiento de personalización",
+                None,
+                t.text,
+                false,
+                true,
+                None,
+                t,
+                |state, _| {
+                    crate::cloud::set_personalization_learning(
+                        state,
+                        !state.personalization.learning_enabled,
+                    );
+                },
+            ),
+            t,
+        ))
+        .child(hairline("settings-personalization-divider-2", t))
+        .child(setting_row(
+            "settings-personalization-clear-row",
+            "Borrar datos aprendidos",
+            "Elimina los eventos de aprendizaje de esta cuenta y desactiva el aprendizaje.",
+            pill(
+                "settings-personalization-clear",
+                "Borrar datos",
+                "Borrar datos de personalización",
+                Some(&TRASH_ICON),
+                t.text,
+                false,
+                true,
+                None,
+                t,
+                |state, _| crate::cloud::clear_personalization_data(state),
+            ),
+            t,
+        ))
 }
 
 fn data_card(s: &State, t: &Tokens) -> El {

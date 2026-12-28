@@ -91,6 +91,10 @@ pub enum CloudEvent {
     },
     CatalogUnavailable,
     PromotionOffers(Vec<DiscoveryOffer>),
+    Personalization {
+        learning_enabled: bool,
+        product_ids: Vec<String>,
+    },
     MerchantData {
         business: Option<CloudBusinessData>,
         products: Vec<CloudProductData>,
@@ -337,6 +341,9 @@ pub struct CloudState {
     pub catalog_page_loading: bool,
     pub catalog_businesses: Vec<crate::catalog::RemoteBusinessInput>,
     pub catalog_products: Vec<crate::catalog::RemoteProductInput>,
+    pub personalization_loaded: bool,
+    pub personalization_loading: bool,
+    pub recommendations: Vec<String>,
     pub merchant_loaded: bool,
     pub merchant_orders: Vec<CloudOrderData>,
     pub merchant_reviews: Vec<CloudReviewData>,
@@ -375,6 +382,9 @@ impl Default for CloudState {
             catalog_page_loading: false,
             catalog_businesses: Vec::new(),
             catalog_products: Vec::new(),
+            personalization_loaded: false,
+            personalization_loading: false,
+            recommendations: Vec::new(),
             merchant_loaded: false,
             merchant_orders: Vec::new(),
             merchant_reviews: Vec::new(),
@@ -1481,6 +1491,73 @@ fn request_live_catalog(state: &mut State) {
         if !loaded {
             send_event(&tx, CloudEvent::CatalogUnavailable);
         }
+    });
+}
+
+/// Loads opt-in personalization preferences and recommendations for the signed-in account.
+pub fn request_personalization_state(state: &mut State) {
+    if state.cloud.personalization_loading {
+        return;
+    }
+    let Some(token) = state.cloud.token.clone() else {
+        return;
+    };
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    state.cloud.personalization_loading = true;
+    thread::spawn(move || {
+        let Ok(client) = http_client() else {
+            send_event(&tx, CloudEvent::Personalization { learning_enabled: false, product_ids: Vec::new() });
+            return;
+        };
+        let prefs = trpc_query(&client, &base, Some(&token), "recommendations.preferences.get", None);
+        let enabled = prefs.as_ref().ok().and_then(|value| value.get("learningEnabled").and_then(Value::as_bool)).unwrap_or(false);
+        let product_ids = if enabled {
+            trpc_query(&client, &base, Some(&token), "recommendations.forMe", None)
+                .ok()
+                .and_then(|value| value.get("productIds").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        send_event(&tx, CloudEvent::Personalization { learning_enabled: enabled, product_ids });
+    });
+}
+
+/// Opt-in / opt-out action for Ajustes. Updates local consent immediately and
+/// syncs the account preference (and clears events on opt-out).
+pub fn set_personalization_learning(state: &mut State, enabled: bool) {
+    state.personalization.set_learning(enabled);
+    if !enabled {
+        state.cloud.recommendations.clear();
+    }
+    let Some(token) = state.cloud.token.clone() else {
+        return;
+    };
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || {
+        if let Ok(client) = http_client() {
+            let _ = trpc_mutate_value(&client, &base, Some(&token), "recommendations.preferences.set", Some(&json!({ "learningEnabled": enabled })));
+        }
+        let _ = tx.send(CloudEvent::Personalization { learning_enabled: enabled, product_ids: Vec::new() });
+    });
+}
+
+/// Deletes learned personalization data for the account and revokes consent.
+pub fn clear_personalization_data(state: &mut State) {
+    state.personalization.set_learning(false);
+    state.cloud.recommendations.clear();
+    let Some(token) = state.cloud.token.clone() else {
+        return;
+    };
+    let base = state.cloud.base_url.clone();
+    let tx = state.cloud.tx.clone();
+    thread::spawn(move || {
+        if let Ok(client) = http_client() {
+            let _ = trpc_mutate_value(&client, &base, Some(&token), "recommendations.data.clear", Some(&json!({})));
+        }
+        let _ = tx.send(CloudEvent::Personalization { learning_enabled: false, product_ids: Vec::new() });
     });
 }
 
@@ -3320,6 +3397,9 @@ pub fn startup(s: &mut State) {
     let offers_origin = crate::location::user_point(s);
     s.cloud.busy = true;
     s.cloud.catalog_loading = true;
+    if s.cloud.token.is_some() {
+        request_personalization_state(s);
+    }
     let generation = s.cloud.catalog_generation.wrapping_add(1);
     s.cloud.catalog_generation = generation;
     s.cloud.catalog_cursor = None;
@@ -4569,6 +4649,12 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             CloudEvent::PromotionOffers(offers) => {
                 s.cloud.discovery.offers = offers;
+            }
+            CloudEvent::Personalization { learning_enabled, product_ids } => {
+                s.cloud.personalization_loaded = true;
+                s.cloud.personalization_loading = false;
+                s.personalization.learning_enabled = learning_enabled;
+                s.cloud.recommendations = product_ids;
             }
             CloudEvent::MerchantData { business, products } => {
                 s.cloud.merchant_loaded = true;
