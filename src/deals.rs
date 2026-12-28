@@ -35,6 +35,13 @@ fn product_count_label(count: usize) -> String {
     }
 }
 
+fn item_product_idx(item: &crate::shop::CartItem) -> usize {
+    if item.product_id.is_empty() {
+        item.product_idx
+    } else {
+        crate::catalog::product_index_by_id(&item.product_id).unwrap_or(item.product_idx)
+    }
+}
 fn ranked_picks(s: &State, affinity: &[String]) -> Vec<(usize, i32)> {
     // Within a category all ordinary items have equal weight. Only its
     // first six can win a tie. Score favorites and cart items separately.
@@ -43,11 +50,7 @@ fn ranked_picks(s: &State, affinity: &[String]) -> Vec<(usize, i32)> {
         special.insert(idx, 1);
     }
     for item in &s.cart {
-        let idx = if item.product_id.is_empty() {
-            item.product_idx
-        } else {
-            crate::catalog::product_index_by_id(&item.product_id).unwrap_or(item.product_idx)
-        };
+        let idx = item_product_idx(item);
         special.insert(idx, i32::from(s.favorites.contains(&idx)) - 2);
     }
     let mut scored = Vec::new();
@@ -309,7 +312,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
     let mut has_orders = false;
     for order in &s.orders {
         for item in &order.items {
-            if let Some(product) = catalog::products().get(item.product_idx) {
+            if let Some(product) = catalog::products().get(item_product_idx(item)) {
                 has_orders = true;
                 affinity.push(product.category.clone());
             }
@@ -639,7 +642,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     let mut items: Vec<usize> = Vec::new();
     for order in &s.orders {
         for item in &order.items {
-            let idx = item.product_idx;
+            let idx = item_product_idx(item);
             if catalog::products().get(idx).is_some() && !items.contains(&idx) {
                 items.push(idx);
                 if items.len() == MAX_REORDER {
