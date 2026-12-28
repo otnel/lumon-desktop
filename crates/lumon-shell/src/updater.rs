@@ -348,10 +348,14 @@ fn commit_version_in(root: &Path, version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Best-effort removal of runtime version directories other than `current`.
-/// Running executables are locked on Windows; the cleanup is retried on the
-/// next startup.
+/// Best-effort removal of runtime version directories older than `current`.
+/// Newer/staged versions and the active version are preserved. Running
+/// executables are locked on Windows; the cleanup is retried on the next
+/// startup.
 pub fn prune_old_runtimes(root: &Path, current: &str) {
+    let Ok(current_version) = Version::parse(current) else {
+        return;
+    };
     let versions = root.join("versions");
     let Ok(entries) = fs::read_dir(&versions) else {
         return;
@@ -364,7 +368,13 @@ pub fn prune_old_runtimes(root: &Path, current: &str) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == current || !valid_runtime_version(&name) {
+        if !valid_runtime_version(&name) {
+            continue;
+        }
+        let Ok(version) = Version::parse(&name) else {
+            continue;
+        };
+        if version >= current_version {
             continue;
         }
         let _ = fs::remove_dir_all(entry.path());
@@ -668,11 +678,15 @@ mod tests {
         let mut bad = artifact.clone();
         bad.sha256 = "0".repeat(64);
         assert!(stage_runtime_bytes(&root, &version, bytes, &bad, None, None).is_err());
-        // Committing prunes other runtime versions and clears previous.
+        // Committing prunes older runtime versions and clears previous, while
+        // preserving staged newer generations.
         let old_dir = root.join("versions").join("0.2.2");
+        let newer_dir = root.join("versions").join("0.4.0");
         fs::create_dir_all(&old_dir).unwrap();
+        fs::create_dir_all(&newer_dir).unwrap();
         commit_version_in(&root, &version).unwrap();
         assert!(!old_dir.exists());
+        assert!(newer_dir.is_dir());
         let state = read_state(&root);
         assert_eq!(state.current.as_deref(), Some("0.3.0"));
         assert_eq!(state.previous, None);

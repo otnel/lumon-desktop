@@ -868,7 +868,11 @@ impl ApplicationHandler for Host {
                     }
                 }
             }
-            Err(error) => eprintln!("[shell] no se pudo iniciar el runtime v1: {error}"),
+            Err(error) => {
+                eprintln!("[shell] no se pudo iniciar el runtime v1: {error}");
+                self.recover_requested = true;
+                self.recover_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            }
         }
         event_loop.set_control_flow(ControlFlow::Poll);
     }

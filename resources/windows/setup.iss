@@ -50,7 +50,7 @@ Source: "{#BinDir}\lumon-desktop.exe"; DestDir: "{app}"
 Source: "{#BinDir}\lumon-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\lumon-runtime.exe"; DestDir: "{app}\runtimes\versions\{#Version}"; Flags: ignoreversion
 Source: "{#BinDir}\fleet-node.exe"; DestDir: "{app}\runtimes\versions\{#Version}"; Flags: ignoreversion
-Source: "{#WorkDir}\runtime-state.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#WorkDir}\runtime-state.json"; DestDir: "{app}\runtimes"; Flags: ignoreversion
 Source: "{#WorkDir}\setup.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}\legal"; Flags: ignoreversion
 Source: "{#Repo}\NOTICE.md"; DestDir: "{app}\legal"; Flags: ignoreversion
@@ -72,10 +72,14 @@ Root: HKCU; Subkey: "Software\Classes\pymeshub\shell\open\command"; ValueType: s
 [Run]
 Filename: "{app}\lumon-desktop.exe"; Description: "Abrir &LUMON Desktop"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
+[InstallDelete]
+Type: files; Name: "{app}\runtime-state.json"
+
 [UninstallDelete]
 Type: files; Name: "{app}\update-state.json"
 Type: files; Name: "{app}\update.log"
 Type: files; Name: "{app}\runtime-state.json"
+Type: files; Name: "{app}\runtimes\runtime-state.json"
 Type: files; Name: "{app}\shell-instance.lock"
 Type: filesandordirs; Name: "{app}\shell-pending"
 Type: filesandordirs; Name: "{app}\runtimes"

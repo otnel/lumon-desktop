@@ -132,7 +132,7 @@ Assert-True ((Sha256 $personalRootExe) -eq $desktopHash) "Launcher personal coin
 Assert-True ((Sha256 $personalShellExe) -eq $shellHash) "Shell personal coincide con lumon-shell.exe"
 Assert-True ((Sha256 (Join-Path $personalRuntimeDir "lumon-runtime.exe")) -eq $runtimeHash) "Runtime personal coincide"
 Assert-True ((Sha256 (Join-Path $personalRuntimeDir "fleet-node.exe")) -eq $fleetHash) "Fleet Node del runtime coincide"
-$runtimeState = Get-Content -LiteralPath (Join-Path $personalDir "runtime-state.json") -Raw | ConvertFrom-Json
+$runtimeState = Get-Content -LiteralPath (Join-Path $personalDir "runtimes\runtime-state.json") -Raw | ConvertFrom-Json
 Assert-True ($runtimeState.current -eq $Version) "runtime-state.json current=$($runtimeState.current)"
 $setupMeta = Get-Content -LiteralPath (Join-Path $personalDir "setup.json") -Raw | ConvertFrom-Json
 Assert-True ($setupMeta.version -eq $Version) "setup.json version=$($setupMeta.version)"

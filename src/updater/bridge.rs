@@ -41,6 +41,7 @@ const FLEET_FILE: &str = if cfg!(windows) {
     "fleet-node"
 };
 const RUNTIME_STATE_FILE: &str = "runtime-state.json";
+const RUNTIMES_DIR: &str = "runtimes";
 
 #[derive(Clone, Debug, Deserialize)]
 struct Artifact {
@@ -214,7 +215,8 @@ pub(super) fn shell_layout_ready(root: &Path) -> bool {
     if !root.join(SHELL_FILE).is_file() {
         return false;
     }
-    let Ok(text) = fs::read_to_string(root.join(RUNTIME_STATE_FILE)) else {
+    let runtime_root = root.join(RUNTIMES_DIR);
+    let Ok(text) = fs::read_to_string(runtime_root.join(RUNTIME_STATE_FILE)) else {
         return false;
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -226,7 +228,7 @@ pub(super) fn shell_layout_ready(root: &Path) -> bool {
     if Version::parse(version).is_err() {
         return false;
     }
-    root.join("runtimes")
+    runtime_root
         .join("versions")
         .join(version)
         .join(RUNTIME_FILE)
@@ -422,6 +424,9 @@ fn migrate_to_shell(root: &Path, run_version: &str, app_args: &[OsString]) -> Re
 }
 
 fn write_runtime_state(root: &Path, version: &str) -> Result<(), String> {
+    let runtime_root = root.join(RUNTIMES_DIR);
+    fs::create_dir_all(&runtime_root)
+        .map_err(|_| "No se pudo preparar la carpeta de runtimes.".to_string())?;
     let state = serde_json::json!({
         "schema": 1,
         "current": version,
@@ -430,8 +435,8 @@ fn write_runtime_state(root: &Path, version: &str) -> Result<(), String> {
     });
     let text = serde_json::to_string_pretty(&state)
         .map_err(|_| "No se pudo preparar el estado del runtime.".to_string())?;
-    let path = root.join(RUNTIME_STATE_FILE);
-    let temp = root.join(format!(
+    let path = runtime_root.join(RUNTIME_STATE_FILE);
+    let temp = runtime_root.join(format!(
         "{RUNTIME_STATE_FILE}.tmp-{}",
         std::process::id()
     ));
@@ -468,15 +473,17 @@ mod tests {
         assert!(!shell_layout_ready(&root));
         fs::write(root.join(SHELL_FILE), b"shell").unwrap();
         assert!(!shell_layout_ready(&root));
+        let runtime_root = root.join("runtimes");
+        let runtime_dir = runtime_root.join("versions").join("0.3.2");
+        fs::create_dir_all(&runtime_dir).unwrap();
+        fs::write(runtime_dir.join(RUNTIME_FILE), b"runtime").unwrap();
+        assert!(!shell_layout_ready(&root));
+        let runtime_state = runtime_root.join(RUNTIME_STATE_FILE);
         fs::write(
-            root.join(RUNTIME_STATE_FILE),
+            &runtime_state,
             r#"{"schema":1,"current":"0.3.2","previous":null,"pending":null}"#,
         )
         .unwrap();
-        assert!(!shell_layout_ready(&root));
-        let dir = root.join("runtimes").join("versions").join("0.3.2");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(RUNTIME_FILE), b"runtime").unwrap();
         assert!(shell_layout_ready(&root));
         let legacy = root.join("versions").join("0.3.1");
         fs::create_dir_all(&legacy).unwrap();

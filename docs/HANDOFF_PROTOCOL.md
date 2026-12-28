@@ -181,7 +181,7 @@ entries. The shell downloads the runtime and Fleet Node bounded by size, checks
 SHA-256 against the signed manifest, verifies the byte size, stages them under
 `%LOCALAPPDATA%\Lumon\runtimes\versions\<version>\lumon-runtime.exe` +
 `fleet-node.exe` (override root `LUMON_RUNTIME_INSTALL_ROOT`), writes atomic
-`runtime-state.json` (`current`/`previous`/`pending`), announces
+`runtimes\runtime-state.json` (`current`/`previous`/`pending`), announces
 `updateAvailable`/`updateStatus`, and spawns the staged executable for the next
 generation. `current` is committed only after the lens completes and older
 runtime version directories are pruned. Schema 1

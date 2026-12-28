@@ -8,6 +8,21 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.3.3] - 2026-12-28
+
+### Fixed
+
+- **Persistent shell runtime state location** - the 0.3.2 bridge and personal
+  installer wrote `runtime-state.json` at the install root instead of
+  `runtimes/runtime-state.json` (the shell updater's install root), so a
+  migrated install could start the shell without a runtime and prune the
+  committed runtime directory. Both now use `runtimes/runtime-state.json`, the
+  installer cleans the stray root file, runtime cleanup only removes versions
+  older than the active one (preserving newer staged generations), and the
+  shell retries starting the runtime if none is available.
+- **Config and data safety** - keeps user preferences, databases, sessions and
+  existing `versions/` cleanup behavior unchanged.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added

@@ -7,8 +7,8 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0` and `v0.3.1` releases
-are published on GitHub Releases, and the root `Cargo.toml` is `0.3.2`. The
+**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1` and `v0.3.2` releases
+are published on GitHub Releases, and the root `Cargo.toml` is `0.3.3`. The
 release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
@@ -45,9 +45,9 @@ and the managed MSI before uploading the release artifact. The managed MSI is ma
 and disables its self-updater, updates card and protocol registration. The
 personal setup installs the stable root launcher, `lumon-shell.exe`, the
 initial versioned runtime (`runtimes\versions\<version>\lumon-runtime.exe` +
-`fleet-node.exe`), `runtime-state.json` and the `pymeshub` protocol handler
-under HKCU. Older `versions/` installations migrate once through the 0.3.2
-bridge to the shell layout. Both installers stamp the Start Menu/Desktop
+`fleet-node.exe`), `runtimes\runtime-state.json` and the `pymeshub` protocol
+handler under HKCU. Older `versions/` installations migrate once through the
+0.3.2 bridge to the shell layout. Both installers stamp the Start Menu/Desktop
 shortcuts with the AppUserModelID `lat.pymeshub.desktop`, which the desktop and
 `lumon-shell` register on every launch (`src/shell_identity.rs`); Windows
 therefore pins the stable root launcher instead of a `versions/<version>/`
@@ -108,7 +108,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.3.2`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.3.3`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -294,7 +294,7 @@ is:
 ```text
 lumon-desktop.exe      stable root launcher + AUMID shortcut target
 lumon-shell.exe        persistent shell window (personal installs)
-runtime-state.json     committed runtime version for the shell
+runtimes/runtime-state.json  committed runtime version for the shell
 runtimes/versions/<v>/ lumon-runtime.exe + fleet-node.exe
 shell-instance.lock    single-instance lock (held while shell runs)
 shell-pending/         short-lived launch/deep-link mailbox
@@ -389,8 +389,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0` and `v0.3.1` releases are
-  published on GitHub Releases; the current root version is `0.3.2`.
+- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1` and `v0.3.2` releases are
+  published on GitHub Releases; the current root version is `0.3.3`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

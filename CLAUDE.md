@@ -4,7 +4,7 @@ Lumon Desktop is a standalone **source-available** Rust desktop app for LUMON
 (`github.com/otnel/lumon-desktop`), built with the Rune UI framework. Use is
 governed by the MIT `LICENSE` together with the usage restriction in `NOTICE.md`;
 it is **not OSI-approved open source** — never call it open-source. Windows is
-the supported first-class build/update path. Current version: **0.3.2**
+the supported first-class build/update path. Current version: **0.3.3**
 (version text is dynamic from `updater::current_version()`; official releases
 are published on GitHub Releases).
 
@@ -307,7 +307,7 @@ fixture or live cached catalog; report any unrun check honestly.
 - Releases: push the release commit to `main`, wait for main CI, then push a
   `v*` tag matching `Cargo.toml`; `.github/workflows/release.yml` reuses the
   verified CI artifact, signs `manifest.json` into `manifest.sig`, and
-  publishes immutable GitHub Release assets. Current version is 0.3.2.
+  publishes immutable GitHub Release assets. Current version is 0.3.3.
 - **Docs, credits and asset exclusion**: public credits live in
   `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md` (referenced from Ajustes →
   Datos). Unverified project assets — catalog photos
