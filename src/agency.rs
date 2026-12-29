@@ -9,13 +9,13 @@
 
 use std::time::Duration;
 
-use rune::{Align, El, GrowthSpec, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Align, El, GrowthSpec, LoopSpec, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::agency_ops;
 use crate::fleet_node::{self, CourierFix, FleetStatus};
 use crate::icons::{
-    ACTIVITY_ICON, CHECK_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOADER_ICON, LOCATE_ICON, LOCK_ICON,
+    ACTIVITY_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOADER_ICON, LOCATE_ICON, LOCK_ICON,
     MAP_PIN_ICON, MINUS_ICON, PLUS_ICON, REPEAT_ICON, SHIELD_ICON, STAR_ICON, TRASH_ICON,
     TRUCK_ICON, X_ICON,
 };
@@ -1376,7 +1376,7 @@ fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
                     .radius(17.0)
                     .center_y()
                     .fill(if is_selected { t.accent_soft } else { t.control })
-                    .border(1.0, t.panel_border)
+                    .border(1.0, if is_selected { t.accent_border } else { t.control_border })
                     .border_layout()
                     .hover(t.hover)
                     .press(t.press)
@@ -1868,7 +1868,8 @@ fn node_fleet_map(s: &State, t: &Tokens) -> El {
                     .size(44.0, 44.0)
                     .radius(22.0)
                     .border(2.0, selected_style.fill.alpha(0.8))
-                    .fill(selected_style.fill.alpha(0.12)),
+                    .fill(selected_style.fill.alpha(0.12))
+                    .looping(LoopSpec::opacity(2.6, 0.0, 0.35, 0.9)),
             );
         }
         let member_id = entry.courier.member.id.clone();
@@ -2500,7 +2501,7 @@ fn node_active_courier_card(
         .gap(6.0)
         .radius(14.0)
         .fill(if selected { t.accent_soft } else { t.control })
-        .border(1.0, t.panel_border)
+        .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout();
     let select = interactive(
         row()
@@ -3050,6 +3051,7 @@ pub fn rename_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(body)
 }

@@ -17,7 +17,10 @@
 //! come from `src/index.rs`.
 
 
-use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{
+    Align, El, Icon, LineCap, LoopSpec, Path, ScrollSpec, Shape, SurfaceFit, Tx, canvas, col,
+    el, icon, row, text,
+};
 
 use crate::catalog::{self, Business, Product};
 use crate::explore::{self, DiscoveryView, Matches, PAGE_SIZE};
@@ -28,6 +31,7 @@ use crate::icons::{
 use crate::index;
 use crate::location;
 use crate::marketplace_ui;
+use crate::rune_fx::{self, AuroraSpec};
 use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::{interactive, panel_shell};
@@ -123,6 +127,37 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
     panel_shell("panel-left", t).child(content)
 }
 
+/// Layered glass medallion used by empty/waiting/role panels.
+fn status_medallion(glyph: &'static Icon, ink: rune::Color, t: &Tokens) -> El {
+    el().size(72.0, 72.0)
+        .radius(22.0)
+        .continuous_corners()
+        .center()
+        .radial_gradient(
+            [0.5, 0.38],
+            56.0,
+            [
+                (0.0, t.accent_soft),
+                (0.60, t.panel_alt),
+                (1.0, t.control),
+            ],
+        )
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .shadow(4.0, 12.0, theme::shadow(t))
+        .child(
+            el().size(46.0, 46.0)
+                .radius(15.0)
+                .continuous_corners()
+                .center()
+                .fill(t.panel.alpha(0.55))
+                .border(1.0, t.accent_border.alpha(0.5))
+                .border_layout()
+                .shadow(1.0, 4.0, theme::shadow(t).alpha(0.5))
+                .child(icon(glyph, 24.0).color(ink)),
+        )
+}
+
 fn role_home(glyph: &'static Icon, title: &str, body: &str, hint: &str, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(
         col()
@@ -132,7 +167,7 @@ fn role_home(glyph: &'static Icon, title: &str, body: &str, hint: &str, t: &Toke
             .min_h(0.0)
             .center()
             .gap(10.0)
-            .child(icon(glyph, 36.0).color(t.accent))
+            .child(status_medallion(glyph, t.accent_text, t))
             .child(
                 text(title)
                     .font(theme::SECTION_TITLE)
@@ -148,10 +183,16 @@ fn role_home(glyph: &'static Icon, title: &str, body: &str, hint: &str, t: &Toke
                     .align(Align::Center),
             )
             .child(
-                text(hint)
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary)
-                    .align(Align::Center),
+                row()
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().size(5.0, 5.0).radius(2.5).fill(t.accent_indicator))
+                    .child(
+                        text(hint)
+                            .font(theme::CAPTION)
+                            .color(t.text_secondary)
+                            .align(Align::Center),
+                    ),
             ),
     )
 }
@@ -169,7 +210,14 @@ pub(crate) fn image_el(img: Option<&rune::Image>, t: &Tokens) -> El {
             .h_full()
             .radius(0.0)
             .clip_rounded(0.0)
-            .fill(t.control_strong),
+            .linear_gradient(
+                1.57,
+                [
+                    (0.0, t.control_strong),
+                    (0.5, t.panel_alt),
+                    (1.0, t.control_strong),
+                ],
+            ),
     }
 }
 
@@ -184,9 +232,11 @@ pub(crate) fn catalog_wait_panel(s: &State, t: &Tokens) -> El {
         .min_h(0.0)
         .center()
         .gap(10.0)
-        .child(
-            icon(&STORE_ICON, 34.0).color(if loading { t.text_secondary } else { t.danger }),
-        )
+        .child(status_medallion(
+            &STORE_ICON,
+            if loading { t.accent_text } else { t.danger },
+            t,
+        ))
         .child(
             text(if loading {
                 "Cargando el catálogo de LUMON…"
@@ -196,19 +246,31 @@ pub(crate) fn catalog_wait_panel(s: &State, t: &Tokens) -> El {
             .font(theme::SECTION_TITLE)
             .color(t.text)
             .align(Align::Center),
-        )
-        .child(
-            text(if loading {
-                "Descargando negocios y productos desde LUMON."
-            } else {
-                "Revisa tu conexión e intenta de nuevo."
-            })
-            .font(theme::BODY)
-            .color(t.text_secondary)
-            .max_w(360.0)
-            .wrap()
-            .align(Align::Center),
         );
+    if loading {
+        let mut dots = row().key("catalog-loading-dots").gap(5.0).center_y();
+        for (i, low) in [0.30f32, 0.45, 0.60].into_iter().enumerate() {
+            let dot = el().size(6.0, 6.0).radius(3.0).fill(t.accent_indicator);
+            dots = dots.child(if s.reduce_motion {
+                dot
+            } else {
+                dot.looping(LoopSpec::opacity(1.4, i as f64 * 0.18, low, 0.95))
+            });
+        }
+        block = block.child(dots);
+    }
+    block = block.child(
+        text(if loading {
+            "Descargando negocios y productos desde LUMON."
+        } else {
+            "Revisa tu conexión e intenta de nuevo."
+        })
+        .font(theme::BODY)
+        .color(t.text_secondary)
+        .max_w(360.0)
+        .wrap()
+        .align(Align::Center),
+    );
     if !loading {
         block = block.child(crate::ui::button(
             "catalog-retry",
@@ -229,12 +291,41 @@ pub(crate) fn count_pill(label: String, t: &Tokens) -> El {
     crate::ui::count_text(label, t)
 }
 
-/// Quiet section title: no accent rule or repeated eyebrow.
-pub(crate) fn section_heading(_eyebrow: &str, title: &str, t: &Tokens) -> El {
-    row()
-        .key("section-heading")
+/// Editorial section title with the shared accent marker and optional eyebrow.
+pub(crate) fn section_heading(eyebrow: &str, title: &str, t: &Tokens) -> El {
+    let marker = el()
+        .w(3.0)
+        .h(18.0)
+        .radius(1.5)
+        .shrink()
+        .fill(t.accent_indicator);
+    let title_row = row()
         .center_y()
-        .child(text(title).font(theme::SECTION_TITLE).color(t.text))
+        .gap(9.0)
+        .child(marker)
+        .child(text(title).font(theme::SECTION_TITLE).color(t.text));
+    if eyebrow.is_empty() {
+        row()
+            .key("section-heading")
+            .center_y()
+            .child(title_row)
+    } else {
+        col()
+            .key("section-heading")
+            .gap(2.0)
+            .child(
+                row()
+                    .center_y()
+                    .gap(6.0)
+                    .child(el().size(4.0, 4.0).radius(2.0).fill(t.accent_indicator))
+                    .child(
+                        text(eyebrow)
+                            .font(theme::EYEBROW)
+                            .color(t.text_secondary),
+                    ),
+            )
+            .child(title_row)
+    }
 }
 
 /// Bottom scrim over a photo so overlay pills stay legible on bright shots.
@@ -396,11 +487,14 @@ fn hero_arrow(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .size(32.0, 32.0)
-            .radius(crate::ui::CONTROL_RADIUS)
+            .radius(16.0)
+            .continuous_corners()
             .center()
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.35))
+            .fill(t.panel.alpha(0.66))
+            .border(1.0, t.control_border.alpha(0.75))
             .border_layout()
+            .shadow(2.0, 7.0, theme::shadow(t).alpha(0.5))
             .hover(t.hover)
             .press(t.press)
             .hover_fill(t.control_strong)
@@ -484,6 +578,11 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .child(text(slide.action).font(theme::BUTTON).color(t.on_accent))
             .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.on_accent)),
     );
+    let cta = if s.experimental_metal {
+        rune_fx::metal_frame(cta, crate::ui::CONTROL_RADIUS, false, t, !s.reduce_motion)
+    } else {
+        cta
+    };
 
     let secondary = interactive(
         row()
@@ -494,13 +593,28 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .h(40.0)
-            .px(10.0)
+            .px(14.0)
             .radius(10.0)
+            .continuous_corners()
             .center_y()
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
+            .fill(if s.experimental_glass {
+                t.panel.alpha(0.54)
+            } else {
+                t.panel.alpha(0.82)
+            })
+            .border(1.0, if s.experimental_glass {
+                t.control_border.alpha(0.8)
+            } else {
+                t.panel_border
+            })
+            .border_layout()
             .hover(t.hover)
+            .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(open_full_catalog)
-            .child(text("Explorar").font(theme::BUTTON).color(t.text_secondary)),
+            .child(text("Explorar").font(theme::BUTTON).color(t.text))
+            .child(icon(&CHEVRON_RIGHT_ICON, 13.0).color(t.text_secondary)),
     );
 
     let title_el = text(slide.title.clone())
@@ -520,7 +634,35 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         .pl(if wide { 24.0 } else { 16.0 })
         .pr(if compact { 104.0 } else { 16.0 })
         .gap(if wide { 6.0 } else { 3.0 })
-        .justify_center()
+        .justify_center();
+    if !compact {
+        copy = copy.child(
+            row()
+                .key("hero-eyebrow")
+                .self_start()
+                .shrink()
+                .h(22.0)
+                .px(8.0)
+                .gap(6.0)
+                .radius(11.0)
+                .center_y()
+                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.2))
+                .fill(t.panel.alpha(0.52))
+                .border(1.0, t.accent_border.alpha(0.62))
+                .border_layout()
+                .child(
+                    el().size(5.0, 5.0)
+                        .radius(2.5)
+                        .fill(t.accent_indicator),
+                )
+                .child(
+                    text("DESTACADO CERCA DE TI")
+                        .font(theme::CHIP_SUB)
+                        .color(t.accent_text),
+                ),
+        );
+    }
+    copy = copy
         .child(title_el)
         .child(
             text(supporting.clone())
@@ -554,11 +696,21 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .px(12.0)
             .center_y()
             .radius(crate::ui::CONTROL_RADIUS)
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
+            .continuous_corners()
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.4).contrast(1.02))
+            .fill(t.panel.alpha(0.82))
+            .border(1.0, t.accent_border)
             .border_layout()
+            .shadow(4.0, 12.0, theme::shadow(t))
             .hover_fill(t.control_strong)
             .press_fill(t.press)
+            .child(
+                el().size(7.0, 7.0)
+                    .radius(3.5)
+                    .shrink()
+                    .fill(t.accent_indicator)
+                    .shadow(0.0, 5.0, t.accent.alpha(0.55)),
+            )
             .child(
                 text(slide.fact.clone())
                     .font(if wide && active == 0 { theme::PRICE_LG } else { theme::PRICE })
@@ -573,7 +725,12 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         .key("hero-pages")
         .center_y()
         .radius(14.0)
-        .fill(t.panel)
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.35))
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.74)
+        } else {
+            t.panel
+        })
         .border(1.0, t.panel_border)
         .border_layout();
     for i in 0..HERO_SLIDES {
@@ -633,7 +790,38 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                     },
                 )),
         )
-        .child(row().w_full().justify_end().child(dots));
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    row()
+                        .key("hero-counter")
+                        .shrink()
+                        .h(26.0)
+                        .px(9.0)
+                        .gap(4.0)
+                        .radius(13.0)
+                        .center_y()
+                        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
+                        .fill(t.panel.alpha(0.70))
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(
+                            text(format!("{:02}", active + 1))
+                                .font(theme::CHIP_SUB)
+                                .color(t.accent_text),
+                        )
+                        .child(
+                            text(format!("/ {:02}", HERO_SLIDES))
+                                .font(theme::CHIP_SUB)
+                                .color(t.text_secondary),
+                        ),
+                )
+                .child(dots),
+        );
 
     // With the temporary chat panel open the home panel is half width: drop
     // the photo pane and keep copy + controls legible instead of cramped.
@@ -659,17 +847,111 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 _ => false,
             },
         )
-        .child(
-            el().key("hero-wash")
-                .inert()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .linear_gradient(
-                    std::f32::consts::FRAC_PI_2,
-                    [(0.0, t.hero_from), (1.0, t.hero_to)],
-                ),
-        );
+        .continuous_corners();
+    let dark_surface = t.canvas.luminance() < 0.5;
+    let boost = if s.experimental_wow { 1.25 } else { 1.0 };
+    hero = hero.child(if s.experimental_aurora {
+        rune_fx::aurora(
+            AuroraSpec::new(
+                [
+                    t.hero_to,
+                    t.hero_from,
+                    rune_fx::aurora_hue(t, s.theme_style),
+                    t.panel,
+                ],
+                (if dark_surface { 0.82 } else { 0.62 }) * boost,
+                !s.reduce_motion,
+            )
+            .speed(if s.experimental_wow { 0.30 } else { 0.22 })
+            .seed(1.7),
+        )
+        .key("hero-aurora")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+    } else {
+        el().key("hero-aurora")
+            .inert()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [(0.0, t.hero_from), (1.0, t.hero_to)],
+            )
+    });
+    hero = hero.child(
+        el().key("hero-wash")
+            .inert()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [
+                    (
+                        0.0,
+                        t.panel.alpha(if dark_surface { 0.56 } else { 0.82 }),
+                    ),
+                    (
+                        0.52,
+                        t.panel.alpha(if dark_surface { 0.26 } else { 0.48 }),
+                    ),
+                    (1.0, t.panel.alpha(0.0)),
+                ],
+            ),
+    );
+    // Faint topographic contours run under the copy and fade into the photo
+    // edge: a quiet Rune vector signature shared with the theme preview.
+    let contour_alpha = if dark_surface { 0.20 } else { 0.14 };
+    let contours = canvas(
+        Shape::new()
+            .stroke_path(
+                &Path::from_svg("M 0 122 C 86 58 152 154 228 96 C 300 40 368 96 438 66"),
+                1.3,
+                LineCap::Round,
+                t.accent_text.alpha(contour_alpha),
+            )
+            .stroke_path(
+                &Path::from_svg("M 0 144 C 92 96 156 176 232 118 C 304 62 372 116 438 88"),
+                1.0,
+                LineCap::Round,
+                t.accent_text.alpha(contour_alpha * 0.55),
+            )
+            .stroke_path(
+                &Path::from_svg("M 0 98 C 80 32 142 130 214 72 C 286 14 356 70 438 40"),
+                1.0,
+                LineCap::Round,
+                t.accent_text.alpha(contour_alpha * 0.65),
+            ),
+    )
+    .key("hero-contours")
+    .inert()
+    .absolute(196.0, 6.0)
+    .size(438.0, 168.0);
+    hero = hero.child(contours);
+    // Sparse glints drifting across the aurora side; held still with Reduce Motion.
+    let glints = [
+        ("hero-glint-0", 318.0, 26.0, 4.0, 7.5, 0.4, 0.30),
+        ("hero-glint-1", 466.0, 112.0, 3.0, 9.0, 1.7, 0.55),
+        ("hero-glint-2", 286.0, 128.0, 2.5, 8.2, 3.1, 0.42),
+        ("hero-glint-3", 512.0, 34.0, 2.5, 10.0, 2.2, 0.62),
+    ];
+    for (key, x, y, size, period, delay, low) in glints {
+        let glint = el()
+            .key(key)
+            .inert()
+            .absolute(x, y)
+            .size(size, size)
+            .radius(size * 0.5)
+            .fill(t.accent_text.alpha(0.80))
+            .shadow(0.0, 4.0, t.accent.alpha(0.55));
+        hero = hero.child(if s.reduce_motion {
+            glint
+        } else {
+            glint.looping(LoopSpec::opacity(period, delay, low, 0.95))
+        });
+    }
     hero = if compact {
         hero.child(copy).child(controls)
     } else {
@@ -678,13 +960,39 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 .w_frac(if wide { 0.50 } else { 0.44 })
                 .h_full()
                 .child(image_el(hero_slide_photo(s, active, slide.slide_idx).as_ref(), t))
+                .child(
+                    el().inert()
+                        .absolute(0.0, 0.0)
+                        .w(54.0)
+                        .h_full()
+                        .linear_gradient(
+                            0.0,
+                            [
+                                (0.0, t.panel.alpha(0.82)),
+                                (0.45, t.panel.alpha(0.34)),
+                                (1.0, t.panel.alpha(0.0)),
+                            ],
+                        ),
+                )
+                .child(
+                    el().inert()
+                        .absolute(0.0, 0.0)
+                        .w(1.0)
+                        .h_full()
+                        .fill(t.accent_border.alpha(0.35)),
+                )
                 .child(photo_top_scrim(64.0, t))
                 .child(photo_scrim(height - 48.0, 48.0, t))
                 .child(card)
                 .child(controls),
         )
     };
-    hero
+    let hero = if s.experimental_metal {
+        rune_fx::metal_frame(hero, 18.0, true, t, !s.reduce_motion)
+    } else {
+        hero
+    };
+    hero.shadow(6.0, 18.0, theme::shadow(t))
 }
 
 fn top_row(s: &State, t: &Tokens) -> El {
@@ -931,9 +1239,11 @@ fn see_all_action(
             .focus_ring(2.0, 2.0, t.focus)
             .shrink()
             .h(32.0)
-            .px(10.0)
-            .gap(4.0)
-            .radius(14.0)
+            .pl(11.0)
+            .pr(5.0)
+            .gap(6.0)
+            .radius(16.0)
+            .continuous_corners()
             .center_y()
             .fill(t.control)
             .border(1.0, t.panel_border)
@@ -943,7 +1253,16 @@ fn see_all_action(
             .press(t.press)
             .on_press(on_press)
             .child(text(label).font(theme::TAB_LABEL).color(t.text))
-            .child(icon(&ARROW_RIGHT_ICON, 13.0).color(t.text_secondary)),
+            .child(
+                el().size(22.0, 22.0)
+                    .radius(11.0)
+                    .shrink()
+                    .center()
+                    .fill(t.accent_soft)
+                    .border(1.0, t.accent_border.alpha(0.55))
+                    .border_layout()
+                    .child(icon(&ARROW_RIGHT_ICON, 12.0).color(t.accent_text)),
+            ),
     )
 }
 

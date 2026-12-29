@@ -17,7 +17,7 @@ description: Build, extend, and test the LUMON Desktop Rust app built with Rune 
   release ~0.6 ms CPU/frame vs ~27 ms in an unoptimized debug build.
 - **Source-available, not open source**: MIT `LICENSE` + Anthropic/Claude usage
   restriction in `NOTICE.md`. Never call the project open-source.
-- Current version: `0.2.0` (no `v*` release tag or GitHub Release yet); `updater::current_version()`
+- Current version: `0.4.0` (no `v*` release tag or GitHub Release yet); `updater::current_version()`
   reads the crate version and drives all version copy.
 
 ## Commands
@@ -51,12 +51,22 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   fleet, icon embedding, early updater lifecycle.
 - `src/view.rs` — window chrome: titlebar, sidebar (nav, profile, dynamic
   version footer), panels, modal mounting, auth/update overlays, toasts.
-- `src/theme.rs` — `ThemeStyle` (Monocromo default, Ultramar `Color`,
+- `src/theme.rs` - `ThemeStyle` (Monocromo default, Ultramar `Color`,
   Esmeralda, Atardecer, Violeta), `Appearance` (Sistema/Claro/Oscuro),
-  `tokens(dark, style) -> Tokens`, type scale.
-- `src/ui.rs` — shared Quiet primitives: `Disclosure`, `disclosure`,
-  `grid_width`, `button`/`button_tx`, `choice_pill`/`choice_group`,
-  `section_header`, `count_text`, focus helpers, `quiet_action`, `empty_block`.
+  OKLCH-anchored `tokens(dark, style) -> Tokens`, `theme::shadow(t)`, WCAG
+  contrast matrix tests; type scale.
+- `src/rune_fx.rs`, `src/fx/*.wgsl` - Rune `ElementShader` Rune Craft Layer:
+  linear-light `aurora` with silk ribbons/grain (optional `Live` pointer),
+  `liquid_metal` orb, `plastic` gloss, `metal_ring` rim over transparent
+  padding, `holo_text` glyph-alpha chrome; helpers `aurora`, `aurora_live`,
+  `aurora_hue`, `liquid_metal_orb`, `plastic`, `metal_frame`, `holo_text`,
+  `brand_orb`; five pipelines prewarmed after first frame; unshaded fallbacks;
+  clocks only when animated and not Reduce Motion.
+- `src/ui.rs` — shared Quiet primitives with Rune Craft details: `Disclosure`,
+  `disclosure`, `grid_width`, `button`/`button_tx` (icon cap, accent halo/
+  ambient shadow, plastic), `choice_pill`/`choice_group`, `section_header`
+  (accent marker + count chip), `count_text` chip, focus helpers, `quiet_action`,
+  `empty_block` medallion.
 - `src/marketplace_ui.rs` — shared product/business cards and cover photo.
 - `src/home.rs` — Cliente marketplace home: search mode, compact hero,
   category rail, product grid, businesses, picks/reorder/recent, favorites.
@@ -99,7 +109,11 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
 - `src/catalog.rs` — runtime catalog overlay (`revision()`); production has no bundled catalog. `src/catalog_cache.rs` caches API catalog/media.
 - `src/persistence.rs` — local prefs encode/load/autosave (theme, appearance,
   motion, map settings, location, sort, favorites, onboarding, auto-update,
-  merchant products, agency/Fleet console records); skipped in `--snap`/`--script`.
+  `experimental_aurora`/`experimental_glass`/`experimental_metal`/
+  `experimental_wow` default true, `developer_hud` default false, merchant
+  products, agency/Fleet console records); skipped in `--snap`/`--script`.
+  Debug-build visual overrides in `src/dev_env.rs` (`LUMON_DEV_SCREEN` etc.)
+  are ignored in release builds.
 - `src/palette.rs` — command palette (“Comandos” capsule + Ctrl K overlay).
 - `src/roles.rs` — `negocio_panel`, `courier_admin_panel` (deliveries).
 - `src/merchant.rs` — Negocio local business/console: catalog CRUD, promos,
@@ -120,12 +134,17 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   never token-in-URL), stale GPS threshold, trail, profile sync, order metrics,
   invite QR, memory-only secrets. Env overrides `LUMON_FLEET_NODE_URL`/
   `LUMON_FLEET_ADMIN_TOKEN`.
-- `src/settings.rs` — Ajustes: Tema (five swatches, appearance, motion), Updates
-  card, Perfil, Seguridad (Passkeys), Sesión (reset confirmations), Mapa card
-  (layer, follow, advanced detail/sync, Tu ubicación), Atajos, Datos (dynamic
-  version, license, credits).
-- `src/onboarding.rs` — first-run overlay: themes (Mono/Ultramar + Más temas)
-  and appearance.
+- `src/settings.rs` - Ajustes: transparent page over ambient aurora, frosted
+  cards, accent-soft nav pills/indicator; Tema (five radio swatch cards + live
+  Rune theme preview with metal rim/glass chip/vector wave, appearance, motion),
+  Updates card, Perfil, Seguridad (Passkeys), Sesión (reset confirmations), Mapa
+  card (layer, follow, advanced detail/sync, Tu ubicación), Atajos, Datos
+  (dynamic version, license, credits), Experimental (four-tile Rune Lab preview +
+  aurora/glass/metal/wow toggles + reset), Desarrollador (HUD toggle, version,
+  renderer, theme, layers, token swatches).
+- `src/onboarding.rs` - first-run overlay: Rune aurora band + right wash/vector
+  contours, liquid-metal brand orb, glass craft chip, numbered feature tiles,
+  all five theme radios visible and appearance radios, plastic keycaps/start.
 - `src/toasts.rs` — `push(state, tx, text, kind)`, `poll`, `view`.
 - `src/icons.rs` — Lucide-geometry stroke icons + LUMON B3 Beacon.
 - `src/notifications.rs`, `src/chat.rs`, `src/roles.rs` — bell/popover,
@@ -144,6 +163,11 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   never `on_background_press` on the scrim.
 - Map settings live in `State` (`map_layer`, `map_detail`, `map_auto_fit`,
   `map_sync_secs`, `map_advanced_open`) and persist via `persistence.rs`.
+- Experimental layers live in `State` (`experimental_aurora`, `experimental_glass`,
+  `experimental_metal`, `experimental_wow`, all default true) and `developer_hud`
+  (default false); turning a flag off removes its shader/blur/rim/lettering at
+  the source. Keep keys stable (`settings-exp-*`, `settings-dev-*`,
+  `developer-hud`, `app-aurora`, `theme-preview-*`, `onb-*`).
 
 ## Images, maps and tiles
 

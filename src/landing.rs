@@ -10,25 +10,16 @@
 
 use rune::tok::motion;
 use rune::{
-    BackdropBlur, Beat, Color, Curve, Easing, El, Family, Icon, Live, LoopSpec, Sequence,
-    SurfaceFit, TextStyle, col, el, icon, row, text,
+    BackdropBlur, Beat, Curve, Easing, El, Icon, LineCap, Live, LoopSpec, Path, Sequence, Shape,
+    SurfaceFit, TextStyle, canvas, col, el, icon, row, text,
 };
 
 use crate::State;
 use crate::auth::Screen;
 use crate::icons::BEACON;
+use crate::rune_fx::{self, AuroraSpec};
+use crate::theme::{ThemeStyle, Tokens};
 use crate::view::interactive;
-
-const ULTRA: &str = "#244fdf";
-const ULTRA_LIGHT: &str = "#4d79ff";
-const INK: &str = "#0c1a39";
-const INK_DEEP: &str = "#07112b";
-const CREAM: &str = "#fffbe6";
-const WHITE: &str = "#fffdf5";
-
-fn c(value: &str) -> Color {
-    rune::hex(value).expect("valid landing colour")
-}
 
 /// One-shot entrance for the wordmark.
 const INTRO_WORDMARK: &[Beat] = &[
@@ -109,6 +100,8 @@ pub struct LandingMotion {
     pub far: Live<[f32; 2]>,
     pub mid: Live<[f32; 2]>,
     pub glow: Live<[f32; 2]>,
+    /// Normalized `-1..=1` pointer for the aurora shader's live uniform.
+    pub pointer: Live<[f32; 2]>,
     pub world: Live<[f32; 2]>,
     pub town: Live<[f32; 2]>,
     pub base: Live<[f32; 2]>,
@@ -123,6 +116,7 @@ impl Default for LandingMotion {
             far: Live::new([0.0, 0.0]),
             mid: Live::new([0.0, 0.0]),
             glow: Live::new([0.0, 0.0]),
+            pointer: Live::new([0.0, 0.0]),
             world: Live::new([0.0, 0.0]),
             town: Live::new([0.0, 0.0]),
             base: Live::new([0.0, 0.0]),
@@ -141,6 +135,7 @@ impl LandingMotion {
         self.far.set([-nx * 6.0, -ny * 3.5]);
         self.mid.set([-nx * 12.0, -ny * 7.0]);
         self.glow.set([nx * 22.0, ny * 14.0]);
+        self.pointer.set([nx, ny]);
         self.world.set([nx * 6.0, ny * 4.5]);
         self.town.set([-nx * 4.0, -ny * 2.5]);
         self.base.set([nx * 1.5, ny * 1.0]);
@@ -229,7 +224,7 @@ const RINGS: &[(f32, f32, f32, f32)] = &[
 ];
 
 /// Far field: rings and twinkling dots; drifts least with the pointer.
-fn field_far(m: &LandingMotion) -> El {
+fn field_far(m: &LandingMotion, t: &Tokens) -> El {
     let mut layer = el()
         .key("landing-field-far")
         .inert()
@@ -245,7 +240,7 @@ fn field_far(m: &LandingMotion) -> El {
                 .absolute_frac(x, y)
                 .size(size, size)
                 .radius(size * 0.5)
-                .border(2.0, c(CREAM).alpha(alpha)),
+                .border(2.0, t.text.alpha(alpha)),
         );
     }
     for (index, &(x, y, size, alpha, period, delay)) in DOTS.iter().enumerate() {
@@ -255,7 +250,7 @@ fn field_far(m: &LandingMotion) -> El {
             .absolute_frac(x, y)
             .size(size, size)
             .radius(size * 0.5)
-            .fill(c(CREAM).alpha(alpha));
+            .fill(t.accent_text.alpha(alpha));
         if period > 0.0 {
             dot = dot.looping(LoopSpec::opacity(period, delay, alpha * 0.45, alpha));
         }
@@ -265,7 +260,7 @@ fn field_far(m: &LandingMotion) -> El {
 }
 
 /// Mid field: beacons and citrus slices; moves more than the far field.
-fn field_mid(m: &LandingMotion) -> El {
+fn field_mid(m: &LandingMotion, t: &Tokens) -> El {
     let mut layer = el()
         .key("landing-field-mid")
         .inert()
@@ -280,7 +275,7 @@ fn field_mid(m: &LandingMotion) -> El {
                 .key(format!("landing-beacon-{index}"))
                 .inert()
                 .absolute_frac(x, y)
-                .color(c(CREAM).alpha(alpha))
+                .color(t.text.alpha(alpha))
                 .rotate(angle)
                 .looping(LoopSpec {
                     delay,
@@ -294,7 +289,7 @@ fn field_mid(m: &LandingMotion) -> El {
                 .key(format!("landing-citrus-{index}"))
                 .inert()
                 .absolute_frac(x, y)
-                .color(c(CREAM).alpha(alpha))
+                .color(t.accent_text.alpha(alpha))
                 .rotate(angle)
                 .looping(LoopSpec {
                     delay,
@@ -317,45 +312,38 @@ fn pill_button(
     label: &'static str,
     primary: bool,
     glass: bool,
+    t: &Tokens,
     on_press: fn(&mut State),
 ) -> El {
-    let (fill, hover, press, border, hover_border, press_border) = if primary {
-        if glass {
-            (
-                c(INK).alpha(0.82),
-                c("#122a5e").alpha(0.93),
-                c(INK_DEEP).alpha(0.97),
-                c(CREAM).alpha(0.20),
-                c(CREAM).alpha(0.34),
-                c(CREAM).alpha(0.14),
-            )
-        } else {
-            (
-                c(INK).alpha(0.94),
-                c("#162d63"),
-                c(INK_DEEP),
-                c("#07112b"),
-                c(CREAM).alpha(0.24),
-                c(INK_DEEP),
-            )
-        }
+    let (fill, hover, press, border, hover_border, press_border, fg) = if primary {
+        (
+            t.accent,
+            t.accent_hover,
+            t.accent_press,
+            t.accent_border,
+            t.accent_indicator,
+            t.accent_border,
+            t.on_accent,
+        )
     } else if glass {
         (
-            c("#2852e6").alpha(0.44),
-            c("#3765ff").alpha(0.56),
-            c("#1d3fbf").alpha(0.7),
-            c(CREAM).alpha(0.28),
-            c(CREAM).alpha(0.44),
-            c(CREAM).alpha(0.18),
+            t.panel.alpha(0.78),
+            t.control_strong.alpha(0.94),
+            t.press,
+            t.control_border,
+            t.accent_border,
+            t.control_border,
+            t.text,
         )
     } else {
         (
-            c("#1638b4"),
-            c("#102b9c"),
-            c("#0c2180"),
-            c(CREAM).alpha(0.24),
-            c(CREAM).alpha(0.34),
-            c("#0c2180"),
+            t.panel,
+            t.control_strong,
+            t.control,
+            t.control_border,
+            t.accent_border,
+            t.control_border,
+            t.text,
         )
     };
 
@@ -366,7 +354,7 @@ fn pill_button(
         .focusable(true)
         .press_on_return()
         .default_button()
-        .focus_ring(2.0, 3.0, c(CREAM))
+        .focus_ring(2.0, 3.0, t.focus)
         .no_window_drag()
         .w_full()
         .h(58.0)
@@ -384,19 +372,25 @@ fn pill_button(
         .child(
             text(label)
                 .font(TextStyle::new(16.5, 600.0).lh(22.0).tracking(-0.15))
-                .color(c(WHITE)),
+                .color(fg),
         );
-    if glass {
+    if !primary && glass {
         button = button
             .backdrop_blur(BackdropBlur::new(18.0).saturate(1.5).contrast(1.03))
             .linear_gradient(
                 0.0,
                 [
-                    (0.0, c(WHITE).alpha(0.18)),
-                    (0.28, c(WHITE).alpha(0.02)),
-                    (1.0, c(INK_DEEP).alpha(0.14)),
+                    (0.0, t.text.alpha(0.10)),
+                    (0.30, t.text.alpha(0.0)),
+                    (1.0, t.canvas.alpha(0.16)),
                 ],
             );
+    }
+    button = button
+        .continuous_corners()
+        .shadow(10.0, 22.0, crate::theme::shadow(t));
+    if primary {
+        button = rune_fx::plastic(button);
     }
     interactive(button)
         .hover_motion(
@@ -466,11 +460,57 @@ pub fn overlay(
     trailing_inset: f32,
     reduced_motion: bool,
     glass: bool,
+    t: &Tokens,
+    style: ThemeStyle,
+    dark: bool,
 ) -> El {
     let signed_in = s.account.is_some();
     let button_w = (window_w * 0.36).clamp(346.0, 440.0);
     let wordmark_pt = (window_w * 0.15).clamp(110.0, 232.0);
     let motion_state = &s.landing_motion;
+    let glass = glass && s.experimental_glass;
+    let boost = if s.experimental_wow { 1.30 } else { 1.0 };
+    let glow_hue = rune_fx::aurora_hue(t, style);
+    let warm_hue = if style == ThemeStyle::Mono {
+        t.text_secondary
+    } else {
+        t.accent_text
+    };
+
+    let aurora = if s.experimental_aurora {
+        rune_fx::aurora_live(
+            AuroraSpec::new(
+                [
+                    t.canvas,
+                    t.hero_from,
+                    glow_hue,
+                    t.panel_alt,
+                ],
+                (if dark { 0.74 } else { 0.62 }) * boost,
+                !reduced_motion,
+            )
+            .speed(if s.experimental_wow { 0.36 } else { 0.26 })
+            .seed(if dark { 1.0 } else { 2.4 }),
+            &motion_state.pointer,
+        )
+        .key("landing-aurora")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .sequence(Sequence::new(INTRO_FIELD))
+    } else {
+        el().key("landing-aurora")
+            .inert()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(t.canvas)
+            .linear_gradient(
+                1.57,
+                [(0.0, t.canvas), (0.55, t.hero_from), (1.0, t.canvas)],
+            )
+            .sequence(Sequence::new(INTRO_FIELD))
+    };
 
     let glow = el()
         .key("landing-glow")
@@ -482,9 +522,9 @@ pub fn overlay(
             [0.5, 0.43],
             window_w * 0.58,
             [
-                (0.0, c(ULTRA_LIGHT).alpha(0.58)),
-                (0.42, c("#3a65f6").alpha(0.26)),
-                (1.0, c(ULTRA).alpha(0.0)),
+                (0.0, glow_hue.alpha(if dark { 0.26 } else { 0.14 })),
+                (0.42, glow_hue.alpha(if dark { 0.11 } else { 0.06 })),
+                (1.0, glow_hue.alpha(0.0)),
             ],
         )
         .looping(LoopSpec::opacity(16.0, 0.0, 0.88, 1.0));
@@ -499,9 +539,9 @@ pub fn overlay(
             [0.78, 0.68],
             window_w * 0.44,
             [
-                (0.0, c(CREAM).alpha(0.18)),
-                (0.5, c("#9fc8ff").alpha(0.08)),
-                (1.0, c(ULTRA).alpha(0.0)),
+                (0.0, warm_hue.alpha(if dark { 0.14 } else { 0.10 })),
+                (0.5, warm_hue.alpha(if dark { 0.05 } else { 0.04 })),
+                (1.0, warm_hue.alpha(0.0)),
             ],
         )
         .looping(LoopSpec::opacity(21.0, 1.5, 0.82, 1.0));
@@ -513,6 +553,7 @@ pub fn overlay(
         .w_full()
         .h_full()
         .sequence(Sequence::new(INTRO_FIELD))
+        .child(aurora)
         .child(glow)
         .child(warm_glow);
     if !reduced_motion {
@@ -533,9 +574,9 @@ pub fn overlay(
             [0.5, 0.5],
             art_size * 0.54,
             [
-                (0.0, c(CREAM).alpha(0.22)),
-                (0.55, c(CREAM).alpha(0.07)),
-                (1.0, c(CREAM).alpha(0.0)),
+                (0.0, glow_hue.alpha(if dark { 0.22 } else { 0.12 })),
+                (0.55, glow_hue.alpha(if dark { 0.07 } else { 0.04 })),
+                (1.0, glow_hue.alpha(0.0)),
             ],
         );
 
@@ -601,28 +642,50 @@ pub fn overlay(
         .child(halo)
         .child(coconut);
 
+    let orb_size = if window_w >= 1100.0 {
+        if s.experimental_wow { 58.0 } else { 48.0 }
+    } else {
+        42.0
+    };
+    let orb = if s.experimental_metal {
+        rune_fx::brand_orb(orb_size, t, style, !reduced_motion)
+    } else {
+        el().size(orb_size, orb_size)
+            .center()
+            .child(icon(&BEACON, orb_size * 0.72).color(t.text))
+    }
+    .key("landing-orb")
+    .sequence(Sequence::new(INTRO_TEXT));
+    let shadow = if dark {
+        t.canvas.alpha(0.55)
+    } else {
+        t.panel.alpha(0.65)
+    };
     let wordmark = text("LUMON")
         .key("landing-wordmark")
         .font(
             TextStyle::new(wordmark_pt, 700.0)
-                .family(Family::Named("Space Grotesk"))
                 .lh(wordmark_pt * 0.86)
                 .tracking(-wordmark_pt * 0.045),
         )
-        .color(c(WHITE))
+        .color(t.text)
         .text_shadow(
             0.0,
             wordmark_pt * 0.05,
             (wordmark_pt * 0.16).min(32.0),
-            c("#07143f").alpha(0.50),
-        )
-        .text_shadow(
-            0.0,
-            wordmark_pt * 0.058,
-            (wordmark_pt * 0.022).max(1.0),
-            c("#081747").alpha(0.55),
+            shadow.alpha(if dark { 0.90 } else { 0.50 }),
         )
         .sequence(Sequence::new(INTRO_WORDMARK));
+    let wordmark = if s.experimental_wow {
+        rune_fx::holo_text(
+            wordmark,
+            t,
+            !reduced_motion,
+            if s.experimental_wow { 0.85 } else { 0.0 },
+        )
+    } else {
+        wordmark
+    };
 
     let tagline = text("Tu barrio es un mundo.")
         .key("landing-tagline")
@@ -631,7 +694,11 @@ pub fn overlay(
                 .lh(30.0)
                 .tracking(-0.15),
         )
-        .color(c(CREAM).alpha(0.95))
+        .color(if dark && style == ThemeStyle::Mono {
+            t.text
+        } else {
+            t.text_secondary
+        })
         .sequence(Sequence::new(INTRO_TEXT).delay(0.16));
 
     let (primary_label, secondary_label, primary_action, secondary_action): (
@@ -655,6 +722,20 @@ pub fn overlay(
         )
     };
 
+    let primary_pill = pill_button(
+        "landing-primary",
+        primary_label,
+        true,
+        glass,
+        t,
+        primary_action,
+    );
+    let primary_pill = if s.experimental_metal {
+        rune_fx::metal_frame(primary_pill, 29.0, true, t, !reduced_motion)
+    } else {
+        primary_pill
+    };
+
     let actions = col()
         .key("landing-actions")
         .w(button_w)
@@ -662,13 +743,7 @@ pub fn overlay(
         .child(intro_wrap(
             "landing-primary-wrap",
             0.26,
-            pill_button(
-                "landing-primary",
-                primary_label,
-                true,
-                glass,
-                primary_action,
-            ),
+            primary_pill,
         ))
         .child(intro_wrap(
             "landing-secondary-wrap",
@@ -678,6 +753,7 @@ pub fn overlay(
                 secondary_label,
                 false,
                 glass,
+                t,
                 secondary_action,
             ),
         ));
@@ -688,13 +764,62 @@ pub fn overlay(
     ))
     .key("landing-version")
     .font(TextStyle::new(13.0, 500.0).lh(18.0).tracking(0.05))
-    .color(c(CREAM).alpha(0.76))
+    .color(if dark && style == ThemeStyle::Mono {
+        t.text
+    } else {
+        t.text_secondary
+    })
     .sequence(Sequence::new(INTRO_TEXT).delay(0.44));
+
+    // Thin orbital arcs frame the liquid-metal seal; the ring turns slowly
+    // unless Reduce Motion holds it at rest.
+    let ring = canvas(
+        Shape::new()
+            .stroke_path(
+                &Path::arc([46.0, 46.0], 38.0, 0.25, 2.55),
+                1.2,
+                LineCap::Round,
+                t.accent_text.alpha(0.36),
+            )
+            .stroke_path(
+                &Path::arc([46.0, 46.0], 43.0, 3.4, 5.1),
+                1.0,
+                LineCap::Round,
+                t.accent_text.alpha(0.24),
+            )
+            .stroke_path(
+                &Path::arc([46.0, 46.0], 34.0, 4.1, 5.9),
+                0.9,
+                LineCap::Round,
+                t.accent.alpha(0.45),
+            ),
+    )
+    .key("landing-orbit-ring")
+    .inert()
+    .size(92.0, 92.0);
+    let ring = if reduced_motion {
+        ring
+    } else {
+        ring.looping(LoopSpec::rotation(24.0))
+    };
+    let orbit = el()
+        .key("landing-orbit")
+        .inert()
+        .size(118.0, 118.0)
+        .center()
+        .sequence(Sequence::new(INTRO_TEXT))
+        .child(ring)
+        .child(orb);
 
     let stack = col()
         .key("landing-stack")
         .center()
-        .child(wordmark)
+        .child(orbit)
+        .child(
+            row()
+                .pt((wordmark_pt * 0.08).clamp(8.0, 16.0))
+                .child(wordmark),
+        )
         .child(
             row()
                 .pt((wordmark_pt * 0.17).clamp(18.0, 30.0))
@@ -727,12 +852,12 @@ pub fn overlay(
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .fill(c(ULTRA))
+        .fill(t.canvas)
         .clip_rounded(0.0)
         .modal_trap()
         .child(atmosphere)
-        .child(field_far(motion_state))
-        .child(field_mid(motion_state))
+        .child(field_far(motion_state, t))
+        .child(field_mid(motion_state, t))
         .child(world)
         .child(content)
         .child(drag);

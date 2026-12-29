@@ -633,6 +633,8 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.order_tracking = None)
         .on_escape(|state: &mut State, _tx: &mut rune::Tx| state.order_tracking = None)
@@ -646,6 +648,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }

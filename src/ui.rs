@@ -3,7 +3,7 @@
 //! One hierarchy per view: page title → section title → item title → metadata.
 //! Accent is reserved for primary actions and active state; hover is colour-only.
 
-use rune::{El, col, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 
 use crate::State;
 use crate::theme::{self, Tokens};
@@ -65,7 +65,16 @@ pub fn disclosure(
                     .min_w(0.0)
                     .truncate(),
             )
-            .child(icon(arrow, 14.0).color(t.text_secondary)),
+            .child(
+                el().size(24.0, 24.0)
+                    .radius(8.0)
+                    .shrink()
+                    .fill(t.control)
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .center()
+                    .child(icon(arrow, 13.0).color(t.text_secondary)),
+            ),
     )
 }
 
@@ -163,7 +172,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
         ButtonTone::Secondary => (
             t.panel,
             t.text,
-            t.panel_border,
+            t.control_border,
             t.control_strong,
             t.press,
             theme::TAB_LABEL,
@@ -171,7 +180,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
         ButtonTone::Quiet => (
             t.canvas,
             t.text_secondary,
-            t.panel_border,
+            t.control_border,
             t.hover,
             t.press,
             theme::TAB_LABEL,
@@ -198,6 +207,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
         })
         .gap(6.0)
         .radius(CONTROL_RADIUS)
+        .continuous_corners()
         .center_y()
         .justify_center()
         .shrink()
@@ -205,7 +215,19 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
         .border(1.0, if muted { t.panel_border } else { border })
         .border_layout();
     if let Some(glyph) = glyph {
-        base = base.child(icon(glyph, 14.0).color(if muted { t.text_secondary } else { fg }));
+        let ink = if muted { t.text_secondary } else { fg };
+        if matches!(tone, ButtonTone::Primary) && !muted {
+            base = base.child(
+                el().size(22.0, 22.0)
+                    .radius(11.0)
+                    .shrink()
+                    .center()
+                    .fill(t.on_accent.alpha(0.16))
+                    .child(icon(glyph, 13.0).color(ink)),
+            );
+        } else {
+            base = base.child(icon(glyph, 14.0).color(ink));
+        }
     }
     base =
         base.child(
@@ -219,7 +241,7 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             .help(reason)
             .label(format!("{} · {reason}", label));
     }
-    interactive(
+    let mut button = interactive(
         base.focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
@@ -227,7 +249,29 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             .hover_border(if tone == ButtonTone::Primary { t.accent_hover } else { fg })
             .press_fill(press_fill)
             .on_press(on_press),
-    )
+    );
+    // Every primary action carries a soft accent halo; tonal buttons keep an
+    // ambient shadow so they read as real surfaced controls, not flat boxes.
+    button = match tone {
+        ButtonTone::Primary => button.shadow(
+            2.0,
+            10.0,
+            if t.canvas.luminance() < 0.5 {
+                t.accent.alpha(0.30)
+            } else {
+                t.accent.alpha(0.20)
+            },
+        ),
+        ButtonTone::Secondary | ButtonTone::Danger => {
+            button.shadow(1.0, 4.0, theme::shadow(t).alpha(0.45))
+        }
+        ButtonTone::Quiet => button,
+    };
+    if tone != ButtonTone::Quiet {
+        crate::rune_fx::plastic(button)
+    } else {
+        button
+    }
 }
 
 /// Canonical selected pill: accent_soft + accent_text + hairline. Hover is
@@ -256,7 +300,7 @@ pub fn choice_pill<K: Into<String> + rune::IntoMemoKey>(
             .radius(16.0)
             .center_y()
             .fill(if selected { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
+            .border(1.0, if selected { t.accent_border } else { t.control_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -267,6 +311,14 @@ pub fn choice_pill<K: Into<String> + rune::IntoMemoKey>(
             })
             .press_fill(if selected { t.accent_wash } else { t.press })
             .on_press(move |state: &mut State| on_press(state))
+            .child(if selected {
+                el().size(5.0, 5.0)
+                    .radius(2.5)
+                    .shrink()
+                    .fill(t.accent_indicator)
+            } else {
+                el().size(5.0, 5.0).radius(2.5).shrink().fill(Color::TRANSPARENT)
+            })
             .child(
                 text(label)
                     .font(theme::TAB_LABEL)
@@ -303,7 +355,14 @@ pub fn section_header(
         .grow(1.0)
         .min_w(0.0)
         .center_y()
-        .gap(10.0)
+        .gap(9.0)
+        .child(
+            el().w(3.0)
+                .h(16.0)
+                .radius(1.5)
+                .shrink()
+                .fill(t.accent_indicator),
+        )
         .child(
             text(title.into())
                 .font(theme::SECTION_TITLE)
@@ -313,12 +372,7 @@ pub fn section_header(
     if let Some(count) = count
         && !count.is_empty()
     {
-        left = left.child(
-            text(count)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .truncate(),
-        );
+        left = left.child(count_text(count, t).shrink());
     }
     let mut header = row()
         .key(key)
@@ -334,9 +388,20 @@ pub fn section_header(
 }
 
 pub fn count_text(label: impl Into<String>, t: &Tokens) -> El {
-    text(label.into())
-        .font(theme::CAPTION)
-        .color(t.text_secondary)
+    row()
+        .h(22.0)
+        .px(8.0)
+        .radius(11.0)
+        .shrink()
+        .center_y()
+        .fill(t.control)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            text(label.into())
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        )
 }
 
 pub fn focus_control(e: El, t: &Tokens) -> El {
@@ -405,7 +470,33 @@ pub fn empty_block(
         .py(28.0)
         .center()
         .gap(8.0)
-        .child(rune::icon(glyph, 32.0).color(t.text_secondary))
+        .child(
+            el().size(64.0, 64.0)
+                .shrink()
+                .continuous_corners()
+                .radius(20.0)
+                .center()
+                .radial_gradient(
+                    [0.5, 0.4],
+                    46.0,
+                    [
+                        (0.0, t.accent_soft),
+                        (0.62, t.panel_alt),
+                        (1.0, t.control),
+                    ],
+                )
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .shadow(3.0, 10.0, theme::shadow(t).alpha(0.55))
+                .child(
+                    el().size(44.0, 44.0)
+                        .radius(14.0)
+                        .center()
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(rune::icon(glyph, 24.0).color(t.accent_text)),
+                ),
+        )
         .child(text(title).font(theme::PANEL_TITLE).color(t.text));
     if !hint.is_empty() {
         body = body.child(

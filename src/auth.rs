@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{
-    Align, Autofill, Color, El, Family, Icon, InputMode, ScrollSpec, TextEdit, TextStyle, col, el,
+    Align, Autofill, Color, El, Icon, InputMode, ScrollSpec, TextEdit, TextStyle, col, el,
     icon, row, text, text_input,
 };
 
@@ -23,6 +23,7 @@ use crate::icons::{
     ALERT_ICON, BEACON, CHECK_ICON, CHEVRON_LEFT_ICON, INFO_ICON, LOCK_ICON, MAIL_ICON, STORE_ICON,
     TRUCK_ICON, USER_ICON,
 };
+use crate::rune_fx::{self, AuroraSpec};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
@@ -880,15 +881,26 @@ fn field(
         .w_full()
         .h(40.0)
         .radius(crate::ui::CONTROL_RADIUS)
+        .continuous_corners()
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
         .focus_within_ring(1.5, 0.0, t.focus)
-        .px(12.0)
+        .pl(6.0)
+        .pr(8.0)
         .gap(8.0)
         .center_y();
     if let Some(ic) = icon_ref {
-        capsule = capsule.child(icon(ic, 15.0).color(t.text_secondary));
+        capsule = capsule.child(
+            el().size(27.0, 27.0)
+                .shrink()
+                .radius(8.0)
+                .center()
+                .fill(t.accent_soft)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(icon(ic, 14.0).color(t.accent_text)),
+        );
     }
     let mut input = text_input(edit, theme::BODY)
         .key(key)
@@ -978,7 +990,7 @@ fn role_pill(state: &State, role: Role, key: &'static str, t: &Tokens) -> El {
             .center_y()
             .justify_center()
             .fill(if active { t.accent_soft } else { t.control })
-            .border(1.0, if active { t.panel_border } else { t.control })
+            .border(1.0, if active { t.accent_border } else { t.control_border })
             .border_layout()
             .hover_fill(if active {
                 t.accent_wash
@@ -1038,7 +1050,7 @@ fn primary_button(
             .border_layout()
             .child(text(message).font(theme::BUTTON).color(t.text_secondary));
     }
-    interactive(
+    let button = interactive(
         row()
             .key(key)
             .role("button")
@@ -1051,10 +1063,11 @@ fn primary_button(
             .h(44.0)
             .px(18.0)
             .radius(crate::ui::CONTROL_RADIUS)
+            .continuous_corners()
             .center_y()
             .justify_center()
             .fill(t.accent)
-            .border(1.0, t.accent)
+            .border(1.0, t.accent_hover)
             .border_layout()
             .hover_fill(t.accent_hover)
             .hover_border(t.accent_hover)
@@ -1062,6 +1075,16 @@ fn primary_button(
             .on_press(move |state: &mut State| on_press(state))
             .child(text(label).font(theme::BUTTON).color(t.on_accent)),
     )
+    .shadow(
+        2.0,
+        10.0,
+        if t.canvas.luminance() < 0.5 {
+            t.accent.alpha(0.32)
+        } else {
+            t.accent.alpha(0.20)
+        },
+    );
+    crate::rune_fx::plastic(button)
 }
 
 fn secondary_button(
@@ -1070,7 +1093,7 @@ fn secondary_button(
     t: &Tokens,
     on_press: fn(&mut State),
 ) -> El {
-    interactive(
+    let button = interactive(
         row()
             .key(key)
             .role("button")
@@ -1081,17 +1104,20 @@ fn secondary_button(
             .h(44.0)
             .px(16.0)
             .radius(crate::ui::CONTROL_RADIUS)
+            .continuous_corners()
             .center_y()
             .justify_center()
             .shrink()
             .fill(t.control)
-            .border(1.0, t.panel_border)
+            .border(1.0, t.control_border)
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover_fill(t.control_strong)
             .press_fill(t.press)
             .on_press(move |state: &mut State| on_press(state))
             .child(text(label).font(theme::BUTTON).color(t.text)),
-    )
+    );
+    crate::rune_fx::plastic(button)
 }
 
 /// Quiet header action for the Verify screen (returns to sign-in).
@@ -1201,7 +1227,7 @@ fn check_row(
                         if checked {
                             t.accent
                         } else {
-                            t.text_secondary.alpha(0.55)
+                            t.control_border
                         },
                     )
                     .border_layout()
@@ -1340,7 +1366,34 @@ fn social_section(s: &State, t: &Tokens) -> Option<El> {
 /// Brand rail on the left of the auth dialog: tonal canvas surface, a soft
 /// accent wash clipped to the rail, the LUMON wordmark, the landing promise and
 /// the dynamic version line. Tokens drive every theme (monochrome stays gray).
-fn brand_rail(t: &Tokens) -> El {
+fn brand_rail(s: &State, t: &Tokens) -> El {
+    let boost = if s.experimental_wow { 1.3 } else { 1.0 };
+    let brand_aurora = if s.experimental_aurora {
+        rune_fx::aurora(
+            AuroraSpec::new(
+                [
+                    t.canvas,
+                    t.hero_from,
+                    crate::rune_fx::aurora_hue(t, s.theme_style),
+                    t.panel,
+                ],
+                0.86 * boost,
+                !s.reduce_motion,
+            )
+            .speed(if s.experimental_wow { 0.36 } else { 0.26 })
+            .seed(3.4),
+        )
+    } else {
+        el().inert().fill(t.canvas).linear_gradient(
+            2.2,
+            [(0.0, t.canvas), (0.6, t.hero_from), (1.0, t.canvas)],
+        )
+    }
+    .key("auth-brand-aurora")
+    .absolute(0.0, 0.0)
+    .w_full()
+    .h_full();
+
     let wash = el()
         .key("auth-brand-wash")
         .inert()
@@ -1355,39 +1408,115 @@ fn brand_rail(t: &Tokens) -> El {
                 (1.0, t.accent.alpha(0.0)),
             ],
         );
+    let brand_mark = if s.experimental_metal {
+        crate::rune_fx::brand_orb(38.0, t, s.theme_style, !s.reduce_motion)
+    } else {
+        el().size(38.0, 38.0)
+            .center()
+            .child(icon(&BEACON, 26.0).color(t.brand))
+    };
+    let wordmark = text("LUMON")
+        .font(TextStyle::new(22.0, 700.0).lh(25.0).tracking(0.3))
+        .color(t.text);
+    let wordmark = if s.experimental_wow {
+        crate::rune_fx::holo_text(wordmark, t, !s.reduce_motion, 0.7)
+    } else {
+        wordmark
+    };
     let brand = row()
         .key("auth-brand")
         .center_y()
-        .gap(9.0)
-        .child(icon(&BEACON, 28.0).color(t.brand))
+        .gap(10.0)
+        .child(brand_mark.key("auth-brand-orb"))
         .child(
-            text("LUMON")
-                .font(
-                    TextStyle::new(21.0, 700.0)
-                        .family(Family::Named("Space Grotesk"))
-                        .lh(24.0)
-                        .tracking(0.3),
-                )
-                .color(t.text),
+            col()
+                .gap(0.0)
+                .child(wordmark)
+                .child(
+                    text("Rune Craft")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
         );
     let statement = text("Tu barrio es un mundo.")
         .key("auth-brand-tagline")
-        .font(
-            TextStyle::new(23.0, 600.0)
-                .family(Family::Named("Space Grotesk"))
-                .lh(28.0)
-                .tracking(-0.35),
-        )
+        .font(TextStyle::new(23.0, 600.0).lh(28.0).tracking(-0.35))
         .color(t.text)
         .wrap();
+    let fact = |glyph: &'static Icon, title: &'static str, caption: &'static str| {
+        row()
+            .center_y()
+            .gap(8.0)
+            .child(
+                el().size(24.0, 24.0)
+                    .shrink()
+                    .radius(8.0)
+                    .center()
+                    .fill(t.accent_soft)
+                    .border(1.0, t.accent_border.alpha(0.45))
+                    .border_layout()
+                    .child(icon(glyph, 12.0).color(t.accent_text)),
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(0.0)
+                    .child(
+                        text(title)
+                            .font(theme::CHIP_SUB)
+                            .color(t.text)
+                            .truncate(),
+                    )
+                    .child(
+                        text(caption)
+                            .font(theme::CHIP_SUB)
+                            .color(t.text_secondary)
+                            .truncate(),
+                    ),
+            )
+    };
+    let facts = col()
+        .key("auth-brand-facts")
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(14.0)
+        .continuous_corners()
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.02))
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.52)
+        } else {
+            t.panel.alpha(0.88)
+        })
+        .border(1.0, t.control_border.alpha(0.55))
+        .border_layout()
+        .shadow(2.0, 10.0, theme::shadow(t).alpha(0.55))
+        .child(fact(&STORE_ICON, "Catálogo real", "Datos en vivo"))
+        .child(fact(
+            &TRUCK_ICON,
+            "Pedidos y rastreo",
+            "Chat con el courier",
+        ))
+        .child(fact(&LOCK_ICON, "Privacidad primero", "Cifrado opcional"));
     let version = col()
         .key("auth-brand-version")
         .w_full()
-        .gap(2.0)
+        .gap(3.0)
         .child(
-            text(format!("v{}", crate::updater::current_version()))
-                .font(theme::CAPTION)
-                .color(t.text_secondary),
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(t.accent_indicator),
+                )
+                .child(
+                    text(format!("v{} · Rune Craft", crate::updater::current_version()))
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary),
+                ),
         )
         .child(
             text("Hecho para Limón y el mundo")
@@ -1403,16 +1532,24 @@ fn brand_rail(t: &Tokens) -> El {
         .fill(t.canvas)
         .corners([crate::ui::DIALOG_RADIUS, 0.0, 0.0, crate::ui::DIALOG_RADIUS])
         .clip_rounded(crate::ui::DIALOG_RADIUS)
+        .child(brand_aurora)
         .child(wash)
         .child(
             col()
                 .grow(1.0)
                 .min_h(0.0)
                 .w_full()
-                .px(26.0)
-                .py(28.0)
+                .px(24.0)
+                .py(26.0)
                 .justify_between()
-                .child(col().w_full().gap(28.0).child(brand).child(statement))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(20.0)
+                        .child(brand)
+                        .child(statement)
+                        .child(facts),
+                )
                 .child(version),
         )
 }
@@ -1690,10 +1827,30 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
         Screen::Verify => (window_h - 120.0).clamp(420.0, 500.0),
     };
 
+    let eyebrow = match screen {
+        Screen::SignIn => "ACCESO SEGURO",
+        Screen::Register => "NUEVA CUENTA",
+        Screen::Verify => "VERIFICACIÓN",
+    };
     let title_col = col()
         .grow(1.0)
         .min_w(0.0)
         .gap(5.0)
+        .child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    el().size(4.0, 4.0)
+                        .radius(2.0)
+                        .fill(t.accent_indicator),
+                )
+                .child(
+                    text(eyebrow)
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary),
+                ),
+        )
         .child(text(title).font(theme::PRODUCT_TITLE).color(t.text))
         .child(text(body).font(theme::BODY).color(t.text_secondary).wrap());
     let mut header_row = row().key("auth-header").w_full().gap(12.0).items_start();
@@ -1715,7 +1872,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
             &ALERT_ICON,
             t.danger,
             t.danger_soft,
-            t.danger.alpha(0.45),
+            t.danger,
         ));
     }
     if screen == Screen::SignIn && s.auth.password.text.trim() != s.auth.password.text.as_str() {
@@ -1734,7 +1891,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
             &INFO_ICON,
             t.accent_text,
             t.accent_soft,
-            t.panel_border,
+            t.accent_border,
         ));
     }
 
@@ -2080,12 +2237,18 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
         .w(AUTH_DIALOG_W)
         .h(dialog_h)
         .radius(crate::ui::DIALOG_RADIUS)
-        .fill(t.panel)
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.90)
+        } else {
+            t.panel
+        })
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, |_state: &mut State, _tx: &mut rune::Tx| {})
-        .child(brand_rail(t))
+        .child(brand_rail(s, t))
         .child(panel);
 
     row()
@@ -2094,6 +2257,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }

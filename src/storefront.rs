@@ -538,7 +538,7 @@ fn filter_chip(
             .radius(16.0)
             .center_y()
             .fill(if selected { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
+            .border(1.0, if selected { t.accent_border } else { t.control_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)

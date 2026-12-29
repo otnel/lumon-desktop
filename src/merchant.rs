@@ -878,7 +878,7 @@ pub fn product_form(s: &State, t: &Tokens, window_h: f32) -> El {
             .fill(if draft.available { t.accent_soft } else { t.control })
             .border(
                 1.0,
-                if draft.available { t.accent } else { t.panel_border },
+                if draft.available { t.accent_border } else { t.control_border },
             )
             .border_layout()
             .hover(t.hover)
@@ -1140,6 +1140,7 @@ pub fn product_form(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(body)
 }
@@ -2225,7 +2226,7 @@ pub fn hours_panel(s: &State, t: &Tokens) -> El {
                         .center_y()
                         .shrink()
                         .fill(if open { t.accent_soft } else { t.panel })
-                        .border(1.0, if open { t.accent } else { t.panel_border })
+                        .border(1.0, if open { t.accent_border } else { t.control_border })
                         .border_layout()
                         .hover(t.hover)
                         .press(t.press)
@@ -2925,7 +2926,7 @@ fn toggle_field(
             .radius(19.0)
             .center_y()
             .fill(if checked { t.accent_soft } else { t.control })
-            .border(1.0, if checked { t.accent } else { t.panel_border })
+            .border(1.0, if checked { t.accent_border } else { t.control_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -2968,6 +2969,7 @@ fn modal_scrim(key: &'static str, dialog: El, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -3011,7 +3013,7 @@ pub fn promo_form(s: &State, t: &Tokens) -> El {
                 .radius(17.0)
                 .center_y()
                 .fill(if active { t.accent } else { t.control })
-                .border(1.0, if active { t.accent } else { t.panel_border })
+                .border(1.0, if active { t.accent_border } else { t.control_border })
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)
@@ -3182,7 +3184,7 @@ pub fn team_form(s: &State, t: &Tokens) -> El {
                 .radius(17.0)
                 .center_y()
                 .fill(if active { t.accent } else { t.control })
-                .border(1.0, if active { t.accent } else { t.panel_border })
+                .border(1.0, if active { t.accent_border } else { t.control_border })
                 .border_layout()
                 .hover(t.hover)
                 .press(t.press)

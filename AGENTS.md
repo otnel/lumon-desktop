@@ -22,7 +22,7 @@ API catalog + disk cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
-Current version is 0.3.4; official releases are published on GitHub Releases.
+Current version is 0.4.0; official releases are published on GitHub Releases.
 
 ## Module map (fast reference)
 
@@ -30,8 +30,15 @@ Current version is 0.3.4; official releases are published on GitHub Releases.
   wiring, poll hook, icon embedding, app icon, early updater lifecycle.
 - `src/view.rs` — titlebar, collapsible sidebar (nav, profile, dynamic version
   footer), floating panels, modal mounting, auth/update overlays, toasts.
-- `src/theme.rs` — `ThemeStyle` (Monocromo default, Ultramar, Esmeralda,
-  Atardecer, Violeta), `Appearance`, `tokens(dark, style)`, type scale.
+- `src/theme.rs` - `ThemeStyle` (Monocromo default, Ultramar, Esmeralda,
+  Atardecer, Violeta), `Appearance`, OKLCH-anchored `tokens(dark, style)`,
+  `theme::shadow(t)` and the full WCAG contrast test matrix; type scale.
+- `src/rune_fx.rs`, `src/fx/*.wgsl` - Rune `ElementShader` Rune Craft Layer:
+  linear-light aurora with silk ribbons/grain (optional `Live` pointer),
+  liquid-metal Beacon orb, plastic gloss, liquid-metal rim (`metal_ring`) and
+  chrome lettering (`holo_text`), plus `aurora_hue`/`metal_frame`/`holo_text`/
+  `brand_orb` helpers; five pipelines prewarmed after first frame with unshaded
+  fallback.
 - `src/ui.rs` — shared Quiet primitives (disclosure, buttons, choice groups,
   section headers, focus helpers, empty block, geometry).
 - `src/marketplace_ui.rs` — shared product/business cards and cover photo.
@@ -171,7 +178,7 @@ Read before changing code or UI:
   fallback. Map markers are the documented accent-fill colour exception via one
   shared descriptor + legend (§5 of `DESIGN.md`). No map shimmer, no hero glow,
   no zone ring.
-- **Signed updates only**: current version 0.3.4. The
+- **Signed updates only**: current version 0.4.0. The
   updater (`src/updater/`) checks GitHub Releases `manifest.json` +
   `manifest.sig`, verifies the embedded Ed25519 public key, then checks each
   artifact's SHA-256 and exact size before staging under
@@ -204,7 +211,9 @@ Read before changing code or UI:
   (`api.pymeshub.lat`, `LUMON_API_URL` override); headless snapshots/scripts
   keep the local auth fallback. Preferences (theme, appearance, motion, map
   layer/detail/follow/sync, user location, sort, business, favorites,
-  onboarding, auto-update), merchant local catalog products, agency name and
+  onboarding, auto-update, Experimental layer flags `experimental_aurora`/
+  `experimental_glass`/`experimental_metal`/`experimental_wow` (default ON)
+  and `developer_hud` default OFF), merchant local catalog products, agency name and
   local Fleet console records (legacy invites, incidents, audit, retention
   policy and manual retention scope toggles) persist in the user config dir
   (caps: 64 invites, 128 incidents, 256 audit events; retention clamped 7–365
@@ -221,29 +230,49 @@ Read before changing code or UI:
 
 ### Design and motion
 
-- **Canonical selection and geometry** (`DESIGN.md` §1.1 / v0.2 override older
+- **Canonical selection and geometry** (`DESIGN.md` 1.1 / v0.4 override older
   component notes): selected controls are `accent_soft` + `accent_text` + 1 px
-  hairline, never filled accent or accent-only border; accent fill is for the
-  primary CTA and active progress. Cards 14, dialogs 20, controls 10; buttons
-  44/40/32; inputs 40. Opaque `on_accent` on accent fills; hierarchy from size
-  and weight, not alpha. Use shared `src/ui.rs`, `src/marketplace_ui.rs` and
-  `src/merchant_ui.rs` primitives instead of new one-off factories; map markers
-  use one shared descriptor and legend.
+  `accent_border` hairline, never filled accent or accent-only border;
+  unselected interactive controls use `control_border`; accent fill is for the
+  primary CTA, active progress and active indicators. Cards 14, dialogs 20,
+  controls 10; buttons 44/40/32; inputs 40. Opaque `on_accent` on accent fills;
+  hierarchy from size and weight, not alpha. Use shared `src/ui.rs`,
+  `src/marketplace_ui.rs` and `src/merchant_ui.rs` primitives instead of new
+  one-off factories; map markers use one shared descriptor and legend.
 - **Five themes**: Monochrome (`Monocromo`, dark and white) is the main theme;
   Ultramar (`Color`), Esmeralda, Atardecer and Violeta are additional color
   themes. All support Sistema / Claro / Oscuro appearance. Monochrome is the
-  default; all five are selectable in Ajustes, onboarding (Mono/Ultramar plus
-  “Más temas”) and the palette cycle.
+  default; all five are visible as radios in Ajustes and onboarding (all themes
+  shown at once) and the palette offers direct named theme + appearance actions.
 - Accent is for primary actions, selected navigation/categories/tabs, active
   steps, focus, interactive highlights and the documented map-marker exception —
   never decoration.
-- Tonal elevation with 1 px hairline borders. Zero drop shadows, no
-  glassmorphism, no neon glow, no gradient text. Glass/effects research in
-  `DESIGN.md` §14.3 is **proposed, not shipped** — do not implement it without
-  approval.
+- Tonal elevation with 1 px hairline borders, plus the shipped Rune Craft
+  Layer (`DESIGN.md` section 14, `src/rune_fx.rs`): ambient shell aurora,
+  linear-light aurora fields with silk ribbons, liquid-metal Beacon orbs and
+  rim frames (`metal_frame`), chrome `holo_text` only on listed brand/hero/
+  preview/lab surfaces, plastic gloss on primary/secondary/danger buttons,
+  pills, quick-add and keycaps, soft ambient `theme::shadow(t)` on floating
+  layers/panels/cards/buttons/keycaps, continuous corners, vector contours/
+  curves/orbital arcs, pointer `Live` uniforms, pulsing live/unread status,
+  and `BackdropBlur` on modal scrims, glass popovers/panels/dialogs/cards,
+  landing pills and the frosted theme-preview/lab chips. Shared primitives in
+  `src/ui.rs`, `src/marketplace_ui.rs` and `src/merchant_ui.rs` carry icon caps,
+  count chips, medallion empty states, hover rails, glass favourite/quick-add
+  controls, status accent rails and token swatches; reuse them rather than
+  one-off style factories. Data panels remain opaque; never put glass/aurora/
+  blur over data text; no gradient text outside the listed brand surfaces; no
+  neon, fire, plasma, electric arcs/CRT or full `rune-fx`/`rune-light` without
+  approval. Ajustes → Experimental toggles the four layers at the source
+  (defaults ON); Ajustes → Desarrollador hosts the persisted developer HUD and
+  live token strip. Debug-only `LUMON_DEV_*` overrides live in `dev_env` and
+  are ignored in release builds.
 - Interactive controls use Rune SNAPPY motion with fast press feedback
-  (≤ 90 ms). No delayed hover tweens, no `press_scale` on wide rows, no layout
-  springs on product/category grids. No hero glow/sheen, no map shimmer.
+  (<= 90 ms). No delayed hover tweens, no `press_scale` on wide rows, no layout
+  springs on product/category grids. Rune Craft loops (landing/onboarding/
+  app aurora, preview/hero, landing orbit/glints, onboarding contours, live
+  Fleet map halo, unread badge pulse) settle to a still pose under Reduce
+  Motion; no map shimmer or conic hero sheen.
 - Modals dismiss only on outside click (`.modal_tx(true, …)`), close button,
   or Escape — never when clicking inside the dialog.
 

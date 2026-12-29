@@ -521,13 +521,17 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
             .focusable(true)
             .no_window_drag()
             .h(32.0)
-            .px(10.0)
+            .pl(5.0)
+            .pr(9.0)
             .gap(6.0)
-            .radius(10.0)
+            .radius(16.0)
+            .continuous_corners()
             .center_y()
-            .fill(t.control)
-            .border(1.0, t.panel_border)
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.01))
+            .fill(t.control.alpha(0.74))
+            .border(1.0, t.control_border.alpha(0.65))
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
@@ -535,7 +539,16 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
                 let ring = tx.focus_visible();
                 tx.focus_when_shown(if count > 0 { "cart-next" } else { "cart-close" }, ring);
             })
-            .child(icon(&BAG_ICON, 15.0).color(t.text))
+            .child(
+                el().size(24.0, 24.0)
+                    .radius(8.0)
+                    .shrink()
+                    .center()
+                    .fill(t.accent_soft)
+                    .border(1.0, t.accent_border.alpha(0.45))
+                    .border_layout()
+                    .child(icon(&BAG_ICON, 13.0).color(t.accent_text)),
+            )
             .child(text("Carrito").font(theme::TAB_LABEL).color(t.text)),
         t,
     );
@@ -548,6 +561,9 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
                 .radius(9.0)
                 .center_y()
                 .fill(t.accent)
+                .border(1.0, t.accent_hover)
+                .border_layout()
+                .shadow(2.0, 6.0, t.accent.alpha(0.45))
                 .child(
                     text(format!("{count}"))
                         .font(theme::CHIP_SUB)
@@ -577,11 +593,14 @@ fn close_button(key: &'static str, t: &Tokens) -> El {
             .help("Cerrar")
             .focusable(true)
             .size(32.0, 32.0)
-            .radius(15.0)
+            .radius(16.0)
+            .continuous_corners()
             .center()
-            .fill(t.control)
-            .border(1.0, t.panel_border)
+            .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
+            .fill(t.control.alpha(0.78))
+            .border(1.0, t.control_border.alpha(0.65))
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .press(t.press)
             .child(icon(&X_ICON, 15.0).color(t.text)),
@@ -590,7 +609,7 @@ fn close_button(key: &'static str, t: &Tokens) -> El {
 }
 
 fn primary_button(label: &str, t: &Tokens) -> El {
-    control(
+    let button = control(
         row()
             .role("button")
             .label(label)
@@ -598,17 +617,30 @@ fn primary_button(label: &str, t: &Tokens) -> El {
             .h(44.0)
             .px(20.0)
             .radius(crate::ui::CONTROL_RADIUS)
+            .continuous_corners()
             .center_y()
             .fill(t.accent)
+            .border(1.0, t.accent_hover)
+            .border_layout()
             .hover_fill(t.accent_hover)
             .press_fill(t.accent_press)
+            .shadow(
+                2.0,
+                10.0,
+                if t.canvas.luminance() < 0.5 {
+                    t.accent.alpha(0.30)
+                } else {
+                    t.accent.alpha(0.20)
+                },
+            )
             .child(
                 text(label.to_string())
                     .font(theme::BUTTON)
                     .color(t.on_accent),
             ),
         t,
-    )
+    );
+    crate::rune_fx::plastic(button)
 }
 
 fn primary_button_with(label: &str, ic: &'static Icon, after: bool, t: &Tokens) -> El {
@@ -620,8 +652,20 @@ fn primary_button_with(label: &str, ic: &'static Icon, after: bool, t: &Tokens) 
         .px(20.0)
         .gap(8.0)
         .radius(crate::ui::CONTROL_RADIUS)
+        .continuous_corners()
         .center_y()
         .fill(t.accent)
+        .border(1.0, t.accent_hover)
+        .border_layout()
+        .shadow(
+            2.0,
+            10.0,
+            if t.canvas.luminance() < 0.5 {
+                t.accent.alpha(0.30)
+            } else {
+                t.accent.alpha(0.20)
+            },
+        )
         .hover_fill(t.accent_hover)
         .press_fill(t.accent_press);
     if after {
@@ -639,11 +683,11 @@ fn primary_button_with(label: &str, ic: &'static Icon, after: bool, t: &Tokens) 
                 .color(t.on_accent),
         );
     }
-    control(button, t)
+    crate::rune_fx::plastic(control(button, t))
 }
 
 fn secondary_button(label: &str, t: &Tokens) -> El {
-    control(
+    let button = control(
         row()
             .role("button")
             .label(label)
@@ -651,21 +695,24 @@ fn secondary_button(label: &str, t: &Tokens) -> El {
             .h(44.0)
             .px(18.0)
             .radius(crate::ui::CONTROL_RADIUS)
+            .continuous_corners()
             .center_y()
             .fill(t.control)
-            .border(1.0, t.panel_border)
+            .border(1.0, t.control_border)
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .hover_fill(t.control_strong)
             .press(t.press)
             .press_fill(t.control_strong)
             .child(text(label.to_string()).font(theme::BUTTON).color(t.text)),
         t,
-    )
+    );
+    crate::rune_fx::plastic(button)
 }
 
 fn secondary_button_with(label: &str, ic: &'static Icon, t: &Tokens) -> El {
-    control(
+    let button = control(
         row()
             .role("button")
             .label(label)
@@ -674,10 +721,12 @@ fn secondary_button_with(label: &str, ic: &'static Icon, t: &Tokens) -> El {
             .px(16.0)
             .gap(6.0)
             .radius(crate::ui::CONTROL_RADIUS)
+            .continuous_corners()
             .center_y()
             .fill(t.control)
-            .border(1.0, t.panel_border)
+            .border(1.0, t.control_border)
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .hover_fill(t.control_strong)
             .press(t.press)
@@ -685,7 +734,8 @@ fn secondary_button_with(label: &str, ic: &'static Icon, t: &Tokens) -> El {
             .child(icon(ic, 15.0).color(t.text))
             .child(text(label.to_string()).font(theme::BUTTON).color(t.text)),
         t,
-    )
+    );
+    crate::rune_fx::plastic(button)
 }
 
 /// Compact quantity stepper used in the product window and cart rows.
@@ -807,7 +857,7 @@ fn option_pill(
         .radius(crate::ui::CONTROL_RADIUS)
         .center_y()
         .fill(if selected { t.accent_soft } else { t.panel })
-        .border(1.0, t.panel_border)
+        .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout();
     if disabled {
         pill = pill.disabled(true);
@@ -856,7 +906,7 @@ fn big_pill(
             .center_y()
             .justify_center()
             .fill(if selected { t.accent_soft } else { t.control })
-            .border(1.0, t.panel_border)
+            .border(1.0, if selected { t.accent_border } else { t.control_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -1259,7 +1309,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
             .radius(15.0)
             .center()
             .fill(if is_fav { t.accent_soft } else { t.control })
-            .border(1.0, if is_fav { t.accent } else { t.panel_border })
+            .border(1.0, if is_fav { t.accent_border } else { t.control_border })
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -1365,9 +1415,15 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .w(780.0)
         .h(540.0)
         .radius(20.0)
-        .fill(t.panel)
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.90)
+        } else {
+            t.panel
+        })
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.product_view = None)
         .on_escape(|state: &mut State, _tx| state.product_view = None)
@@ -1398,6 +1454,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -1481,9 +1538,15 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .w(640.0)
         .h(560.0)
         .radius(20.0)
-        .fill(t.panel)
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.90)
+        } else {
+            t.panel
+        })
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(20.0)
         .modal_tx(true, |state: &mut State, _tx| state.flow = None)
         .on_escape(|state: &mut State, _tx| state.flow = None)
@@ -1506,6 +1569,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -3227,7 +3291,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                     .radius(15.0)
                     .center_y()
                     .fill(if tracked { t.accent_soft } else { t.panel })
-                    .border(1.0, if tracked { t.accent } else { t.panel_border })
+                    .border(1.0, if tracked { t.accent_border } else { t.control_border })
                     .border_layout()
                     .hover(t.hover)
                     .press(t.press)
@@ -3286,7 +3350,7 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
                     .gap(10.0)
                     .radius(14.0)
                     .fill(t.control)
-                    .border(1.0, if tracked { t.accent } else { t.panel_border })
+                    .border(1.0, if tracked { t.accent_border } else { t.control_border })
                     .border_layout()
                     .child(
                         row()

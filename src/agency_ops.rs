@@ -2589,7 +2589,7 @@ fn keyed_badge(key: String, label: &str, tone: Tone, t: &Tokens) -> El {
         Tone::Neutral => (t.control_strong, t.text_secondary, t.text_secondary),
         Tone::Success => (t.success_soft, t.success, t.success),
         Tone::Warning => (t.warning_soft, t.warning, t.warning),
-        Tone::Accent => (t.accent_soft, t.accent_text, t.accent),
+        Tone::Accent => (t.accent_soft, t.accent_text, t.accent_border),
         Tone::Danger => (t.danger_soft, t.danger, t.danger),
     };
     row()
@@ -2625,13 +2625,14 @@ fn count_chip(key: String, label: String, t: &Tokens) -> El {
         .child(text(label).font(theme::CHIP_SUB).color(t.text_secondary))
 }
 
-/// DESIGN selected pill: accent_soft fill, accent_text label and hairline
-/// border (never a filled accent block or accent border).
+/// DESIGN selected pill: accent_soft fill, accent_text label and accent
+/// hairline border with sufficient non-text contrast (never a filled accent
+/// block or accent-only border).
 fn radio_pill_colors(selected: bool, t: &Tokens) -> (Color, Color, Color) {
     if selected {
-        (t.accent_soft, t.accent_text, t.panel_border)
+        (t.accent_soft, t.accent_text, t.accent_border)
     } else {
-        (t.control, t.text, t.panel_border)
+        (t.control, t.text, t.control_border)
     }
 }
 
@@ -2739,6 +2740,7 @@ fn modal_scrim(key: &'static str, t: &Tokens, body: El) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(body)
 }
@@ -7252,20 +7254,17 @@ mod tests {
 
     #[test]
     fn selected_pill_uses_design_tokens() {
-        for style in [
-            crate::theme::ThemeStyle::Mono,
-            crate::theme::ThemeStyle::Color,
-        ] {
+        for style in crate::theme::ThemeStyle::ALL {
             for dark in [true, false] {
                 let t = crate::theme::tokens(dark, style);
                 let (fill, fg, border) = radio_pill_colors(true, &t);
                 assert_eq!(fill, t.accent_soft);
                 assert_eq!(fg, t.accent_text);
-                assert_eq!(border, t.panel_border, "selected pill uses a hairline");
+                assert_eq!(border, t.accent_border, "selected pill uses the accent hairline");
                 let (fill, fg, border) = radio_pill_colors(false, &t);
                 assert_eq!(fill, t.control);
                 assert_eq!(fg, t.text);
-                assert_eq!(border, t.panel_border);
+                assert_eq!(border, t.control_border);
             }
         }
     }

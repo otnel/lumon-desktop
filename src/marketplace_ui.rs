@@ -5,7 +5,9 @@ use rune::{Align, Color, El, SurfaceFit, Tx, col, el, icon, row, spacer, text, t
 use crate::State;
 use crate::catalog::Product;
 use crate::home::{format_price, image_el};
-use crate::icons::{HEART_ICON, PLUS_ICON, SEARCH_ICON, SLIDERS_ICON, X_ICON};
+use crate::icons::{
+    CHEVRON_RIGHT_ICON, HEART_ICON, PLUS_ICON, SEARCH_ICON, SLIDERS_ICON, X_ICON,
+};
 use crate::notifications::{self, NoticeKind};
 use crate::shop::CartItem;
 use crate::theme::{self, Tokens};
@@ -54,16 +56,35 @@ pub(crate) fn catalog_search(
         .min_w(0.0)
         .h(40.0)
         .radius(crate::ui::CONTROL_RADIUS)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
+        .continuous_corners()
+        .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
+        .fill(if s.experimental_glass {
+            t.control.alpha(0.84)
+        } else {
+            t.control
+        })
+        .border(1.0, if s.experimental_glass {
+            t.control_border
+        } else {
+            t.panel_border
+        })
         .border_layout()
         .focus_within_ring(2.0, 0.0, t.focus)
         .focus_within_ring_except(clear_key)
-        .pl(12.0)
+        .pl(7.0)
         .pr(4.0)
-        .gap(8.0)
+        .gap(9.0)
         .center_y()
-        .child(icon(&SEARCH_ICON, 17.0).color(t.text_secondary))
+        .child(
+            el().size(26.0, 26.0)
+                .shrink()
+                .radius(8.0)
+                .center()
+                .fill(t.accent_soft)
+                .border(1.0, t.accent_border.alpha(0.55))
+                .border_layout()
+                .child(icon(&SEARCH_ICON, 14.0).color(t.accent_text)),
+        )
         .child(
             text_input(&s.search, theme::BODY)
                 .key(input_key)
@@ -231,10 +252,21 @@ pub fn product_card(
             .pin(None, Some(8.0), Some(8.0), None)
             .size(32.0, 32.0)
             .radius(16.0)
+            .continuous_corners()
             .center()
-            .fill(t.panel)
-            .border(1.0, t.panel_border)
+            .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
+            .fill(if s.experimental_glass {
+                t.panel.alpha(0.74)
+            } else {
+                t.panel
+            })
+            .border(1.0, if favorite {
+                t.accent_border
+            } else {
+                t.panel_border
+            })
             .border_layout()
+            .shadow(2.0, 6.0, theme::shadow(t).alpha(0.5))
             .hover(t.hover)
             .press(t.press)
             .press_scale(0.9)
@@ -276,10 +308,12 @@ pub fn product_card(
             .pin(None, None, Some(8.0), Some(8.0))
             .size(32.0, 32.0)
             .radius(16.0)
+            .continuous_corners()
             .center()
             .fill(t.accent)
-            .border(1.0, t.accent)
+            .border(1.0, t.accent_hover)
             .border_layout()
+            .shadow(3.0, 9.0, t.accent.alpha(if t.canvas.luminance() < 0.5 { 0.42 } else { 0.28 }))
             .hover_fill(t.accent_hover)
             .press_fill(t.accent_press)
             .press_scale(0.92)
@@ -326,8 +360,11 @@ pub fn product_card(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(10.0)
+        .padding(11.0)
+        .pt(9.0)
         .gap(2.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.panel_border)
+        .border_layout()
         .child(
             text(p.name.clone())
                 .font(theme::CARD_TITLE)
@@ -358,6 +395,17 @@ pub fn product_card(
                 .shrink()
                 .truncate(),
         );
+    } else {
+        price_row = price_row.child(
+            el().size(22.0, 22.0)
+                .shrink()
+                .radius(7.0)
+                .center()
+                .fill(t.accent_soft)
+                .border(1.0, t.accent_border.alpha(0.5))
+                .border_layout()
+                .child(icon(&CHEVRON_RIGHT_ICON, 12.0).color(t.accent_text)),
+        );
     }
     meta = meta.child(price_row);
 
@@ -374,8 +422,10 @@ pub fn product_card(
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
         .clip_rounded(crate::ui::CARD_RADIUS)
-        .hover_border(t.text_secondary)
+        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.45))
+        .hover_border(t.accent_border)
         .hover(t.hover)
         .hover_fill(t.control_strong)
         .press(t.press)
@@ -389,9 +439,23 @@ pub fn product_card(
                 .corners([14.0, 14.0, 0.0, 0.0])
                 .clip_rounded(14.0)
                 .child(image_el(photo.as_ref(), t))
+                .child(
+                    el().inert()
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h(46.0)
+                        .linear_gradient(
+                            1.57,
+                            [
+                                (0.0, t.panel.alpha(0.34)),
+                                (0.55, t.panel.alpha(0.10)),
+                                (1.0, t.panel.alpha(0.0)),
+                            ],
+                        ),
+                )
                 .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
                 .child(heart)
-                .child(quick_add),
+                .child(crate::rune_fx::plastic(quick_add)),
         )
         .child(meta);
     if options.fixed_width || !options.fill {
@@ -410,8 +474,14 @@ pub fn availability_badge(key: String, open: bool, t: &Tokens) -> El {
         .radius(11.0)
         .center_y()
         .gap(4.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
+        .continuous_corners()
+        .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
+        .fill(t.panel.alpha(0.82))
+        .border(1.0, if open {
+            t.success.alpha(0.55)
+        } else {
+            t.panel_border
+        })
         .border_layout()
         .child(
             el()
@@ -466,6 +536,19 @@ pub fn business_card(
         .w_full()
         .h(110.0)
         .child(image_el(photo.as_ref(), t))
+        .child(
+            el().inert()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(42.0)
+                .linear_gradient(
+                    1.57,
+                    [
+                        (0.0, t.panel.alpha(0.32)),
+                        (1.0, t.panel.alpha(0.0)),
+                    ],
+                ),
+        )
         .child(photo_scrim(52.0, 58.0, t))
         .child(
             row()
@@ -474,9 +557,15 @@ pub fn business_card(
                 .h(22.0)
                 .px(8.0)
                 .radius(11.0)
+                .continuous_corners()
                 .center_y()
-                .fill(t.panel)
-                .border(1.0, t.panel_border)
+                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
+                .fill(if s.experimental_glass {
+                    t.panel.alpha(0.74)
+                } else {
+                    t.panel
+                })
+                .border(1.0, t.control_border.alpha(0.65))
                 .border_layout()
                 .child(
                     text(dist).font(theme::CAPTION).color(t.accent_text),
@@ -499,11 +588,14 @@ pub fn business_card(
             .focus_ring(2.0, 2.0, t.focus)
             .w(252.0)
             .radius(crate::ui::CARD_RADIUS)
+            .continuous_corners()
             .fill(t.control)
             .border(1.0, t.panel_border)
             .border_layout()
             .clip_rounded(14.0)
+            .shadow(2.0, 8.0, theme::shadow(t).alpha(0.45))
             .hover(t.hover)
+            .hover_border(t.accent_border)
             .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(move |state: &mut State| {

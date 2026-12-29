@@ -1248,6 +1248,8 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(20.0)
         .transition(Transition::opacity())
         .transition_motion(
@@ -1266,6 +1268,7 @@ pub fn location_modal(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }

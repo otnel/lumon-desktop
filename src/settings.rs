@@ -4,18 +4,22 @@
 //! are label + description rows with the control aligned on the right,
 //! separated by hairlines (like a preferences page).
 
-use rune::{Align, Color, El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Color, El, Icon, LineCap, Path, ScrollSpec, Shape, TextStyle, canvas, col, el, icon,
+    row, text, text_input,
+};
 
 use crate::State;
 use crate::catalog;
 use crate::home;
 use crate::location;
 use crate::icons::{
-    CHECK_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, COMMAND_ICON, INFO_ICON, LAYERS_ICON,
-    LOCK_ICON, MONITOR_ICON, MOON_ICON, REPEAT_ICON, SEARCH_ICON, SHIELD_ICON, SLIDERS_ICON,
-    SUN_ICON, TRASH_ICON, USER_ICON,
+    CHECK_ICON, CHEVRON_DOWN_ICON, CHEVRON_LEFT_ICON, COMMAND_ICON, FLASK_ICON,
+    INFO_ICON, LAYERS_ICON, LOCK_ICON, MONITOR_ICON, MOON_ICON, REPEAT_ICON, SEARCH_ICON,
+    SHIELD_ICON, SLIDERS_ICON, SUN_ICON, TERMINAL_ICON, TRASH_ICON, USER_ICON,
 };
 use crate::map_tiles::{MapDetail, MapLayer};
+use crate::rune_fx::{self, AuroraSpec};
 use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::toasts;
 use crate::view::interactive;
@@ -47,9 +51,14 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
     };
     match reset {
         Reset::Preferences => {
-            state.theme_style = ThemeStyle::Mono;
-            state.appearance = Appearance::System;
+            state.set_theme_style(ThemeStyle::Mono);
+            state.set_appearance(Appearance::System);
             state.reduce_motion = false;
+            state.experimental_aurora = true;
+            state.experimental_glass = true;
+            state.experimental_metal = true;
+            state.experimental_wow = true;
+            state.developer_hud = false;
             state.renderer_mode = crate::persistence::RendererMode::Auto;
             state.font_family = crate::fonts::DEFAULT_FONT_FAMILY.to_string();
             state.font_picker_open = false;
@@ -121,7 +130,11 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
             );
         }
     }
-    tx.focus_when_shown("theme-mono", true);
+    let focus_target = match reset {
+        Reset::Preferences => "settings-reset-prefs",
+        Reset::Session => "settings-clear-session",
+    };
+    tx.focus_when_shown(focus_target, true);
 }
 
 pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
@@ -151,6 +164,8 @@ pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(16.0, 38.0, theme::shadow(t))
         .child(text(title).font(theme::SECTION_TITLE).color(t.text))
         .child(
             text(description)
@@ -190,6 +205,7 @@ pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -235,7 +251,7 @@ fn font_option_row(
         .center_y()
         .radius(10.0)
         .fill(if selected { t.accent_soft } else { t.panel })
-        .border(1.0, t.panel_border)
+        .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout()
         .hover(t.hover)
         .press(t.press)
@@ -385,9 +401,11 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
         .w(560.0)
         .h(dialog_height)
         .radius(crate::ui::DIALOG_RADIUS)
-        .fill(t.panel)
+        .fill(t.panel.alpha(0.90))
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 42.0, theme::shadow(t))
         .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, close_font_picker)
         .on_escape(close_font_picker)
@@ -427,7 +445,7 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
                 .center_y()
                 .radius(crate::ui::CONTROL_RADIUS)
                 .fill(t.control)
-                .border(1.0, t.panel_border)
+                .border(1.0, t.control_border)
                 .border_layout()
                 .child(icon(&SEARCH_ICON, 15.0).color(t.text_secondary))
                 .child(
@@ -472,26 +490,9 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .child(dialog)
-}
-
-fn style_label(style: ThemeStyle) -> &'static str {
-    match style {
-        ThemeStyle::Mono => "Monocromo",
-        ThemeStyle::Color => "Ultramar",
-        ThemeStyle::Emerald => "Esmeralda",
-        ThemeStyle::Sunset => "Atardecer",
-        ThemeStyle::Violet => "Violeta",
-    }
-}
-
-fn appearance_label(appearance: Appearance) -> &'static str {
-    match appearance {
-        Appearance::System => "Sistema",
-        Appearance::Light => "Claro",
-        Appearance::Dark => "Oscuro",
-    }
 }
 
 struct SettingsSection {
@@ -592,6 +593,22 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         keywords: "cifrado cifrar encriptacion encriptar sqlcipher base de datos proteger proteccion datos credencial credenciales windows fleet node flota clave llave activar desactivar",
         new_group: true,
     },
+    SettingsSection {
+        label: "Experimental",
+        title: "Experimental",
+        subtitle: "Exploraciones visuales Rune para llevar el diseño más lejos.",
+        group: "Diseño Rune",
+        keywords: "experimental experimento diseno rune aurora cristal glass metal liquido wow cinematografico campo efectos animaciones explorar laboratorio",
+        new_group: true,
+    },
+    SettingsSection {
+        label: "Desarrollador",
+        title: "Desarrollador",
+        subtitle: "Inspección de Rune, motor gráfico y HUD de desarrollo.",
+        group: "Desarrollador",
+        keywords: "desarrollador developer debug hud diagnostico rune version tema motor inspeccion overlay rendimiento",
+        new_group: true,
+    },
 ];
 
 fn section_icon(section: usize) -> &'static Icon {
@@ -607,6 +624,8 @@ fn section_icon(section: usize) -> &'static Icon {
         8 => &INFO_ICON,
         9 => &INFO_ICON,
         10 => &LOCK_ICON,
+        11 => &FLASK_ICON,
+        12 => &TERMINAL_ICON,
         _ => &INFO_ICON,
     }
 }
@@ -678,52 +697,81 @@ fn settings_search_field(s: &State, t: &Tokens) -> El {
 
 fn settings_nav_item(idx: usize, active: bool, t: &Tokens) -> El {
     let section = &SETTINGS_SECTIONS[idx];
-    interactive(
-        row()
-            .key(format!("settings-nav-{idx}"))
-            .role("button")
-            .label(format!("Abrir ajustes de {}", section.label))
-            .checked(active)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.focus)
-            .w_full()
-            .h(36.0)
-            .px(10.0)
-            .gap(10.0)
-            .center_y()
-            .radius(9.0)
-            .fill(if active { t.control_strong } else { t.canvas })
-            .hover(t.hover)
-            .press(t.press)
-            .hover_fill(if active {
-                t.control_strong
-            } else {
-                t.hover
-            })
-            .press_fill(t.control_strong)
-            .on_press(move |state: &mut State, tx: &mut rune::Tx| {
-                state.settings_section = idx;
-                state.settings_query.replace_text("");
-                tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
-            })
-            .child(
-                icon(section_icon(idx), 16.0).color(if active {
-                    t.text
+    let mut row_el = row()
+        .key(format!("settings-nav-{idx}"))
+        .role("button")
+        .label(format!("Abrir ajustes de {}", section.label))
+        .checked(active)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, t.focus)
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(9.0)
+        .center_y()
+        .radius(9.0)
+        .continuous_corners()
+        .fill(if active {
+            t.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .border(1.0, if active {
+            t.accent_border.alpha(0.65)
+        } else {
+            Color::TRANSPARENT
+        })
+        .border_layout()
+        .hover(t.hover)
+        .press(t.press)
+        .hover_fill(if active { t.accent_wash } else { t.hover })
+        .press_fill(t.control_strong)
+        .on_press(move |state: &mut State, tx: &mut rune::Tx| {
+            state.settings_section = idx;
+            state.settings_query.replace_text("");
+            tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
+        })
+        .child(
+            el().size(26.0, 26.0)
+                .shrink()
+                .radius(8.0)
+                .center()
+                .fill(if active {
+                    t.panel.alpha(0.55)
+                } else {
+                    t.control.alpha(0.65)
+                })
+                .border(1.0, if active {
+                    t.accent_border.alpha(0.5)
+                } else {
+                    t.panel_border
+                })
+                .border_layout()
+                .child(icon(section_icon(idx), 14.0).color(if active {
+                    t.accent_text
                 } else {
                     t.text_secondary
-                }),
-            )
-            .child(
-                text(section.label)
-                    .font(theme::NAV_LABEL)
-                    .color(if active { t.text } else { t.text_secondary })
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            ),
-    )
-    .pt(if section.new_group { 10.0 } else { 0.0 })
+                })),
+        )
+        .child(
+            text(section.label)
+                .font(theme::NAV_LABEL)
+                .color(if active { t.accent_text } else { t.text_secondary })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    if active {
+        row_el = row_el.child(
+            el().key(format!("settings-nav-indicator-{idx}"))
+                .absolute(0.0, 11.0)
+                .size(2.0, 14.0)
+                .radius(1.0)
+                .fill(t.accent_indicator),
+        );
+    }
+    interactive(row_el).pt(if section.new_group { 10.0 } else { 0.0 })
 }
 
 fn settings_section_body(
@@ -762,6 +810,9 @@ fn settings_section_body(
         7 => shortcuts_card(t),
         8 => data_card(s, t),
         9 => personalization_card(s, t),
+        10 => protection_card(s, t),
+        11 => experimental_card(s, t),
+        12 => developer_card(s, adapter, t),
         _ => protection_card(s, t),
     };
     col()
@@ -840,8 +891,8 @@ pub fn settings_page(
 
     let summary = format!(
         "{} · {}",
-        style_label(s.theme_style),
-        appearance_label(s.appearance)
+        s.theme_style.label(),
+        s.appearance.label()
     );
     let (title, subtitle) = match active {
         Some(idx) => {
@@ -874,10 +925,24 @@ pub fn settings_page(
                 ),
         )
         .child(
-            text(summary)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .truncate(),
+            row()
+                .h(28.0)
+                .px(10.0)
+                .gap(6.0)
+                .radius(14.0)
+                .shrink()
+                .center_y()
+                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.2))
+                .fill(t.panel.alpha(0.72))
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(t.accent_indicator))
+                .child(
+                    text(summary)
+                        .font(theme::CAPTION)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
         );
     let scroll = col()
         .key("settings-scroll")
@@ -903,7 +968,11 @@ pub fn settings_page(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(t.canvas)
+        .fill(if s.experimental_aurora {
+            Color::TRANSPARENT
+        } else {
+            t.canvas
+        })
         .px(28.0)
         .pt(18.0)
         .pb(18.0)
@@ -921,9 +990,12 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .py(4.0)
         .gap(0.0)
         .radius(12.0)
-        .fill(t.panel)
+        .continuous_corners()
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.15))
+        .fill(t.panel.alpha(0.88))
         .border(1.0, t.panel_border)
         .border_layout()
+        .shadow(3.0, 10.0, theme::shadow(t))
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
@@ -1036,12 +1108,14 @@ fn pill(
         .px(12.0)
         .gap(6.0)
         .radius(crate::ui::CONTROL_RADIUS)
+        .continuous_corners()
         .center_y()
         .fill(t.control)
-        .border(1.0, t.panel_border)
-        .border_layout();
+        .border(1.0, t.control_border)
+        .border_layout()
+        .shadow(1.0, 4.0, theme::shadow(t).alpha(0.35));
     let mut button = if enabled {
-        interactive(
+        crate::rune_fx::plastic(interactive(
             base.focusable(true)
             .press_on_return()
                 .focus_ring(2.0, 2.0, t.focus)
@@ -1054,7 +1128,7 @@ fn pill(
                 })
                 .press_fill(t.control_strong)
                 .on_press(on_press),
-        )
+        ))
     } else {
         let mut base = base.disabled(true);
         if let Some(reason) = disabled_help {
@@ -1071,49 +1145,86 @@ fn pill(
 
 fn mini_theme_panel(dark: bool, style: ThemeStyle) -> El {
     let p = theme::tokens(dark, style);
+    let sidebar_line = || el().h(2.0).w_full().radius(1.0).fill(p.text_secondary);
+    let dot = || el().size(5.0, 5.0).radius(2.5).fill(p.accent);
+    let short_line = || el().h(2.0).w(7.0).radius(1.0).fill(p.text_secondary);
     col()
         .grow(1.0)
         .min_w(0.0)
-        .h(44.0)
-        .padding(3.0)
-        .radius(10.0)
+        .h(46.0)
+        .radius(9.0)
         .fill(p.canvas)
         .border(1.0, p.panel_border)
         .border_layout()
         .child(
-            col()
+            row()
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .padding(5.0)
-                .gap(4.0)
-                .justify_center()
-                .radius(6.0)
-                .fill(p.panel)
-                .border(1.0, p.panel_border)
-                .border_layout()
+                .h_full()
+                .min_w(0.0)
+                .padding(3.0)
+                .gap(3.0)
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(4.0)
-                        .child(el().size(7.0, 7.0).radius(3.5).fill(p.accent))
-                        .child(el().h(3.0).grow(1.0).radius(1.5).fill(p.control_strong)),
+                    col()
+                        .w(12.0)
+                        .h_full()
+                        .px(1.0)
+                        .py(2.0)
+                        .gap(3.0)
+                        .child(row().w_full().justify_center().child(dot()))
+                        .child(sidebar_line())
+                        .child(row().w_full().justify_center().child(short_line())),
                 )
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(4.0)
-                        .child(el().h(3.0).grow(1.0).radius(1.5).fill(p.control_strong))
-                        .child(el().h(8.0).w(18.0).radius(4.0).fill(p.accent)),
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .padding(4.0)
+                        .gap(3.0)
+                        .justify_center()
+                        .radius(6.0)
+                        .linear_gradient(2.2, [(0.0, p.hero_from), (1.0, p.panel)])
+                        .border(1.0, p.panel_border)
+                        .border_layout()
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(3.0)
+                                .child(el().h(3.0).w(3.0).radius(1.5).fill(p.accent))
+                                .child(el().h(2.5).grow(1.0).radius(1.25).fill(p.text_secondary)),
+                        )
+                        .child(el().h(2.5).w_full().radius(1.25).fill(p.control_strong))
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(3.0)
+                                .child(
+                                    el().h(5.0)
+                                        .w(13.0)
+                                        .radius(2.5)
+                                        .fill(p.accent_soft)
+                                        .border(1.0, p.accent_border)
+                                        .border_layout(),
+                                )
+                                .child(el().h(2.5).grow(1.0).min_w(0.0).radius(1.25).fill(p.control_strong))
+                                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent)),
+                        ),
                 ),
         )
 }
 
-fn segmented_track(key: &'static str, children: Vec<El>, t: &Tokens) -> El {
+fn segmented_track(
+    key: &'static str,
+    label: &'static str,
+    children: Vec<El>,
+    t: &Tokens,
+) -> El {
     let mut track = row()
         .key(key)
+        .role("radiogroup")
+        .label(label)
         .h(34.0)
         .shrink()
         .padding(3.0)
@@ -1156,10 +1267,16 @@ fn segment_button(
         .min_w(0.0)
         .gap(5.0)
         .radius(9.0)
+        .continuous_corners()
         .center()
         .fill(if selected { t.accent_soft } else { t.control })
-        .border(1.0, t.panel_border)
+        .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout()
+        .shadow(1.0, 4.0, if selected {
+            t.accent.alpha(if t.canvas.luminance() < 0.5 { 0.20 } else { 0.12 })
+        } else {
+            theme::shadow(t).alpha(0.30)
+        })
         .hover(t.hover)
         .press(t.press)
         .hover_fill(if selected {
@@ -1185,7 +1302,6 @@ fn segment_button(
 
 fn theme_swatch(
     key: &'static str,
-    label: &'static str,
     style: ThemeStyle,
     selected: bool,
     t: &Tokens,
@@ -1197,7 +1313,7 @@ fn theme_swatch(
             .center()
             .shrink()
             .fill(t.accent_soft)
-            .border(1.0, t.accent)
+            .border(1.0, t.accent_border)
             .border_layout()
             .child(icon(&CHECK_ICON, 11.0).color(t.accent_text))
     } else {
@@ -1208,36 +1324,43 @@ fn theme_swatch(
             .border(1.0, t.panel_border)
             .border_layout()
     };
-
-    let help = match style {
-        ThemeStyle::Mono => "Oscuro y blanco",
-        ThemeStyle::Color => "Ultramar",
-        ThemeStyle::Emerald => "Verde esmeralda",
-        ThemeStyle::Sunset => "Coral y ámbar",
-        ThemeStyle::Violet => "Violeta",
-    };
+    let label = style.label();
 
     col()
         .key(key)
         .role("radio")
         .label(format!("Tema {label}"))
-        .help(help)
+        .help(style.description())
         .checked(selected)
         .focusable(true)
         .press_on_return()
         .focus_ring(2.0, 2.0, t.focus)
         .grow(1.0)
-        .min_w(112.0)
+        .min_w(118.0)
         .gap(7.0)
         .padding(8.0)
         .radius(12.0)
-        .fill(if selected { t.accent_soft } else { t.panel })
-        .border(1.0, t.panel_border)
+        .continuous_corners()
+        .fill(if selected { t.accent_soft } else { t.panel.alpha(0.86) })
+        .border(1.0, if selected { t.accent_border } else { t.panel_border })
         .border_layout()
+        .shadow(
+            if selected { 5.0 } else { 2.0 },
+            if selected { 16.0 } else { 8.0 },
+            if selected {
+                if t.canvas.luminance() < 0.5 {
+                    t.accent.alpha(0.34)
+                } else {
+                    t.accent.alpha(0.22)
+                }
+            } else {
+                theme::shadow(t).alpha(0.55)
+            },
+        )
         .hover(t.hover)
         .press(t.press)
-        .hover_fill(t.control_strong)
-        .press_fill(t.control_strong)
+        .hover_fill(if selected { t.accent_wash } else { t.control_strong })
+        .press_fill(if selected { t.accent_wash } else { t.control_strong })
         .on_press(on_press)
         .child(
             row()
@@ -1257,13 +1380,253 @@ fn theme_swatch(
                 .child(
                     text(label)
                         .font(theme::CARD_TITLE)
-                        .color(t.text)
+                        .color(if selected { t.accent_text } else { t.text })
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate(),
                 )
                 .child(mark),
         )
+}
+
+/// Live preview of the current theme: an animated Rune aurora field under a
+/// panel veil, with real token-coloured sample controls. Purely visual.
+fn theme_preview(s: &State, t: &Tokens) -> El {
+    let animated = !s.reduce_motion;
+    let boost = if s.experimental_wow { 1.28 } else { 1.0 };
+    let aurora = if s.experimental_aurora {
+        rune_fx::aurora(
+            AuroraSpec::new(
+                [
+                    t.hero_from,
+                    t.panel,
+                    rune_fx::aurora_hue(t, s.theme_style),
+                    t.canvas,
+                ],
+                0.92 * boost,
+                animated,
+            )
+            .speed(if s.experimental_wow { 0.34 } else { 0.22 })
+            .seed(2.1),
+        )
+    } else {
+        el().inert().fill(t.hero_from).linear_gradient(
+            1.5,
+            [(0.0, t.hero_from), (0.6, t.panel), (1.0, t.canvas)],
+        )
+    }
+    .key("theme-preview-aurora")
+    .absolute(0.0, 0.0)
+    .w_full()
+    .h_full();
+
+    let veil = el()
+        .key("theme-preview-veil")
+        .inert()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .linear_gradient(
+            1.35,
+            [
+                (0.0, t.panel.alpha(0.95)),
+                (0.46, t.panel.alpha(0.86)),
+                (0.72, t.panel.alpha(0.28)),
+                (1.0, t.panel.alpha(0.02)),
+            ],
+        );
+
+    let mode = if t.canvas.luminance() < 0.5 {
+        "Oscuro"
+    } else {
+        "Claro"
+    };
+
+    let sample_button = rune_fx::plastic(
+        row()
+        .h(34.0)
+        .px(14.0)
+        .radius(10.0)
+        .center_y()
+        .justify_center()
+        .fill(t.accent)
+        .border(1.0, t.accent_border)
+        .border_layout()
+        .child(text("Explorar").font(theme::TAB_LABEL).color(t.on_accent)),
+    );
+    let sample_button = if s.experimental_metal {
+        rune_fx::metal_frame(sample_button, 10.0, false, t, animated)
+    } else {
+        sample_button
+    };
+
+    let sample_pill = row()
+        .h(30.0)
+        .px(12.0)
+        .radius(15.0)
+        .center_y()
+        .justify_center()
+        .fill(t.accent_soft)
+        .border(1.0, t.accent_border)
+        .border_layout()
+        .child(
+            text("Cerca de ti")
+                .font(theme::TAB_LABEL)
+                .color(t.accent_text),
+        );
+
+    let sample_field = row()
+        .h(34.0)
+        .px(10.0)
+        .radius(10.0)
+        .center_y()
+        .gap(6.0)
+        .fill(t.panel)
+        .border(1.0, t.control_border)
+        .border_layout()
+        .child(icon(&SEARCH_ICON, 13.0).color(t.text_secondary))
+        .child(
+            text("Buscar en tu barrio")
+                .font(theme::TAB_LABEL)
+                .color(t.text_secondary),
+        );
+
+    let sample_status = row()
+        .h(24.0)
+        .px(9.0)
+        .radius(12.0)
+        .center_y()
+        .gap(5.0)
+        .fill(t.success_soft)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.success))
+        .child(text("Listo").font(theme::CHIP_SUB).color(t.success));
+
+    let curve_path = Path::new()
+        .move_to([0.0, 60.0])
+        .cubic_to([48.0, 22.0], [86.0, 60.0], [128.0, 34.0])
+        .cubic_to([170.0, 8.0], [208.0, 52.0], [252.0, 28.0])
+        .cubic_to([292.0, 6.0], [330.0, 40.0], [372.0, 20.0]);
+    let curve = canvas(
+        Shape::new()
+            .stroke_path(&curve_path, 2.0, LineCap::Round, t.accent_text.alpha(0.55)),
+    )
+    .key("theme-preview-curve")
+    .inert()
+    .pin(Some(6.0), Some(12.0), None, None)
+    .size(286.0, 58.0);
+
+    let glass_mark = if s.experimental_metal {
+        rune_fx::brand_orb(26.0, t, s.theme_style, animated)
+    } else {
+        el().size(26.0, 26.0)
+            .radius(13.0)
+            .fill(t.accent_soft)
+            .border(1.0, t.accent_border)
+            .border_layout()
+            .center()
+            .child(el().size(7.0, 7.0).radius(3.5).fill(t.accent_indicator))
+    };
+    let glass_card = row()
+        .key("theme-preview-glass")
+        .inert()
+        .pin(None, Some(12.0), Some(12.0), None)
+        .w(188.0)
+        .h(58.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(12.0)
+        .continuous_corners()
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.4).contrast(1.02))
+        .fill(if s.experimental_glass {
+            t.panel.alpha(0.70)
+        } else {
+            t.panel
+        })
+        .border(1.0, t.control_border)
+        .border_layout()
+        .shadow(4.0, 12.0, theme::shadow(t))
+        .child(glass_mark)
+        .child(
+            col()
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text("Cristal Rune").font(theme::CHIP_TITLE).color(t.text))
+                .child(
+                    text("Fondo desenfocado")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
+        );
+
+    let headline = text("Tu barrio, a tu manera")
+        .font(theme::PANEL_TITLE)
+        .color(t.text);
+    let headline = if s.experimental_wow {
+        rune_fx::holo_text(headline, t, animated, 0.8)
+    } else {
+        headline
+    };
+    let preview = col()
+        .key("theme-preview")
+        .inert()
+        .w_full()
+        .min_w(0.0)
+        .h(142.0)
+        .radius(14.0)
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .continuous_corners()
+        .clip_rounded(14.0)
+        .child(aurora)
+        .child(veil)
+        .child(curve)
+        .child(glass_card)
+        .child(
+            col()
+                .key("theme-preview-content")
+                .w_full()
+                .h_full()
+                .padding(16.0)
+                .gap(6.0)
+                .justify_center()
+                .child(
+                    row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text("Vista previa")
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary),
+                        )
+                        .child(el().size(5.0, 5.0).radius(2.5).fill(t.accent_indicator))
+                        .child(
+                            text(format!("{} · {}", s.theme_style.label(), mode))
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary),
+                        ),
+                )
+                .child(headline)
+                .child(
+                    row()
+                        .pt(4.0)
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(sample_button)
+                        .child(sample_pill)
+                        .child(sample_status),
+                )
+                .child(row().pt(2.0).child(sample_field)),
+        );
+    let preview = if s.experimental_metal {
+        rune_fx::metal_frame(preview, 14.0, true, t, animated)
+    } else {
+        preview
+    };
+    preview.shadow(8.0, 20.0, theme::shadow(t))
 }
 
 fn map_layer_key(layer: MapLayer) -> &'static str {
@@ -1314,7 +1677,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let layer_control = segmented_track("map-layer-pills", layer_pills, t).w(440.0);
+    let layer_control = segmented_track("map-layer-pills", "Estilo del mapa", layer_pills, t).w(440.0);
 
     let detail_pills = MapDetail::ALL
         .iter()
@@ -1341,10 +1704,11 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let detail_control = segmented_track("map-detail-pills", detail_pills, t).w(330.0);
+    let detail_control = segmented_track("map-detail-pills", "Vista del mapa", detail_pills, t).w(330.0);
 
     let follow_control = segmented_track(
         "map-follow-pills",
+        "Seguimiento",
         vec![
             segment_button(
                 "settings-map-follow-live",
@@ -1401,7 +1765,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
             )
         })
         .collect();
-    let sync_control = segmented_track("map-sync-pills", sync_pills, t).w(440.0);
+    let sync_control = segmented_track("map-sync-pills", "Actualizar posiciones", sync_pills, t).w(440.0);
 
     let advanced = pill(
         "settings-map-advanced",
@@ -1528,8 +1892,8 @@ fn theme_card(s: &State, t: &Tokens) -> El {
         None,
         t,
         |state: &mut State, tx: &mut rune::Tx| {
-            state.theme_style = ThemeStyle::Mono;
-            state.appearance = Appearance::System;
+            state.set_theme_style(ThemeStyle::Mono);
+            state.set_appearance(Appearance::System);
             state.reduce_motion = false;
             toasts::push(
                 state,
@@ -1542,6 +1906,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
 
     let appearance = segmented_track(
         "appearance-pills",
+        "Apariencia",
         vec![
             segment_button(
                 "appearance-system",
@@ -1580,6 +1945,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
 
     let motion = segmented_track(
         "settings-motion-pills",
+        "Movimiento",
         vec![
             segment_button(
                 "settings-motion-system",
@@ -1606,51 +1972,29 @@ fn theme_card(s: &State, t: &Tokens) -> El {
     )
     .w(220.0);
 
-    let swatches = row()
+    let mut swatches = row()
         .key("theme-style-pills")
+        .role("radiogroup")
+        .label("Estilo de tema")
         .w_full()
         .flex_wrap()
-        .gap(8.0)
-        .child(theme_swatch(
-            "theme-mono",
-            "Monocromo",
-            ThemeStyle::Mono,
-            s.theme_style == ThemeStyle::Mono,
+        .gap(8.0);
+    for style in ThemeStyle::ALL {
+        let key = match style {
+            ThemeStyle::Mono => "theme-mono",
+            ThemeStyle::Color => "theme-color",
+            ThemeStyle::Emerald => "theme-emerald",
+            ThemeStyle::Sunset => "theme-sunset",
+            ThemeStyle::Violet => "theme-violet",
+        };
+        swatches = swatches.child(theme_swatch(
+            key,
+            style,
+            s.theme_style == style,
             t,
-            |state: &mut State| state.set_theme_style(ThemeStyle::Mono),
-        ))
-        .child(theme_swatch(
-            "theme-color",
-            "Ultramar",
-            ThemeStyle::Color,
-            s.theme_style == ThemeStyle::Color,
-            t,
-            |state: &mut State| state.set_theme_style(ThemeStyle::Color),
-        ))
-        .child(theme_swatch(
-            "theme-emerald",
-            "Esmeralda",
-            ThemeStyle::Emerald,
-            s.theme_style == ThemeStyle::Emerald,
-            t,
-            |state: &mut State| state.set_theme_style(ThemeStyle::Emerald),
-        ))
-        .child(theme_swatch(
-            "theme-sunset",
-            "Atardecer",
-            ThemeStyle::Sunset,
-            s.theme_style == ThemeStyle::Sunset,
-            t,
-            |state: &mut State| state.set_theme_style(ThemeStyle::Sunset),
-        ))
-        .child(theme_swatch(
-            "theme-violet",
-            "Violeta",
-            ThemeStyle::Violet,
-            s.theme_style == ThemeStyle::Violet,
-            t,
-            |state: &mut State| state.set_theme_style(ThemeStyle::Violet),
+            move |state: &mut State| state.set_theme_style(style),
         ));
+    }
 
     let font_button = interactive(
         row()
@@ -1669,6 +2013,8 @@ fn theme_card(s: &State, t: &Tokens) -> El {
             .justify_end()
             .radius(8.0)
             .fill(t.panel)
+            .border(1.0, t.control_border)
+            .border_layout()
             .hover(t.hover)
             .press(t.press)
             .hover_fill(t.control_strong)
@@ -1723,7 +2069,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
             "theme-style-row",
             "Estilo",
             "Paleta de colores de la aplicación.",
-            swatches,
+            col().w_full().gap(12.0).child(swatches).child(theme_preview(s, t)),
             t,
         ));
     if !default_theme {
@@ -1911,6 +2257,486 @@ fn security_card(s: &State, t: &Tokens) -> El {
         action,
         t,
     ))
+}
+
+/// Miniature "Rune Lab" previews of each experimental layer, rendered with the
+/// real shaders/blur so the toggles show what they change.
+fn experimental_gallery(s: &State, t: &Tokens) -> El {
+    let mut row_el = row()
+        .key("settings-exp-gallery")
+        .w_full()
+        .gap(8.0)
+        .pb(12.0);
+    let tiles: [(&'static str, &'static str, &'static str, bool, u8); 4] = [
+        (
+            "settings-exp-preview-aurora",
+            "Aurora",
+            "Campo de luz",
+            s.experimental_aurora,
+            0,
+        ),
+        (
+            "settings-exp-preview-glass",
+            "Cristal",
+            "Desenfoque real",
+            s.experimental_glass,
+            1,
+        ),
+        (
+            "settings-exp-preview-metal",
+            "Metal",
+            "Orbe líquido",
+            s.experimental_metal,
+            2,
+        ),
+        (
+            "settings-exp-preview-wow",
+            "Wow",
+            "Cromo vivo",
+            s.experimental_wow,
+            3,
+        ),
+    ];
+    for (key, title, subtitle, active, kind) in tiles {
+        let background = match kind {
+            0 => {
+                if active {
+                    rune_fx::aurora(
+                        AuroraSpec::new([t.canvas, t.hero_from, t.accent, t.panel_alt], 0.96, false)
+                            .speed(0.0)
+                            .seed(1.2),
+                    )
+                    .inert()
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                } else {
+                    el().inert()
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h_full()
+                        .linear_gradient(1.6, [(0.0, t.canvas), (1.0, t.panel_alt)])
+                }
+            }
+            1 => {
+                el()
+                    .inert()
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .linear_gradient(
+                        2.1,
+                        [
+                            (0.0, t.hero_from),
+                            (0.48, t.accent.alpha(0.65)),
+                            (1.0, t.canvas),
+                        ],
+                    )
+                    .child(
+                        el().inert()
+                            .absolute(18.0, 12.0)
+                            .size(34.0, 34.0)
+                            .radius(17.0)
+                            .fill(t.accent_text.alpha(0.45)),
+                    )
+                    .child(
+                        el().inert()
+                            .absolute(66.0, 24.0)
+                            .size(26.0, 26.0)
+                            .radius(13.0)
+                            .fill(t.accent.alpha(0.55)),
+                    )
+                    .child(
+                        row()
+                            .inert()
+                            .absolute(14.0, 26.0)
+                            .w(88.0)
+                            .h(34.0)
+                            .radius(11.0)
+                            .center_y()
+                            .justify_center()
+                            .gap(5.0)
+                            .backdrop_blur(if active {
+                                rune::BackdropBlur::new(12.0).saturate(1.4).contrast(1.03)
+                            } else {
+                                rune::BackdropBlur::new(0.0)
+                            })
+                            .fill(if active {
+                                t.panel.alpha(0.56)
+                            } else {
+                                t.panel.alpha(0.94)
+                            })
+                            .border(1.0, t.control_border.alpha(0.75))
+                            .border_layout()
+                            .child(el().size(5.0, 5.0).radius(2.5).fill(t.accent_indicator))
+                            .child(
+                                text("Cristal Rune")
+                                    .font(theme::CHIP_SUB)
+                                    .color(t.text),
+                            ),
+                    )
+            }
+            2 => {
+                let mark = if active {
+                    crate::rune_fx::brand_orb(38.0, t, s.theme_style, false)
+                } else {
+                    el().size(38.0, 38.0)
+                        .radius(19.0)
+                        .fill(t.control_strong)
+                        .child(icon(&LAYERS_ICON, 18.0).color(t.text_secondary))
+                };
+                el()
+                    .inert()
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .linear_gradient(
+                        2.3,
+                        [(0.0, t.panel_alt), (0.6, t.hero_from), (1.0, t.canvas)],
+                    )
+                    .child(
+                        el().inert()
+                            .absolute(0.0, 0.0)
+                            .w_full()
+                            .h_full()
+                            .center()
+                            .pb(20.0)
+                            .child(mark),
+                    )
+            }
+            _ => {
+                let lettering = text("LUMON")
+                    .font(TextStyle::new(24.0, 800.0).lh(28.0).tracking(-0.4))
+                    .color(if active { t.text } else { t.text_secondary });
+                let lettering = if active {
+                    rune_fx::holo_text(lettering, t, false, 0.85)
+                } else {
+                    lettering
+                };
+                el()
+                    .inert()
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .linear_gradient(
+                        2.0,
+                        [
+                            (0.0, t.hero_from),
+                            (0.55, t.panel),
+                            (1.0, t.canvas),
+                        ],
+                    )
+                    .child(
+                        el().inert()
+                            .absolute(0.0, 0.0)
+                            .w_full()
+                            .h(78.0)
+                            .center()
+                            .child(lettering),
+                    )
+            }
+        };
+        let overlay = col()
+            .inert()
+            .w_full()
+            .h_full()
+            .justify_end()
+            .padding(9.0)
+            .gap(1.0)
+            .linear_gradient(
+                1.57,
+                [
+                    (0.0, t.panel.alpha(0.0)),
+                    (0.45, t.panel.alpha(0.0)),
+                    (1.0, t.panel.alpha(0.88)),
+                ],
+            )
+            .child(
+                row()
+                    .center_y()
+                    .gap(5.0)
+                    .child(
+                        el().size(5.0, 5.0)
+                            .radius(2.5)
+                            .fill(if active {
+                                t.accent_indicator
+                            } else {
+                                t.text_secondary.alpha(0.6)
+                            }),
+                    )
+                    .child(text(title).font(theme::CHIP_TITLE).color(t.text)),
+            )
+            .child(
+                text(subtitle)
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary)
+                    .truncate(),
+            );
+        let status = row()
+            .inert()
+            .pin(Some(7.0), Some(7.0), None, None)
+            .h(18.0)
+            .px(6.0)
+            .radius(9.0)
+            .center_y()
+            .gap(4.0)
+            .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
+            .fill(t.panel.alpha(0.72))
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(
+                el().size(4.0, 4.0)
+                    .radius(2.0)
+                    .fill(if active { t.success } else { t.text_secondary }),
+            )
+            .child(
+                text(if active { "Activa" } else { "Apagada" })
+                    .font(theme::CHIP_SUB)
+                    .color(if active { t.text } else { t.text_secondary }),
+            );
+        let tile = col()
+            .key(key)
+            .grow(1.0)
+            .min_w(112.0)
+            .h(110.0)
+            .radius(14.0)
+            .continuous_corners()
+            .clip_rounded(14.0)
+            .fill(t.canvas)
+            .border(1.0, if active {
+                t.accent_border.alpha(0.8)
+            } else {
+                t.panel_border
+            })
+            .border_layout()
+            .shadow(2.0, 8.0, theme::shadow(t))
+            .child(background)
+            .child(overlay)
+            .child(status);
+        row_el = row_el.child(tile);
+    }
+    row_el
+}
+
+fn experimental_card(s: &State, t: &Tokens) -> El {
+    let toggle = |key, label: &'static str, checked: bool, on_press: fn(&mut State)| {
+        crate::merchant_ui::toggle_switch(key, label, checked, false, t, on_press)
+    };
+    let defaults = s.experimental_aurora
+        && s.experimental_glass
+        && s.experimental_metal
+        && s.experimental_wow;
+    let reset = pill(
+        "settings-exp-reset",
+        "Restablecer",
+        "Restablecer exploraciones visuales",
+        Some(&REPEAT_ICON),
+        t.text_secondary,
+        false,
+        !defaults,
+        Some("Las exploraciones ya están por defecto"),
+        t,
+        |state: &mut State, tx: &mut rune::Tx| {
+            state.experimental_aurora = true;
+            state.experimental_glass = true;
+            state.experimental_metal = true;
+            state.experimental_wow = true;
+            toasts::push(
+                state,
+                tx,
+                "Exploraciones restablecidas",
+                toasts::ToastKind::Info,
+            );
+        },
+    );
+    card("settings-experimental-card", t)
+        .child(experimental_gallery(s, t))
+        .child(hairline("settings-exp-gallery-divider", t))
+        .child(setting_row(
+            "settings-exp-aurora-row",
+            "Campo aurora Rune",
+            "Auroras del tema en portada, inicio, hero y vista previa.",
+            toggle(
+                "settings-exp-aurora",
+                "Campo aurora Rune",
+                s.experimental_aurora,
+                |state: &mut State| state.experimental_aurora = !state.experimental_aurora,
+            ),
+            t,
+        ))
+        .child(hairline("settings-exp-divider-1", t))
+        .child(setting_row(
+            "settings-exp-glass-row",
+            "Cristal y desenfoque",
+            "Cristal esmerilado en portada, vista previa y superposiciones.",
+            toggle(
+                "settings-exp-glass",
+                "Cristal y desenfoque",
+                s.experimental_glass,
+                |state: &mut State| state.experimental_glass = !state.experimental_glass,
+            ),
+            t,
+        ))
+        .child(hairline("settings-exp-divider-2", t))
+        .child(setting_row(
+            "settings-exp-metal-row",
+            "Metales líquidos",
+            "Sellos y marcos líquidos animados en acciones principales.",
+            toggle(
+                "settings-exp-metal",
+                "Metales líquidos",
+                s.experimental_metal,
+                |state: &mut State| state.experimental_metal = !state.experimental_metal,
+            ),
+            t,
+        ))
+        .child(hairline("settings-exp-divider-3", t))
+        .child(setting_row(
+            "settings-exp-wow-row",
+            "Intensidad cinematográfica",
+            "Más drama y movimiento en auroras, orbes y acentos Rune.",
+            toggle(
+                "settings-exp-wow",
+                "Intensidad cinematográfica",
+                s.experimental_wow,
+                |state: &mut State| state.experimental_wow = !state.experimental_wow,
+            ),
+            t,
+        ))
+        .child(hairline("settings-exp-divider-4", t))
+        .child(setting_row(
+            "settings-exp-reset-row",
+            "Valores de exploración",
+            "Vuelve a aurora, cristal, metal e intensidad cinematográfica activos.",
+            reset,
+            t,
+        ))
+}
+
+fn developer_card(
+    s: &State,
+    adapter: Option<&rune::AdapterInfo>,
+    t: &Tokens,
+) -> El {
+    let layers = {
+        let mut items: Vec<&str> = Vec::new();
+        if s.experimental_aurora {
+            items.push("Aurora");
+        }
+        if s.experimental_glass {
+            items.push("Cristal");
+        }
+        if s.experimental_metal {
+            items.push("Metal");
+        }
+        if s.experimental_wow {
+            items.push("Wow");
+        }
+        if items.is_empty() {
+            "Clásico".to_string()
+        } else {
+            items.join(" · ")
+        }
+    };
+    let swatch = |name: &'static str, swatch_color: Color| {
+        row()
+            .h(28.0)
+            .px(7.0)
+            .gap(6.0)
+            .radius(9.0)
+            .center_y()
+            .fill(t.control)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .child(
+                el().size(14.0, 14.0)
+                    .radius(4.0)
+                    .fill(swatch_color)
+                    .border(1.0, t.control_border)
+                    .border_layout(),
+            )
+            .child(
+                text(name)
+                    .font(theme::CHIP_SUB)
+                    .color(t.text_secondary),
+            )
+    };
+    let tokens = col()
+        .key("settings-dev-tokens")
+        .w_full()
+        .py(12.0)
+        .gap(8.0)
+        .child(text("Tokens del tema").font(theme::CARD_TITLE).color(t.text))
+        .child(
+            text("Muestras en vivo de la paleta resuelta.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(6.0)
+                .child(swatch("Lienzo", t.canvas))
+                .child(swatch("Panel", t.panel))
+                .child(swatch("Acento", t.accent))
+                .child(swatch("Texto", t.text))
+                .child(swatch("Éxito", t.success))
+                .child(swatch("Alerta", t.warning))
+                .child(swatch("Peligro", t.danger)),
+        );
+    card("settings-developer-card", t)
+        .child(setting_row(
+            "settings-dev-hud-row",
+            "HUD de desarrollo",
+            "Superposición flotante con tema, motor, capas Rune y p95 de cuadro.",
+            crate::merchant_ui::toggle_switch(
+                "settings-dev-hud",
+                "HUD de desarrollo",
+                s.developer_hud,
+                false,
+                t,
+                |state: &mut State| state.developer_hud = !state.developer_hud,
+            ),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-1", t))
+        .child(setting_row(
+            "settings-dev-version-row",
+            "Versión",
+            "Versión de LUMON Desktop en ejecución.",
+            setting_value(format!("v{}", crate::updater::current_version()), t),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-2", t))
+        .child(setting_row(
+            "settings-dev-engine-row",
+            "Motor gráfico",
+            "Renderizado activo para esta sesión.",
+            setting_value(renderer_status_label(adapter), t),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-3", t))
+        .child(setting_row(
+            "settings-dev-theme-row",
+            "Tema y apariencia",
+            "Paleta y modo resueltos actualmente.",
+            setting_value(
+                format!("{} · {}", s.theme_style.label(), s.appearance.label()),
+                t,
+            ),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-4", t))
+        .child(setting_row(
+            "settings-dev-layers-row",
+            "Capas Rune",
+            "Exploraciones visuales activas.",
+            setting_value(layers, t),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-5", t))
+        .child(tokens)
 }
 
 fn protection_card(s: &State, t: &Tokens) -> El {
@@ -2196,17 +3022,21 @@ fn session_card(s: &State, t: &Tokens) -> El {
 }
 
 fn keycap(label: &'static str, t: &Tokens) -> El {
-    row()
-        .key(format!("keycap-{label}"))
-        .h(24.0)
-        .min_w(24.0)
-        .px(7.0)
-        .radius(7.0)
-        .center()
-        .fill(t.control_strong)
-        .border_sides([1.0, 1.0, 2.0, 1.0], t.panel_border)
-        .border_layout()
-        .child(text(label).font(theme::CHIP_SUB).color(t.text))
+    crate::rune_fx::plastic(
+        row()
+            .key(format!("keycap-{label}"))
+            .h(24.0)
+            .min_w(24.0)
+            .px(7.0)
+            .radius(7.0)
+            .center()
+            .continuous_corners()
+            .linear_gradient(1.57, [(0.0, t.panel_alt), (0.55, t.control), (1.0, t.control_strong)])
+            .border_sides([1.0, 1.0, 2.0, 1.0], t.panel_border)
+            .border_layout()
+            .shadow(2.0, 5.0, theme::shadow(t))
+            .child(text(label).font(theme::CHIP_SUB).color(t.text)),
+    )
 }
 
 fn shortcut_row(
@@ -2294,6 +3124,7 @@ fn renderer_card(s: &State, adapter: Option<&rune::AdapterInfo>, t: &Tokens) -> 
     let runtime = renderer_status_label(adapter);
     let mode = segmented_track(
         "settings-renderer-pills",
+        "Renderizado",
         vec![
             segment_button(
                 "settings-render-auto",

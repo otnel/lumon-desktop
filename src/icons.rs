@@ -81,6 +81,10 @@ stroke_icon!(ARROW_UP_DOWN_ICON, "lumon-arrow-up-down",
     r#"<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>"#);
 stroke_icon!(SLIDERS_ICON, "lumon-sliders",
     r#"<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>"#);
+stroke_icon!(FLASK_ICON, "lumon-flask",
+    r#"<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/>"#);
+stroke_icon!(TERMINAL_ICON, "lumon-terminal",
+    r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#);
 stroke_icon!(BANKNOTE_ICON, "lumon-banknote",
     r#"<rect width="20" height="12" x="2" y="6" rx="2"/><path d="M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/><path d="M6 12h.01"/><path d="M18 12h.01"/>"#);
 stroke_icon!(CREDIT_CARD_ICON, "lumon-credit-card",

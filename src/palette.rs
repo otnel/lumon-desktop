@@ -24,12 +24,12 @@ use crate::catalog;
 use crate::home;
 use crate::icons::{
     ACTIVITY_ICON, ARROW_RIGHT_ICON, BAG_ICON, CHEVRON_LEFT_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON,
-    COMMAND_ICON, COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MOON_ICON,
-    ORDERS_ICON, PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON, SUN_ICON,
-    TAG_ICON, USER_ICON, X_ICON,
+    COMMAND_ICON, COMPASS_ICON, HEART_ICON, HOME_ICON, INFO_ICON, MAP_PIN_ICON, MONITOR_ICON,
+    MOON_ICON, ORDERS_ICON, PALETTE_ICON, PRODUCTS_ICON, SEARCH_ICON, SETTINGS_ICON, STORE_ICON,
+    SUN_ICON, TAG_ICON, USER_ICON, X_ICON,
 };
 use crate::shop::Flow;
-use crate::theme::{self, Appearance, Tokens};
+use crate::theme::{self, Appearance, ThemeStyle, Tokens};
 use crate::view::interactive;
 use crate::{Role, State};
 
@@ -104,15 +104,6 @@ fn keyword_score(label: &str, keywords: &[&str], query: &str) -> Option<u8> {
     best
 }
 
-/// Human label for the current appearance axis in the deck caption.
-fn appearance_label(a: Appearance) -> &'static str {
-    match a {
-        Appearance::System => "Sistema",
-        Appearance::Light => "Clara",
-        Appearance::Dark => "Oscura",
-    }
-}
-
 /// Titlebar capsule that opens the command deck.
 pub fn command_button(_s: &State, t: &Tokens) -> El {
     interactive(
@@ -127,29 +118,49 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .focus_ring(1.5, 1.0, t.focus)
             .no_window_drag()
             .h(32.0)
-            .px(10.0)
-            .radius(10.0)
+            .pl(5.0)
+            .pr(6.0)
+            .radius(16.0)
+            .continuous_corners()
             .gap(6.0)
             .center_y()
-            .fill(t.control)
-            .border(1.0, t.panel_border)
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.01))
+            .fill(t.control.alpha(0.74))
+            .border(1.0, t.control_border.alpha(0.65))
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .press(t.press)
             .on_press(|state: &mut State| state.command_open = true)
-            .child(icon(&COMMAND_ICON, 15.0).color(t.accent_text))
+            .child(
+                el().size(24.0, 24.0)
+                    .radius(8.0)
+                    .shrink()
+                    .center()
+                    .fill(t.accent_soft)
+                    .border(1.0, t.accent_border.alpha(0.45))
+                    .border_layout()
+                    .child(icon(&COMMAND_ICON, 13.0).color(t.accent_text)),
+            )
             .child(text("Comandos").font(theme::TAB_LABEL).color(t.text_secondary))
             .child(
-                row()
-                    .key("command-keycap")
-                    .h(18.0)
-                    .px(6.0)
-                    .radius(6.0)
-                    .center_y()
-                    .fill(t.control_strong)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text)),
+                crate::rune_fx::plastic(
+                    row()
+                        .key("command-keycap")
+                        .h(20.0)
+                        .px(6.0)
+                        .radius(6.0)
+                        .continuous_corners()
+                        .center_y()
+                        .linear_gradient(
+                            1.57,
+                            [(0.0, t.panel_alt), (0.55, t.control), (1.0, t.control_strong)],
+                        )
+                        .border(1.0, t.control_border.alpha(0.7))
+                        .border_layout()
+                        .shadow(1.0, 3.0, theme::shadow(t).alpha(0.5))
+                        .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text)),
+                ),
             ),
     )
 }
@@ -269,10 +280,19 @@ fn result_row(
             .h(44.0)
             .px(12.0)
             .radius(12.0)
+            .continuous_corners()
             .center_y()
             .gap(10.0)
-            .fill(if selected { t.control } else { t.panel })
-            .border(1.0, if selected { t.accent } else { t.panel })
+            .fill(if selected {
+                t.control.alpha(0.92)
+            } else {
+                t.panel.alpha(0.45)
+            })
+            .border(1.0, if selected {
+                t.accent_border.alpha(0.75)
+            } else {
+                t.panel_border.alpha(0.55)
+            })
             .border_layout()
             .hover_fill(t.control)
             .hover(t.hover)
@@ -281,8 +301,11 @@ fn result_row(
             .on_press(move |state: &mut State| press_run(state))
             .child(
                 el().size(28.0, 28.0)
-                    .radius(14.0)
+                    .radius(9.0)
+                    .continuous_corners()
                     .fill(t.accent_soft)
+                    .border(1.0, t.accent_border.alpha(0.45))
+                    .border_layout()
                     .center()
                     .child(icon(glyph, 15.0).color(t.accent_text)),
             )
@@ -523,13 +546,34 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         "Guía rápida",
         |state: &mut State| state.onboarding = true,
     );
+    for style in ThemeStyle::ALL {
+        if style == s.theme_style {
+            continue;
+        }
+        let label = format!("Usar tema {}", style.label());
+        let keywords: &[&str] = match style {
+            ThemeStyle::Mono => &["tema", "monocromo", "mono", "blanco", "negro"],
+            ThemeStyle::Color => &["tema", "ultramar", "azul", "color"],
+            ThemeStyle::Emerald => &["tema", "esmeralda", "verde", "menta"],
+            ThemeStyle::Sunset => &["tema", "atardecer", "coral", "naranja"],
+            ThemeStyle::Violet => &["tema", "violeta", "morado", "lavanda"],
+        };
+        add_candidate(
+            &mut action_candidates,
+            keyword_score(&label, keywords, &query),
+            &PALETTE_ICON,
+            label,
+            format!("Tema actual: {}", s.theme_style.label()),
+            move |state: &mut State| state.set_theme_style(style),
+        );
+    }
     let theme_next = s.theme_style.next();
     let theme_label = format!("Cambiar tema a {}", theme_next.label());
     add_candidate(
         &mut action_candidates,
         keyword_score(
             &theme_label,
-            &["tema", "color", "monocromo", "esmeralda", "atardecer", "violeta", "ultramar"],
+            &["tema", "color", "siguiente", "paleta", "monocromo", "esmeralda", "atardecer", "violeta", "ultramar"],
             &query,
         ),
         &PALETTE_ICON,
@@ -537,32 +581,29 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         format!("Tema actual: {}", s.theme_style.label()),
         move |state: &mut State| state.set_theme_style(theme_next),
     );
-    // Resolve the active appearance from the tokens so Sistema follows the OS.
-    let is_dark = t.canvas.luminance() < 0.5;
-    let (appearance_glyph, appearance_action, appearance_next) = if is_dark {
-        (&SUN_ICON, "Cambiar a apariencia clara", Appearance::Light)
-    } else {
-        (&MOON_ICON, "Cambiar a apariencia oscura", Appearance::Dark)
-    };
-    add_candidate(
-        &mut action_candidates,
-        keyword_score(
-            appearance_action,
-            &[
-                "apariencia",
-                "clara",
-                "claro",
-                "oscura",
-                "oscuro",
-                "sistema",
-            ],
-            &query,
-        ),
-        appearance_glyph,
-        appearance_action,
-        format!("Apariencia actual: {}", appearance_label(s.appearance)),
-        move |state: &mut State| state.set_appearance(appearance_next),
-    );
+    for appearance in Appearance::ALL {
+        if appearance == s.appearance {
+            continue;
+        }
+        let label = format!("Usar apariencia {}", appearance.label());
+        let keywords: &[&str] = match appearance {
+            Appearance::System => &["apariencia", "sistema", "automatico"],
+            Appearance::Light => &["apariencia", "claro", "clara", "dia", "luz"],
+            Appearance::Dark => &["apariencia", "oscuro", "oscura", "noche"],
+        };
+        add_candidate(
+            &mut action_candidates,
+            keyword_score(&label, keywords, &query),
+            match appearance {
+                Appearance::System => &MONITOR_ICON,
+                Appearance::Light => &SUN_ICON,
+                Appearance::Dark => &MOON_ICON,
+            },
+            label,
+            format!("Apariencia actual: {}", s.appearance.label()),
+            move |state: &mut State| state.set_appearance(appearance),
+        );
+    }
     // Motion row also stays out of the default deck and single-letter noise.
     if query.chars().count() >= 2 {
         let motion_label = if s.reduce_motion {
@@ -794,7 +835,25 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             .w_full()
             .center()
             .gap(8.0)
-            .child(icon(&SEARCH_ICON, 34.0).color(t.text_secondary))
+            .child(
+                el().size(64.0, 64.0)
+                    .radius(20.0)
+                    .continuous_corners()
+                    .center()
+                    .radial_gradient(
+                        [0.5, 0.4],
+                        46.0,
+                        [
+                            (0.0, t.accent_soft),
+                            (0.62, t.panel_alt),
+                            (1.0, t.control),
+                        ],
+                    )
+                    .border(1.0, t.panel_border)
+                    .border_layout()
+                    .shadow(3.0, 10.0, theme::shadow(t).alpha(0.55))
+                    .child(icon(&SEARCH_ICON, 26.0).color(t.accent_text)),
+            )
             .child(
                 text("Sin resultados")
                     .font(theme::PANEL_TITLE)
@@ -869,10 +928,19 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .key("command-search")
         .w_full()
         .h(60.0)
-        .px(18.0)
-        .gap(12.0)
+        .px(16.0)
+        .gap(11.0)
         .center_y()
-        .child(icon(&SEARCH_ICON, 18.0).color(t.accent_text))
+        .child(
+            el().size(30.0, 30.0)
+                .radius(10.0)
+                .shrink()
+                .center()
+                .fill(t.accent_soft)
+                .border(1.0, t.accent_border.alpha(0.5))
+                .border_layout()
+                .child(icon(&SEARCH_ICON, 15.0).color(t.accent_text)),
+        )
         .child(
             text_input(&s.command_query, theme::BODY)
                 .key("command-input")
@@ -941,9 +1009,11 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .w(640.0)
         .h(520.0)
         .radius(20.0)
-        .fill(t.panel)
+        .fill(t.panel.alpha(0.86))
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 44.0, theme::shadow(t))
         .clip_rounded(20.0)
         .transition(Transition::opacity())
         .transition_motion(
@@ -961,6 +1031,19 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             state.command_open = false;
             state.command_query.replace_text("");
         })
+        .child(
+            el().key("command-topline")
+                .w_full()
+                .h(2.0)
+                .linear_gradient(
+                    0.0,
+                    [
+                        (0.0, t.accent_indicator.alpha(0.85)),
+                        (0.35, t.accent_indicator.alpha(0.35)),
+                        (1.0, t.accent_indicator.alpha(0.0)),
+                    ],
+                ),
+        )
         .child(search)
         .child(divider)
         .child(body);
@@ -970,6 +1053,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .backdrop_blur(rune::BackdropBlur::new(16.0))
         .fill(t.scrim)
         .center()
         .child(dialog)

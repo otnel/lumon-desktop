@@ -36,6 +36,7 @@ mod persistence;
 mod personalization;
 mod photos;
 mod roles;
+mod rune_fx;
 mod settings;
 mod shell_identity;
 mod shop;
@@ -366,6 +367,105 @@ fn update_available_on_launch() -> bool {
     crate::dev_env::var_os("LUMON_UPDATE_AVAILABLE").is_some_and(|value| !value.is_empty())
 }
 
+/// Debug-build-only visual overrides for design exploration screenshots.
+/// `dev_env` is inert in release builds; nothing here is persisted.
+fn apply_dev_visuals(s: &mut State) {
+    if let Some(screen) = crate::dev_env::var("LUMON_DEV_SCREEN") {
+        match screen.trim().to_ascii_lowercase().as_str() {
+            "landing" => {
+                s.landing = true;
+                s.onboarding = false;
+                s.auth.open = false;
+            }
+            "onboarding" => {
+                s.landing = false;
+                s.onboarding = true;
+            }
+            "home" | "app" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = false;
+                s.selected = 0;
+            }
+            "settings" | "ajustes" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = false;
+                s.selected = 4;
+            }
+            "auth" | "signin" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = true;
+                s.auth.screen = crate::auth::Screen::SignIn;
+            }
+            "register" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = true;
+                s.auth.screen = crate::auth::Screen::Register;
+            }
+            other => {
+                if let Ok(index) = other.parse::<usize>() {
+                    s.landing = false;
+                    s.onboarding = false;
+                    s.auth.open = false;
+                    s.selected = index;
+                }
+            }
+        }
+    }
+    if let Some(section) = crate::dev_env::var("LUMON_DEV_SETTINGS_SECTION")
+        && let Ok(index) = section.trim().parse::<usize>()
+    {
+        s.settings_section = index.min(12);
+    }
+    if let Some(theme) = crate::dev_env::var("LUMON_DEV_THEME") {
+        match theme.trim().to_ascii_lowercase().as_str() {
+            "mono" | "monocromo" => s.set_theme_style(theme::ThemeStyle::Mono),
+            "color" | "ultramar" => s.set_theme_style(theme::ThemeStyle::Color),
+            "emerald" | "esmeralda" => s.set_theme_style(theme::ThemeStyle::Emerald),
+            "sunset" | "atardecer" => s.set_theme_style(theme::ThemeStyle::Sunset),
+            "violet" | "violeta" => s.set_theme_style(theme::ThemeStyle::Violet),
+            _ => {}
+        }
+    }
+    if let Some(appearance) = crate::dev_env::var("LUMON_DEV_APPEARANCE") {
+        match appearance.trim().to_ascii_lowercase().as_str() {
+            "dark" | "oscuro" => s.set_appearance(theme::Appearance::Dark),
+            "light" | "claro" => s.set_appearance(theme::Appearance::Light),
+            "system" | "sistema" => s.set_appearance(theme::Appearance::System),
+            _ => {}
+        }
+    }
+    let dev_flag = |name: &str| -> Option<bool> {
+        crate::dev_env::var(name).map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "on" | "si" | "sí"
+            )
+        })
+    };
+    if let Some(v) = dev_flag("LUMON_DEV_AURORA") {
+        s.experimental_aurora = v;
+    }
+    if let Some(v) = dev_flag("LUMON_DEV_GLASS") {
+        s.experimental_glass = v;
+    }
+    if let Some(v) = dev_flag("LUMON_DEV_METAL") {
+        s.experimental_metal = v;
+    }
+    if let Some(v) = dev_flag("LUMON_DEV_WOW") {
+        s.experimental_wow = v;
+    }
+    if let Some(v) = dev_flag("LUMON_DEV_HUD") {
+        s.developer_hud = v;
+    }
+    if crate::dev_env::var("LUMON_DEV_REDUCE_MOTION").is_some() {
+        s.reduce_motion = true;
+    }
+}
+
 #[cfg(test)]
 fn apply_scene(name: &str, s: &mut State) {
     let (_, scene) = SCENES
@@ -443,6 +543,7 @@ fn main() {
                 s.cloud.enable();
                 auth::load_into(s);
                 s.landing = true;
+                apply_dev_visuals(s);
                 cloud::startup(s);
                 fleet_node::startup(s);
                 updater::confirm_launch();
@@ -476,6 +577,7 @@ fn main() {
     .ambient_fps(60.0)
     .unfocused_fps(15.0)
     .on_frame_encoded(diagnostics::record_frame)
+    .prewarm_shaders(rune_fx::shader_specs())
     .on_quit(|s, _| {
         if !rune::is_headless() {
             persistence::autosave(s);
@@ -2863,6 +2965,247 @@ mod tests {
         assert!(!rt.state.onboarding);
         assert!(rt.find("onboarding-dialog").is_none());
         assert_eq!(rt.state.selected, 1, "start opens Explorar");
+    }
+
+    #[test]
+    fn onboarding_lists_all_five_themes_and_switches_live() {
+        let mut state = State::default();
+        apply_scene("onboarding", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("onb-aurora").is_some(), "Rune aurora field in hero");
+        assert!(rt.find("onb-brand-orb").is_some(), "liquid-metal brand orb");
+        assert!(rt.find("onb-craft-chip").is_some(), "glass theme chip");
+        assert!(rt.find("onb-right-wash").is_some(), "hero side colour wash");
+        assert!(rt.find("onb-contours").is_some(), "Rune vector contours");
+        for key in [
+            "onb-mono",
+            "onb-color",
+            "onb-emerald",
+            "onb-sunset",
+            "onb-violet",
+        ] {
+            assert!(rt.find(key).is_some(), "{key} rendered without a disclosure");
+        }
+        assert!(
+            rt.find("onb-more-themes").is_none(),
+            "all themes are visible at once"
+        );
+        press(&mut rt, "onb-violet");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
+        press(&mut rt, "onb-emerald");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Emerald);
+        press(&mut rt, "onb-light");
+        assert_eq!(rt.state.appearance, theme::Appearance::Light);
+        press(&mut rt, "onb-system");
+        assert_eq!(rt.state.appearance, theme::Appearance::System);
+    }
+
+    #[test]
+    fn settings_theme_preview_renders_across_themes() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("theme-style-pills").is_some());
+        assert!(rt.find("theme-preview").is_some());
+        assert!(rt.find("theme-preview-aurora").is_some());
+        assert!(rt.find("theme-preview-content").is_some());
+        for key in ["theme-mono", "theme-color", "theme-emerald", "theme-sunset", "theme-violet"] {
+            press(&mut rt, key);
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("theme-preview").is_some(), "preview stays mounted after {key}");
+        }
+        rt.update(|state, _| state.appearance = theme::Appearance::Light);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("theme-preview-aurora").is_some());
+    }
+
+    #[test]
+    fn palette_sets_named_theme_and_system_appearance() {
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                appearance: theme::Appearance::Dark,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("usar tema violeta");
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some(), "named theme action rendered");
+        press(&mut rt, "cmd-0");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
+        assert!(!rt.state.command_open);
+
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                appearance: theme::Appearance::Dark,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("usar apariencia sistema");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("cmd-0").is_some(), "system appearance action rendered");
+        press(&mut rt, "cmd-0");
+        assert_eq!(rt.state.appearance, theme::Appearance::System);
+        assert!(!rt.state.command_open);
+    }
+
+    #[test]
+    fn landing_renders_rune_fx_across_themes_and_appearances() {
+        let mut state = State::default();
+        apply_scene("landing", &mut state);
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        for key in ["landing-aurora", "landing-orb", "landing-primary", "landing-secondary"] {
+            assert!(rt.find(key).is_some(), "{key} present");
+        }
+        for style in [theme::ThemeStyle::Mono, theme::ThemeStyle::Color, theme::ThemeStyle::Violet] {
+            for appearance in [theme::Appearance::Light, theme::Appearance::Dark] {
+                rt.update(|state, _| {
+                    state.set_theme_style(style);
+                    state.set_appearance(appearance);
+                });
+                rt.frame(1.0 / 60.0);
+                assert!(rt.find("landing-aurora").is_some());
+                assert!(rt.find("landing-orb").is_some());
+                assert!(rt.find("landing-wordmark").is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn experimental_layers_gallery_toggles_and_persists() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                settings_section: 11,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("app-aurora").is_some(), "ambient aurora behind shell");
+        assert!(rt.find("settings-experimental-card").is_some());
+        assert!(rt.find("settings-exp-gallery").is_some());
+        for key in [
+            "settings-exp-preview-aurora",
+            "settings-exp-preview-glass",
+            "settings-exp-preview-metal",
+            "settings-exp-preview-wow",
+        ] {
+            assert!(rt.find(key).is_some(), "{key} preview tile");
+        }
+        assert!(rt.state.experimental_aurora);
+        assert!(rt.state.experimental_glass);
+        assert!(rt.state.experimental_metal);
+        assert!(rt.state.experimental_wow, "cinematic intensity defaults on");
+
+        press(&mut rt, "settings-exp-aurora");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.experimental_aurora);
+        assert!(
+            rt.find("app-aurora").is_none(),
+            "turning Aurora off removes the ambient shader"
+        );
+
+        press(&mut rt, "settings-exp-glass");
+        press(&mut rt, "settings-exp-metal");
+        press(&mut rt, "settings-exp-wow");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.experimental_glass);
+        assert!(!rt.state.experimental_metal);
+        assert!(!rt.state.experimental_wow);
+
+        press(&mut rt, "settings-exp-reset");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.experimental_aurora);
+        assert!(rt.state.experimental_glass);
+        assert!(rt.state.experimental_metal);
+        assert!(rt.state.experimental_wow);
+        assert!(rt.find("app-aurora").is_some());
+
+        // Persistence round-trips every experimental flag plus the dev HUD.
+        let saved = State {
+            experimental_aurora: false,
+            experimental_glass: false,
+            experimental_metal: false,
+            experimental_wow: false,
+            developer_hud: true,
+            ..State::default()
+        };
+        let encoded = persistence::encode(&saved);
+        assert!(encoded.contains("experimental_aurora=false"));
+        assert!(encoded.contains("experimental_wow=false"));
+        assert!(encoded.contains("developer_hud=true"));
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert!(!loaded.experimental_aurora);
+        assert!(!loaded.experimental_glass);
+        assert!(!loaded.experimental_metal);
+        assert!(!loaded.experimental_wow);
+        assert!(loaded.developer_hud);
+    }
+
+    #[test]
+    fn developer_section_shows_diagnostics_tokens_and_hud() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                settings_section: 12,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("settings-developer-card").is_some());
+        assert!(rt.find("settings-dev-tokens").is_some());
+        assert!(rt.find("settings-dev-hud-row").is_some());
+        assert!(rt.find("developer-hud").is_none());
+        press(&mut rt, "settings-dev-hud");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.developer_hud);
+        assert!(rt.find("developer-hud").is_some(), "developer HUD mounted");
+    }
+
+    #[test]
+    fn auth_rail_shows_brand_orb_facts_and_glass_panel() {
+        let mut rt = Runtime::new(
+            State {
+                auth: auth::AuthState {
+                    open: true,
+                    screen: auth::Screen::SignIn,
+                    ..auth::AuthState::default()
+                },
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("auth-brand-orb").is_some());
+        assert!(rt.find("auth-brand-facts").is_some());
+        assert!(rt.find("auth-brand-aurora").is_some());
+        assert!(rt.find("auth-header").is_some());
+        assert!(rt.find("auth-dialog").is_some());
     }
 
     #[test]

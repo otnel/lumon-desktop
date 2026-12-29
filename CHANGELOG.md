@@ -8,7 +8,53 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
-## [0.3.4] - 2026-12-28
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- **Theme 2.0** - five OKLCH-anchored theme identities (Monocromo, Ultramar,
+  Esmeralda, Atardecer, Violeta) with tinted neutral ladders in dark and light,
+  new `control_border`/`accent_border`/`accent_indicator` tokens, semantic
+  status colours and accents retuned to meet WCAG AA on every surface and
+  alpha-composited soft tint; a full contrast test matrix (text, captions,
+  accent_text, statuses, on_accent, focus and 3:1 interactive boundaries).
+  Theme pickers are radio groups with full radiogroup semantics; onboarding
+  shows all five themes at once with dark/light colourway dots; the command
+  palette offers direct named theme and Sistema/Claro/Oscuro appearance
+  actions; Ajustes shows larger dark/light mini-window swatches, configurable
+  taglines and a live `theme-preview` sample card. Focus/label/selection drift
+  fixed across screens (selected hairline `accent_border`, `control_border` on
+  inputs/secondary buttons/switches, reset focus returns to the opening button).
+- **Rune Craft Layer** - five prewarmed Rune `ElementShader` WGSL passes in
+  `src/rune_fx.rs` + `src/fx/*.wgsl` with token/ink fallbacks: linear-light
+  aurora with flowing silk ribbons, soft sheen and deterministic grain (ambient
+  shell `app-aurora`, landing with pointer `Live`, onboarding band, home hero,
+  theme preview, lab tiles); polished liquid-metal Beacon orbs everywhere the
+  brand appears; `metal_ring` liquid-metal rims around the hero, primary CTAs,
+  theme preview, lab button and update restart; `holo_text` chrome lettering on
+  landing/auth wordmarks, onboarding heading, preview headline and lab tile;
+  plastic gloss on primary/secondary/danger buttons, pills, quick-add and
+  keycaps. `BackdropBlur` + translucent panel fills on modal/palette scrims,
+  glass popovers/dialogs/cards, landing pills, toasts, settings cards and chips.
+  Hero gains an eyebrow glass chip, vector contours, looping glints, slide
+  counter, glass arrows/dots, photo edge blend and accent price dot; extra
+  vector contours/right wash and orbital arcs enrich onboarding and landing.
+- **Ecosystem detail pass** - shared `ui.rs`/`marketplace_ui.rs`/`merchant_ui.rs`
+  primitives carry icon caps, selected dots, circled chevrons, count chips,
+  layered medallion empty states, hover accent rails, glass favourite buttons,
+  plastic quick-add, photo gloss/scrims, haircut meta dividers, metric value
+  rails, glossy switches and glass modal shells; titlebar controls, search
+  fields, notifications, command palette, toasts, onboarding feature tiles,
+  auth rail fact card, shop dialogs/buttons, settings nav/cards and update
+  popovers/notices all share the same Rune materials.
+- **Experimental y Desarrollador** - two new Ajustes sections: Experimental
+  (four live Rune Lab preview tiles + persisted Campo aurora Rune, Cristal y
+  desenfoque, Metales líquidos, Intensidad cinematográfica toggles, all ON by
+  default, plus reset) and Desarrollador (persisted developer HUD overlay with
+  theme/mode/GPU/active layers/measured p95 or honest dash, version/renderer/
+  theme/layer values and a live token colour strip). Experimental flags and
+  `developer_hud` persist in the user config; debug-only `LUMON_DEV_*` visual
+  overrides are ignored in release builds.
 
 ### Changed
 
@@ -22,7 +68,7 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   shell-hosted titlebar stay right-aligned when the sidebar is collapsed or in
   non-Cliente profiles. The shell compositor samples runtime frames as
   non-sRGB bytes matching Rune's sRGB-blend surface target, restoring exact
-  contrast and colors; the 0.3.3 to 0.3.4 runtime update also syncs the new
+  contrast and colors; the 0.3.3 to 0.4.0 runtime update also syncs the new
   shell binary in the background for the next natural launch.
 
 ## [0.3.3] - 2026-12-28

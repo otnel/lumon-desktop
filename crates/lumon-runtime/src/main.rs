@@ -76,6 +76,8 @@ mod personalization;
 mod photos;
 #[path = "../../../src/roles.rs"]
 mod roles;
+#[path = "../../../src/rune_fx.rs"]
+mod rune_fx;
 #[path = "../../../src/settings.rs"]
 mod settings;
 #[path = "../../../src/shop.rs"]
@@ -322,6 +324,7 @@ fn main() {
     .ambient_fps(60.0)
     .unfocused_fps(15.0)
     .on_frame_encoded(diagnostics::record_frame)
+    .prewarm_shaders(rune_fx::shader_specs())
     .on_captured_frame(move |frame| {
         let header = FrameHeader {
             seq: frame.index as u64,

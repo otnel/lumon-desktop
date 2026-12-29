@@ -50,9 +50,11 @@ pub fn surface(key: &'static str, t: &Tokens) -> El {
         .padding(CARD_PAD)
         .gap(12.0)
         .radius(CARD_RADIUS)
+        .continuous_corners()
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
+        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.35))
 }
 
 pub fn page_header(
@@ -63,13 +65,26 @@ pub fn page_header(
     actions: Option<El>,
     t: &Tokens,
 ) -> El {
-    let _ = eyebrow;
     let title = title.into();
     let subtitle = subtitle.into();
     let mut left = col()
         .grow(1.0)
         .min_w(240.0)
-        .gap(3.0)
+        .gap(3.0);
+    if !eyebrow.is_empty() {
+        left = left.child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(el().size(4.0, 4.0).radius(2.0).fill(t.accent_indicator))
+                .child(
+                    text(eyebrow.to_uppercase())
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary),
+                ),
+        );
+    }
+    left = left
         .child(
             text(title.clone())
                 .font(theme::PRODUCT_TITLE)
@@ -118,7 +133,14 @@ pub fn section_bar(
         .grow(1.0)
         .min_w(0.0)
         .center_y()
-        .gap(10.0)
+        .gap(9.0)
+        .child(
+            el().w(3.0)
+                .h(16.0)
+                .radius(1.5)
+                .shrink()
+                .fill(t.accent_indicator),
+        )
         .child(
             text(title)
                 .font(theme::SECTION_TITLE)
@@ -126,12 +148,7 @@ pub fn section_bar(
                 .truncate(),
         );
     if !count.is_empty() {
-        left = left.child(
-            text(count)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .truncate(),
-        );
+        left = left.child(crate::ui::count_text(count, t).shrink());
     }
     let mut bar = row()
         .key(key)
@@ -150,9 +167,13 @@ pub fn icon_tile(glyph: &'static Icon, size: f32, t: &Tokens) -> El {
     el()
         .size(size, size)
         .radius((size * 0.32).round())
+        .continuous_corners()
         .center()
         .shrink()
         .fill(t.accent_soft)
+        .border(1.0, t.accent_border.alpha(0.45))
+        .border_layout()
+        .shadow(1.0, 4.0, theme::shadow(t).alpha(0.35))
         .child(icon(glyph, (size * 0.46).round()).color(t.accent_text))
 }
 
@@ -170,7 +191,7 @@ pub fn badge(label: impl Into<String>, tone: Tone, t: &Tokens) -> El {
         Tone::Neutral => (t.control_strong, t.text, t.text_secondary),
         Tone::Success => (t.success_soft, t.success, t.success),
         Tone::Warning => (t.warning_soft, t.warning, t.warning),
-        Tone::Accent => (t.accent_soft, t.accent_text, t.accent),
+        Tone::Accent => (t.accent_soft, t.accent_text, t.accent_border),
         Tone::Danger => (t.danger_soft, t.danger, t.danger),
     };
     row()
@@ -253,15 +274,28 @@ pub fn empty_state(
         .center()
         .gap(8.0)
         .radius(CARD_RADIUS)
+        .continuous_corners()
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
         .child(
-            el().size(48.0, 48.0)
-                .radius(16.0)
+            el().size(60.0, 60.0)
+                .radius(19.0)
+                .continuous_corners()
                 .center()
-                .fill(t.accent_soft)
-                .child(icon(glyph, 22.0).color(t.accent_text)),
+                .radial_gradient(
+                    [0.5, 0.4],
+                    42.0,
+                    [
+                        (0.0, t.accent_soft),
+                        (0.62, t.panel_alt),
+                        (1.0, t.control),
+                    ],
+                )
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .shadow(3.0, 9.0, theme::shadow(t).alpha(0.5))
+                .child(icon(glyph, 24.0).color(t.accent_text)),
         )
         .child(
             text(title)
@@ -378,7 +412,8 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
             t.panel
         })
         .border(1.0, t.panel_border)
-        .border_layout();
+        .border_layout()
+        .shadow(1.0, 3.0, theme::shadow(t).alpha(0.55));
     let mut track = row()
         .key(key)
         .role("switch")
@@ -389,15 +424,25 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
         .h(22.0)
         .padding(2.0)
         .radius(11.0)
+        .continuous_corners()
         .center_y()
         .shrink()
         .fill(if checked {
-            if disabled { t.accent.alpha(0.45) } else { t.accent }
+            if disabled { t.control_strong } else { t.accent }
         } else {
             t.control_strong
         })
-        .border(1.0, if checked { t.accent } else { t.panel_border })
-        .border_layout();
+        .border(1.0, if checked { t.accent_indicator } else { t.control_border })
+        .border_layout()
+        .shadow(
+            1.0,
+            5.0,
+            if checked && !disabled {
+                t.accent.alpha(0.30)
+            } else {
+                theme::shadow(t).alpha(0.30)
+            },
+        );
     if checked {
         track = track.child(el().grow(1.0)).child(knob);
     } else {
@@ -535,9 +580,12 @@ pub fn modal_shell(
         .w(width)
         .max_w(640.0)
         .radius(20.0)
-        .fill(t.panel)
+        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
+        .fill(t.panel.alpha(0.90))
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(18.0, 42.0, theme::shadow(t))
         .clip_rounded(20.0)
         .modal_tx(true, move |state: &mut State, _tx| close_fn(state))
         .on_escape(move |state: &mut State, _tx| close_fn(state))
@@ -699,9 +747,11 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
         .padding(14.0)
         .gap(8.0)
         .radius(CARD_RADIUS)
+        .continuous_corners()
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
+        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.35))
         .child(
             row()
                 .w_full()
@@ -719,10 +769,22 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
                 .child(icon_tile(metric.icon, 30.0, t)),
         )
         .child(
-            text(metric.value)
-                .font(theme::STAT)
-                .color(t.text)
-                .truncate(),
+            row()
+                .center_y()
+                .gap(7.0)
+                .child(
+                    el().w(3.0)
+                        .h(18.0)
+                        .radius(1.5)
+                        .shrink()
+                        .fill(t.accent_indicator),
+                )
+                .child(
+                    text(metric.value)
+                        .font(theme::STAT)
+                        .color(t.text)
+                        .truncate(),
+                ),
         )
         .child(
             text(metric.detail)

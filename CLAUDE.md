@@ -4,7 +4,7 @@ Lumon Desktop is a standalone **source-available** Rust desktop app for LUMON
 (`github.com/otnel/lumon-desktop`), built with the Rune UI framework. Use is
 governed by the MIT `LICENSE` together with the usage restriction in `NOTICE.md`;
 it is **not OSI-approved open source** — never call it open-source. Windows is
-the supported first-class build/update path. Current version: **0.3.4**
+the supported first-class build/update path. Current version: **0.4.0**
 (version text is dynamic from `updater::current_version()`; official releases
 are published on GitHub Releases).
 
@@ -24,13 +24,24 @@ commercial **and** operational, 60 Hz smooth, with Rune micro-interactions
 that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 
 - Themes: Monocromo (dark and white) is the main theme; Ultramar (`Color`),
-  Esmeralda, Atardecer and Violeta are additional color themes. Appearance:
-  Sistema / Claro / Oscuro in Ajustes. Onboarding shows Mono/Ultramar with
-  “Más temas”; the palette cycles all five.
+  Esmeralda, Atardecer and Violeta are additional color themes. All use
+  OKLCH-anchored tokens with tinted neutral ladders; Appearance Sistema / Claro /
+  Oscuro in Ajustes. Onboarding shows all five theme radios at once; the palette
+  offers direct named theme and explicit Sistema/Claro/Oscuro actions.
 - Quiet Interface: one hierarchy per view, selected = `accent_soft` +
-  `accent_text` + hairline, accent fill only for primary CTA/active progress,
-  zero shadows, opaque `on_accent`, reset confirmations with focus on Cancelar.
-  Map markers are the documented accent exception (shared descriptor + legend).
+  `accent_text` + `accent_border`, unselected controls `control_border`, accent
+  fill only for primary CTA/active progress/indicators, opaque `on_accent`,
+  reset confirmations with focus on Cancelar, and the Rune Craft Layer
+  (`src/rune_fx.rs`, `src/fx/*.wgsl`): ambient shell aurora, linear-light
+  aurora fields with silk ribbons, liquid-metal orbs and `metal_frame` rims,
+  chrome `holo_text` on listed brand/hero/preview/lab surfaces, plastic
+  buttons/pills/quick-add/keycaps, soft ambient shadows on floating
+  layers/panels/cards/buttons, blurred scrims and glass popovers/dialogs/cards,
+  vector curves/contours/orbital arcs, and live pulses/glints. Shared UI/card/
+  operations primitives carry icon caps, count chips, medallions, hover rails
+  and token swatches. Data panels stay opaque; map markers remain the documented
+  accent exception. Ajustes → Experimental toggles the four layers (all ON by
+  default); Ajustes → Desarrollador hosts the persisted HUD and token strip.
 - Layout: borderless titlebar, collapsible sidebar (~20%) on the canvas, two
   floating panels split ~40/40 only when the temporary customer↔courier chat
   has an active order, otherwise one panel.
@@ -41,19 +52,33 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 ## Modules
 
 - `src/main.rs` — entry, `Role`, `State`, test-only scenes, photo setup,
-  persistence wiring, poll hook, icon embedding, app icon, dev env overrides.
+  persistence wiring, poll hook, icon embedding, app icon, debug-only visual
+  overrides (`LUMON_DEV_SCREEN/THEME/APPEARANCE/SETTINGS_SECTION/AURORA/GLASS/
+  METAL/WOW/HUD/REDUCE_MOTION`, ignored in release via `dev_env`).
 - `src/view.rs` — shell: titlebar (sidebar toggle, command capsule “Comandos”,
   notifications bell, cart), collapsible sidebar (profile nav, profile chip,
   dynamic version footer), floating panels, modal mounting, toasts, auth/update
   overlays. Pre-rotated B3 Beacon paths (canonical geometry rotated 180° about
   256,256; do not drop it).
-- `src/theme.rs` — `ThemeStyle` (Monocromo default, Ultramar `Color`,
+- `src/theme.rs` - `ThemeStyle` (Monocromo default, Ultramar `Color`,
   Esmeralda, Atardecer, Violeta), `Appearance` (Sistema/Claro/Oscuro),
-  `tokens(dark, style) -> Tokens`, type scale.
-- `src/ui.rs` — shared Quiet Interface primitives: `Disclosure`, `disclosure`,
-  `grid_width`, `button`/`button_tx`, `choice_pill`/`choice_group`,
-  `section_header`, `count_text`, focus helpers, `quiet_action`, `empty_block`,
-  geometry/button constants.
+  OKLCH-anchored `tokens(dark, style) -> Tokens`, `theme::shadow(t)` and the
+  WCAG contrast matrix tests; type scale.
+- `src/rune_fx.rs`, `src/fx/*.wgsl` - Rune `ElementShader` Rune Craft Layer:
+  `aurora.wgsl` (linear-light mesh + silk ribbons + grain, optional `Live`
+  pointer), `liquid_metal.wgsl`, `plastic.wgsl`, `metal_ring.wgsl` (rim over
+  transparent padding), `holo_text.wgsl` (glyph-alpha chrome sheen), and
+  helpers `aurora`, `aurora_live`, `aurora_hue`, `liquid_metal_orb`,
+  `plastic`, `metal_frame`, `holo_text`, `brand_orb`; all five prewarmed via
+  `App::prewarm_shaders`; unshaded fallbacks; clocks only when animated and not
+  under Reduce Motion.
+- `src/ui.rs` — shared Quiet Interface primitives with Rune Craft details:
+  `Disclosure`, `disclosure` (circled chevron), `grid_width`,
+  `button`/`button_tx` (icon cap, accent halo/ambient shadow, plastic on
+  primary/secondary/danger), `choice_pill`/`choice_group` (selected dot),
+  `section_header` (accent marker + count chip), `count_text` chip, focus
+  helpers, `quiet_action`, `empty_block` (layered medallion), geometry/button
+  constants.
 - `src/marketplace_ui.rs` — shared product/business cards and cover photo
   (`product_card`, `business_card`, `ProductCardOptions`), used by Home,
   Explorar, storefronts, deals and favorites.
@@ -123,7 +148,11 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   prepared update commits it after the wave settles and requests quit so the
   helper relaunches the new version; navigation, profile, storefront, theme and
   appearance changes never mask; transparent fallback and Reduce Motion instant
-  cut. Glass/effects research is NOT shipped (DESIGN.md §14.3).
+  cut. The Rune Craft Layer is shipped in `src/rune_fx.rs` + `src/fx/*.wgsl`
+  (ElementShader aurora/liquid-metal/plastic/metal_ring/holo_text, BackdropBlur
+  scrims/glass popovers/cards, soft shadows, vector curve/contours/orbital
+  arcs, live pointer/pulses/glints); full `rune-fx` layer pipeline and
+  `rune-light` remain NOT shipped (DESIGN.md 14.3).
 - `src/updater/` - signed GitHub Releases updater (`manifest`, `verify`,
   `install`, `state`, `worker`, `bridge`, `tests`). Fetches `manifest.json` +
   `manifest.sig` from the latest release (`LUMON_UPDATE_MANIFEST_URL` /
@@ -163,7 +192,9 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   8 MiB catalog cap, 2 MiB media cap, keyed by API base).
 - `src/persistence.rs` — local prefs encode / load / autosave (theme, appearance,
   motion, map layer/detail/auto-fit/sync, user location, sort, business,
-  favorites, onboarding, auto-update, local merchant products, agency name and
+  favorites, onboarding, auto-update, `experimental_aurora`,
+  `experimental_glass`, `experimental_metal`, `experimental_wow` (default true)
+  and `developer_hud` (default false), local merchant products, agency name and
   local Fleet console records); skipped during `--snap` and `--script` runs.
 - `src/palette.rs` — command palette (titlebar capsule “Comandos” + Ctrl K
   overlay, recent searches, groups, max 12 rows).
@@ -171,15 +202,23 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   notifications popover panel.
 - `src/chat.rs` — temporary customer↔courier chat panel (opens only with an
   active order) with quick reply templates and collapse.
-- `src/onboarding.rs` — first-run welcome overlay with theme (Mono/Ultramar +
-  Más temas: Esmeralda/Atardecer/Violeta) and appearance choices.
-- `src/settings.rs` - Ajustes: Tema (five swatches, appearance/motion), two
+- `src/onboarding.rs` - first-run welcome overlay with Rune aurora band +
+  right-side wash/vector contours, liquid-metal brand orb, glass craft chip,
+  numbered feature tiles, all five theme radios visible (Monocromo, Ultramar,
+  Esmeralda, Atardecer, Violeta), appearance choices, plastic Esc/start
+  materials and instant-apply footer hint.
+- `src/settings.rs` - Ajustes: Tema (five radio swatch cards, live Rune theme
+  preview with metal rim/glass chip/vector wave, appearance/motion), two
   columns (Actualizaciones + Perfil | Seguridad with Passkeys + Sesión with
   reset confirmations), Cifrado section (Fleet Node SQLCipher protection,
   status and actions via `fleet_node::*`), Mapa card (Estilo del mapa, Seguir a
   los couriers/Mover libremente, advanced Vista inicial/Actualizar posiciones,
   Tu ubicación), Atajos and Datos (dynamic version, MIT + NOTICE · código
-  disponible, credits).
+  disponible, credits), Experimental (four-tile Rune Lab gallery + persisted
+  aurora/glass/metal/wow toggles and reset), Desarrollador (persisted HUD
+  toggle, version, renderer, theme, active layers, live token colour strip).
+  Settings page sits over the ambient shell aurora with frosted cards and
+  accent-soft nav pills/indicator rails.
 - `src/merchant.rs` — Negocio owns a local business created from the signed-in
   account and manages the merchant operations console: catalog CRUD and runtime
   catalog sync, promotions CRUD, weekly hours, locations/pause/edit business,
@@ -307,7 +346,7 @@ fixture or live cached catalog; report any unrun check honestly.
 - Releases: push the release commit to `main`, wait for main CI, then push a
   `v*` tag matching `Cargo.toml`; `.github/workflows/release.yml` reuses the
   verified CI artifact, signs `manifest.json` into `manifest.sig`, and
-  publishes immutable GitHub Release assets. Current version is 0.3.4.
+  publishes immutable GitHub Release assets. Current version is 0.4.0.
 - **Docs, credits and asset exclusion**: public credits live in
   `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md` (referenced from Ajustes →
   Datos). Unverified project assets — catalog photos

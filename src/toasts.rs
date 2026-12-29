@@ -74,13 +74,17 @@ pub fn view(s: &State, t: &Tokens) -> El {
                 .role("status")
                 .label(toast.text.clone())
                 .h(44.0)
-                .px(12.0)
+                .pl(8.0)
+                .pr(7.0)
                 .radius(22.0)
-                .gap(10.0)
+                .continuous_corners()
+                .gap(9.0)
                 .center_y()
-                .fill(t.panel)
-                .border(1.0, accent)
+                .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.4).contrast(1.02))
+                .fill(t.panel.alpha(0.86))
+                .border(1.0, accent.alpha(0.62))
                 .border_layout()
+                .shadow(6.0, 18.0, theme::shadow(t))
                 .hover(t.hover)
                 .press(t.press)
                 .motion(motion::SNAPPY)
@@ -95,12 +99,14 @@ pub fn view(s: &State, t: &Tokens) -> El {
                     }
                 })
                 .child(
-                    el().size(22.0, 22.0)
-                        .radius(11.0)
+                    el().size(26.0, 26.0)
+                        .radius(13.0)
                         .fill(soft)
+                        .border(1.0, accent.alpha(0.35))
+                        .border_layout()
                         .center()
                         .shrink()
-                        .child(icon(glyph, 12.0).color(accent)),
+                        .child(icon(glyph, 13.0).color(accent)),
                 )
                 .child(
                     text(&toast.text)
@@ -109,11 +115,14 @@ pub fn view(s: &State, t: &Tokens) -> El {
                         .shrink(),
                 )
                 .child(
-                    el().size(22.0, 22.0)
-                        .radius(11.0)
+                    el().size(24.0, 24.0)
+                        .radius(12.0)
                         .center()
                         .shrink()
-                        .child(icon(&X_ICON, 12.0).color(t.text_secondary)),
+                        .fill(t.control.alpha(0.7))
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .child(icon(&X_ICON, 11.0).color(t.text_secondary)),
                 ),
         );
     }

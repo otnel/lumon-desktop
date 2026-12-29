@@ -6,7 +6,7 @@
 //! the newest notices first (capped at 20) with an unread count on the bell
 //! and a per-row unread dot. Depth is tonal only: 1px hairline, zero shadows.
 
-use rune::{Align, Curve, Easing, El, Icon, ScrollSpec, Transition, col, el, icon, row, text};
+use rune::{Align, Curve, Easing, El, Icon, LoopSpec, ScrollSpec, Transition, col, el, icon, row, text};
 
 use crate::State;
 use crate::icons::{BELL_ICON, HEART_ICON, INFO_ICON, TRUCK_ICON};
@@ -84,11 +84,18 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
             .focus_ring(1.5, 1.0, t.focus)
             .no_window_drag()
             .size(32.0, 32.0)
-            .radius(10.0)
+            .radius(16.0)
+            .continuous_corners()
             .center()
-            .fill(if open { t.accent_soft } else { t.control })
-            .border(1.0, if open { t.accent } else { t.panel_border })
+            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
+            .fill(if open {
+                t.accent_soft
+            } else {
+                t.control.alpha(0.74)
+            })
+            .border(1.0, if open { t.accent_border } else { t.control_border.alpha(0.65) })
             .border_layout()
+            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
             .press(t.press)
             .on_press(|state: &mut State| {
@@ -117,6 +124,7 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
                 .radius(7.0)
                 .center()
                 .fill(t.accent)
+                .looping(LoopSpec::opacity(2.4, 0.0, 0.74, 1.0))
                 .child(text(count).font(theme::CHIP_SUB).color(t.on_accent)),
         );
     }
@@ -127,7 +135,7 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
 /// accent dot while unread.
 fn notice_row(notice: &Notice, t: &Tokens) -> El {
     let (fg, bg) = match notice.kind {
-        NoticeKind::Order => (t.accent, t.accent_soft),
+        NoticeKind::Order => (t.accent_text, t.accent_soft),
         NoticeKind::Favorite => (t.danger, t.danger_soft),
         NoticeKind::System => (t.info, t.info_soft),
     };
@@ -143,7 +151,11 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
         .key(format!("notif-{}", notice_id))
         .role("button")
         .label(a11y_label)
-        .fill(if notice.read { t.panel } else { t.control })
+        .fill(if notice.read {
+            t.panel.alpha(0.5)
+        } else {
+            t.control.alpha(0.86)
+        })
         .focusable(true)
         .press_on_return()
         .focus_ring(1.5, -1.5, t.focus)
@@ -153,13 +165,26 @@ fn notice_row(notice: &Notice, t: &Tokens) -> El {
         .w_full()
         .px(14.0)
         .py(10.0)
-        .gap(8.0)
-        .items_start()
+        .gap(9.0)
+        .items_start();
+    if !notice.read {
+        row_el = row_el.child(
+            el().key(format!("notif-rail-{}", notice.id))
+                .a11y_hidden()
+                .absolute(0.0, 10.0)
+                .size(2.0, 22.0)
+                .radius(1.0)
+                .fill(t.accent_indicator),
+        );
+    }
+    row_el = row_el
         .child(
-            el().size(26.0, 26.0)
-                .radius(13.0)
+            el().size(28.0, 28.0)
+                .radius(14.0)
                 .center()
                 .fill(bg)
+                .border(1.0, t.panel_border.alpha(0.75))
+                .border_layout()
                 .child(icon(kind_icon(notice.kind), 13.0).color(fg).a11y_hidden()),
         )
         .child(
@@ -251,7 +276,38 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .py(10.0)
         .justify_between()
         .center_y()
-        .child(text("Avisos").font(theme::PANEL_TITLE).color(t.text))
+        .child(
+            row()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    el().size(24.0, 24.0)
+                        .radius(8.0)
+                        .center()
+                        .fill(t.accent_soft)
+                        .border(1.0, t.accent_border.alpha(0.45))
+                        .border_layout()
+                        .child(icon(&BELL_ICON, 12.0).color(t.accent_text)),
+                )
+                .child(text("Avisos").font(theme::PANEL_TITLE).color(t.text))
+                .child(if unread > 0 {
+                    row()
+                        .h(20.0)
+                        .px(7.0)
+                        .radius(10.0)
+                        .center_y()
+                        .fill(t.accent_soft)
+                        .border(1.0, t.accent_border.alpha(0.55))
+                        .border_layout()
+                        .child(
+                            text(format!("{unread}"))
+                                .font(theme::CHIP_SUB)
+                                .color(t.accent_text),
+                        )
+                } else {
+                    el()
+                }),
+        )
         .child(interactive(read_all));
 
     let mut list = col()
@@ -277,7 +333,29 @@ pub fn panel(s: &State, t: &Tokens) -> El {
                 .py(28.0)
                 .center()
                 .gap(8.0)
-                .child(icon(&BELL_ICON, 28.0).color(t.text_secondary).a11y_hidden())
+                .child(
+                    el().size(56.0, 56.0)
+                        .radius(18.0)
+                        .continuous_corners()
+                        .center()
+                        .radial_gradient(
+                            [0.5, 0.4],
+                            40.0,
+                            [
+                                (0.0, t.accent_soft),
+                                (0.62, t.panel_alt),
+                                (1.0, t.control),
+                            ],
+                        )
+                        .border(1.0, t.panel_border)
+                        .border_layout()
+                        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.5))
+                        .child(
+                            icon(&BELL_ICON, 24.0)
+                                .color(t.accent_text)
+                                .a11y_hidden(),
+                        ),
+                )
                 .child(text("Sin avisos").font(theme::PANEL_TITLE).color(t.text))
                 .child(
                     text("Aquí verás pedidos y novedades.")
@@ -314,9 +392,12 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .w(340.0)
         .max_h(420.0)
         .radius(16.0)
-        .fill(t.panel)
+        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
+        .fill(t.panel.alpha(0.86))
         .border(1.0, t.panel_border)
         .border_layout()
+        .continuous_corners()
+        .shadow(12.0, 30.0, theme::shadow(t))
         .clip_rounded(16.0)
         .transition(Transition::opacity())
         .transition_motion(

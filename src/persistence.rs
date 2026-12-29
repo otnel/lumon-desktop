@@ -225,6 +225,12 @@ pub fn encode(s: &State) -> String {
         "motion={}\n",
         if s.reduce_motion { "reduced" } else { "system" }
     ));
+    let flag = |v: bool| if v { "true" } else { "false" };
+    out.push_str(&format!("experimental_aurora={}\n", flag(s.experimental_aurora)));
+    out.push_str(&format!("experimental_glass={}\n", flag(s.experimental_glass)));
+    out.push_str(&format!("experimental_metal={}\n", flag(s.experimental_metal)));
+    out.push_str(&format!("experimental_wow={}\n", flag(s.experimental_wow)));
+    out.push_str(&format!("developer_hud={}\n", flag(s.developer_hud)));
     out.push_str(&format!("renderer={}\n", s.renderer_mode.key()));
     out.push_str(&format!("font_family={}\n", hex_encode(&s.font_family)));
     out.push_str(&format!("map_layer={}\n", s.map_layer.key()));
@@ -461,6 +467,31 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "system" | "sistema" => state.reduce_motion = false,
                 _ => {}
             },
+            "experimental_aurora" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.experimental_aurora = enabled;
+                }
+            }
+            "experimental_glass" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.experimental_glass = enabled;
+                }
+            }
+            "experimental_metal" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.experimental_metal = enabled;
+                }
+            }
+            "experimental_wow" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.experimental_wow = enabled;
+                }
+            }
+            "developer_hud" => {
+                if let Some(enabled) = parse_bool(&lower) {
+                    state.developer_hud = enabled;
+                }
+            }
             "renderer" => {
                 if let Some(mode) = parse_renderer_mode(&lower) {
                     state.renderer_mode = mode;

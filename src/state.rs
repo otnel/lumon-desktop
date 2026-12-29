@@ -126,6 +126,13 @@ pub struct State {
     pub hero_slide: usize,
     /// User override: hold decorative loops and motion at their calm pose.
     pub reduce_motion: bool,
+    /// Experimental Rune design explorations (persisted; defaults on).
+    pub experimental_aurora: bool,
+    pub experimental_glass: bool,
+    pub experimental_metal: bool,
+    pub experimental_wow: bool,
+    /// Compact developer HUD overlay (persisted, default off).
+    pub developer_hud: bool,
     /// Renderer preference for the next launch: automatic or CPU-only.
     pub renderer_mode: persistence::RendererMode,
     pub diagnostics: crate::diagnostics::Diagnostics,
@@ -246,6 +253,11 @@ impl Default for State {
             hero_slide: 0,
             only_favorites: false,
             reduce_motion: false,
+            experimental_aurora: true,
+            experimental_glass: true,
+            experimental_metal: true,
+            experimental_wow: true,
+            developer_hud: false,
             renderer_mode: persistence::RendererMode::Auto,
             diagnostics: Default::default(),
             personalization: Default::default(),
