@@ -111,6 +111,7 @@ struct Host {
     events_tx: Sender<RuntimeEvent>,
     events_rx: Receiver<RuntimeEvent>,
     active: Option<RuntimeHandle>,
+    initial_runtime: Option<RuntimeHandle>,
     pending: Option<RuntimeHandle>,
     pending_version: Option<String>,
     prep: Option<PrepStage>,
@@ -118,6 +119,7 @@ struct Host {
     updater_rx: Receiver<UpdaterEvent>,
     check_in_flight: bool,
     updates_disabled: bool,
+    startup_check_at: Option<Instant>,
     last_check: Instant,
     last_status: Option<UpdateStatus>,
     last_available: Option<(bool, Option<String>)>,
@@ -160,6 +162,7 @@ impl Host {
             events_tx,
             events_rx,
             active: None,
+            initial_runtime: None,
             pending: None,
             pending_version: None,
             prep: None,
@@ -167,6 +170,7 @@ impl Host {
             updater_rx,
             check_in_flight: false,
             updates_disabled,
+            startup_check_at: None,
             last_check: Instant::now(),
             last_status: None,
             last_available: None,
@@ -193,7 +197,18 @@ impl Host {
             last_title_click: None,
         };
         if !host.updates_disabled && auto_update_enabled() {
-            host.start_check();
+            host.startup_check_at = Some(Instant::now() + Duration::from_millis(1200));
+        }
+        // Spawn the runtime immediately so its Rune/wgpu initialization overlaps
+        // the shell's own event loop, window and Rune renderer startup.
+        let exe = if std::env::var_os("LUMON_RUNTIME_EXE").is_some() {
+            None
+        } else {
+            updater::active_runtime_path()
+        };
+        match RuntimeHandle::spawn_with_exe("v1", host.events_tx.clone(), exe) {
+            Ok(handle) => host.initial_runtime = Some(handle),
+            Err(error) => eprintln!("[shell] no se pudo iniciar el runtime v1: {error}"),
         }
         host
     }
@@ -855,11 +870,37 @@ impl ApplicationHandler for Host {
         self.scale = scale;
         self.logical_size = (size.width, size.height);
 
-        match self.spawn_runtime("v1") {
+        let runtime = if let Some(handle) = self.initial_runtime.take() {
+            match self.wait_hello(handle.id, Duration::from_secs(12)) {
+                Ok(()) => {
+                    let (width, height) = self.logical_size;
+                    match handle.send(&ShellMessage::Resize {
+                        width,
+                        height,
+                        scale: self.scale,
+                    }) {
+                        Ok(()) => Ok(handle),
+                        Err(error) => {
+                            handle.retire();
+                            Err(error)
+                        }
+                    }
+                }
+                Err(error) => {
+                    handle.retire();
+                    Err(error)
+                }
+            }
+        } else {
+            self.spawn_runtime("v1")
+        };
+        match runtime {
             Ok(runtime) => {
                 if let Err(error) = runtime.send(&ShellMessage::Start) {
                     eprintln!("[shell] no se pudo iniciar el runtime v1: {error}");
                     runtime.retire();
+                    self.recover_requested = true;
+                    self.recover_retry_at = Some(Instant::now() + Duration::from_secs(2));
                 } else {
                     self.view.set_live(Arc::clone(&runtime.frames));
                     self.active = Some(runtime);
@@ -1065,7 +1106,14 @@ impl ApplicationHandler for Host {
                 self.recover_active_runtime();
             }
         }
+        if let Some(at) = self.startup_check_at
+            && Instant::now() >= at
+        {
+            self.startup_check_at = None;
+            self.start_check();
+        }
         if !self.updates_disabled
+            && self.startup_check_at.is_none()
             && !self.check_in_flight
             && self.prepared_update.is_none()
             && auto_update_enabled()
@@ -1217,6 +1265,7 @@ fn main() {
     };
     shell_identity::register();
     let initial_urls: Vec<String> = args.into_iter().filter(|arg| is_app_url(arg)).collect();
+    let mut host = Host::new(instance, initial_urls);
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(error) => {
@@ -1224,7 +1273,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut host = Host::new(instance, initial_urls);
     if let Err(error) = event_loop.run_app(&mut host) {
         eprintln!("[shell] error del event loop: {error}");
         std::process::exit(1);

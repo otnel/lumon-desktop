@@ -47,7 +47,11 @@ impl TextureSlot {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            // Runtime frames are already sRGB-encoded bytes and the Rune surface
+            // uses non-sRGB sRGB-blend targets (`Bgra8Unorm`/`Rgba8Unorm`).
+            // Uploading to a plain Unorm texture preserves the exact desktop
+            // colours; an `*Srgb` texture would decode once and crush contrast.
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });

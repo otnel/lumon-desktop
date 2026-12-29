@@ -262,6 +262,16 @@ pub(super) fn cleanup_legacy_layout(root: &Path) {
         }
     }
     let _ = fs::remove_dir(&versions);
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("lumon-shell.exe.old-")
+                || name.starts_with("lumon-shell.exe.tmp-")
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     let staging = root.join("staging");
     if let Ok(entries) = fs::read_dir(&staging) {
         for entry in entries.flatten() {

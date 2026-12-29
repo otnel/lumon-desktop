@@ -25,7 +25,13 @@ const MAX_MANIFEST_BYTES: usize = 512 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 4 * 1024;
 const MAX_RUNTIME_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FLEET_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SHELL_BYTES: u64 = 512 * 1024 * 1024;
 const STATE_FILE: &str = "runtime-state.json";
+const SHELL_FILE: &str = if cfg!(windows) {
+    "lumon-shell.exe"
+} else {
+    "lumon-shell"
+};
 
 #[derive(Clone, Debug)]
 pub struct PreparedRuntime {
@@ -226,7 +232,9 @@ impl PartialOrd for Version {
     }
 }
 
-fn parse_v2_manifest(bytes: &[u8]) -> Result<(Version, String, Artifact, Option<Artifact>), String> {
+fn parse_v2_manifest(
+    bytes: &[u8],
+) -> Result<(Version, String, Artifact, Option<Artifact>, Option<Artifact>), String> {
     let manifest: Manifest = serde_json::from_slice(bytes)
         .map_err(|_| "El manifiesto v2 tiene un formato inválido.".to_string())?;
     if manifest.schema != 2 {
@@ -254,7 +262,13 @@ fn parse_v2_manifest(bytes: &[u8]) -> Result<(Version, String, Artifact, Option<
         .fleet_node
         .map(|artifact| validate_artifact(artifact, "Fleet Node", MAX_FLEET_BYTES))
         .transpose()?;
-    Ok((version, manifest.version, runtime, fleet_node))
+    let shell = manifest
+        .files
+        .windows_x64
+        .shell
+        .map(|artifact| validate_artifact(artifact, "la shell", MAX_SHELL_BYTES))
+        .transpose()?;
+    Ok((version, manifest.version, runtime, fleet_node, shell))
 }
 
 fn valid_runtime_version(version: &str) -> bool {
@@ -344,8 +358,40 @@ fn commit_version_in(root: &Path, version: &str) -> Result<(), String> {
     state.previous = None;
     state.pending = None;
     write_state(root, &state)?;
+    if let Err(error) = apply_staged_shell(root, version) {
+        eprintln!("[shell] no se pudo actualizar lumon-shell.exe para el próximo inicio: {error}");
+    }
     prune_old_runtimes(root, version);
     Ok(())
+}
+
+/// Installs a verified staged shell binary over the stable `lumon-shell.exe`
+/// for the next natural launch. On Windows the running shell executable can be
+/// renamed aside, so the update stays in the same window and takes effect when
+/// the user next opens the app.
+fn apply_staged_shell(root: &Path, version: &str) -> Result<(), String> {
+    let source = root.join("versions").join(version).join(SHELL_FILE);
+    if !source.is_file() {
+        return Ok(());
+    }
+    let parent = root
+        .parent()
+        .ok_or_else(|| "No se pudo ubicar la carpeta de instalación.".to_string())?;
+    let target = parent.join(SHELL_FILE);
+    if target.exists() {
+        let backup = parent.join(format!("{SHELL_FILE}.old-{}", std::process::id()));
+        let _ = fs::remove_file(&backup);
+        fs::rename(&target, &backup)
+            .map_err(|e| format!("No se pudo apartar la shell anterior: {e}"))?;
+        if let Err(error) = fs::rename(&source, &target) {
+            let _ = fs::rename(&backup, &target);
+            return Err(format!("No se pudo instalar la shell nueva: {error}"));
+        }
+        Ok(())
+    } else {
+        fs::rename(&source, &target)
+            .map_err(|e| format!("No se pudo instalar la shell nueva: {e}"))
+    }
 }
 
 /// Best-effort removal of runtime version directories older than `current`.
@@ -381,8 +427,8 @@ pub fn prune_old_runtimes(root: &Path, current: &str) {
     }
 }
 
-/// Verifies runtime (and optional Fleet Node) artifacts and places them in
-/// `runtimes/<version>/`.
+/// Verifies runtime (and optional Fleet Node / shell) artifacts and places
+/// them in `runtimes/<version>/`.
 fn stage_runtime_bytes(
     root: &Path,
     version: &str,
@@ -390,6 +436,8 @@ fn stage_runtime_bytes(
     artifact: &Artifact,
     fleet_bytes: Option<&[u8]>,
     fleet_artifact: Option<&Artifact>,
+    shell_bytes: Option<&[u8]>,
+    shell_artifact: Option<&Artifact>,
 ) -> Result<PreparedRuntime, String> {
     if !valid_runtime_version(version) {
         return Err("Versión de runtime inválida.".to_string());
@@ -436,6 +484,21 @@ fn stage_runtime_bytes(
         }
         _ => None,
     };
+    if let (Some(bytes), Some(artifact)) = (shell_bytes, shell_artifact) {
+        if bytes.len() as u64 != artifact.size {
+            return Err(
+                "El tamaño de la shell descargada no coincide con el manifiesto.".to_string(),
+            );
+        }
+        let mut context = Context::new(&SHA256);
+        context.update(bytes);
+        if hex_encode(context.finish().as_ref()) != artifact.sha256 {
+            return Err(
+                "El hash SHA-256 de la shell no coincide con el manifiesto.".to_string(),
+            );
+        }
+        write_verified_artifact(&dir, SHELL_FILE, bytes)?;
+    }
     let mut state = read_state(root);
     state.pending = Some(version.to_string());
     write_state(root, &state)?;
@@ -527,7 +590,8 @@ pub fn check_and_prepare(current_version: &str) -> Result<Option<PreparedRuntime
     let signature = std::str::from_utf8(&signature_bytes)
         .map_err(|_| "La firma del manifiesto no es UTF-8.".to_string())?;
     verify_manifest_signature(&manifest_bytes, signature)?;
-    let (remote_version, version_text, runtime, fleet_node) = parse_v2_manifest(&manifest_bytes)?;
+    let (remote_version, version_text, runtime, fleet_node, shell) =
+        parse_v2_manifest(&manifest_bytes)?;
     let root = install_root()?;
     let installed = read_state(&root)
         .current
@@ -547,6 +611,20 @@ pub fn check_and_prepare(current_version: &str) -> Result<Option<PreparedRuntime
         Some(artifact) => Some(fetch_bytes(&client, &artifact.url, artifact.size as usize)?),
         None => None,
     };
+    let shell_target = root.parent().map(|parent| parent.join(SHELL_FILE));
+    let shell_needs_update = match (&shell, &shell_target) {
+        (Some(artifact), Some(target)) => !file_matches_sha256(target, &artifact.sha256),
+        _ => false,
+    };
+    let shell_bytes = match (&shell, shell_needs_update) {
+        (Some(artifact), true) => Some(fetch_bytes(
+            &client,
+            &artifact.url,
+            artifact.size as usize,
+        )?),
+        _ => None,
+    };
+    let staged_shell = if shell_needs_update { shell.as_ref() } else { None };
     stage_runtime_bytes(
         &root,
         &version_text,
@@ -554,8 +632,26 @@ pub fn check_and_prepare(current_version: &str) -> Result<Option<PreparedRuntime
         &runtime,
         fleet_bytes.as_deref(),
         fleet_node.as_ref(),
+        shell_bytes.as_deref(),
+        staged_shell,
     )
     .map(Some)
+}
+
+fn file_matches_sha256(path: &Path, expected: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut context = Context::new(&SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => context.update(&buffer[..read]),
+            Err(_) => return false,
+        }
+    }
+    hex_encode(context.finish().as_ref()) == expected
 }
 
 /// Path of the last committed runtime version, if installed.
@@ -640,11 +736,13 @@ mod tests {
     #[test]
     fn v2_manifest_requires_runtime_and_compares_versions() {
         let bytes = manifest_v2("0.3.0", b"runtime");
-        let (version, text, artifact, fleet) = parse_v2_manifest(&bytes).expect("valid v2 manifest");
+        let (version, text, artifact, fleet, shell) =
+            parse_v2_manifest(&bytes).expect("valid v2 manifest");
         assert_eq!(version, Version::parse("0.3.0").unwrap());
         assert_eq!(text, "0.3.0");
         assert_eq!(artifact.size, 7);
         assert!(fleet.is_none());
+        assert!(shell.is_none());
         assert!(version > Version::parse("0.2.2").unwrap());
         assert!(Version::parse("0.2.2").unwrap() < version);
         let schema_one = br#"{"schema":1,"version":"0.3.0","files":{"windows-x64":{"desktop":{"url":"https://example.test/a","sha256":"00","size":1},"fleetNode":{"url":"https://example.test/b","sha256":"00","size":1}}}}"#;
@@ -666,18 +764,33 @@ mod tests {
         ));
         let bytes = b"runtime-payload";
         let manifest_bytes = manifest_v2("0.3.0", bytes);
-        let (_, version, artifact, fleet) = parse_v2_manifest(&manifest_bytes).unwrap();
+        let (_, version, artifact, fleet, shell) = parse_v2_manifest(&manifest_bytes).unwrap();
         assert!(fleet.is_none());
-        let prepared = stage_runtime_bytes(&root, &version, bytes, &artifact, None, None)
-            .expect("staged");
+        assert!(shell.is_none());
+        let prepared =
+            stage_runtime_bytes(&root, &version, bytes, &artifact, None, None, None, None)
+                .expect("staged");
         assert!(prepared.path.is_file());
         assert_eq!(prepared.sha256, artifact.sha256);
         assert_eq!(read_state(&root).pending.as_deref(), Some("0.3.0"));
         // Wrong size and wrong hash are rejected without touching the installed file.
-        assert!(stage_runtime_bytes(&root, &version, b"short", &artifact, None, None).is_err());
+        assert!(stage_runtime_bytes(
+            &root,
+            &version,
+            b"short",
+            &artifact,
+            None,
+            None,
+            None,
+            None
+        )
+        .is_err());
         let mut bad = artifact.clone();
         bad.sha256 = "0".repeat(64);
-        assert!(stage_runtime_bytes(&root, &version, bytes, &bad, None, None).is_err());
+        assert!(stage_runtime_bytes(
+            &root, &version, bytes, &bad, None, None, None, None
+        )
+        .is_err());
         // Committing prunes older runtime versions and clears previous, while
         // preserving staged newer generations.
         let old_dir = root.join("versions").join("0.2.2");
@@ -691,6 +804,66 @@ mod tests {
         assert_eq!(state.current.as_deref(), Some("0.3.0"));
         assert_eq!(state.previous, None);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn committed_shell_artifact_replaces_launcher_for_next_start() {
+        let base = env::temp_dir().join(format!(
+            "lumon-shell-self-update-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = base.join("runtimes");
+        fs::create_dir_all(&root).unwrap();
+        let old_shell = base.join(SHELL_FILE);
+        fs::write(&old_shell, b"old-shell").unwrap();
+        let runtime_bytes = b"runtime";
+        let shell_bytes = b"new-shell";
+        let mut runtime_ctx = Context::new(&SHA256);
+        runtime_ctx.update(runtime_bytes);
+        let runtime_digest = runtime_ctx.finish();
+        let artifact = Artifact {
+            url: "https://example.test/lumon-runtime.exe".to_string(),
+            sha256: hex_encode(runtime_digest.as_ref()),
+            size: runtime_bytes.len() as u64,
+        };
+        let mut shell_ctx = Context::new(&SHA256);
+        shell_ctx.update(shell_bytes);
+        let shell_digest = shell_ctx.finish();
+        let shell_artifact = Artifact {
+            url: "https://example.test/lumon-shell.exe".to_string(),
+            sha256: hex_encode(shell_digest.as_ref()),
+            size: shell_bytes.len() as u64,
+        };
+        stage_runtime_bytes(
+            &root,
+            "0.3.4",
+            runtime_bytes,
+            &artifact,
+            None,
+            None,
+            Some(shell_bytes),
+            Some(&shell_artifact),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&old_shell).unwrap(), b"old-shell");
+        commit_version_in(&root, "0.3.4").unwrap();
+        assert_eq!(fs::read(&old_shell).unwrap(), b"new-shell");
+        let backups: Vec<_> = fs::read_dir(&base)
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{SHELL_FILE}.old-"))
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

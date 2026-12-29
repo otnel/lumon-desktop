@@ -733,6 +733,9 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
             .child(shop::cart_button(s, t));
     }
     if shell_hosted {
+        if s.role != Role::Cliente {
+            bar = bar.child(spacer());
+        }
         bar = bar.child(window_controls(t));
     }
     bar

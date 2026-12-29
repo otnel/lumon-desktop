@@ -8,7 +8,7 @@ staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
 **Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1` and `v0.3.2` releases
-are published on GitHub Releases, and the root `Cargo.toml` is `0.3.3`. The
+are published on GitHub Releases, and the root `Cargo.toml` is `0.3.4`. The
 release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
@@ -108,7 +108,7 @@ tag, and complete the asset-clearance and third-party review described in
 ## Version and tag rules
 
 1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.3.3`) and commit the
+   `[package]` and `[workspace.package]` (both currently `0.3.4`) and commit the
    root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
    version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
@@ -390,7 +390,7 @@ Before creating the first or any subsequent `v*` tag:
 ## Current release state
 
 - Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1` and `v0.3.2` releases are
-  published on GitHub Releases; the current root version is `0.3.3`.
+  published on GitHub Releases; the current root version is `0.3.4`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

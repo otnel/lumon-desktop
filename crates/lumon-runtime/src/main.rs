@@ -100,6 +100,7 @@ mod updater;
 mod view;
 
 mod snapshot;
+mod shell_sync;
 
 pub use state::*;
 
@@ -235,6 +236,69 @@ fn main() {
         let _ = window_out.message(&RuntimeMessage::WindowAction { action });
     });
 
+    // Start reading the shell pipe and answer the handshake before initializing
+    // Rune/wgpu. This overlaps the heavy runtime bootstrap with the shell's own
+    // window and renderer setup instead of serializing both.
+    let (tx, rx) = mpsc::channel::<ShellMessage>();
+    std::thread::Builder::new()
+        .name("lumon-runtime-stdin".to_string())
+        .spawn(move || {
+            let mut stdin = io::stdin().lock();
+            loop {
+                match read_packet(&mut stdin) {
+                    Ok(Some(packet)) => match packet.json::<ShellMessage>() {
+                        Ok(message) => {
+                            if tx.send(message).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("lumon-runtime: mensaje del shell inválido: {error}")
+                        }
+                    },
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("lumon-runtime: error de stdin: {error}");
+                        break;
+                    }
+                }
+            }
+        })
+        .expect("spawn stdin reader");
+
+    loop {
+        match rx.recv() {
+            Ok(ShellMessage::Hello { protocol }) => {
+                if protocol != PROTOCOL_VERSION {
+                    let _ = out.message(&RuntimeMessage::Error {
+                        message: format!(
+                            "protocolo incompatible: shell {protocol}, runtime {PROTOCOL_VERSION}"
+                        ),
+                    });
+                    std::process::exit(3);
+                }
+                if let Err(error) = out.message(&RuntimeMessage::Hello {
+                    protocol: PROTOCOL_VERSION,
+                    runtime_version: format!("{}-{label}", env!("CARGO_PKG_VERSION")),
+                    capabilities: vec![
+                        "frames.rgba8".into(),
+                        "pointer".into(),
+                        "wheel".into(),
+                        "keyboard".into(),
+                        "snapshot".into(),
+                        "restore".into(),
+                    ],
+                }) {
+                    eprintln!("lumon-runtime {label}: hello falló: {error}");
+                    return;
+                }
+                break;
+            }
+            Ok(other) => eprintln!("lumon-runtime {label}: mensaje antes de hello: {other:?}"),
+            Err(_) => return,
+        }
+    }
+
     let startup_font = persistence::startup_font_family();
     let startup_family: &'static str = Box::leak(fonts::css_family(&startup_font).into_boxed_str());
     let fps = target_fps();
@@ -287,67 +351,9 @@ fn main() {
         }
     };
 
-    // Reader thread: stdin packets become queued shell messages. EOF means the shell is gone.
-    let (tx, rx) = mpsc::channel::<ShellMessage>();
-    std::thread::Builder::new()
-        .name("lumon-runtime-stdin".to_string())
-        .spawn(move || {
-            let mut stdin = io::stdin().lock();
-            loop {
-                match read_packet(&mut stdin) {
-                    Ok(Some(packet)) => match packet.json::<ShellMessage>() {
-                        Ok(message) => {
-                            if tx.send(message).is_err() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("lumon-runtime: mensaje del shell inválido: {error}")
-                        }
-                    },
-                    Ok(None) => break,
-                    Err(error) => {
-                        eprintln!("lumon-runtime: error de stdin: {error}");
-                        break;
-                    }
-                }
-            }
-        })
-        .expect("spawn stdin reader");
-
-    // Handshake: wait for Hello before emitting frames.
-    loop {
-        match rx.recv() {
-            Ok(ShellMessage::Hello { protocol }) => {
-                if protocol != PROTOCOL_VERSION {
-                    let _ = out.message(&RuntimeMessage::Error {
-                        message: format!(
-                            "protocolo incompatible: shell {protocol}, runtime {PROTOCOL_VERSION}"
-                        ),
-                    });
-                    std::process::exit(3);
-                }
-                if let Err(error) = out.message(&RuntimeMessage::Hello {
-                    protocol: PROTOCOL_VERSION,
-                    runtime_version: format!("{}-{label}", env!("CARGO_PKG_VERSION")),
-                    capabilities: vec![
-                        "frames.rgba8".into(),
-                        "pointer".into(),
-                        "wheel".into(),
-                        "keyboard".into(),
-                        "snapshot".into(),
-                        "restore".into(),
-                    ],
-                }) {
-                    eprintln!("lumon-runtime {label}: hello falló: {error}");
-                    return;
-                }
-                break;
-            }
-            Ok(other) => eprintln!("lumon-runtime {label}: mensaje antes de hello: {other:?}"),
-            Err(_) => return,
-        }
-    }
+    let _ = std::thread::Builder::new()
+        .name("lumon-shell-sync".to_string())
+        .spawn(shell_sync::sync_shell_binary);
 
     let frame_interval = Duration::from_secs_f64(1.0 / fps);
     let mut next_frame = Instant::now();

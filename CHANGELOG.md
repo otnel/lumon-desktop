@@ -8,6 +8,23 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.3.4] - 2026-12-28
+
+### Changed
+
+- **Faster startup and in-window shell updates** - the persistent shell now
+  spawns the runtime before creating its window/Rune renderer and the runtime
+  answers the handshake before initializing Rune/wgpu, so both bootstrap in
+  parallel; the startup update check is deferred 1.2 s. Signed `manifest-v2`
+  updates now also stage the `shell` artifact and install it for the next
+  natural launch by renaming the running shell aside, keeping the current
+  window open and updating without a restart. Window caption controls in the
+  shell-hosted titlebar stay right-aligned when the sidebar is collapsed or in
+  non-Cliente profiles. The shell compositor samples runtime frames as
+  non-sRGB bytes matching Rune's sRGB-blend surface target, restoring exact
+  contrast and colors; the 0.3.3 to 0.3.4 runtime update also syncs the new
+  shell binary in the background for the next natural launch.
+
 ## [0.3.3] - 2026-12-28
 
 ### Fixed

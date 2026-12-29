@@ -31,6 +31,16 @@ pub fn current_version() -> &'static str {
     manifest::CURRENT_VERSION
 }
 
+/// Verifies a `manifest-v2` signature with the embedded update key. Used by
+/// the runtime's background shell-binary sync so an older shell can be
+/// upgraded for the next natural launch without closing the window.
+pub fn verify_shell_manifest_signature(
+    manifest: &[u8],
+    signature_hex: &str,
+) -> Result<(), String> {
+    verify::verify_manifest_signature(manifest, signature_hex)
+}
+
 /// The MSI owns its application files, upgrades and protocol registration.
 /// Cache this once before Rune starts. Poll and view paths do no filesystem I/O.
 pub fn is_managed_install() -> bool {
