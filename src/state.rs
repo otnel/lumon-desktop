@@ -112,6 +112,13 @@ pub struct State {
     pub notice_seq: u64,
     /// Branded landing cover shown on launch and after sign-out.
     pub landing: bool,
+    /// Session-only location gate shown after entering with no saved location.
+    pub location_setup: bool,
+    /// Second stage of the location gate: full-window interactive map with the
+    /// floating glossy address box (opened by pressing Enter in the input).
+    pub location_setup_map_open: bool,
+    /// Wall-clock deadline for the automatic signed-in landing -> app entry.
+    pub landing_enter_at: Option<f64>,
     /// Pointer-reactive landing scene values (live bindings; no view rebuilds).
     pub landing_motion: crate::landing::LandingMotion,
     /// First-run welcome overlay; persisted once dismissed.
@@ -248,6 +255,9 @@ impl Default for State {
             notifications_open: false,
             notice_seq: 0,
             landing: false,
+            location_setup: false,
+            location_setup_map_open: false,
+            landing_enter_at: None,
             landing_motion: crate::landing::LandingMotion::default(),
             onboarding: false,
             onboarding_more_themes: false,

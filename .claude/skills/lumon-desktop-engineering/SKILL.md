@@ -87,16 +87,21 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   `every_accent_meets_contrast_across_themes_and_appearances` and
   `accent_styles_round_trip_keys_and_labels`; type scale `DISPLAY` 38/700 lh40
   tracking -1.1.
-- `src/rune_fx.rs`, `src/fx/aurora.wgsl` - single active/prewarmed warm
-  `aurora` `ElementShader` (`shader_specs()` returns 1 spec): drifting theme
-  mesh with silk ribbons/grain, optional `Live` pointer and output alpha;
-  helpers `aurora`, `aurora_live`, `aurora_hue`; used at reduced warm intensity
-  for landing/onboarding/settings preview/hero/app ambience, clocks only when
-  animated and not Reduce Motion. `plastic`, `metal_frame`, `holo_text` are
-  passthroughs returning `El` unchanged; `brand_orb` (name kept) returns a flat
-  theme-tinted `BEACON` SVG icon only (no circle/shader/shadow/animation);
-  `liquid_metal` orb/spec code removed. Existing `src/fx/{liquid_metal,
-  metal_ring,holo_text,plastic}.wgsl` remain unused and are not compiled in.
+- `src/rune_fx.rs`, `src/fx/aurora.wgsl`, `src/fx/liquid_glass.wgsl` - two
+  active/prewarmed `ElementShader`s (`shader_specs()` returns 2 specs): the warm
+  `aurora` (drifting theme mesh with silk ribbons/grain, optional `Live` pointer
+  and output alpha; helpers `aurora`, `aurora_live`, `aurora_hue`; used at
+  reduced warm intensity for landing/onboarding/settings preview/hero/app
+  ambience) and `liquid_glass` (warm glossy liquid-glass surface for the
+  location-gate floating address box only via `liquid_glass_surface`: theme
+  `panel` base, two drifting caustic ribbons, top gloss sheen, bottom
+  reflection and accent rim; no chrome/metal). Clocks attach only when animated
+  and not Reduce Motion (liquid glass holds a still glossy pose).
+  `plastic`, `metal_frame`, `holo_text` are passthroughs returning `El`
+  unchanged; `brand_orb` (name kept) returns a flat theme-tinted `BEACON` SVG
+  icon only (no circle/shader/shadow/animation); `liquid_metal` orb/spec code
+  removed. Existing `src/fx/{liquid_metal, metal_ring,holo_text,plastic}.wgsl`
+  remain unused and are not compiled in.
 - `src/ui.rs` — shared Quiet primitives with warm matte details:
   radius constants `CARD_RADIUS=18`, `POPOVER_RADIUS=20`, `DIALOG_RADIUS=26`,
   `CONTROL_RADIUS=12` (sidebar `PANEL_RADIUS=22` in `view.rs`); `Disclosure`,
@@ -151,9 +156,19 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
 - `src/tracking.rs` — order tracking modal (timeline, items, delivery, payment,
   fees incl. “Servicio de plataforma”); tracking body scrolls with 32 px bottom
   padding.
-- `src/location.rs` — user-entered location (label + lat/lng, Nominatim,
+- `src/location.rs` - user-entered location (label + lat/lng, Nominatim,
   Windows Geolocator), haversine `distance_km`, map panel with pins/layers/
-  attribution/zoom, location modal (no hardcoded zones).
+  attribution/zoom, location modal (no hardcoded zones), and the clean
+  post-login location gate `setup_overlay`: stage one centered address input
+  on the plain canvas (`location-setup-input-stage`), Enter/Buscar or Elegir
+  en el mapa transitions to stage two full-window cover map
+  (`location-setup-fullmap`, `location-setup-map-box` with
+  `rune_fx::liquid_glass_surface` + `BackdropBlur`) with focused floating
+  input, resolved-address confirm row and map-click autosave; both stages call
+  `apply_draft`; `setup_overlay` is mounted by `view.rs` when
+  `location_setup && !onboarding && !auth.open && !landing`. Launch landing
+  auto-entry lives in `src/landing.rs` (`step_auto_entry` /
+  `advance_auto_entry`, `LANDING_AUTO_ENTER_SECS = 1.15`).
 - `src/map_tiles.rs` — `MapLayer` (Mínimo default, Oscuro, Calles,
   OpenStreetMap), `MapDetail` (Amplia/Barrio/Cercana), attribution, max zoom,
   `TileView` projection + tile layer with parent/child fallback.
@@ -322,10 +337,10 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
    accent tokens only through `theme::tokens_with_accent(dark, style, accent)`
    (`State.accent`; default `tokens` stays Terracota); keep all six
    `AccentStyle` accents WCAG-validated across themes/appearances. Do not
-   reintroduce metal/holo/plastic/liquid-metal shaders; only the single `aurora`
-   shader is active/prewarmed. `BackdropBlur` stays limited to modal scrims
-   (sigma 10) and the theme-preview/lab glass tile while `experimental_glass`
-   is on. Keep the sidebar composition fixed and use
+   reintroduce metal/holo/plastic/liquid-metal shaders; only the `aurora` and
+   location-gate `liquid_glass` shaders are active/prewarmed. `BackdropBlur`
+   stays limited to modal scrims (sigma 10), the theme-preview/lab glass tile
+   while `experimental_glass` is on, and the location-gate floating address box. Keep the sidebar composition fixed and use
    `marketplace_ui::chip_row` for quick-chip selection. Titlebar
    Comandos/Avisos/Carrito capsules and Ctrl K keycap are flat; command palette
    top line is a flat 1 px hairline.

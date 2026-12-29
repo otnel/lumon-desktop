@@ -183,6 +183,15 @@ with its own navigation, home, and content. Profile data never mixes.
   and a tracking modal (status timeline, item summary, delivery, payment).
 - **Temporary customer↔courier chat:** opens only with an active order, offers
   quick-reply templates, and can collapse to hand the marketplace full width.
+- **Launch, auto-entry and location gate:** every launch opens the branded
+  landing cover; a restored signed-in session auto-enters the app after a brief
+  landing (`landing::step_auto_entry`, 1.15 s). Accounts without a saved
+  location get a clean full-window gate: first only the centered address input
+  on the plain canvas; Enter/Buscar transitions to a full-window interactive map
+  with a floating glossy liquid-glass address box. A resolved search centers and
+  pins the map and can be confirmed with Enter or "Usar"; clicking the map picks
+  a point and autosaves; either path enters the app with the location saved.
+  Saved locations skip the gate.
 - **Notifications, onboarding, command palette, and toasts:** titlebar bell
   with unread count and read controls; first-run welcome overlay with theme and
   appearance choices (reopenable from Ajustes or the palette); `Ctrl/Cmd+K`
@@ -298,7 +307,11 @@ no sample fleet in product builds.
   Distances use haversine from the chosen point; when unset the UI reads
   "Sin ubicación" / "Elegir ubicación". Courier admin can also change the
   agency location.
-- **Tile-backed maps:** four raster layers — Esri **Mínimo** (default), Esri
+- **Post-login location gate:** signed-in accounts with no saved location pass
+  through the clean two-stage gate described above (centered input -> full map
+  with liquid-glass box), with the same Nominatim geocoding, click-to-pick,
+  attribution and tile cache as the modal; a saved location skips the gate.
+- **Tile-backed maps:** four raster layers - Esri **Mínimo** (default), Esri
   **Oscuro**, Esri **Calles**, and OpenStreetMap **Standard** — with per-layer
   attribution always visible. The view fetches tiles one zoom level higher for
   2× density, loads center-out in parallel, paints cached parent/child tiles
@@ -498,19 +511,23 @@ no sample fleet in product builds.
   1 px hairline (no accent glow). Onboarding band has no radial glow or conic
   sheen; the landing wordmark has no text shadow and landing glow loops honor
   Reduce Motion.
-- **Warm aurora + flat brand:** the Rune Craft Layer is now a single active,
-  prewarmed `aurora` `ElementShader` (`rune_fx::shader_specs()` returns one
-  spec) with soft linear-light ribbons and grain (optional `Live` pointer),
-  used at reduced warm intensity on landing, onboarding, settings preview, home
-  hero and app ambience; all Rune shaders keep token-fill fallbacks and settle
-  under Reduce Motion. Metallic/gamer effects are gone from visible UI:
+- **Warm aurora + flat brand:** the Rune Craft Layer is now two active,
+  prewarmed `ElementShader`s (`rune_fx::shader_specs()` returns two specs): the
+  reduced warm `aurora` with soft linear-light ribbons and grain (optional
+  `Live` pointer), used at reduced warm intensity on landing, onboarding,
+  settings preview, home hero and app ambience, and `liquid_glass`
+  (`src/fx/liquid_glass.wgsl`), a theme-tinted glossy liquid surface used only
+  by the floating address box on the location gate's full map; all Rune shaders
+  keep token-fill fallbacks and settle under Reduce Motion. Metallic/gamer
+  effects are gone from visible UI:
   `metal_frame`, `holo_text` and `plastic` are passthroughs returning their
   element unchanged, liquid-metal orb/spec code is removed, `brand_orb` (name
   kept) is a flat theme-tinted BEACON SVG icon only (no circle, shader, shadow
   or animation), and the legacy `src/fx/{liquid_metal,metal_ring,holo_text,
   plastic}.wgsl` files are unused and not compiled in. `BackdropBlur` remains
-  only on modal/palette scrims (sigma 10) and the theme-preview/lab glass tile
-  (only while `experimental_glass` is on); cards, rails, search, popovers,
+  only on modal/palette scrims (sigma 10), the theme-preview/lab glass tile
+  (only while `experimental_glass` is on) and the location-gate floating
+  address box; cards, rails, search, popovers,
   toasts and settings cards are opaque matte. Shared primitives in `src/ui.rs`,
   `src/marketplace_ui.rs` and `src/merchant_ui.rs` carry icon caps, count
   chips, medallion empty states, hover rails, `chip_row` quick-chip selection
@@ -832,7 +849,7 @@ See [`ASSETS.md`](ASSETS.md), [`assets/README.md`](assets/README.md), and
 | `src/shop.rs` | Product window, cart, checkout, fees, orders, confirmation |
 | `src/tracking.rs` | Order tracking modal |
 | `src/chat.rs` | Temporary customer↔courier chat panel |
-| `src/location.rs` | User location modal, OSM map panel, distances, geocoding hooks |
+| `src/location.rs` | User location modal, clean location gate (input -> full map), OSM map panel, distances, geocoding hooks |
 | `src/map_tiles.rs` | Basemap layers, attributions, tile projection, fallback |
 | `src/map_cache.rs` | Persistent on-disk map tile cache |
 | `src/photos.rs` | ImageCache loading for bundled, map and remote media |

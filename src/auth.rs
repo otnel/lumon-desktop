@@ -419,7 +419,13 @@ pub fn load_into_store(state: &mut State, store: &Store) {
     if let Some(session) = store.read_session() {
         apply_session(state, session);
         state.auth.open = false;
-        state.landing = false;
+        // Always open on the branded landing: when a saved session exists it
+        // detects the signed-in account and transitions into the app (then to
+        // the location gate if no location is stored yet).
+        state.landing = true;
+        state.location_setup = false;
+        state.location_setup_map_open = false;
+        state.landing_enter_at = None;
     } else {
         state.auth.open = true;
         state.auth.screen = Screen::SignIn;
@@ -467,6 +473,12 @@ fn apply_session(state: &mut State, session: Session) {
     state.auth.code.replace_text("");
     state.account_menu_open = false;
     state.landing = false;
+    state.landing_enter_at = None;
+    state.location_setup = state.user_location.is_none();
+    state.location_setup_map_open = false;
+    if state.location_setup {
+        state.location_draft = crate::location::LocationDraft::default();
+    }
     state.selected = 0;
     state.left_tab = 0;
     state.business_view = None;
@@ -829,6 +841,9 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.fleet.clear_secret();
     crate::agency_ops::close_all_modals(state);
     state.location_modal = false;
+    state.location_setup = false;
+    state.location_setup_map_open = false;
+    state.landing_enter_at = None;
     state.command_open = false;
     state.notifications_open = false;
     state.cart.clear();

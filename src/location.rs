@@ -5,13 +5,15 @@
 //! inside that box and drawn as absolutely-positioned pins over the image.
 
 use rune::{
-    Align, Color, Curve, Easing, El, ScrollSpec, TextEdit, Transition, col, el, icon,
-    row, text, text_input,
+    Align, Color, Curve, Easing, El, ScrollSpec, TextEdit, TextStyle, Transition, col, el,
+    icon, row, text, text_input,
 };
 
 use crate::State;
 use crate::catalog;
-use crate::icons::{LOCATE_ICON, MAP_PIN_ICON, X_ICON};
+use crate::icons::{
+    ARROW_RIGHT_ICON, CHECK_ICON, LOCATE_ICON, MAP_PIN_ICON, SEARCH_ICON, X_ICON,
+};
 use crate::theme::{self, Tokens};
 use crate::view::interactive;
 
@@ -36,6 +38,10 @@ pub struct LocationDraft {
     /// True when the label came from geocoding/device/map click rather than
     /// being typed by the user, so a new map click may replace it.
     pub label_auto: bool,
+    /// Label text the draft coordinates were last resolved for (geocode or
+    /// device). The full-map gate offers confirmation only while this still
+    /// matches the visible label, so editing the text re-searches.
+    pub resolved_label: Option<String>,
 }
 
 impl Default for LocationDraft {
@@ -49,6 +55,7 @@ impl Default for LocationDraft {
             map_zoom: MAP_DEFAULT_ZOOM,
             map_drag_start: None,
             label_auto: false,
+            resolved_label: None,
         }
     }
 }
@@ -159,7 +166,61 @@ pub fn apply_draft(state: &mut State) -> bool {
     });
     state.location_draft.error = None;
     state.location_modal = false;
+    state.location_setup = false;
+    state.location_setup_map_open = false;
     true
+}
+
+/// Called after an asynchronous geocode/device-location result filled the
+/// draft while the clean post-login location gate is open on its input stage:
+/// applies and saves automatically so the gate can transition into the app.
+/// On the full-map stage the result only centers/pins the map; the user
+/// confirms it (Enter / Usar) or picks another point with a click.
+pub fn autosave_setup_if_ready(state: &mut State) -> bool {
+    if state.location_setup && !state.location_setup_map_open && !state.location_modal {
+        apply_draft(state)
+    } else {
+        false
+    }
+}
+
+/// Stage one of the location gate: pressing Enter on a non-empty address
+/// opens the full-window map and starts geocoding that address.
+pub fn submit_setup_search(state: &mut State) {
+    let query = state.location_draft.label.text.trim().to_string();
+    if query.is_empty() {
+        state.location_draft.error =
+            Some("Escribe una dirección o lugar para buscarlo.".to_string());
+        return;
+    }
+    state.location_draft.error = None;
+    state.location_setup_map_open = true;
+    crate::cloud::geocode_user_location(state);
+    crate::cloud::ensure_map(state);
+}
+
+/// Opens the full-window map stage directly (without a text search).
+pub fn open_setup_map(state: &mut State) {
+    state.location_draft.error = None;
+    state.location_setup_map_open = true;
+    crate::cloud::ensure_map(state);
+}
+
+/// Submit from the floating input over the full map: a resolved search result
+/// confirms and enters the app; new/edited text searches again.
+pub fn submit_setup_map_input(state: &mut State) {
+    let label = state.location_draft.label.text.trim().to_string();
+    let resolved = draft_coords(state).is_some()
+        && state.location_draft.resolved_label.as_deref() == Some(label.as_str());
+    if resolved {
+        let _ = apply_draft(state);
+    } else {
+        crate::cloud::geocode_user_location(state);
+    }
+}
+
+fn picking_location(state: &State) -> bool {
+    state.location_modal || state.location_setup
 }
 
 /// Fallback map center for the bundled Limón raster when no location exists.
@@ -300,7 +361,7 @@ pub(crate) fn pick_location_draft(state: &mut State, lat: f32, lng: f32) {
 /// Apply a reverse-geocoded place name only if the user has not typed a
 /// custom label and the picked point is still the one that was requested.
 pub(crate) fn apply_reverse_geocode(state: &mut State, lat: f32, lng: f32, raw: &str) {
-    if !state.location_modal {
+    if !picking_location(state) {
         return;
     }
     let current = state.location_draft.label.text.trim().to_string();
@@ -330,7 +391,7 @@ pub(crate) fn apply_reverse_geocode(state: &mut State, lat: f32, lng: f32, raw: 
 }
 
 fn location_map_wheel(state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx) -> bool {
-    if !state.location_modal || e.dy == 0.0 {
+    if !picking_location(state) || e.dy == 0.0 {
         return false;
     }
     let current = location_view_zoom(state);
@@ -349,7 +410,7 @@ fn location_map_wheel(state: &mut State, e: rune::WheelEvent, _tx: &mut rune::Tx
 }
 
 fn location_map_drag(state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx) {
-    if !state.location_modal {
+    if !picking_location(state) {
         return;
     }
     let z = location_view_zoom(state);
@@ -384,9 +445,23 @@ fn location_map_drag(state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx) 
             let moved = d.dx.abs() + d.dy.abs();
             if moved < 6.0 && d.w > 0.0 && d.h > 0.0 {
                 let (view_lat, view_lng) = location_view_center(state);
-                let (lat, lng) = pick_lat_lng(view_lat, view_lng, z, d.x / d.w, d.y / d.h);
+                // The map viewport uses the same 768:310 projection at every
+                // size: on the full-window map it is scaled to cover (cropped
+                // on one axis), so convert the click through that cover rect.
+                let scale = (d.w as f64 / 768.0).max(d.h as f64 / 310.0);
+                let map_w = 768.0 * scale;
+                let map_h = 310.0 * scale;
+                let off_x = (d.w as f64 - map_w) * 0.5;
+                let off_y = (d.h as f64 - map_h) * 0.5;
+                let fx = ((d.x as f64 - off_x) / map_w).clamp(0.0, 1.0) as f32;
+                let fy = ((d.y as f64 - off_y) / map_h).clamp(0.0, 1.0) as f32;
+                let (lat, lng) = pick_lat_lng(view_lat, view_lng, z, fx, fy);
                 state.location_draft.map_center = Some((view_lat, view_lng));
                 pick_location_draft(state, lat, lng);
+                // The location gate autosaves a map pick and enters the app.
+                if state.location_setup {
+                    let _ = apply_draft(state);
+                }
             }
             crate::cloud::ensure_map(state);
         }
@@ -964,6 +1039,493 @@ fn location_draft_summary(s: &State, t: &Tokens) -> El {
                 )
 ,
         )
+}
+
+fn setup_error_pill(message: &str, width: Option<f32>, t: &Tokens) -> El {
+    let mut bar = row()
+        .key("location-setup-error")
+        .role("alert")
+        .px(12.0)
+        .py(9.0)
+        .radius(12.0)
+        .fill(t.danger_soft)
+        .border(1.0, t.danger)
+        .border_layout()
+        .child(
+            text(message.to_string())
+                .font(theme::CHIP_TITLE)
+                .color(t.danger)
+                .wrap(),
+        );
+    if let Some(width) = width {
+        bar = bar.w(width);
+    } else {
+        bar = bar.w_full();
+    }
+    bar
+}
+
+fn setup_input_stage(s: &State, t: &Tokens, window_w: f32) -> El {
+    let input_w = (window_w * 0.46).clamp(420.0, 620.0);
+    let input_style = TextStyle::new(17.0, 400.0).lh(24.0);
+
+    let search = row()
+        .key("location-setup-search-row")
+        .w_full()
+        .h(60.0)
+        .pl(18.0)
+        .pr(7.0)
+        .gap(10.0)
+        .radius(20.0)
+        .continuous_corners()
+        .center_y()
+        .fill(t.panel)
+        .border(1.0, t.control_border.alpha(0.42))
+        .border_layout()
+        .focus_within_ring(2.0, 0.0, t.focus)
+        .focus_within_ring_except("location-setup-search")
+        .child(icon(&SEARCH_ICON, 19.0).color(t.text_secondary))
+        .child(
+            text_input(&s.location_draft.label, input_style)
+                .key("location-setup-input")
+                .label("Dirección o lugar")
+                .placeholder("Escribe tu dirección o lugar…", t.text_secondary)
+                .color(t.text)
+                .align_y(Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .h(44.0)
+                .single_line()
+                .on_edit_opt(edit_location_label)
+                  .on_submit(|state: &mut State, tx: &mut rune::Tx| {
+                    submit_setup_search(state);
+                    if state.location_setup_map_open {
+                        tx.focus("location-setup-map-input", false);
+                    }
+                }),
+        )
+        .child(interactive(
+            row()
+                .key("location-setup-search")
+                .role("button")
+                .label("Buscar y abrir el mapa")
+                .help("Buscar esta dirección y abrir el mapa")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.focus)
+                .h(46.0)
+                .px(18.0)
+                .gap(6.0)
+                .radius(16.0)
+                .continuous_corners()
+                .center_y()
+                .fill(t.accent)
+                .border(1.0, t.accent)
+                .border_layout()
+                .hover_fill(t.accent_hover)
+                .hover_border(t.accent_hover)
+                .press_fill(t.accent_press)
+                  .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                        submit_setup_search(state);
+                        if state.location_setup_map_open {
+                            tx.focus("location-setup-map-input", false);
+                        }
+                    })
+                .child(text("Buscar").font(theme::BUTTON).color(t.on_accent))
+                .child(icon(&ARROW_RIGHT_ICON, 15.0).color(t.on_accent)),
+        ));
+
+    let mut content = col()
+        .key("location-setup-input-content")
+        .w(input_w)
+        .gap(12.0)
+        .items_center()
+        .child(search);
+    if let Some(error) = &s.location_draft.error {
+        content = content.child(setup_error_pill(error, None, t));
+    }
+    content = content
+        .child(
+            text("Escribe tu dirección y presiona Enter para abrir el mapa.")
+                .font(theme::CAPTION)
+                .color(t.text_secondary)
+                .w_full()
+                .align(Align::Center),
+        )
+        .child(interactive(
+            row()
+                .key("location-setup-open-map")
+                .role("button")
+                .label("Elegir en el mapa")
+                .help("Abrir el mapa y elegir tu ubicación con un clic")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.focus)
+                .h(36.0)
+                .px(13.0)
+                .gap(6.0)
+                .radius(18.0)
+                .continuous_corners()
+                .center_y()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .hover(t.hover)
+                .hover_fill(t.control_strong)
+                .press(t.press)
+                  .on_press(|state: &mut State, tx: &mut rune::Tx| {
+                    open_setup_map(state);
+                    tx.focus("location-setup-map-input", false);
+                })
+                .child(icon(&MAP_PIN_ICON, 14.0).color(t.text_secondary))
+                .child(text("Elegir en el mapa").font(theme::TAB_LABEL).color(t.text)),
+        ));
+
+    col()
+        .key("location-setup-input-stage")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .pb(24.0)
+        .child(content)
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.28, Easing::EASE_OUT),
+            Curve::tween(0.22, Easing::EASE_OUT),
+        )
+}
+
+fn setup_full_map(s: &State, t: &Tokens, window_w: f32, window_h: f32) -> El {
+    let (view_lat, view_lng) = location_view_center(s);
+    let z = location_view_zoom(s);
+    let view = crate::map_tiles::TileView::centered(view_lat, view_lng, z);
+    // Same 768:310 projection at every size, scaled to cover the whole window
+    // (cropped on one axis) so the existing tile fetcher stays in sync.
+    let scale = (window_w as f64 / 768.0).max(window_h as f64 / 310.0);
+    let map_w = (768.0 * scale) as f32;
+    let map_h = (310.0 * scale) as f32;
+    let off_x = (window_w - map_w) * 0.5;
+    let off_y = (window_h - map_h) * 0.5;
+
+    let map_base = el()
+        .key("location-setup-fullmap-canvas")
+        .absolute(off_x, off_y)
+        .w(map_w)
+        .h(map_h)
+        .fill(t.control_strong);
+    let mut map_layer = view.layer(
+        map_base,
+        s,
+        "location-setup-map",
+        "location-setup-map-fallback",
+    );
+    if let Some((lat, lng)) = draft_coords(s) {
+        let (px, py) = view.project(lat, lng);
+        map_layer = map_layer.child(
+            el().key("location-setup-pin")
+                .inert()
+                .absolute_frac(px, py)
+                .offset(-15.0, -15.0)
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .continuous_corners()
+                .center()
+                .fill(t.accent)
+                .border(2.0, t.panel)
+                .border_layout()
+                .shadow(4.0, 12.0, theme::shadow(t).alpha(0.55))
+                .child(el().size(9.0, 9.0).radius(4.5).fill(t.on_accent)),
+        );
+    }
+
+    let zoom = col()
+        .key("location-setup-zoom-controls")
+        .pin(None, None, Some(22.0), Some(70.0))
+        .gap(6.0)
+        .child(map_zoom_button(
+            "location-setup-zoom-in",
+            "Acercar mapa",
+            "+",
+            t,
+            location_zoom_in,
+        ))
+        .child(map_zoom_button(
+            "location-setup-zoom-out",
+            "Alejar mapa",
+            "−",
+            t,
+            location_zoom_out,
+        ));
+    let attribution = row()
+        .key("location-setup-attribution")
+        .inert()
+        .pin(Some(20.0), None, None, Some(20.0))
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .radius(13.0)
+        .continuous_corners()
+        .fill(t.panel.alpha(0.92))
+        .border(1.0, t.panel_border)
+        .border_layout()
+        .child(
+            text(s.map_layer.attribution())
+                .font(theme::CHIP_SUB)
+                .color(t.text_secondary),
+        );
+
+    el().key("location-setup-fullmap")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(t.control_strong)
+        .clip_rounded(0.0)
+        .child(map_layer)
+        .child(zoom)
+        .child(attribution)
+        .touch_drags_at_once()
+        .on_wheel(location_map_wheel)
+        .on_drag(location_map_drag)
+}
+
+fn setup_map_stage(
+    s: &State,
+    t: &Tokens,
+    window_w: f32,
+    window_h: f32,
+    reduced_motion: bool,
+) -> El {
+    let dark = t.canvas.luminance() < 0.5;
+    let box_w = (window_w * 0.46).clamp(420.0, 640.0);
+    let ready = draft_coords(s).is_some()
+        && s.location_draft.resolved_label.as_deref()
+            == Some(s.location_draft.label.text.trim());
+    let input_style = TextStyle::new(16.0, 400.0).lh(22.0);
+
+    let action_label = if ready {
+        "Usar esta ubicación"
+    } else {
+        "Buscar ubicación"
+    };
+    let action = interactive(
+        el().key("location-setup-map-search")
+            .role("button")
+            .label(action_label)
+            .help(action_label)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .size(44.0, 44.0)
+            .radius(22.0)
+            .continuous_corners()
+            .center()
+            .fill(t.accent)
+            .border(1.0, t.accent)
+            .border_layout()
+            .hover_fill(t.accent_hover)
+            .hover_border(t.accent_hover)
+            .press_fill(t.accent_press)
+            .on_press(|state: &mut State| submit_setup_map_input(state))
+            .child(
+                icon(
+                    if ready { &CHECK_ICON } else { &ARROW_RIGHT_ICON },
+                    16.0,
+                )
+                .color(t.on_accent),
+            ),
+    );
+
+    let input_box = row()
+        .key("location-setup-map-box")
+        .w(box_w)
+        .h(58.0)
+        .radius(22.0)
+        .continuous_corners()
+        .clip_rounded(22.0)
+        .border(1.0, t.text.alpha(0.16))
+        .border_layout()
+        .shadow(10.0, 28.0, theme::shadow(t).alpha(0.65))
+        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.25).contrast(1.02))
+        .child(
+            crate::rune_fx::liquid_glass_surface(t, dark, !reduced_motion, 0.95)
+                .key("location-setup-glass")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full(),
+        )
+        .child(
+            row()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pl(18.0)
+                .pr(7.0)
+                .gap(9.0)
+                .center_y()
+                .child(
+                    icon(&SEARCH_ICON, 18.0)
+                        .color(if dark { t.text } else { t.text }),
+                )
+                .child(
+                    text_input(&s.location_draft.label, input_style)
+                        .key("location-setup-map-input")
+                        .label("Dirección o lugar")
+                        .placeholder("Buscar otra dirección…", t.text.alpha(0.62))
+                        .color(t.text)
+                        .align_y(Align::Center)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .shrink()
+                        .h(42.0)
+                        .single_line()
+                        .on_edit_opt(edit_location_label)
+                        .on_submit(|state: &mut State, _tx: &mut rune::Tx| {
+                            submit_setup_map_input(state);
+                        }),
+                )
+                .child(action),
+        );
+
+    let mut overlay = col()
+        .key("location-setup-float")
+        .absolute(0.0, 18.0)
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(input_box);
+    if let Some(error) = &s.location_draft.error {
+        overlay = overlay.child(setup_error_pill(error, Some(box_w), t));
+    } else if ready {
+        let label = s.location_draft.label.text.trim().to_string();
+        overlay = overlay.child(
+            row()
+                .key("location-setup-result")
+                .w(box_w)
+                .h(42.0)
+                .px(12.0)
+                .gap(8.0)
+                .radius(16.0)
+                .continuous_corners()
+                .center_y()
+                .fill(t.panel.alpha(0.94))
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .shadow(4.0, 12.0, theme::shadow(t).alpha(0.50))
+                .child(icon(&MAP_PIN_ICON, 15.0).color(t.accent_text))
+                .child(
+                    text(label.clone())
+                        .font(theme::CHIP_TITLE)
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .help_when_truncated(label),
+                )
+                .child(interactive(
+                    row()
+                        .key("location-setup-confirm")
+                        .role("button")
+                        .label("Usar esta ubicación")
+                        .help("Guardar esta ubicación y entrar a la app")
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, 2.0, t.focus)
+                        .h(30.0)
+                        .px(11.0)
+                        .gap(4.0)
+                        .radius(15.0)
+                        .continuous_corners()
+                        .center_y()
+                        .fill(t.accent)
+                        .border(1.0, t.accent)
+                        .border_layout()
+                        .hover_fill(t.accent_hover)
+                        .press_fill(t.accent_press)
+                        .on_press(|state: &mut State| {
+                            let _ = apply_draft(state);
+                        })
+                        .child(text("Usar").font(theme::TAB_LABEL).color(t.on_accent)),
+                )),
+        );
+    } else {
+        overlay = overlay.child(
+            row()
+                .key("location-setup-map-hint")
+                .h(30.0)
+                .px(12.0)
+                .center_y()
+                .radius(15.0)
+                .continuous_corners()
+                .fill(t.panel.alpha(0.90))
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(
+                    text("Toca el mapa para fijar tu ubicación")
+                        .font(theme::CHIP_SUB)
+                        .color(t.text_secondary),
+                ),
+        );
+    }
+
+    col()
+        .key("location-setup-map-stage")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(t.control_strong)
+        .transition(Transition::opacity().combined(Transition::scale(1.03)))
+        .transition_motion(
+            Curve::tween(0.34, Easing::EASE_OUT),
+            Curve::tween(0.24, Easing::EASE_OUT),
+        )
+        .child(setup_full_map(s, t, window_w, window_h))
+        .child(overlay)
+}
+
+/// Clean full-window post-login location gate. Stage one is only the centered
+/// address input on a clean canvas. Pressing Enter (or Buscar) transitions to
+/// stage two: a full-window interactive map with the input box floating inside
+/// as a glossy liquid-glass control. A resolved address centers/pins the map;
+/// confirming it or clicking the map autosaves and enters the app.
+pub fn setup_overlay(
+    s: &State,
+    t: &Tokens,
+    window_w: f32,
+    window_h: f32,
+    trailing_inset: f32,
+) -> El {
+    let stage = if s.location_setup_map_open {
+        setup_map_stage(s, t, window_w, window_h, s.reduce_motion)
+    } else {
+        setup_input_stage(s, t, window_w)
+    };
+    let drag = row()
+        .key("location-setup-drag")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h(if s.location_setup_map_open { 18.0 } else { 40.0 })
+        .pr(trailing_inset.max(12.0))
+        .window_drag();
+
+    col()
+        .key("location-setup")
+        .role("dialog")
+        .label("Elegir ubicación")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(t.canvas)
+        .clip_rounded(0.0)
+        .modal_trap()
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.28, Easing::EASE_OUT),
+            Curve::tween(0.30, Easing::EASE_OUT),
+        )
+        .child(stage)
+        .child(drag)
 }
 
 /// User-input location modal: map, address/place, lat/lng, geocode helper and

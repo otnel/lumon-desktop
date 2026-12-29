@@ -1839,7 +1839,7 @@ pub fn ensure_map(s: &mut State) {
     s.cloud
         .tile_failures
         .retain(|_, deadline| *deadline > now);
-    let (lat, lng, display_zoom) = if s.location_modal {
+    let (lat, lng, display_zoom) = if s.location_modal || s.location_setup {
         let zoom = crate::location::location_view_zoom(s);
         let (lat, lng) = crate::location::location_view_center(s);
         (lat, lng, zoom)
@@ -5424,9 +5424,20 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     );
                     s.location_draft.label_auto = true;
                 }
+                // The coordinates now match the label (even when the user
+                // typed the query themselves), so the gate offers confirmation.
+                s.location_draft.label_auto = true;
+                let settled = s.location_draft.label.text.trim().to_string();
+                if !settled.is_empty() {
+                    s.location_draft.resolved_label = Some(settled);
+                }
                 s.location_draft.map_center = Some((lat, lng));
                 s.location_draft.map_drag_start = None;
                 s.location_draft.error = None;
+                // Clean post-login location gate stage one: a resolved search
+                // autosaves and transitions straight into the app. On the full
+                // map stage it only centers/pins until the user confirms.
+                crate::location::autosave_setup_if_ready(s);
                 crate::toasts::push(
                     s,
                     tx,
@@ -5451,9 +5462,14 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     s.location_draft.label.replace_text("Mi ubicación");
                     s.location_draft.label_auto = true;
                 }
+                let settled = s.location_draft.label.text.trim().to_string();
+                if !settled.is_empty() {
+                    s.location_draft.resolved_label = Some(settled);
+                }
                 s.location_draft.map_center = Some((lat, lng));
                 s.location_draft.map_drag_start = None;
                 s.location_draft.error = None;
+                crate::location::autosave_setup_if_ready(s);
                 crate::toasts::push(
                     s,
                     tx,

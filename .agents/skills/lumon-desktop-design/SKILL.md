@@ -80,9 +80,12 @@ cached catalog.
   Ajustes and onboarding, and the command palette offers direct named theme +
   appearance + accent actions.
 - **Warm matte materials:** metallic/gamer effects are gone from visible UI.
-  Only the `aurora` Rune `ElementShader` remains active/prewarmed
-  (`rune_fx::shader_specs()` returns 1 spec) and is used at reduced warm
-  intensity for landing, onboarding, settings preview, hero and app ambience.
+  Two Rune `ElementShader`s are active/prewarmed (`rune_fx::shader_specs()`
+  returns 2 specs): `aurora`, used at reduced warm intensity for landing,
+  onboarding, settings preview, hero and app ambience, and `liquid_glass`
+  (`src/fx/liquid_glass.wgsl`), used only by the floating address box on the
+  location gate's full map (warm theme-tinted liquid ripples/sheen/rim, never
+  chrome/metal, still glossy pose under Reduce Motion).
   `metal_frame`, `holo_text` and `plastic` are passthroughs returning the
   element unchanged; `liquid_metal` orb/spec code is removed; `brand_orb` (name
   kept for callers) is a flat theme-tinted BEACON SVG icon only (no circle,
@@ -97,9 +100,9 @@ cached catalog.
   (crisp, nothing clipped by the settings scroll), search 48 px flat matte
   panel fill with hairline and no shadow, offer cards 108 px and pick
   cards 104 px opaque `panel`. `BackdropBlur` remains only on modal scrims
-  (sigma 10) and the theme-preview/lab glass tile while `experimental_glass` is
-  on; never blur repeated cards/rails/controls/search/popovers/toasts/settings
-  cards. No coloured accent glow shadows on buttons, cart badge, toggles,
+  (sigma 10), the theme-preview/lab glass tile while `experimental_glass` is
+  on, and the location-gate floating address box over the full map; never blur
+  repeated cards/rails/controls/search/popovers/toasts/settings cards. No coloured accent glow shadows on buttons, cart badge, toggles,
   selected chips, theme swatches or panels; titlebar Comandos/Avisos/Carrito
   capsules are flat opaque `control` + `panel_border` hairline (no shadow), the
   Ctrl K keycap is flat and the command palette top line is a flat 1 px
@@ -224,9 +227,23 @@ Each profile has its own home and content. Role-specific data only.
   "© OpenStreetMap contributors", or "© OpenStreetMap contributors") in the map
   caption and Ajustes → Datos.
 - Location is user-entered (label + lat/lng, Nominatim, Windows Geolocator);
-  the location modal map is interactive for every role (drag pan, wheel / +/−
+  the location modal map is interactive for every role (drag pan, wheel / +/-
   zoom, click pick with placeholder + optional reverse geocode); no hardcoded
   zone presets, zone pills, pulsing zone rings or map shimmer.
+- **Location gate (signed-in, no saved location):** launch shows the branded
+  landing; a restored session auto-enters after 1.15 s. The gate shows first
+  only a centered address input on the plain canvas (no LUMON/art); Enter or
+  `Buscar` transitions (opacity + subtle scale) to a full-window interactive
+  map with a 58 px floating glossy liquid-glass address box (`BackdropBlur` +
+  `rune_fx::liquid_glass_surface`, radius 22, zoom bottom-right, attribution
+  bottom-left, accent pin + result row). Enter in the focused box or `Usar`
+  confirms a resolved address (`LocationDraft::resolved_label`); map click
+  autosaves; both enter the app and persist the location. Saved locations skip
+  the gate. Keys: `location-setup`, `location-setup-input`,
+  `location-setup-search`, `location-setup-open-map`,
+  `location-setup-fullmap`, `location-setup-map-box`, `location-setup-glass`,
+  `location-setup-map-input`, `location-setup-result`,
+  `location-setup-confirm`, `location-setup-map-hint`.
 - Tiles fetch one zoom above logical zoom for 2× sharpness, center-out on a
   bounded parallel pool (6 Esri / 2 OSM), cached on disk (layer key + numeric
   z/x/y), with cached parent/child fallback while loading. The bundled Limón
@@ -277,10 +294,11 @@ tracking +1.3 (uppercase, limited to existing overlines).
 - Frame pacing targets 60 fps ambient (`AMBIENT_FPS=60.0`) and 15 Hz unfocused
   (`UNFOCUSED_FPS=15.0`); Rune steered pacing keeps scrolling, navigation and
   direct interaction at display refresh rate (120 Hz on 120 Hz panels, 60 Hz on
-  60 Hz panels). Only the single `aurora` shader is prewarmed/active; legacy
-  metal/holo/plastic shaders are unused passthroughs. Performance budget:
-  `BackdropBlur` only on modal scrims (sigma 10) and the theme-preview/lab glass
-  tile while `experimental_glass` is on; no blur on repeated cards/hearts/
+  60 Hz panels). Only the `aurora` and location-gate `liquid_glass` shaders are
+  prewarmed/active; legacy metal/holo/plastic shaders are unused passthroughs.
+  Performance budget: `BackdropBlur` only on modal scrims (sigma 10), the
+  location-gate floating address box, and the theme-preview/lab glass tile
+  while `experimental_glass` is on; no blur on repeated cards/hearts/
   badges/chips/hero controls/popovers/toasts/settings cards. Use the developer
   HUD (`diagnostics::live_fps`) to verify live drawn fps.
 

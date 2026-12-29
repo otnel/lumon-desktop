@@ -105,9 +105,10 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   light; the WCAG contrast matrix thresholds are unchanged and pass. Metallic/
   gamer effects are gone from visible UI: `metal_frame`, `holo_text` and
   `plastic` are passthroughs, `liquid_metal` orb/spec code is removed,
-  `brand_orb` is a flat theme-tinted BEACON SVG icon only, and the single
-  reduced warm `aurora` shader is the only active/prewarmed shader
-  (`rune_fx::shader_specs()` returns one spec); legacy
+  `brand_orb` is a flat theme-tinted BEACON SVG icon only, and two shaders are
+  active/prewarmed (`rune_fx::shader_specs()` returns two specs): the reduced
+  warm `aurora` and `liquid_glass` (only the location-gate floating address
+  box); legacy
   `src/fx/{liquid_metal,metal_ring,holo_text,plastic}.wgsl` files remain unused
   and are not compiled in. Surfaces are opaque matte with 1 px hairlines and
   soft warm-black `theme::shadow(t)` (dark alpha 0.44 / light 0.12); radii are
@@ -131,8 +132,9 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   (Enter submits; filter opens Explorar filters). Quick chips use solid warm
   cream/charcoal via `marketplace_ui::chip_row` with canvas ink while other
   selected controls keep `accent_soft`; no coloured glow/halo on buttons/panels;
-  `BackdropBlur` is limited to modal scrims (sigma 10) and the theme-preview/lab
-  glass tile. Home, Explore results, Storefront, Favorites, Settings and
+  `BackdropBlur` is limited to modal scrims (sigma 10), the theme-preview/lab
+  glass tile and the location-gate floating address box. Home, Explore results,
+  Storefront, Favorites, Settings and
   merchant scrollers gain 32 px bottom padding and Explore mounts one opaque
   view per navigation. Ajustes → Experimental keeps the persisted
   `experimental_*` / `settings-exp-*` keys with new labels "Cristal cálido"
@@ -143,6 +145,17 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   theme row, `Ritmo de cuadros` `60 fps · 120 Hz · 15 Hz` and live fps, HUD
   persisted off by default. This bullet supersedes the metallic Rune Craft and
   Monocromo details in the Added section above for the shipped 0.4.0 build.
+- **Launch auto-entry and two-stage location gate** - every launch (including a
+  restored signed-in session) opens the branded landing; signed-in sessions
+  auto-enter after `LANDING_AUTO_ENTER_SECS = 1.15` (`landing::step_auto_entry`).
+  Accounts without a saved location get a clean full-window gate: first only
+  the centered address input on the plain canvas; Enter/Buscar transitions
+  (opacity + subtle scale) to a full-window interactive map with a floating
+  glossy liquid-glass address box (`rune_fx::liquid_glass_surface`,
+  `BackdropBlur`, theme-tinted ripples/sheen/rim, still under Reduce Motion).
+  Resolved searches center/pin the map and show a confirm row (Enter in the
+  focused box or "Usar" applies; `LocationDraft::resolved_label` invalidates on
+  edit); map clicks pick and autosave; saved locations skip the gate.
 - **Custom accent colors** - `theme::AccentStyle` adds seven curated accents:
   Terracota (default), Cobre, Cayena, Azafrán, Oliva, Vino and Cobalto (cobalt
   blue; `#3B6EEA` dark / `#2557C7` light, white ink). Each supplies

@@ -43,14 +43,18 @@ Current version is 0.4.0; official releases are published on GitHub Releases.
   matrix including
   `every_accent_meets_contrast_across_themes_and_appearances`; type scale
   (`DISPLAY` 38/40).
-- `src/rune_fx.rs`, `src/fx/aurora.wgsl` - single active/prewarmed warm
-  `aurora` `ElementShader` with silk ribbons/grain (optional `Live` pointer;
-  `shader_specs()` returns one spec) plus `aurora_hue`; `metal_frame`,
-  `holo_text` and `plastic` are passthroughs returning the element unchanged;
-  `brand_orb` (name kept for callers) is a flat theme-tinted `BEACON` SVG icon
-  only. `src/fx/liquid_metal.wgsl`, `metal_ring.wgsl`, `holo_text.wgsl` and
-  `plastic.wgsl` remain unused and are not compiled in (`liquid_metal` code
-  removed).
+- `src/rune_fx.rs`, `src/fx/aurora.wgsl`, `src/fx/liquid_glass.wgsl` - two
+  active/prewarmed `ElementShader`s (`shader_specs()` returns 2 specs): the
+  reduced warm `aurora` with silk ribbons/grain (optional `Live` pointer, plus
+  `aurora_hue`) and `liquid_glass`, a warm glossy liquid-glass surface used only
+  by the floating address box on the location-gate full map
+  (`rune_fx::liquid_glass_surface`, theme-tinted ripples/sheen/rim, never
+  chrome/metallic, clock only when animated and not Reduce Motion).
+  `metal_frame`, `holo_text` and `plastic` are passthroughs returning the
+  element unchanged; `brand_orb` (name kept for callers) is a flat theme-tinted
+  `BEACON` SVG icon only. `src/fx/liquid_metal.wgsl`, `metal_ring.wgsl`,
+  `holo_text.wgsl` and `plastic.wgsl` remain unused and are not compiled in
+  (`liquid_metal` code removed).
 - `src/ui.rs` — shared Quiet primitives (disclosure, buttons, choice groups,
   section headers, focus helpers, empty block, geometry constants:
   `CARD_RADIUS=18`, `POPOVER_RADIUS=20`, `DIALOG_RADIUS=26`,
@@ -65,8 +69,10 @@ Current version is 0.4.0; official releases are published on GitHub Releases.
 - `src/shop.rs`, `src/tracking.rs` — product window, cart, checkout (fees
   ₡1.500 + ₡150, SINPE/cash, card disabled), orders panel, tracking modal.
 - `src/location.rs`, `src/map_tiles.rs`, `src/map_cache.rs` — user-entered
-  location, four map layers (Mínimo/Oscuro/Calles/OpenStreetMap), attribution,
-  zoom/projection and disk tile cache.
+  location, the clean signed-in location gate (centered address input ->
+  full-window map with floating liquid-glass address box), four map layers
+  (Mínimo/Oscuro/Calles/OpenStreetMap), attribution, zoom/projection and disk
+  tile cache.
 - `src/cloud.rs`, `src/auth.rs`, `src/auth_validate.rs`, `src/onboarding.rs`,
   `src/notifications.rs`, `src/chat.rs`, `src/palette.rs`, `src/toasts.rs`,
   `src/photos.rs`, `src/icons.rs`, `src/persistence.rs`, `src/catalog.rs` —
@@ -103,6 +109,28 @@ Read before changing code or UI:
 
 - **Three profiles never mix**: `Cliente`, `CourierAdmin`, `Negocio`. Each has
   its own sidebar, home and content.
+- **Launch and location gate**: every launch opens the branded landing cover
+  (`src/landing.rs`). Signed out it hosts the auth overlay; a restored signed-in
+  session still shows the landing briefly (`LANDING_AUTO_ENTER_SECS = 1.15`,
+  driven by pure `landing::step_auto_entry` + `advance_auto_entry`) and then
+  auto-enters the app. A signed-in account without a saved location opens the
+  clean full-window location gate (`location::setup_overlay`, `location_setup`,
+  keys `location-setup*`) after the landing exits. Stage one is only the centered
+  address input on the plain theme canvas (`location-setup-input-stage`,
+  `location-setup-input`, `location-setup-search`, `location-setup-open-map`);
+  no LUMON wordmark, beacons, citrus, coconut art or landing decoration. Enter/
+  Buscar or "Elegir en el mapa" transitions (opacity + subtle scale) to stage
+  two: a full-window interactive map (`location-setup-fullmap`) with a floating
+  glossy liquid-glass address box (`location-setup-map-box`,
+  `location-setup-glass`: `BackdropBlur` + `rune_fx::liquid_glass_surface`),
+  zoom bottom-right, attribution bottom-left and a resolved-address row
+  (`location-setup-result`, `location-setup-confirm`). Enter in the focused
+  floating input confirms a resolved address (or searches edited text; geocode
+  sets `LocationDraft::resolved_label` and editing invalidates it) and a map
+  click autosaves; both call `location::apply_draft`, clear both gate stages and
+  enter the app. A saved location skips the gate; sign-out resets both stages.
+  The floating box's liquid-glass shader clocks only when animated and not
+  Reduce Motion.
 - **Real data only**: everything shown comes from the live LUMON API catalog
   (and its on-disk cache) plus merchant-created local businesses/products in
   the runtime catalog (`src/catalog.rs`), catalog indexes in `src/index.rs`,
@@ -347,10 +375,14 @@ Read before changing code or UI:
   decoration; no coloured accent glow shadows on primary buttons, cart badge,
   toggles, selected chips, theme swatches or panels.
 - **Warm matte materials and aurora** (`DESIGN.md` section 14,
-  `src/rune_fx.rs`): the only active/prewarmed shader is the reduced warm
-  `aurora` (`rune_fx::shader_specs()` returns 1 spec), used for landing,
-  onboarding, settings preview, home hero and app ambience. Metallic/gamer
-  effects are gone from visible UI: `metal_frame`, `holo_text` and `plastic`
+  `src/rune_fx.rs`): two shaders are active/prewarmed
+  (`rune_fx::shader_specs()` returns 2 specs): the reduced warm `aurora`, used
+  for landing, onboarding, settings preview, home hero and app ambience, and
+  `liquid_glass` (`src/fx/liquid_glass.wgsl`, `rune_fx::liquid_glass_surface`),
+  used only by the floating address box on the location-gate full map (warm
+  theme-tinted liquid ripples, top sheen and rim; never chrome/metallic; clock
+  only when animated and not Reduce Motion, still glossy pose otherwise).
+  Metallic/gamer effects are gone from visible UI: `metal_frame`, `holo_text` and `plastic`
   are passthroughs returning the element unchanged; `liquid_metal` orb/spec
   code is removed; `brand_orb` (name kept for callers) is a flat theme-tinted
   `BEACON` SVG icon only (no circle, shader, shadow or animation). Existing
@@ -358,8 +390,9 @@ Read before changing code or UI:
   `plastic.wgsl` are unused/not compiled in. Surfaces are matte/opaque with
   1 px hairlines, continuous corners and soft warm-black `theme::shadow(t)`
   (dark alpha .44, light .12). `BackdropBlur` remains only on modal scrims
-  (sigma 10) and the theme-preview/lab glass tile when `experimental_glass` is
-  enabled; keep blur off repeated cards/rails/controls/search/popovers/toasts.
+  (sigma 10), the theme-preview/lab glass tile when `experimental_glass` is
+  enabled, and the location-gate floating address box over the full map; keep
+  blur off repeated cards/rails/controls/search/popovers/toasts.
   Titlebar Comandos/Avisos/Carrito capsules use flat opaque `control` fill +
   `panel_border` hairline with no shadow, the Ctrl K keycap is flat, and the
   command palette top line is a flat 1 px `panel_border` hairline (no accent
@@ -401,8 +434,9 @@ Read before changing code or UI:
 - **Frame pacing**: `AMBIENT_FPS = 60.0` and `UNFOCUSED_FPS = 15.0` in
   `src/main.rs`; Rune steered pacing keeps scroll/navigation/pointer/key input
   at display rate (120 Hz on 120 Hz panels, 60 Hz on 60 Hz panels). Only the
-  aurora shader is clocked (when animated and not Reduce Motion);
-  passthroughs and static surfaces add no shader pass. Measure live fps via the
+  aurora and location-gate liquid-glass shaders are clocked (when animated and
+  not Reduce Motion); passthroughs and static surfaces add no shader pass.
+  Measure live fps via the
   developer HUD (`diagnostics::live_fps`); Ajustes → Desarrollador shows the
   60 fps / 120 Hz / 15 Hz pacing row.
 - **Horizontal strips** (`ui::rail` + `ui::rail_nav`): never rely on a hidden

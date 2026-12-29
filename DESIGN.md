@@ -15,7 +15,8 @@ disagree, fix one in the same change.
 > (15) are the source of truth and override older component anatomy below
 > whenever they conflict. The direction is warm matte editorial food-marketplace:
 > opaque matte surfaces, 1 px hairlines, user-selectable accent (default
-> Terracota), soft warm-black shadows and a single reduced warm aurora shader.
+> Terracota), soft warm-black shadows, the reduced warm aurora shader and the
+> location gate's floating liquid-glass address box.
 > Category/sort/
 > favorite quick chips use solid warm cream in dark (charcoal in light) with
 > canvas ink (`marketplace_ui::chip_row`); filter rows, choice pills and other
@@ -26,7 +27,8 @@ disagree, fix one in the same change.
 > panels 22, dialogs 26, controls 12 (`ui.rs`); buttons 44 / 40 / 32; inputs 40.
 > Text on accent fills uses opaque `on_accent` at full opacity; hierarchy comes
 > from size and weight, not alpha. Soft ambient warm shadows and the reduced
-> warm aurora (section 14) are documented exceptions; data panels stay opaque.
+> warm aurora (section 14) and the location-gate liquid-glass address box are
+> documented exceptions; data panels stay opaque.
 > No coloured accent glow/halo on buttons or panels. Map markers are a
 > documented colour exception driven by a shared marker descriptor and legend
 > (5, "Map surfaces").
@@ -89,8 +91,10 @@ view, fewer words, restrained accent, generous rhythm.
   cart/fulfillment/payment/review/done, orders and tracking) keep 32 px bottom
   padding so bottom rows/prices are never clipped.
 - **Motion:** keep SNAPPY press feedback and existing reduced-motion cuts.
-  Only the reduced warm `aurora` shader is active, used behind veils on
-  landing/onboarding/settings preview/hero/app ambience; flat BEACON mark;
+  Two shaders are active: the reduced warm `aurora` behind veils on
+  landing/onboarding/settings preview/hero/app ambience (clocked when animated
+  and not Reduce Motion), and `liquid_glass` only on the location-gate floating
+  address box (still glossy pose under Reduce Motion); flat BEACON mark;
   pulse on live/unread state; modal scrims may blur (the theme-preview glass
   chip only when `experimental_glass` is on). Titlebar capsules and the Ctrl K
   keycap are flat, and the command palette top line is a 1 px `panel_border`
@@ -124,14 +128,19 @@ view, fewer words, restrained accent, generous rhythm.
   surfaces”); everywhere else the quiet accent rule applies.
 - The current sections 1.1 and 15 supersede legacy component descriptions.
 
-### Landing cover (launch / signed out)
+### Landing cover (launch)
 
-`src/landing.rs` is the full-window branded cover shown on launch and after
-sign-out, not an operational workspace. It keeps the centered composition and
-copy ("Tu barrio es un mundo."), is theme-aware in all six styles and both
-appearances, and is the primary ambient surface allowed the following effects:
+`src/landing.rs` is the full-window branded cover shown on every launch and
+after sign-out, not an operational workspace. It keeps the centered composition
+and copy ("Tu barrio es un mundo."), is theme-aware in all six styles and both
+appearances, and is the primary ambient surface allowed the following effects.
+A restored signed-in session stays on the landing briefly
+(`LANDING_AUTO_ENTER_SECS = 1.15`, driven by pure `landing::step_auto_entry` and
+`advance_auto_entry`) and then auto-enters the app; sign-out returns to the
+landing with the auth overlay. A signed-in account without a saved location
+opens the clean location gate ("Location gate" below) after the landing exits.
 
-- The single active Rune `ElementShader` warm aurora field (`src/rune_fx.rs`,
+- The warm aurora Rune `ElementShader` field (`src/rune_fx.rs`,
   `src/fx/aurora.wgsl`) mixes theme colours with fine grain at reduced warmth,
   follows the pointer through a `Live` uniform, and settles to a still frame
   under Reduce Motion. A flat theme-tinted Beacon SVG (`brand_orb`,
@@ -567,7 +576,46 @@ recenter the view. No hardcoded zone pills or pulsing zone ring. Footer "Cancela
 Location is user-entered everywhere (Cliente, checkout, tracking, Negocio maps);
 distances derive from it.
 
-**Layers** (`src/map_tiles.rs`): four raster basemaps, labeled in Ajustes —
+### Location gate (launch → full map)
+
+Shown after the landing exits when the signed-in account has no saved location
+(`location::setup_overlay`, full-window `location-setup`, session-only
+`location_setup`). Stage one is only the centered address input on the plain
+theme canvas (`location-setup-input-stage`): 60 px flat `panel` search row with
+SEARCH icon, text input `location-setup-input` (focused by the modal trap),
+accent "Buscar" button (`location-setup-search`), caption "Escribe tu dirección
+y presiona Enter para abrir el mapa." and a compact "Elegir en el mapa" button
+(`location-setup-open-map`). No LUMON wordmark, beacons, citrus, coconut art or
+other landing decoration appears in the gate.
+
+Pressing Enter / "Buscar" on a non-empty address (or "Elegir en el mapa")
+switches to stage two (`location-setup-map-stage`, opacity + subtle 1.03→1
+scale transition, still the full-window `location-setup`): the live tile map
+scaled to cover the whole window (`location-setup-fullmap`,
+`location-setup-fullmap-canvas`) with the same drag/zoom/click behavior as the
+modal map, zoom controls bottom-right (`location-setup-zoom-in`/`-out`) and
+layer attribution bottom-left (`location-setup-attribution`). A resolved
+Nominatim result centers the map, plants the accent pin (`location-setup-pin`)
+and records `LocationDraft::resolved_label`; the result row
+(`location-setup-result`, "Usar" button `location-setup-confirm`) and the
+action button's CHECK icon appear only while `resolved_label` matches the
+visible label, so editing the text invalidates the previous result and Enter
+re-searches. Focus moves to the floating input (`location-setup-map-input`)
+when the map opens so typing and Enter work immediately.
+
+Floating at the top is the glossy liquid-glass address box
+(`location-setup-map-box`, 58 px, radius 22): `BackdropBlur` (sigma 16) plus
+`rune_fx::liquid_glass_surface` (warm two-ribbon liquid ripples, top gloss
+sheen, soft bottom reflection and accent rim through theme tokens; no chrome or
+metallic reflection; clock only when animated and not Reduce Motion, still
+glossy pose otherwise). Enter in the focused box confirms the resolved address
+or searches edited text; clicking the map picks a point and autosaves; both
+paths call `location::apply_draft`, clear both gate stages and enter the app
+with the location persisted. Error/hint pills (`location-setup-error`,
+`location-setup-map-hint`) keep invalid/empty input honest. A saved location
+skips the gate entirely; sign-out and entering the app reset both stages.
+
+**Layers** (`src/map_tiles.rs`): four raster basemaps, labeled in Ajustes -
 **Mínimo** (default; Esri light gray canvas, few labels/POIs), **Oscuro** (Esri
 dark gray canvas), **Calles** (Esri street map) and **OpenStreetMap** (standard
 OSM renderer). Esri layers top out at logical zoom 15; OSM reaches 18. Each
@@ -1151,10 +1199,11 @@ SemiBold/Bold).
 - Frame pacing: ambient animation caps at `AMBIENT_FPS = 60.0` and unfocused
   windows at `UNFOCUSED_FPS = 15.0`; Rune steered pacing lifts the cap for
   pointer/wheel/key/touch input so scroll, navigation and interaction follow
-  display refresh (120 Hz on 120 Hz panels, 60 Hz on 60 Hz panels). Only the
-  single warm `aurora` shader is active/prewarmed (`rune_fx::shader_specs()`
-  returns 1 spec); metal/holo/plastic entry points are passthroughs and add no
-  shader pass. The developer HUD reports `diagnostics::live_fps()` and
+  display refresh (120 Hz on 120 Hz panels, 60 Hz on 60 Hz panels). Two shaders
+  are active/prewarmed (`rune_fx::shader_specs()` returns 2 specs): the warm
+  `aurora` and the location-gate `liquid_glass` surface; metal/holo/plastic
+  entry points are passthroughs and add no shader pass. The developer HUD
+  reports `diagnostics::live_fps()` and
   Ajustes → Desarrollador lists `Ritmo de cuadros` `60 fps · 120 Hz · 15 Hz`.
 - Order confirmation: one-shot success pop (0.34 s) inside a one-shot ring
   (0.9 s, ends at opacity 0).
@@ -1299,9 +1348,11 @@ Effects serve hierarchy and feedback, never decoration noise. The direction is
 warm matte editorial food-marketplace: user-selectable accent (default
 Terracota, §2.3) and warm surfaces across all six palettes (Carbón default;
 Crema, Matcha, Terracota, Café). `aurora_hue` uses `accent` in colour themes and
-`control_border` in Carbón so its warm aurora stays calm. Only the single `aurora` Rune shader is
-active; it keeps an unshaded token-fill fallback and respects Reduce Motion;
-every animated element has a still resting pose. The layer is informed by
+`control_border` in Carbón so its warm aurora stays calm. Two Rune shaders are
+active (`rune_fx::shader_specs()` returns 2 specs): the warm `aurora` across
+ambient surfaces and `liquid_glass` only on the location gate's floating
+address box; both keep token-fill fallbacks, respect Reduce Motion and hold a
+still resting pose. The layer is informed by
 Rune's own principles (`PLAN.md`: "feel is the product", animation never runs
 through view code, retained motion, GPU shader layers with deterministic time)
 and expressive-design research (Material 3 Expressive: colour, shape, size,
@@ -1310,14 +1361,21 @@ accessibility).
 
 ### 14.1 Shipped warm matte layer
 
-- **`src/rune_fx.rs` + `src/fx/aurora.wgsl`** - one active Rune `ElementShader`
-  GPU pass, prewarmed after first frame by `App::prewarm_shaders`
-  (`shader_specs()` returns 1 spec). `aurora` is a drifting theme mesh in
-  linear light with two flowing silk ribbons, soft diagonal sheen,
-  deterministic grain, optional `Live` pointer uniform and explicit output
-  alpha; used at reduced warm intensity. Static call sites/callers under Reduce
-  Motion omit the clock. Fallback is the element's own token fill/ink when
-  shaders are unavailable (CPU painter or compile failure).
+- **`src/rune_fx.rs` + `src/fx/aurora.wgsl` + `src/fx/liquid_glass.wgsl`** -
+  two active Rune `ElementShader` GPU passes, prewarmed after first frame by
+  `App::prewarm_shaders` (`shader_specs()` returns 2 specs). `aurora` is a
+  drifting theme mesh in linear light with two flowing silk ribbons, soft
+  diagonal sheen, deterministic grain, optional `Live` pointer uniform and
+  explicit output alpha; used at reduced warm intensity. Static call sites/
+  callers under Reduce Motion omit the clock. Fallback is the element's own
+  token fill/ink when shaders are unavailable (CPU painter or compile failure).
+- **`src/fx/liquid_glass.wgsl`** - glossy warm liquid-glass pass used only by
+  the floating address box on the location gate's full-window map
+  (`rune_fx::liquid_glass_surface`). It mixes the theme `panel` base with two
+  drifting caustic ribbons, a top gloss band, soft bottom reflection and a thin
+  accent rim, rendered through theme tokens (warm, never chrome or metal); the
+  clock attaches only when animated and not Reduce Motion, otherwise it keeps a
+  still glossy pose. Fallback is the element's token fill.
 - **Paused metallic entry points** - `plastic(element)`, `metal_frame(inner, …)`
   and `holo_text(inner, …)` are passthroughs returning the element unchanged
   (no wrapper, padding, shader, clock, rim or lettering gradient). The
@@ -1481,14 +1539,16 @@ accessibility).
   120 Hz panels, 60 Hz on 60 Hz panels). The developer HUD shows `diagnostics::live_fps()` (drawn frames over
   a half-second window, `— fps` while idle/headless) and Ajustes → Desarrollador
   lists the active `Ritmo de cuadros` values.
-- **Blur budget:** `BackdropBlur` is limited to modal scrims (sigma 10) and the
-  theme-preview/lab glass tile while `experimental_glass` is on. Repeated
+- **Blur budget:** `BackdropBlur` is limited to modal scrims (sigma 10), the
+  theme-preview/lab glass tile while `experimental_glass` is on, and the
+  location-gate floating address box over the full map. Repeated
   cards, product hearts, badges, hero controls, titlebar buttons, search
   fields, popovers, notifications, toasts, settings cards and the HUD use
   matte/translucent fills without per-frame blur passes.
-- **Shader clocks:** only the single `aurora` shader is active and prewarmed
-  (`rune_fx::shader_specs()` returns 1 spec); its clock is attached only when
-  animated and not under Reduce Motion. `metal_frame`, `holo_text` and
+- **Shader clocks:** the `aurora` and location-gate `liquid_glass` shaders are
+  active and prewarmed (`rune_fx::shader_specs()` returns 2 specs); their
+  clocks attach only when animated and not under Reduce Motion. `metal_frame`,
+  `holo_text` and
   `plastic` are passthroughs with no clock or shader pass; `liquid_metal` code
   and the legacy WGSL files are not compiled in. Unavailable shaders fall back
   to token fills/ink.
@@ -1525,7 +1585,7 @@ and millions of products: every section is bounded, every list has an explicit
 way to grow or leave, and filtering happens on the catalog index
 (`src/index.rs`) before elements are built. Visual identity follows v0.4 -
 six matte themes with Carbón default, opaque matte surfaces, 1 px
-hairlines, soft warm ambient shadows, the single reduced warm aurora per
+hairlines, soft warm ambient shadows, the reduced warm aurora per
 section 14, and the 4 px grid.
 
 ### Home section order (Cliente Inicio)

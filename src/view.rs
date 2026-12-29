@@ -417,6 +417,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let adapter = cx.gpu_adapter_info();
         root = root.child(developer_hud(s, &t, adapter));
     }
+    // Post-login location gate: clean full-window cover with only the address
+    // search and clickable map. Saving a location drops the flag and Rune's
+    // presence transition fades the gate into the app underneath.
+    if s.location_setup && !s.onboarding && !s.auth.open && !s.landing {
+        let mut gate = crate::location::setup_overlay(
+            s,
+            &t,
+            window_w,
+            window_h,
+            insets.trailing,
+        );
+        if crate::host_mode::is_shell_hosted() {
+            gate = gate.child(
+                row()
+                    .key("location-setup-window-controls")
+                    .pin(None, Some(8.0), Some(8.0), None)
+                    .child(window_controls_colored(&t, t.text)),
+            );
+        }
+        root = root.child(gate);
+    }
     root = root.child(toasts::view(s, &t));
     // Only arm the capture while the restart prompt can actually be accepted.
     if !cx.is_reduced_motion()

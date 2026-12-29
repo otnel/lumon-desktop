@@ -8,10 +8,12 @@
 //! after sign-out; its buttons route to the existing register / sign-in
 //! screens or straight into a saved session.
 
+use std::time::Duration;
+
 use rune::tok::motion;
 use rune::{
     Beat, Curve, Easing, El, Icon, LineCap, Live, LoopSpec, Path, Sequence, Shape,
-    SurfaceFit, TextStyle, canvas, col, el, icon, row, text,
+    SurfaceFit, TextStyle, Transition, canvas, col, el, icon, row, text,
 };
 
 use crate::State;
@@ -415,6 +417,8 @@ fn reset_auth_feedback(state: &mut State) {
 
 fn open_auth(state: &mut State, screen: Screen) {
     state.landing = false;
+    state.landing_enter_at = None;
+    state.location_setup = false;
     state.auth.open = true;
     state.auth.screen = screen;
     reset_auth_feedback(state);
@@ -441,11 +445,75 @@ fn start_sign_in(state: &mut State) {
 fn enter_app(state: &mut State) {
     state.landing = false;
     state.auth.open = false;
+    state.landing_enter_at = None;
+    // First entry with a signed-in account but no saved location goes through
+    // the clean location gate before the app becomes usable.
+    if state.account.is_some() && state.user_location.is_none() {
+        state.location_setup = true;
+        state.location_setup_map_open = false;
+        state.location_draft = crate::location::LocationDraft::default();
+    } else {
+        state.location_setup = false;
+        state.location_setup_map_open = false;
+    }
+}
+
+/// Seconds the signed-in landing stays visible before its automatic entrance
+/// transition into the app (or the location gate when no location is saved).
+pub const LANDING_AUTO_ENTER_SECS: f64 = 1.15;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AutoEntryStep {
+    Idle,
+    Wait(f64),
+    Entered,
+}
+
+/// Pure step for the signed-in landing auto-entry: schedules the deadline on
+/// first call, waits while it is pending and enters the app (landing exit +
+/// optional location gate) when due. Testable without a live GPU clock.
+pub fn step_auto_entry(state: &mut State, now: f64) -> AutoEntryStep {
+    let eligible = state.landing
+        && !state.auth.open
+        && !state.onboarding
+        && state.account.is_some();
+    if !eligible {
+        state.landing_enter_at = None;
+        return AutoEntryStep::Idle;
+    }
+    match state.landing_enter_at {
+        None => {
+            let at = now + LANDING_AUTO_ENTER_SECS;
+            state.landing_enter_at = Some(at);
+            AutoEntryStep::Wait(LANDING_AUTO_ENTER_SECS)
+        }
+        Some(at) if now + 0.0005 >= at => {
+            state.landing_enter_at = None;
+            enter_app(state);
+            AutoEntryStep::Entered
+        }
+        Some(at) => AutoEntryStep::Wait((at - now).max(0.001)),
+    }
+}
+
+/// Poll driver for the signed-in landing auto-entry. Returns true when the
+/// view needs rebuilding (the landing started its exit transition).
+pub fn advance_auto_entry(state: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
+    match step_auto_entry(state, now) {
+        AutoEntryStep::Idle => false,
+        AutoEntryStep::Wait(secs) => {
+            tx.wake_after(Duration::from_secs_f64(secs));
+            false
+        }
+        AutoEntryStep::Entered => true,
+    }
 }
 
 fn switch_account(state: &mut State) {
     crate::auth::sign_out(state);
     state.landing = false;
+    state.landing_enter_at = None;
+    state.location_setup = false;
     state.auth.open = true;
     state.auth.screen = Screen::SignIn;
     state.auth.notice = None;
@@ -848,6 +916,11 @@ pub fn overlay(
         .fill(t.canvas)
         .clip_rounded(0.0)
         .modal_trap()
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.30, Easing::EASE_OUT),
+            Curve::tween(0.30, Easing::EASE_OUT),
+        )
         .child(atmosphere)
         .child(field_far(motion_state, t))
         .child(field_mid(motion_state, t))

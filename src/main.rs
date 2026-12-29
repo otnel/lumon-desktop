@@ -405,6 +405,26 @@ fn apply_dev_visuals(s: &mut State) {
                 s.auth.open = true;
                 s.auth.screen = crate::auth::Screen::Register;
             }
+            "location-setup" | "location" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = false;
+                s.selected = 0;
+                s.user_location = None;
+                s.location_setup = true;
+                s.location_setup_map_open = false;
+                s.location_draft = crate::location::LocationDraft::default();
+            }
+            "location-setup-map" | "location-map" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = false;
+                s.selected = 0;
+                s.user_location = None;
+                s.location_setup = true;
+                s.location_setup_map_open = true;
+                s.location_draft = crate::location::LocationDraft::default();
+            }
             other => {
                 if let Ok(index) = other.parse::<usize>() {
                     s.landing = false;
@@ -573,6 +593,7 @@ fn main() {
         poll: Some(|s, t, tx| {
             let a = toasts::poll(s);
             let b = s.advance_swap(t, tx);
+            let landing = landing::advance_auto_entry(s, t, tx);
             let c = agency::advance(s, t, tx);
             let d = cloud::poll(s, tx);
             let f = fleet_node::poll(s, tx);
@@ -582,7 +603,7 @@ fn main() {
             if !rune::is_headless() {
                 persistence::poll_autosave(s, tx);
             }
-            a || b || c || d || f || g || h
+            a || b || landing || c || d || f || g || h
         }),
         on_key: Some(on_key),
         ..AppSpec::new("Lumon", (1280.0, 800.0), State::default, view::view)
@@ -3453,14 +3474,236 @@ mod tests {
 
         let mut restored = State::default();
         auth::load_into_store(&mut restored, &store);
-        assert!(!restored.landing);
+        assert!(
+            restored.landing,
+            "a saved session opens on the branded landing before auto-entering"
+        );
         assert!(!restored.auth.open);
+        assert!(restored.account.is_some());
 
         auth::sign_out_in(&mut state, &store);
         assert!(state.landing, "signing out returns to the landing cover");
         assert!(state.auth.open);
         assert_eq!(state.auth.screen, auth::Screen::SignIn);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn logged_in_landing_auto_enters_then_location_gate_opens_full_map_and_enters_app() {
+        let mut rt = Runtime::new(
+            State {
+                landing: true,
+                account: Some(auth::Session {
+                    email: "cliente@lumon.cr".to_string(),
+                    role: Role::Cliente,
+                }),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("landing").is_some());
+        assert!(rt.find("location-setup").is_none());
+        // The signed-in landing stays visible briefly, then auto-enters.
+        rt.update(|state, _| {
+            assert!(matches!(
+                landing::step_auto_entry(state, 0.0),
+                landing::AutoEntryStep::Wait(_)
+            ));
+            assert!(matches!(
+                landing::step_auto_entry(state, 0.5),
+                landing::AutoEntryStep::Wait(_)
+            ));
+            assert_eq!(
+                landing::step_auto_entry(state, 1.2),
+                landing::AutoEntryStep::Entered
+            );
+        });
+        rt.frame(0.0);
+        assert!(!rt.state.landing, "logged-in landing auto-enters the app");
+        assert!(
+            rt.state.location_setup,
+            "no saved location -> clean location gate opens"
+        );
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        // Stage one: only the centered address input (no map yet, no LUMON art).
+        assert!(rt.find("location-setup").is_some());
+        assert!(rt.find("location-setup-input-stage").is_some());
+        assert!(rt.find("location-setup-input").is_some());
+        assert!(rt.find("location-setup-search").is_some());
+        assert!(rt.find("location-setup-open-map").is_some());
+        assert!(rt.find("location-setup-fullmap").is_none());
+        assert!(rt.find("landing-wordmark").is_none());
+        assert!(rt.find("landing-coconut").is_none());
+
+        // Empty Enter does not open the map; it shows an honest validation hint.
+        rt.update(|state, _| crate::location::submit_setup_search(state));
+        rt.frame(0.0);
+        assert!(!rt.state.location_setup_map_open);
+        assert!(rt.state.location_draft.error.is_some());
+
+        // Typing an address and pressing Enter opens the full-window map stage
+        // with the glossy floating input box.
+        rt.update(|state, _| {
+            state.location_draft.label.replace_text("Casa");
+            state.location_draft.error = None;
+            crate::location::open_setup_map(state);
+        });
+        rt.frame(0.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.location_setup_map_open);
+        assert!(rt.find("location-setup-fullmap").is_some());
+        assert!(rt.find("location-setup-map-box").is_some());
+        assert!(rt.find("location-setup-glass").is_some());
+        assert!(rt.find("location-setup-map-input").is_some());
+        assert!(rt.find("location-setup-map-hint").is_some());
+
+        // A geocode result centers/pins the full map; it does not auto-enter
+        // before the user confirms or picks a point.
+        rt.update(|state, _| {
+            state.location_draft.lat.replace_text("9.9912");
+            state.location_draft.lng.replace_text("-83.0341");
+            state.location_draft.label_auto = true;
+            state.location_draft.resolved_label = Some("Casa".to_string());
+            state.location_draft.map_center = Some((9.9912, -83.0341));
+            assert!(!crate::location::autosave_setup_if_ready(state));
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.user_location, None);
+        assert!(rt.find("location-setup-result").is_some());
+        assert!(rt.find("location-setup-confirm").is_some());
+
+        // Confirming the resolved address autosaves and transitions into the app.
+        press(&mut rt, "location-setup-confirm");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.location_setup);
+        let saved = rt.state.user_location.as_ref().expect("location saved");
+        assert_eq!(saved.label, "Casa");
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("location-setup").is_none());
+        assert!(rt.find("home-scroll").is_some());
+    }
+
+    #[test]
+    fn location_gate_map_click_autosaves_and_saved_location_skips_gate() {
+        let mut rt = Runtime::new(
+            State {
+                account: Some(auth::Session {
+                    email: "cliente@lumon.cr".to_string(),
+                    role: Role::Cliente,
+                }),
+                location_setup: true,
+                location_setup_map_open: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        let (mx, my) = rt
+            .find("location-setup-fullmap")
+            .expect("location setup full map rendered");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.location_setup, "map pick autosaves and enters");
+        let saved = rt.state.user_location.as_ref().expect("map location saved");
+        assert!(crate::location::valid_coords(saved.lat, saved.lng));
+        assert!(!saved.label.trim().is_empty());
+        assert!(rt.find("location-setup").is_none());
+
+        let with_location = State {
+            landing: true,
+            account: Some(auth::Session {
+                email: "cliente@lumon.cr".to_string(),
+                role: Role::Cliente,
+            }),
+            user_location: Some(crate::location::UserLocation {
+                label: "Casa".to_string(),
+                lat: 9.9912,
+                lng: -83.0341,
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(with_location, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            let _ = landing::step_auto_entry(state, 0.0);
+            assert_eq!(
+                landing::step_auto_entry(state, 1.2),
+                landing::AutoEntryStep::Entered
+            );
+        });
+        rt.frame(0.0);
+        assert!(!rt.state.landing);
+        assert!(
+            !rt.state.location_setup,
+            "a saved location skips the location gate"
+        );
+    }
+
+    #[test]
+    fn location_gate_map_stage_focuses_floating_input_and_enter_confirms() {
+        let mut rt = Runtime::new(
+            State {
+                account: Some(auth::Session {
+                    email: "cliente@lumon.cr".to_string(),
+                    role: Role::Cliente,
+                }),
+                location_setup: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        // Opening the full map from stage one hands focus to the floating input.
+        rt.click("location-setup-open-map");
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.location_setup_map_open);
+        assert!(rt.find("location-setup-map-input").is_some());
+        rt.update(|state, _| {
+            state.location_draft.label.replace_text("Casa");
+            state.location_draft.lat.replace_text("9.9912");
+            state.location_draft.lng.replace_text("-83.0341");
+            state.location_draft.label_auto = true;
+            state.location_draft.resolved_label = Some("Casa".to_string());
+        });
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.key_up(rune::KeyEvent::from(rune::Key::Enter));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            !rt.state.location_setup,
+            "Enter in the focused floating input confirms and enters the app"
+        );
+        assert_eq!(
+            rt.state.user_location.as_ref().map(|l| l.label.as_str()),
+            Some("Casa")
+        );
     }
 
     #[test]

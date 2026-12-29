@@ -1,7 +1,9 @@
 //! Rune-native warm aurora visuals used by LUMON's theme polish.
 //!
-//! One small WGSL fragment shader runs as a Rune element shader on the GPU:
+//! Two small WGSL fragment shaders run as Rune element shaders on the GPU:
 //! - `aurora`: a drifting, warm theme-tinted mesh/aurora field with grain.
+//! - `liquid_glass`: a glossy warm liquid-glass surface used only by the
+//!   floating address box on the location-gate full map.
 //!
 //! The brand mark is a flat theme-tinted SVG (`brand_orb`) — no orb, shadow
 //! or shader. The former metal/holo/plastic shaders are paused passthroughs
@@ -22,15 +24,21 @@ use crate::icons::BEACON;
 use crate::theme::{ThemeStyle, Tokens};
 
 pub const AURORA_WGSL: &str = include_str!("fx/aurora.wgsl");
+pub const LIQUID_GLASS_WGSL: &str = include_str!("fx/liquid_glass.wgsl");
 
 fn aurora_spec() -> ShaderSpec {
     static SPEC: OnceLock<ShaderSpec> = OnceLock::new();
     SPEC.get_or_init(|| ShaderSpec::new(AURORA_WGSL)).clone()
 }
 
+fn liquid_glass_spec() -> ShaderSpec {
+    static SPEC: OnceLock<ShaderSpec> = OnceLock::new();
+    SPEC.get_or_init(|| ShaderSpec::new(LIQUID_GLASS_WGSL)).clone()
+}
+
 /// Shader specs to prewarm once after the first frame settles.
-pub fn shader_specs() -> [ShaderSpec; 1] {
-    [aurora_spec()]
+pub fn shader_specs() -> [ShaderSpec; 2] {
+    [aurora_spec(), liquid_glass_spec()]
 }
 
 #[derive(Clone, Copy)]
@@ -147,4 +155,29 @@ pub fn brand_orb(size: f32, t: &Tokens, _style: ThemeStyle, _animate: bool) -> E
     el().size(size, size)
         .center()
         .child(icon(&BEACON, (size * 0.82).round()).color(t.brand))
+}
+
+/// Glossy warm liquid-glass surface for the floating address box over the
+/// full-window location map. Renders through the theme palette (no chrome or
+/// metallic reflections) and settles to a still, glossy pose under Reduce
+/// Motion. Callers place it as the clipped background layer of the control.
+pub fn liquid_glass_surface(t: &Tokens, dark: bool, animate: bool, gloss: f32) -> El {
+    let base = t.panel;
+    // Gloss highlight must brighten: warm ivory on dark glass, pure white on
+    // light glass (t.text is dark ink in light appearance).
+    let highlight = if dark { t.text } else { Color::srgb_u8(0xFF, 0xFF, 0xFF) };
+    let accent = t.accent_indicator;
+    let alpha = if dark { 0.94 } else { 0.95 };
+    let mut shader = ElementShader::new(liquid_glass_spec())
+        .uniform_color(base)
+        .uniform_color(highlight)
+        .uniform_color(accent)
+        .uniform_f32(0.48)
+        .uniform_f32(gloss.clamp(0.0, 1.0))
+        .uniform_f32(alpha)
+        .uniform_f32(1.7);
+    if animate {
+        shader = shader.with_clock();
+    }
+    el().inert().fill(base.alpha(alpha)).shader(shader)
 }
