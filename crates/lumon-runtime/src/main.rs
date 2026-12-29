@@ -54,6 +54,8 @@ mod landing;
 mod location;
 #[path = "../../../src/map_cache.rs"]
 mod map_cache;
+#[path = "../../../src/map_home.rs"]
+mod map_home;
 #[path = "../../../src/map_tiles.rs"]
 mod map_tiles;
 #[path = "../../../src/marketplace_ui.rs"]

@@ -38,6 +38,7 @@ pub struct AppSnapshot {
     pub recent_searches: Vec<String>,
     pub theme_style: String,
     pub appearance: String,
+    pub accent: String,
     pub reduce_motion: bool,
     pub font_family: String,
     pub map_layer: String,
@@ -132,6 +133,8 @@ fn theme_style_key(style: theme::ThemeStyle) -> &'static str {
         theme::ThemeStyle::Emerald => "emerald",
         theme::ThemeStyle::Sunset => "sunset",
         theme::ThemeStyle::Violet => "violet",
+        theme::ThemeStyle::Cobalt => "cobalt",
+        theme::ThemeStyle::Gray => "gray",
     }
 }
 
@@ -142,6 +145,8 @@ fn theme_style_from_key(value: &str) -> Option<theme::ThemeStyle> {
         "emerald" => Some(theme::ThemeStyle::Emerald),
         "sunset" => Some(theme::ThemeStyle::Sunset),
         "violet" => Some(theme::ThemeStyle::Violet),
+        "cobalt" => Some(theme::ThemeStyle::Cobalt),
+        "gray" => Some(theme::ThemeStyle::Gray),
         _ => None,
     }
 }
@@ -242,6 +247,7 @@ impl AppSnapshot {
             recent_searches: state.recent_searches.clone(),
             theme_style: theme_style_key(state.theme_style).to_string(),
             appearance: appearance_key(state.appearance).to_string(),
+            accent: state.accent.key().to_string(),
             reduce_motion: state.reduce_motion,
             font_family: state.font_family.clone(),
             map_layer: state.map_layer.key().to_string(),
@@ -323,6 +329,9 @@ impl AppSnapshot {
         }
         if let Some(appearance) = appearance_from_key(&self.appearance) {
             state.appearance = appearance;
+        }
+        if let Some(accent) = theme::AccentStyle::from_key(&self.accent) {
+            state.accent = accent;
         }
         state.reduce_motion = self.reduce_motion;
         if !self.font_family.is_empty() {
