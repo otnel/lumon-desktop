@@ -180,10 +180,10 @@ const SIDEBAR_PAD: f32 = 10.0;
 const PANEL_PAD: f32 = 18.0;
 const PANEL_GAP: f32 = 10.0;
 const OUTER_PAD: f32 = 12.0;
-const PANEL_RADIUS: f32 = 20.0;
+const PANEL_RADIUS: f32 = 22.0;
 const NAV_H: f32 = 38.0;
 const NAV_RADIUS: f32 = 12.0;
-const NAV_INDICATOR_H: f32 = 14.0;
+const NAV_INDICATOR_H: f32 = 16.0;
 
 /// Shared motion for controls: SNAPPY spring for colour/state, fast timed ease-out
 /// on press. No delayed hover curves, no whole-control scale — keeps pointer
@@ -202,7 +202,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme::Appearance::Light => false,
         theme::Appearance::Dark => true,
     };
-    let t = theme::tokens(dark, s.theme_style);
+    let t = theme::tokens_with_accent(dark, s.theme_style, s.accent);
     if s.reduce_motion {
         cx.reduced_motion(true);
     }
@@ -263,7 +263,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Role::Negocio => s.selected == 9,
     };
     let workspace = if settings_open {
-        crate::settings::settings_page(s, &t, cx.gpu_adapter_info())
+        crate::settings::settings_page(s, &t, cx.gpu_adapter_info(), cx.window_width())
     } else {
         let mut panels = row()
             .key("panels")
@@ -299,7 +299,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         rune_fx::aurora_hue(&t, s.theme_style),
                         t.panel_alt,
                     ],
-                    (if dark { 0.44 } else { 0.32 }) * boost,
+                    (if dark { 0.22 } else { 0.16 }) * boost,
                     !s.reduce_motion,
                 )
                 .speed(if s.experimental_wow { 0.24 } else { 0.14 })
@@ -500,8 +500,7 @@ fn account_menu(s: &State, t: &Tokens) -> El {
         .pin(Some(16.0), None, None, Some(92.0))
         .w(300.0)
         .radius(crate::ui::POPOVER_RADIUS)
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.4).contrast(1.02))
-        .fill(t.panel.alpha(0.86))
+        .fill(t.panel.alpha(0.94))
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
@@ -588,7 +587,7 @@ fn update_popup(s: &State, t: &Tokens) -> El {
             ),
     ));
     let primary = if s.experimental_metal {
-        crate::rune_fx::metal_frame(primary, 18.0, false, t, !s.reduce_motion)
+        crate::rune_fx::metal_frame(primary, 18.0, false, t, false)
     } else {
         primary
     };
@@ -634,8 +633,7 @@ fn update_popup(s: &State, t: &Tokens) -> El {
         .pin(Some(16.0), None, None, Some(92.0))
         .w(320.0)
         .radius(crate::ui::POPOVER_RADIUS)
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.4).contrast(1.02))
-        .fill(t.panel.alpha(0.86))
+        .fill(t.panel.alpha(0.94))
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
@@ -691,8 +689,7 @@ fn update_notice_card(t: &Tokens) -> El {
         .w(300.0)
         .radius(18.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
-        .fill(t.panel.alpha(0.86))
+        .fill(t.panel.alpha(0.94))
         .border(1.0, t.panel_border)
         .border_layout()
         .shadow(12.0, 30.0, theme::shadow(t))
@@ -747,10 +744,10 @@ fn developer_hud(s: &State, t: &Tokens, adapter: Option<&rune::AdapterInfo>) -> 
             items.push("Cristal");
         }
         if s.experimental_metal {
-            items.push("Metal");
+            items.push("Cálido");
         }
         if s.experimental_wow {
-            items.push("Wow");
+            items.push("Contraste");
         }
         if items.is_empty() { "Clásico".to_string() } else { items.join("·") }
     };
@@ -759,6 +756,9 @@ fn developer_hud(s: &State, t: &Tokens, adapter: Option<&rune::AdapterInfo>) -> 
         .frame
         .map(|(p95, count)| format!("p95 {p95:.1} ms · {count} cuadros"))
         .unwrap_or_else(|| "p95 —".to_string());
+    let fps = crate::diagnostics::live_fps()
+        .map(|value| format!("{value:.0} fps"))
+        .unwrap_or_else(|| "— fps".to_string());
     row()
         .key("developer-hud")
         .role("status")
@@ -771,8 +771,7 @@ fn developer_hud(s: &State, t: &Tokens, adapter: Option<&rune::AdapterInfo>) -> 
         .center_y()
         .radius(15.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.2))
-        .fill(t.panel.alpha(0.84))
+        .fill(t.panel.alpha(0.92))
         .border(1.0, t.accent_border)
         .border_layout()
         .shadow(4.0, 12.0, theme::shadow(t))
@@ -794,7 +793,7 @@ fn developer_hud(s: &State, t: &Tokens, adapter: Option<&rune::AdapterInfo>) -> 
             .color(t.text),
         )
         .child(
-            text(frame)
+            text(format!("{fps} · {frame}"))
                 .font(theme::CHIP_SUB)
                 .color(t.text_secondary),
         )
@@ -852,13 +851,7 @@ fn titlebar(s: &State, t: &Tokens, leading: f32, trailing: f32) -> El {
                 .center_y()
                 .gap(7.0)
                 .pl(2.0)
-                .child(if s.experimental_metal {
-                    rune_fx::brand_orb(22.0, t, s.theme_style, !s.reduce_motion)
-                } else {
-                    el().size(22.0, 22.0)
-                        .center()
-                        .child(icon(&BEACON, 15.0).color(t.brand))
-                })
+                .child(rune_fx::brand_orb(22.0, t, s.theme_style, false))
                 .child(text("LUMON").font(theme::CHIP_TITLE).color(t.text)),
         );
     }
@@ -981,13 +974,7 @@ fn chat_expand_button(t: &Tokens) -> El {
 /// bottom-left corner.
 fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
     let nav_items = nav_for(s.role);
-    let brand_mark = if s.experimental_metal {
-        rune_fx::brand_orb(28.0, t, s.theme_style, !s.reduce_motion)
-    } else {
-        el().size(28.0, 28.0)
-            .center()
-            .child(icon(&BEACON, 20.0).color(t.brand))
-    };
+    let brand_mark = rune_fx::brand_orb(28.0, t, s.theme_style, false);
     let brand = row()
         .key("sidebar-brand")
         .w_full()
@@ -1007,7 +994,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                         .color(t.text),
                 )
                 .child(
-                    text(s.theme_style.label())
+                    text(format!("Desktop · {}", s.theme_style.label()))
                         .font(theme::CAPTION)
                         .color(t.text_secondary),
                 ),
@@ -1015,11 +1002,7 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
     let mut nav = col().key("nav-list").w_full().gap(4.0);
     for (idx, item) in nav_items.iter().enumerate() {
         let active = s.selected == idx;
-        let fg = if active {
-            t.accent_text
-        } else {
-            t.text_secondary
-        };
+        let fg = if active { t.text } else { t.text_secondary };
         let badge = match (s.role, item.label) {
             (Role::Cliente, "Pedidos") => s.orders.len(),
             (Role::Cliente, "Favoritos") => s.favorites.len(),
@@ -1045,18 +1028,18 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .continuous_corners()
             .center_y()
             .fill(if active {
-                t.accent_soft
+                t.control_strong
             } else {
                 rune::Color::TRANSPARENT
             })
             .border(1.0, if active {
-                t.accent_border.alpha(0.55)
+                t.panel_border.alpha(0.70)
             } else {
                 rune::Color::TRANSPARENT
             })
             .border_layout()
             .hover(t.hover)
-            .hover_fill(if active { t.accent_wash } else { t.control })
+            .hover_fill(if active { t.control_strong } else { t.control })
             .press(t.press)
             .on_press(move |state: &mut State| {
                 // Leaving a business storefront never keeps the left panel
@@ -1069,8 +1052,8 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             pill = pill.child(
                 el().key(format!("nav-indicator-{idx}"))
                     .absolute(0.0, (NAV_H - NAV_INDICATOR_H) / 2.0)
-                    .size(2.0, NAV_INDICATOR_H)
-                    .radius(1.0)
+                    .size(3.0, NAV_INDICATOR_H)
+                    .radius(1.5)
                     .fill(t.accent_indicator),
             );
         }
@@ -1080,16 +1063,8 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                     .shrink()
                     .radius(8.0)
                     .center()
-                    .fill(if active {
-                        t.panel.alpha(0.55)
-                    } else {
-                        t.control.alpha(0.55)
-                    })
-                    .border(1.0, if active {
-                        t.accent_border.alpha(0.5)
-                    } else {
-                        t.panel_border.alpha(0.75)
-                    })
+                    .fill(rune::Color::TRANSPARENT)
+                    .border(1.0, rune::Color::TRANSPARENT)
                     .border_layout()
                     .child(icon(item.icon, 15.0).color(fg)),
             )
@@ -1145,13 +1120,12 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .gap(10.0)
             .radius(24.0)
             .center_y()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
             .fill(if s.experimental_glass {
                 t.control.alpha(0.72)
             } else {
                 t.control
             })
-            .border(1.0, t.panel_border)
+            .border(1.0, t.panel_border.alpha(0.45))
             .border_layout()
             .hover(t.hover)
             .press(t.press)
@@ -1173,9 +1147,9 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
                         el().absolute(0.0, 0.0)
                             .size(32.0, 32.0)
                             .radius(16.0)
-                            .fill(t.accent_soft)
+                            .fill(t.control_strong)
                             .center()
-                            .child(icon(&USER_ICON, 16.0).color(t.accent_text)),
+                            .child(icon(&USER_ICON, 16.0).color(t.text)),
                     )
                     .child(
                         el().key("profile-status")
@@ -1279,38 +1253,6 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
 }
 
 pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
-    let dark = t.canvas.luminance() < 0.5;
-    let glow = el()
-        .key("panel-glow")
-        .inert()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(240.0)
-        .radial_gradient(
-            [0.86, 0.0],
-            440.0,
-            [
-                (0.0, t.accent.alpha(if dark { 0.12 } else { 0.08 })),
-                (0.5, t.accent.alpha(if dark { 0.04 } else { 0.03 })),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        );
-    let dark = t.canvas.luminance() < 0.5;
-    let top_highlight = el()
-        .key("panel-highlight")
-        .inert()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(1.0)
-        .linear_gradient(
-            0.0,
-            [
-                (0.0, t.panel_border.alpha(0.0)),
-                (0.22, if dark { t.text.alpha(0.10) } else { t.panel.alpha(0.90) }),
-                (0.78, if dark { t.text.alpha(0.06) } else { t.panel.alpha(0.70) }),
-                (1.0, t.panel_border.alpha(0.0)),
-            ],
-        );
     col()
         .key(key)
         .grow(1.0)
@@ -1319,15 +1261,13 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .min_h(0.0)
         .radius(PANEL_RADIUS)
         .clip_rounded(PANEL_RADIUS)
-        .fill(t.panel)
+        .fill(t.workspace)
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
-        .shadow(8.0, 24.0, theme::shadow(t))
+        .shadow(8.0, 24.0, theme::shadow(t).alpha(0.55))
         .padding(PANEL_PAD)
         .gap(12.0)
-        .child(glow)
-        .child(top_highlight)
 }
 
 fn left_panel(s: &State, t: &Tokens, width: f32) -> El {

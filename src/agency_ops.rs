@@ -2740,7 +2740,7 @@ fn modal_scrim(key: &'static str, t: &Tokens, body: El) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(body)
 }

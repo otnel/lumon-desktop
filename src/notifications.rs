@@ -87,16 +87,11 @@ pub fn bell_button(s: &State, t: &Tokens) -> El {
             .radius(16.0)
             .continuous_corners()
             .center()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
-            .fill(if open {
-                t.accent_soft
-            } else {
-                t.control.alpha(0.74)
-            })
-            .border(1.0, if open { t.accent_border } else { t.control_border.alpha(0.65) })
+            .fill(if open { t.accent_soft } else { t.control })
+            .border(1.0, if open { t.accent_border } else { t.panel_border })
             .border_layout()
-            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
+            .hover_fill(if open { t.accent_wash } else { t.control_strong })
             .press(t.press)
             .on_press(|state: &mut State| {
                 state.notifications_open = !state.notifications_open;
@@ -392,8 +387,7 @@ pub fn panel(s: &State, t: &Tokens) -> El {
         .w(340.0)
         .max_h(420.0)
         .radius(16.0)
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
-        .fill(t.panel.alpha(0.86))
+        .fill(t.panel.alpha(0.93))
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()

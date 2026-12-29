@@ -4,21 +4,63 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 const FRAME_LIMIT: usize = 120;
 
 thread_local! {
     static FRAMES: RefCell<VecDeque<f64>> = RefCell::new(VecDeque::with_capacity(FRAME_LIMIT));
+    static FPS_WINDOW: RefCell<FpsWindow> = RefCell::new(FpsWindow::default());
 }
 
-// Only include frames Rune actually drew. The elapsed times describe work on
-// the UI thread, excluding idle time, waiting for vsync and GPU execution.
+#[derive(Default)]
+struct FpsWindow {
+    window_start: Option<Instant>,
+    frames: u32,
+    last_frame: Option<Instant>,
+    fps: Option<f64>,
+}
+
+/// Only include frames Rune actually drew. The elapsed times describe work on
+/// the UI thread, excluding idle time, waiting for vsync and GPU execution.
 pub fn record_frame(frame: &rune::FrameEncoded) {
-    if frame.outcome() == rune::FrameOutcome::Drawn
-        && let (Some(update), Some(encode)) = (frame.update_ms(), frame.encode_ms())
-    {
+    if frame.outcome() != rune::FrameOutcome::Drawn {
+        return;
+    }
+    note_frame_for_fps();
+    if let (Some(update), Some(encode)) = (frame.update_ms(), frame.encode_ms()) {
         FRAMES.with_borrow_mut(|frames| push_frame(frames, update + encode));
     }
+}
+
+fn note_frame_for_fps() {
+    FPS_WINDOW.with_borrow_mut(|w| {
+        let now = Instant::now();
+        w.last_frame = Some(now);
+        let start = *w.window_start.get_or_insert(now);
+        w.frames = w.frames.saturating_add(1);
+        let elapsed = now.duration_since(start).as_secs_f64();
+        if elapsed >= 0.5 {
+            if elapsed > 0.0 {
+                w.fps = Some(f64::from(w.frames) / elapsed);
+            }
+            w.frames = 0;
+            w.window_start = Some(now);
+        }
+    });
+}
+
+/// Measured drawn-frame rate over the last half-second window, or `None` while
+/// idle/resting (no draw within the last 2 s) or headless.
+pub fn live_fps() -> Option<f64> {
+    FPS_WINDOW.with_borrow(|w| {
+        let last = w.last_frame?;
+        if last.elapsed() > Duration::from_secs(2) {
+            None
+        } else {
+            w.fps
+        }
+    })
 }
 
 fn push_frame(frames: &mut VecDeque<f64>, ms: f64) {

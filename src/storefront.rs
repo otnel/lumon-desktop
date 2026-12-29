@@ -23,8 +23,6 @@ use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
 
 const BANNER_H: f32 = 176.0;
-const PRODUCT_PHOTO_H: f32 = 124.0;
-const PRODUCT_CARD_H: f32 = 256.0;
 /// Minimum card width for the storefront product grid.
 const GRID_MIN_W: f32 = 220.0;
 
@@ -125,6 +123,9 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
     }
 
     let mut header_meta = row().key("storefront-header-meta").center_y().gap(8.0);
+    if !listing.subcategories.is_empty() {
+        header_meta = header_meta.child(crate::ui::rail_nav("storefront-cats", t));
+    }
     if filters_dirty && !visible.is_empty() {
         header_meta = header_meta.child(header_clear_chip(t));
     }
@@ -210,6 +211,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
+        .pb(32.0)
         .gap(14.0)
         .child(toolbar(&zone_name, t))
         .child(identity_banner(
@@ -327,6 +329,7 @@ fn identity_banner(
         format!("{} min · ubicación no definida", business.prep_minutes)
     };
 
+    let warm_black = rune::Color::srgb_u8(0x12, 0x11, 0x10);
     let scrim = el()
         .key("storefront-banner-scrim")
         .inert()
@@ -337,9 +340,9 @@ fn identity_banner(
             std::f32::consts::PI,
             [
                 (0.0, rune::Color::TRANSPARENT),
-                (0.18, rune::Color::BLACK.alpha(0.61)),
-                (0.64, rune::Color::BLACK.alpha(0.72)),
-                (1.0, rune::Color::BLACK.alpha(0.92)),
+                (0.18, warm_black.alpha(0.61)),
+                (0.64, warm_black.alpha(0.72)),
+                (1.0, warm_black.alpha(0.92)),
             ],
         );
 
@@ -691,6 +694,7 @@ fn unavailable_panel(t: &Tokens) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
+        .pb(32.0)
         .gap(14.0)
         .child(row().child(back_button(t)))
         .child(

@@ -15,7 +15,7 @@ use crate::catalog;
 use crate::location;
 use crate::map_tiles;
 use crate::merchant;
-use crate::theme::{Appearance, ThemeStyle};
+use crate::theme::{AccentStyle, Appearance, ThemeStyle};
 
 /// How the app should choose its renderer at startup.
 ///
@@ -186,6 +186,7 @@ pub fn encode(s: &State) -> String {
         ThemeStyle::Emerald => "emerald",
         ThemeStyle::Sunset => "sunset",
         ThemeStyle::Violet => "violet",
+        ThemeStyle::Cobalt => "cobalt",
     };
     let appearance = match s.appearance {
         Appearance::System => "system",
@@ -221,6 +222,7 @@ pub fn encode(s: &State) -> String {
     let mut out = String::new();
     out.push_str(&format!("theme_style={style}\n"));
     out.push_str(&format!("appearance={appearance}\n"));
+    out.push_str(&format!("accent={}\n", s.accent.key()));
     out.push_str(&format!(
         "motion={}\n",
         if s.reduce_motion { "reduced" } else { "system" }
@@ -449,11 +451,12 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
 
         match key {
             "theme_style" => match lower.as_str() {
-                "mono" | "monocromo" => state.theme_style = ThemeStyle::Mono,
-                "color" | "ultramar" | "azul" => state.theme_style = ThemeStyle::Color,
-                "emerald" | "esmeralda" | "verde" => state.theme_style = ThemeStyle::Emerald,
-                "sunset" | "atardecer" | "coral" => state.theme_style = ThemeStyle::Sunset,
-                "violet" | "violeta" | "purple" => state.theme_style = ThemeStyle::Violet,
+                "mono" | "monocromo" | "carbon" | "carbón" => state.theme_style = ThemeStyle::Mono,
+                "color" | "crema" => state.theme_style = ThemeStyle::Color,
+                "cobalt" | "cobalto" | "ultramar" | "azul" | "blue" => state.theme_style = ThemeStyle::Cobalt,
+                "emerald" | "esmeralda" | "verde" | "matcha" | "oliva" => state.theme_style = ThemeStyle::Emerald,
+                "sunset" | "atardecer" | "coral" | "terracota" => state.theme_style = ThemeStyle::Sunset,
+                "violet" | "violeta" | "purple" | "cafe" | "café" => state.theme_style = ThemeStyle::Violet,
                 _ => {}
             },
             "appearance" => match lower.as_str() {
@@ -462,6 +465,11 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "dark" | "oscuro" => state.appearance = Appearance::Dark,
                 _ => {}
             },
+            "accent" => {
+                if let Some(accent) = AccentStyle::from_key(&lower) {
+                    state.accent = accent;
+                }
+            }
             "motion" => match lower.as_str() {
                 "reduced" | "reducido" | "reduce" => state.reduce_motion = true,
                 "system" | "sistema" => state.reduce_motion = false,

@@ -422,12 +422,18 @@ fn apply_dev_visuals(s: &mut State) {
     }
     if let Some(theme) = crate::dev_env::var("LUMON_DEV_THEME") {
         match theme.trim().to_ascii_lowercase().as_str() {
-            "mono" | "monocromo" => s.set_theme_style(theme::ThemeStyle::Mono),
-            "color" | "ultramar" => s.set_theme_style(theme::ThemeStyle::Color),
-            "emerald" | "esmeralda" => s.set_theme_style(theme::ThemeStyle::Emerald),
-            "sunset" | "atardecer" => s.set_theme_style(theme::ThemeStyle::Sunset),
-            "violet" | "violeta" => s.set_theme_style(theme::ThemeStyle::Violet),
+            "mono" | "monocromo" | "carbon" | "carbón" => s.set_theme_style(theme::ThemeStyle::Mono),
+            "color" | "crema" => s.set_theme_style(theme::ThemeStyle::Color),
+            "emerald" | "esmeralda" | "matcha" | "oliva" => s.set_theme_style(theme::ThemeStyle::Emerald),
+            "sunset" | "atardecer" | "terracota" => s.set_theme_style(theme::ThemeStyle::Sunset),
+            "violet" | "violeta" | "cafe" | "café" => s.set_theme_style(theme::ThemeStyle::Violet),
+            "cobalt" | "cobalto" | "azul" | "ultramar" | "blue" => s.set_theme_style(theme::ThemeStyle::Cobalt),
             _ => {}
+        }
+    }
+    if let Some(accent) = crate::dev_env::var("LUMON_DEV_ACCENT") {
+        if let Some(accent) = theme::AccentStyle::from_key(&accent) {
+            s.set_accent(accent);
         }
     }
     if let Some(appearance) = crate::dev_env::var("LUMON_DEV_APPEARANCE") {
@@ -475,6 +481,15 @@ fn apply_scene(name: &str, s: &mut State) {
     scene(s);
     s.finish_swap();
 }
+
+/// Ambient (unsteered) animations are paced at 60 fps while unfocused windows
+/// drop to 15 Hz. Rune's steered pacing lifts the ambient cap immediately for
+/// pointer, wheel, key and touch input and holds the display refresh rate while
+/// scrolling, dragging or navigating — 120 Hz on 120 Hz displays, 60 Hz on 60 Hz
+/// panels — so interaction follows the monitor while idle atmosphere stays
+/// capped at 60 fps.
+const AMBIENT_FPS: f32 = 60.0;
+const UNFOCUSED_FPS: f32 = 15.0;
 
 fn main() {
     if updater::early_lifecycle() == updater::Lifecycle::Exit {
@@ -574,8 +589,8 @@ fn main() {
     })
     .settle_ready(Duration::from_secs(5), |s| s.photos_ready())
     .rest_after(Duration::from_secs(60))
-    .ambient_fps(60.0)
-    .unfocused_fps(15.0)
+    .ambient_fps(AMBIENT_FPS)
+    .unfocused_fps(UNFOCUSED_FPS)
     .on_frame_encoded(diagnostics::record_frame)
     .prewarm_shaders(rune_fx::shader_specs())
     .on_quit(|s, _| {
@@ -1068,6 +1083,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn app_pacing_targets_60_fps_ambient_and_15_hz_unfocused() {
+        assert_eq!(super::AMBIENT_FPS, 60.0);
+        assert_eq!(super::UNFOCUSED_FPS, 15.0);
+        assert!(
+            diagnostics::live_fps().is_none(),
+            "no drawn-frame window exists in headless tests"
+        );
+    }
+
+    #[test]
+    fn horizontal_rails_scroll_by_wheel_drag_and_arrow_controls() {
+        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        rt.set_wheel_glide(false);
+        assert!(rt.find("categories-nav-prev").is_some());
+        assert!(rt.find("categories-nav-next").is_some());
+        assert!(rt.find("business-grid-nav").is_some());
+        let (before_x, _) = rt.find("cat-all").expect("first category rendered");
+        press(&mut rt, "categories-nav-next");
+        rt.frame(1.0 / 60.0);
+        let after_x = rt.find("cat-all").map(|(x, _)| x);
+        assert!(
+            after_x.is_none_or(|x| x < before_x - 20.0),
+            "next arrow advances rail: before={before_x} after={after_x:?}"
+        );
+        for _ in 0..3 {
+            press(&mut rt, "categories-nav-prev");
+            rt.frame(1.0 / 60.0);
+        }
+        let (back_x, _) = rt.find("cat-all").expect("prev arrow returns to start");
+        assert!(
+            (back_x - before_x).abs() < 24.0,
+            "prev arrow returns near start: before={before_x} back={back_x}"
+        );
+
+        // Discrete mouse wheel over the rail scrolls horizontally and is not
+        // swallowed by the outer vertical home scroller.
+        let (cx, cy) = rt.find("categories").expect("categories rail");
+        rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(cx, cy));
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let wheel_x = rt.find("cat-all").map(|(x, _)| x);
+        assert!(
+            wheel_x.is_none_or(|x| x < before_x - 5.0),
+            "wheel scrolls rail horizontally: before={before_x} after={wheel_x:?}"
+        );
+        press(&mut rt, "categories-nav-prev");
+        rt.frame(1.0 / 60.0);
+
+        // Precise trackpad vertical swipe over the rail is translated to
+        // horizontal scroll (dx == 0).
+        let mut ev = rune::WheelEvent::new(0.0, -30.0).at(cx, cy);
+        ev.precise = true;
+        rt.wheel_event(ev);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let track_x = rt.find("cat-all").map(|(x, _)| x);
+        assert!(
+            track_x.is_none_or(|x| x < before_x - 5.0),
+            "trackpad vertical swipe translates to horizontal: before={before_x} after={track_x:?}"
+        );
+    }
+
     fn env_dark() -> Env {
         Env {
             system_dark: true,
@@ -1319,6 +1398,68 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         assert_eq!(rt.state.appearance, theme::Appearance::System);
         assert!(!rt.state.reduce_motion);
+    }
+
+    #[test]
+    fn settings_accent_picker_switches_persists_and_resets() {
+        let mut rt = Runtime::new(
+            State {
+                selected: 4,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        for key in [
+            "accent-terracota",
+            "accent-cobre",
+            "accent-cayena",
+            "accent-azafran",
+            "accent-oliva",
+            "accent-vino",
+            "accent-cobalto",
+        ] {
+            assert!(rt.find(key).is_some(), "{key} rendered in Ajustes");
+        }
+        press(&mut rt, "accent-cobre");
+        assert_eq!(rt.state.accent, theme::AccentStyle::Cobre);
+        press(&mut rt, "accent-cobalto");
+        assert_eq!(rt.state.accent, theme::AccentStyle::Cobalt);
+        rt.frame(1.0 / 60.0);
+        let encoded = persistence::encode(&rt.state);
+        assert!(encoded.contains("accent=cobalto"));
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.accent, theme::AccentStyle::Cobalt);
+        let mut invalid = State {
+            accent: theme::AccentStyle::Oliva,
+            ..State::default()
+        };
+        persistence::apply_text(&mut invalid, "accent=neon\n");
+        assert_eq!(invalid.accent, theme::AccentStyle::Oliva);
+        press(&mut rt, "settings-reset-theme");
+        assert_eq!(rt.state.accent, theme::AccentStyle::Terracota);
+    }
+
+    #[test]
+    fn palette_sets_named_accent() {
+        let mut rt = Runtime::new(
+            State {
+                command_open: true,
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.state.command_query.replace_text("usar acento cobre");
+        rt.frame(0.0);
+        assert!(rt.find("cmd-0").is_some(), "accent action rendered");
+        press(&mut rt, "cmd-0");
+        assert_eq!(rt.state.accent, theme::AccentStyle::Cobre);
+        assert!(!rt.state.command_open);
     }
 
     #[test]
@@ -1630,7 +1771,12 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        for key in ["theme-emerald", "theme-sunset", "theme-violet"] {
+        for key in [
+            "theme-emerald",
+            "theme-sunset",
+            "theme-violet",
+            "theme-cobalt",
+        ] {
             assert!(rt.find(key).is_some(), "{key} swatch rendered");
         }
         press(&mut rt, "theme-emerald");
@@ -1639,22 +1785,28 @@ mod tests {
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Sunset);
         press(&mut rt, "theme-violet");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
+        press(&mut rt, "theme-cobalt");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Cobalt);
         assert_eq!(theme::ThemeStyle::Mono.next(), theme::ThemeStyle::Color);
         assert_eq!(theme::ThemeStyle::Color.next(), theme::ThemeStyle::Emerald);
         assert_eq!(theme::ThemeStyle::Emerald.next(), theme::ThemeStyle::Sunset);
         assert_eq!(theme::ThemeStyle::Sunset.next(), theme::ThemeStyle::Violet);
-        assert_eq!(theme::ThemeStyle::Violet.next(), theme::ThemeStyle::Mono);
+        assert_eq!(theme::ThemeStyle::Violet.next(), theme::ThemeStyle::Cobalt);
+        assert_eq!(theme::ThemeStyle::Cobalt.next(), theme::ThemeStyle::Mono);
 
         let encoded = persistence::encode(&rt.state);
-        assert!(encoded.contains("theme_style=violet"));
+        assert!(encoded.contains("theme_style=cobalt"));
         let mut loaded = State::default();
         persistence::apply_text(&mut loaded, &encoded);
-        assert_eq!(loaded.theme_style, theme::ThemeStyle::Violet);
+        assert_eq!(loaded.theme_style, theme::ThemeStyle::Cobalt);
         for (alias, expected) in [
             ("theme_style=emerald", theme::ThemeStyle::Emerald),
             ("theme_style=atardecer", theme::ThemeStyle::Sunset),
             ("theme_style=esmeralda", theme::ThemeStyle::Emerald),
             ("theme_style=color", theme::ThemeStyle::Color),
+            ("theme_style=cobalto", theme::ThemeStyle::Cobalt),
+            ("theme_style=ultramar", theme::ThemeStyle::Cobalt),
+            ("theme_style=azul", theme::ThemeStyle::Cobalt),
         ] {
             let mut state = State::default();
             persistence::apply_text(&mut state, alias);
@@ -2984,6 +3136,7 @@ mod tests {
             "onb-emerald",
             "onb-sunset",
             "onb-violet",
+            "onb-cobalt",
         ] {
             assert!(rt.find(key).is_some(), "{key} rendered without a disclosure");
         }
@@ -2993,6 +3146,8 @@ mod tests {
         );
         press(&mut rt, "onb-violet");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
+        press(&mut rt, "onb-cobalt");
+        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Cobalt);
         press(&mut rt, "onb-emerald");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Emerald);
         press(&mut rt, "onb-light");
@@ -3017,7 +3172,14 @@ mod tests {
         assert!(rt.find("theme-preview").is_some());
         assert!(rt.find("theme-preview-aurora").is_some());
         assert!(rt.find("theme-preview-content").is_some());
-        for key in ["theme-mono", "theme-color", "theme-emerald", "theme-sunset", "theme-violet"] {
+        for key in [
+            "theme-mono",
+            "theme-color",
+            "theme-emerald",
+            "theme-sunset",
+            "theme-violet",
+            "theme-cobalt",
+        ] {
             press(&mut rt, key);
             rt.frame(1.0 / 60.0);
             assert!(rt.find("theme-preview").is_some(), "preview stays mounted after {key}");
@@ -3039,7 +3201,7 @@ mod tests {
             (1280.0, 800.0),
             env_dark(),
         );
-        rt.state.command_query.replace_text("usar tema violeta");
+        rt.state.command_query.replace_text("usar tema cafe");
         rt.frame(0.0);
         assert!(rt.find("cmd-0").is_some(), "named theme action rendered");
         press(&mut rt, "cmd-0");

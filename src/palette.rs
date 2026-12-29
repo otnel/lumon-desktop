@@ -124,12 +124,11 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
             .continuous_corners()
             .gap(6.0)
             .center_y()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.01))
-            .fill(t.control.alpha(0.74))
-            .border(1.0, t.control_border.alpha(0.65))
+            .fill(t.control)
+            .border(1.0, t.panel_border)
             .border_layout()
-            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
+            .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(|state: &mut State| state.command_open = true)
             .child(
@@ -152,14 +151,10 @@ pub fn command_button(_s: &State, t: &Tokens) -> El {
                         .radius(6.0)
                         .continuous_corners()
                         .center_y()
-                        .linear_gradient(
-                            1.57,
-                            [(0.0, t.panel_alt), (0.55, t.control), (1.0, t.control_strong)],
-                        )
-                        .border(1.0, t.control_border.alpha(0.7))
+                        .fill(t.control_strong)
+                        .border(1.0, t.panel_border)
                         .border_layout()
-                        .shadow(1.0, 3.0, theme::shadow(t).alpha(0.5))
-                        .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text)),
+                        .child(text("Ctrl K").font(theme::CHIP_SUB).color(t.text_secondary)),
                 ),
             ),
     )
@@ -552,11 +547,12 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         }
         let label = format!("Usar tema {}", style.label());
         let keywords: &[&str] = match style {
-            ThemeStyle::Mono => &["tema", "monocromo", "mono", "blanco", "negro"],
-            ThemeStyle::Color => &["tema", "ultramar", "azul", "color"],
-            ThemeStyle::Emerald => &["tema", "esmeralda", "verde", "menta"],
-            ThemeStyle::Sunset => &["tema", "atardecer", "coral", "naranja"],
-            ThemeStyle::Violet => &["tema", "violeta", "morado", "lavanda"],
+            ThemeStyle::Mono => &["tema", "carbon", "carbón", "monocromo", "mono", "blanco", "negro", "crema"],
+            ThemeStyle::Color => &["tema", "crema", "color", "papel", "tostado"],
+            ThemeStyle::Emerald => &["tema", "matcha", "oliva", "esmeralda", "verde", "menta"],
+            ThemeStyle::Sunset => &["tema", "terracota", "atardecer", "coral", "naranja", "arcilla"],
+            ThemeStyle::Violet => &["tema", "cafe", "café", "violeta", "cafetería", "espresso", "cacao", "morado"],
+            ThemeStyle::Cobalt => &["tema", "cobalto", "cobalt", "azul", "ultramar", "marino"],
         };
         add_candidate(
             &mut action_candidates,
@@ -573,7 +569,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         &mut action_candidates,
         keyword_score(
             &theme_label,
-            &["tema", "color", "siguiente", "paleta", "monocromo", "esmeralda", "atardecer", "violeta", "ultramar"],
+            &["tema", "color", "siguiente", "paleta", "carbón", "crema", "terracota", "matcha", "café", "cobalto", "cobalt", "azul"],
             &query,
         ),
         &PALETTE_ICON,
@@ -602,6 +598,24 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             label,
             format!("Apariencia actual: {}", s.appearance.label()),
             move |state: &mut State| state.set_appearance(appearance),
+        );
+    }
+    for accent in crate::theme::AccentStyle::ALL {
+        if accent == s.accent {
+            continue;
+        }
+        let label = format!("Usar acento {}", accent.label());
+        add_candidate(
+            &mut action_candidates,
+            keyword_score(
+                &label,
+                &["acento", "color", "naranja", "cobre", "rojo", "azafran", "oliva", "vino", "cobalto", "cobalt", "azul"],
+                &query,
+            ),
+            &PALETTE_ICON,
+            label,
+            format!("Acento actual: {}", s.accent.label()),
+            move |state: &mut State| state.set_accent(accent),
         );
     }
     // Motion row also stays out of the default deck and single-letter noise.
@@ -1034,15 +1048,8 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .child(
             el().key("command-topline")
                 .w_full()
-                .h(2.0)
-                .linear_gradient(
-                    0.0,
-                    [
-                        (0.0, t.accent_indicator.alpha(0.85)),
-                        (0.35, t.accent_indicator.alpha(0.35)),
-                        (1.0, t.accent_indicator.alpha(0.0)),
-                    ],
-                ),
+                .h(1.0)
+                .fill(t.panel_border),
         )
         .child(search)
         .child(divider)
@@ -1053,7 +1060,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .center()
         .child(dialog)

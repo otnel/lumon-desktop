@@ -5044,6 +5044,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
                 if let (Some(email), Some(role)) = (email, role)
                     && s.account.is_none()
+                    && crate::dev_env::var("LUMON_DEV_SCREEN").is_none()
                 {
                     crate::auth::apply_cloud_session(s, &email, role);
                     crate::toasts::push(

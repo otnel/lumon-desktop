@@ -559,6 +559,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
         .px(18.0)
+        .pb(32.0)
         .gap(12.0)
         .child(timeline_card)
         .child(summary_card)
@@ -648,7 +649,7 @@ pub fn detail_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }

@@ -16,9 +16,10 @@ Lumon Desktop is a native **Rust** desktop app built with
 [Rune](https://github.com/anomalyco/rune) (GPU-rendered Rust UI framework,
 no webview, no JavaScript). It implements the LUMON neighborhood marketplace
 for three separate profiles — Cliente (Inicio, Explorar, Pedidos, Favoritos,
-Ajustes), Courier admin and Negocio — with five themes (Monocromo default,
-Ultramar, Esmeralda, Atardecer, Violeta), the Quiet Interface design system, a
-API catalog + disk cache, catalog search, "Para ti" picks, storefronts, product
+Ajustes), Courier admin and Negocio — with six warm matte gastronomic themes
+(Carbón default, Crema, Matcha, Terracota, Café, Cobalto), seven curated accent colors
+(Terracota default), the Quiet Interface design system, a API catalog + disk
+cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
@@ -30,18 +31,34 @@ Current version is 0.4.0; official releases are published on GitHub Releases.
   wiring, poll hook, icon embedding, app icon, early updater lifecycle.
 - `src/view.rs` — titlebar, collapsible sidebar (nav, profile, dynamic version
   footer), floating panels, modal mounting, auth/update overlays, toasts.
-- `src/theme.rs` - `ThemeStyle` (Monocromo default, Ultramar, Esmeralda,
-  Atardecer, Violeta), `Appearance`, OKLCH-anchored `tokens(dark, style)`,
-  `theme::shadow(t)` and the full WCAG contrast test matrix; type scale.
-- `src/rune_fx.rs`, `src/fx/*.wgsl` - Rune `ElementShader` Rune Craft Layer:
-  linear-light aurora with silk ribbons/grain (optional `Live` pointer),
-  liquid-metal Beacon orb, plastic gloss, liquid-metal rim (`metal_ring`) and
-  chrome lettering (`holo_text`), plus `aurora_hue`/`metal_frame`/`holo_text`/
-  `brand_orb` helpers; five pipelines prewarmed after first frame with unshaded
-  fallback.
+- `src/theme.rs` - `ThemeStyle` (Carbón default `Mono`, Crema `Color`, Matcha
+  `Emerald`, Terracota `Sunset`, Café `Violet`, Cobalto `Cobalt`; keys
+  `mono|color|emerald|sunset|violet|cobalt`; aliases `carbon`, `crema`, `matcha`,
+  `oliva`, `terracota`, `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar`),
+  `AccentStyle` (seven curated accents; Terracota default; keys/aliases),
+  `Appearance`, `tokens(dark, style)` (default Terracota) and
+  `tokens_with_accent(dark, style, accent)` (used by `view::view`),
+  `accent_swatch(dark, accent)`, OKLCH-anchored warm matte tokens,
+  `theme::shadow(t)` warm-black ambient tint and the full WCAG contrast test
+  matrix including
+  `every_accent_meets_contrast_across_themes_and_appearances`; type scale
+  (`DISPLAY` 38/40).
+- `src/rune_fx.rs`, `src/fx/aurora.wgsl` - single active/prewarmed warm
+  `aurora` `ElementShader` with silk ribbons/grain (optional `Live` pointer;
+  `shader_specs()` returns one spec) plus `aurora_hue`; `metal_frame`,
+  `holo_text` and `plastic` are passthroughs returning the element unchanged;
+  `brand_orb` (name kept for callers) is a flat theme-tinted `BEACON` SVG icon
+  only. `src/fx/liquid_metal.wgsl`, `metal_ring.wgsl`, `holo_text.wgsl` and
+  `plastic.wgsl` remain unused and are not compiled in (`liquid_metal` code
+  removed).
 - `src/ui.rs` — shared Quiet primitives (disclosure, buttons, choice groups,
-  section headers, focus helpers, empty block, geometry).
-- `src/marketplace_ui.rs` — shared product/business cards and cover photo.
+  section headers, focus helpers, empty block, geometry constants:
+  `CARD_RADIUS=18`, `POPOVER_RADIUS=20`, `DIALOG_RADIUS=26`,
+  `CONTROL_RADIUS=12`; sidebar/panel `PANEL_RADIUS=22`).
+- `src/marketplace_ui.rs` — shared product/business cards (`PRODUCT_CARD_W=212`,
+  `PRODUCT_CARD_H=238`, `PRODUCT_PHOTO_H=132`), `chip_row` solid warm chips,
+  `catalog_search` (48 px flat matte search with `/` keycap and filter button)
+  and cover photo.
 - `src/home.rs`, `src/explore.rs`, `src/storefront.rs`, `src/deals.rs`,
   `src/index.rs` — Cliente discovery: bounded home, search, filters,
   storefront, picks/reorder/recent and the shared catalog index.
@@ -74,7 +91,7 @@ See `CLAUDE.md` for the detailed module and `State` map.
 
 Read before changing code or UI:
 
-1. `DESIGN.md` — the design direction (Quiet Interface, five themes, tokens,
+1. `DESIGN.md` — the design direction (Quiet Interface, six themes, tokens,
    layout, cards, maps, motion, effects).
 2. `.agents/skills/lumon-desktop-design/SKILL.md` — UI/UX rules.
 3. `.agents/skills/lumon-desktop-engineering/SKILL.md` — Rune/Rust workflow.
@@ -209,8 +226,8 @@ Read before changing code or UI:
 - **Orders, cart, chat messages and addresses** are session-local until the
   order/merchant write APIs are wired. Interactive auth uses the LUMON API
   (`api.pymeshub.lat`, `LUMON_API_URL` override); headless snapshots/scripts
-  keep the local auth fallback. Preferences (theme, appearance, motion, map
-  layer/detail/follow/sync, user location, sort, business, favorites,
+  keep the local auth fallback. Preferences (theme, accent, appearance, motion,
+  map layer/detail/follow/sync, user location, sort, business, favorites,
   onboarding, auto-update, Experimental layer flags `experimental_aurora`/
   `experimental_glass`/`experimental_metal`/`experimental_wow` (default ON)
   and `developer_hud` default OFF), merchant local catalog products, agency name and
@@ -231,48 +248,167 @@ Read before changing code or UI:
 ### Design and motion
 
 - **Canonical selection and geometry** (`DESIGN.md` 1.1 / v0.4 override older
-  component notes): selected controls are `accent_soft` + `accent_text` + 1 px
+  component notes): category/sort/favorite quick chips use solid warm cream in
+  dark (charcoal in light) with canvas ink (`marketplace_ui::chip_row`); filter
+  rows, choice pills and other controls use `accent_soft` + `accent_text` + 1 px
   `accent_border` hairline, never filled accent or accent-only border;
   unselected interactive controls use `control_border`; accent fill is for the
-  primary CTA, active progress and active indicators. Cards 16, popovers 18,
-  panels 20, dialogs 24, controls 12; buttons 44/40/32; inputs 40. Opaque `on_accent` on accent fills;
-  hierarchy from size and weight, not alpha. Use shared `src/ui.rs`,
-  `src/marketplace_ui.rs` and `src/merchant_ui.rs` primitives instead of new
-  one-off factories; map markers use one shared descriptor and legend.
-- **Five themes**: Monochrome (`Monocromo`, dark and white) is the main theme;
-  Ultramar (`Color`), Esmeralda, Atardecer and Violeta are additional color
-  themes. All support Sistema / Claro / Oscuro appearance. Monochrome is the
-  default; all five are visible as radios in Ajustes and onboarding (all themes
-  shown at once) and the palette offers direct named theme + appearance actions.
-- Accent is for primary actions, selected navigation/categories/tabs, active
-  steps, focus, interactive highlights and the documented map-marker exception —
-  never decoration.
-- Tonal elevation with 1 px hairline borders, plus the shipped Rune Craft
-  Layer (`DESIGN.md` section 14, `src/rune_fx.rs`): ambient shell aurora,
-  linear-light aurora fields with silk ribbons, liquid-metal Beacon orbs and
-  rim frames (`metal_frame`), chrome `holo_text` only on listed brand/hero/
-  preview/lab surfaces, plastic gloss on primary/secondary/danger buttons,
-  pills, quick-add and keycaps, soft ambient `theme::shadow(t)` on floating
-  layers/panels/cards/buttons/keycaps, continuous corners, vector contours/
-  curves/orbital arcs, pointer `Live` uniforms, pulsing live/unread status,
-  and `BackdropBlur` on modal scrims, glass popovers/panels/dialogs/cards,
-  landing pills and the frosted theme-preview/lab chips. Shared primitives in
-  `src/ui.rs`, `src/marketplace_ui.rs` and `src/merchant_ui.rs` carry icon caps,
-  count chips, medallion empty states, hover rails, glass favourite/quick-add
-  controls, status accent rails and token swatches; reuse them rather than
-  one-off style factories. Data panels remain opaque; never put glass/aurora/
-  blur over data text; no gradient text outside the listed brand surfaces; no
+  primary CTA, active progress and active indicators. Radii: cards 18,
+  popovers 20, panels 22, dialogs 26, controls 12 (`ui.rs` constants); buttons
+  44/40/32; inputs 40. Opaque `on_accent` on accent fills; hierarchy from size
+  and weight, not alpha. Use shared `src/ui.rs`, `src/marketplace_ui.rs` and
+  `src/merchant_ui.rs` primitives instead of new one-off factories; map markers
+  use one shared descriptor and legend.
+- **Six warm matte themes**: `Mono` = **Carbón** (default; warm charcoal
+  `#121110`, surface `#1B1918`, hover/active `#262321`, cream ink `#F5F2EB`;
+  light paper `#F7F5F0`/`#FFFFFF`), `Color` = **Crema**, `Emerald` =
+  **Matcha**, `Sunset` = **Terracota**, `Violet` = **Café**, `Cobalt` = **Cobalto**
+  (deep cobalt blue ink surfaces). Option keys
+  (`theme-mono|color|emerald|sunset|violet|cobalt`), enum variants and the
+  `next()` cycle run Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt ->
+  Mono; aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`, `cafe`,
+  `cobalt`/`cobalto`/`azul`/`ultramar` work in palette/env/persistence (legacy
+  `ultramar` now resolves to Cobalto, not Crema). All six
+  support Sistema / Claro / Oscuro appearance, are visible as radios in Ajustes
+  and onboarding (all shown at once), and the palette offers direct named
+  theme + appearance actions. Semantic soft status tokens use 10% alpha;
+  warning amber, success sage/olive, danger warm red, info warm blue;
+  secondary text `#B8AFA4` dark / `#645B53` light; WCAG thresholds and contrast
+  matrix unchanged.
+- **Accent customization**: `theme::AccentStyle` adds seven curated accents,
+  all WCAG-validated by
+  `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`
+  across all 6 themes × dark/light: **Terracota** (default; key `terracota`;
+  dark accent `#CC4A12` / light `#C2410C`; white ink), **Cobre** (`cobre`;
+  dark `#B06131` / light `#A65324`; white ink), **Cayena** (`cayena`; dark
+  `#CE443A` / light `#B3261E`; white ink), **Azafrán** (`azafran`; dark
+  `#E0A12E` with dark ink `#241503` / light `#855600` with white ink),
+  **Oliva** (`oliva`; dark `#7E9B4E` with dark ink `#12170A` / light `#4F6B2A`
+  with white ink), **Vino** (`vino`; dark `#C0486C` / light `#8F2947`;
+  white ink) and **Cobalto** (`cobalto`; dark `#3B6EEA` / light `#2557C7`;
+  white ink; cobalt blue). Each supplies accent, hover, press, accent_text,
+  accent_soft/wash (16%/9% dark, 12%/8% light), accent_border,
+  accent_indicator, on_accent and focus. `theme::tokens(dark, style)` remains
+  the default Terracota palette; `theme::tokens_with_accent(dark, style, accent)`
+  is used by `view::view`; `theme::accent_swatch(dark, accent)` feeds pickers.
+  `State.accent` defaults to Terracota and `State::set_accent` updates all
+  buttons, indicators, cart count, badges, focus and the theme preview
+  instantly. Persistence writes `accent=<key>` (`AccentStyle::key()`/
+  `from_key()` with aliases such as `terracotta`, `copper`, `rojo`, `tomate`,
+  `azafrán`, `ambar`, `verde`, `matcha`, `borgona`, `cobalt`/`azul`/`ultramar`);
+  the command palette offers
+  `Usar acento <label>` actions with keywords. Ajustes → Preferencias adds a
+  "Color de acento" row inside the Estilo block (row `accent-style-row`,
+  radiogroup `accent-pills`, keys `accent-terracota`, `accent-cobre`,
+  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino`,
+  `accent-cobalto`). Six themes use one row at >=1120 px or 3x2 below; seven
+  accents use one row at >=1240 px or a 4-column grid (4+3, trailing filler)
+  below; theme swatches drop the check disc in the compact 6-up row with wider
+  monospace fonts. Swatches adapt to theme/appearance, and "Restablecer tema"
+  plus the Preferences reset restore Terracota (along with Carbón/Sistema).
+- **Marketplace surfaces**: Home hero (`src/home.rs`) is wide 192 px / compact
+  144 px with the 50/50 copy-left/photo-right split preserved, no contours/
+  glints/divider/metal rim, reduced warm aurora under a veil, amber dot +
+  "SELECCIÓN DEL BARRIO", `DISPLAY` 38/40, primary accent "Ver producto →"
+  (default Terracota) with `on_accent` ink, warm "Explorar" secondary, subtle
+  translucent price pill (`canvas` 62% + hairline) bottom-left over the photo
+  and glass-style circular arrows/counter/dots with accent active dot. Search
+  is 48 px, flat matte `panel` fill with 1 px hairline and no shadow, `/`
+  keycap and sliders filter button on the right (Enter submits; filter opens
+  Explorar with filters visible). Product cards (`marketplace_ui.rs`, shared by
+  Home/Explore/Storefront/Favorites) are 212×238 (photo 132) with opaque
+  `panel`, radius 18, hairline + ambient shadow, photo inset 6 px with 10 px
+  radius and subtle warm scrims, 32 px glass heart top-right (accent fill when
+  saved), 32 px quick-add/options circle bottom-right on the photo (accent `+`
+  direct add or translucent dark sliders for options), meta below with name (2
+  lines), real business · category caption, price bottom-left and `accent_text`
+  "N opciones ›" or chevron bottom-right; no top meta divider; card height
+  keeps price/options visible in the initial 1280×800 Home view. Business
+  cards share inset 6 px/radius 10 photo and opaque panel. Storefront/Explore
+  virtual layouts use the shared `PRODUCT_CARD_H`. Offer cards are 108 px high
+  and pick cards 104 px high with opaque `panel`; the storefront banner uses a
+  warm-black scrim.
+- **Sidebar composition is fixed**: brand slot, nav, profile and version line
+  keep the same order and positions; only finish changes. Sidebar is
+  transparent over the root canvas/aurora (same tone as the surrounding shell;
+  no fill or right divider, matching the former/OpenCode-like shell layout).
+  Active pill is `control_strong` + 3 px `accent_indicator` rail (default
+  Terracota); brand mark is the flat `BEACON` SVG; avatar is neutral; active
+  badge uses the selected accent. Workspace `panel_shell` is the slightly
+  differentiated opaque `workspace` surface (`canvas.mix(panel, 0.55)`) with a
+  1 px `panel_border` hairline, 22 px radius and soft ambient shadow so the
+  panel reads as a floating surface inside the shell. Cards/controls use opaque
+  `panel`; settings section cards, theme swatches, preview and pills are flat
+  opaque `panel`/`control` with hairlines and NO drop shadow (crisp borders,
+  nothing clipped by the settings scroll viewport).
+- Accent is user-selectable (default Terracota) and reserved for primary
+  actions, selected navigation/categories/tabs, active steps, focus,
+  interactive highlights and the documented map-marker exception — never
+  decoration; no coloured accent glow shadows on primary buttons, cart badge,
+  toggles, selected chips, theme swatches or panels.
+- **Warm matte materials and aurora** (`DESIGN.md` section 14,
+  `src/rune_fx.rs`): the only active/prewarmed shader is the reduced warm
+  `aurora` (`rune_fx::shader_specs()` returns 1 spec), used for landing,
+  onboarding, settings preview, home hero and app ambience. Metallic/gamer
+  effects are gone from visible UI: `metal_frame`, `holo_text` and `plastic`
+  are passthroughs returning the element unchanged; `liquid_metal` orb/spec
+  code is removed; `brand_orb` (name kept for callers) is a flat theme-tinted
+  `BEACON` SVG icon only (no circle, shader, shadow or animation). Existing
+  `src/fx/liquid_metal.wgsl`, `metal_ring.wgsl`, `holo_text.wgsl` and
+  `plastic.wgsl` are unused/not compiled in. Surfaces are matte/opaque with
+  1 px hairlines, continuous corners and soft warm-black `theme::shadow(t)`
+  (dark alpha .44, light .12). `BackdropBlur` remains only on modal scrims
+  (sigma 10) and the theme-preview/lab glass tile when `experimental_glass` is
+  enabled; keep blur off repeated cards/rails/controls/search/popovers/toasts.
+  Titlebar Comandos/Avisos/Carrito capsules use flat opaque `control` fill +
+  `panel_border` hairline with no shadow, the Ctrl K keycap is flat, and the
+  command palette top line is a flat 1 px `panel_border` hairline (no accent
+  glow). Onboarding band has reduced warm aurora + accent wash + vector
+  contours with no radial glow or conic sheen; the landing wordmark has no
+  text shadow and landing glow loops honor Reduce Motion. Shared primitives in `src/ui.rs`,
+  `src/marketplace_ui.rs` and `src/merchant_ui.rs` carry icon caps, count
+  chips, medallion empty states, hover rails, chip rows, status accent rails
+  and token swatches; reuse them rather than one-off style factories. Never
+  put glass/aurora/blur over data text; no gradient text outside the listed
+  brand surfaces; no metallic/gamer gloss/rims/chrome lettering/colored glows,
   neon, fire, plasma, electric arcs/CRT or full `rune-fx`/`rune-light` without
   approval. Ajustes → Experimental toggles the four layers at the source
-  (defaults ON); Ajustes → Desarrollador hosts the persisted developer HUD and
-  live token strip. Debug-only `LUMON_DEV_*` overrides live in `dev_env` and
-  are ignored in release builds.
+  (defaults ON; keys stay `settings-exp-*`/`experimental_*`; labels "Cristal
+  cálido" for `settings-exp-metal-row`/`experimental_metal`, "Contraste
+  editorial" for `settings-exp-wow-row`/`experimental_wow`, "Cristal y
+  desenfoque" for glass, "Campo aurora Rune" for aurora). Ajustes →
+  Desarrollador hosts the persisted developer HUD (default OFF), active layers
+  "Aurora · Cristal · Cálido · Contraste" ("Contraste" is the `experimental_wow`
+  label; lab tile stays "Wow"/"Sombra cálida"), theme row (e.g. "Carbón ·
+  Sistema"), "Ritmo de cuadros" row "60 fps · 120 Hz · 15 Hz" (ambient 60 fps,
+  display-refresh interaction, unfocused 15 Hz), live fps and live token strip.
+  The theme preview reflects the selected accent and its glass chip only blurs
+  when `experimental_glass` is on. Debug-only
+  `LUMON_DEV_*` overrides live in `dev_env` and are ignored in release builds.
 - Interactive controls use Rune SNAPPY motion with fast press feedback
   (<= 90 ms). No delayed hover tweens, no `press_scale` on wide rows, no layout
-  springs on product/category grids. Rune Craft loops (landing/onboarding/
-  app aurora, preview/hero, landing orbit/glints, onboarding contours, live
-  Fleet map halo, unread badge pulse) settle to a still pose under Reduce
-  Motion; no map shimmer or conic hero sheen.
+  springs on product/category grids. Warm aurora loops (landing/onboarding/
+  settings preview/hero/app ambience), live Fleet map halo and unread badge
+  pulse settle to a still pose under Reduce Motion; landing glow loops honor
+  Reduce Motion and the wordmark has no text shadow; onboarding band has no
+  radial glow or conic sheen; hero has no conic sheen, contours or glints; no
+  map shimmer or zone ring.
+- **Scroll and view state**: Home (`home-scroll`), Explore results, Storefront,
+  Favorites, Settings, merchant pages, product window, cart/fulfillment/
+  payment/review/done checkout steps, orders and tracking scrollers keep 32 px
+  bottom padding so bottom rows/prices are never cut off. Explore mounts one
+  opaque panel view per navigation (no ghosting of the previous view).
+- **Frame pacing**: `AMBIENT_FPS = 60.0` and `UNFOCUSED_FPS = 15.0` in
+  `src/main.rs`; Rune steered pacing keeps scroll/navigation/pointer/key input
+  at display rate (120 Hz on 120 Hz panels, 60 Hz on 60 Hz panels). Only the
+  aurora shader is clocked (when animated and not Reduce Motion);
+  passthroughs and static surfaces add no shader pass. Measure live fps via the
+  developer HUD (`diagnostics::live_fps`); Ajustes → Desarrollador shows the
+  60 fps / 120 Hz / 15 Hz pacing row.
+- **Horizontal strips** (`ui::rail` + `ui::rail_nav`): never rely on a hidden
+  scrollbar. Every horizontal rail must translate wheel/trackpad vertical
+  gestures into horizontal scroll, support mouse drag, and expose accessible
+  prev/next buttons in its section header; keep keys `…-nav-prev`/`…-nav-next`.
 - Modals dismiss only on outside click (`.modal_tx(true, …)`), close button,
   or Escape — never when clicking inside the dialog.
 

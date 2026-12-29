@@ -20,7 +20,7 @@ use crate::icons::{
 };
 use crate::map_tiles::{MapDetail, MapLayer};
 use crate::rune_fx::{self, AuroraSpec};
-use crate::theme::{self, Appearance, ThemeStyle, Tokens};
+use crate::theme::{self, AccentStyle, Appearance, ThemeStyle, Tokens};
 use crate::toasts;
 use crate::view::interactive;
 
@@ -53,6 +53,7 @@ fn confirm_reset(state: &mut State, tx: &mut rune::Tx) {
         Reset::Preferences => {
             state.set_theme_style(ThemeStyle::Mono);
             state.set_appearance(Appearance::System);
+            state.set_accent(AccentStyle::Terracota);
             state.reduce_motion = false;
             state.experimental_aurora = true;
             state.experimental_glass = true;
@@ -205,7 +206,7 @@ pub fn reset_dialog(reset: Reset, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -490,7 +491,7 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -510,7 +511,7 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         title: "Ajustes",
         subtitle: "Personaliza la apariencia, el mapa y el comportamiento de LUMON.",
         group: "General",
-        keywords: "preferencias tema apariencia claro oscuro sistema movimiento animaciones fuente tipografia openmono inter space grotesk variantes estilo paleta color monocromo ultramar esmeralda atardecer violeta restablecer",
+        keywords: "preferencias tema apariencia claro oscuro sistema movimiento animaciones fuente tipografia openmono inter space grotesk variantes estilo paleta color carbon crema terracota matcha cafe cobalto cobalt azul ultramar monocromo esmeralda atardecer violeta restablecer",
         new_group: false,
     },
     SettingsSection {
@@ -598,7 +599,7 @@ const SETTINGS_SECTIONS: &[SettingsSection] = &[
         title: "Experimental",
         subtitle: "Exploraciones visuales Rune para llevar el diseño más lejos.",
         group: "Diseño Rune",
-        keywords: "experimental experimento diseno rune aurora cristal glass metal liquido wow cinematografico campo efectos animaciones explorar laboratorio",
+        keywords: "experimental experimento diseno rune aurora cristal glass calido mate metal wow cinematografico campo efectos animaciones explorar laboratorio",
         new_group: true,
     },
     SettingsSection {
@@ -771,7 +772,14 @@ fn settings_nav_item(idx: usize, active: bool, t: &Tokens) -> El {
                 .fill(t.accent_indicator),
         );
     }
-    interactive(row_el).pt(if section.new_group { 10.0 } else { 0.0 })
+    let item = interactive(row_el);
+    if section.new_group {
+        // Group spacing lives outside the pill so its 36 px hit area, icon tile
+        // and label stay vertically centred; never pad the fixed-height row.
+        col().w_full().pt(10.0).child(item)
+    } else {
+        item
+    }
 }
 
 fn settings_section_body(
@@ -779,12 +787,12 @@ fn settings_section_body(
     t: &Tokens,
     adapter: Option<&rune::AdapterInfo>,
     active: Option<usize>,
+    window_w: f32,
 ) -> El {
     let Some(idx) = active else {
         return col()
             .key("settings-empty")
             .w_full()
-            .max_w(820.0)
             .gap(8.0)
             .child(
                 text("Sin ajustes que coincidan")
@@ -800,7 +808,7 @@ fn settings_section_body(
     };
     let section = &SETTINGS_SECTIONS[idx];
     let card_el = match idx {
-        0 => theme_card(s, t),
+        0 => theme_card(s, t, window_w),
         1 => map_card(s, t),
         2 => renderer_card(s, adapter, t),
         3 => update_card(s, t),
@@ -818,7 +826,6 @@ fn settings_section_body(
     col()
         .key("settings-group")
         .w_full()
-        .max_w(820.0)
         .gap(8.0)
         .child(
             text(section.group)
@@ -835,6 +842,7 @@ pub fn settings_page(
     s: &State,
     t: &Tokens,
     adapter: Option<&rune::AdapterInfo>,
+    window_w: f32,
 ) -> El {
     let query = s.settings_query.text.trim().to_lowercase();
     let matches: Vec<usize> = (0..SETTINGS_SECTIONS.len())
@@ -907,7 +915,6 @@ pub fn settings_page(
     let header = row()
         .key("settings-header")
         .w_full()
-        .max_w(820.0)
         .center_y()
         .justify_between()
         .gap(12.0)
@@ -932,8 +939,7 @@ pub fn settings_page(
                 .radius(14.0)
                 .shrink()
                 .center_y()
-                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.2))
-                .fill(t.panel.alpha(0.72))
+                .fill(t.panel.alpha(0.88))
                 .border(1.0, t.panel_border)
                 .border_layout()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(t.accent_indicator))
@@ -952,14 +958,15 @@ pub fn settings_page(
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
-        .gap(14.0)
-        .child(settings_section_body(s, t, adapter, active));
+        .pb(32.0)
+        .gap(12.0)
+        .child(settings_section_body(s, t, adapter, active, window_w));
     let content = col()
         .key("settings-content")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .gap(16.0)
+        .gap(12.0)
         .child(header)
         .child(scroll);
 
@@ -969,19 +976,21 @@ pub fn settings_page(
         .grow(1.0)
         .min_h(0.0)
         .fill(if s.experimental_aurora {
-            t.canvas.alpha(0.30)
+            t.canvas.alpha(0.38)
         } else {
             t.canvas
         })
         .px(28.0)
-        .pt(18.0)
-        .pb(18.0)
+        .pt(12.0)
+        .pb(12.0)
         .gap(28.0)
         .child(nav)
         .child(content)
 }
 
 fn card(key: &'static str, t: &Tokens) -> El {
+    // Flat matte surface: a crisp hairline instead of a drop shadow that the
+    // scroll viewport would clip at the left/right/top edges.
     col()
         .key(key)
         .w_full()
@@ -991,11 +1000,9 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .gap(0.0)
         .radius(14.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.15))
-        .fill(t.panel.alpha(0.90))
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(4.0, 14.0, theme::shadow(t))
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
@@ -1017,12 +1024,12 @@ fn setting_row_el(
         .center_y()
         .justify_between()
         .gap(18.0)
-        .py(12.0)
+        .py(9.0)
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(3.0)
+                .gap(2.0)
                 .child(
                     text(title.into())
                         .font(theme::CARD_TITLE)
@@ -1062,13 +1069,13 @@ fn setting_block(
         .key(key)
         .w_full()
         .min_w(0.0)
-        .gap(10.0)
-        .py(12.0)
+        .gap(8.0)
+        .py(8.0)
         .child(
             col()
                 .w_full()
                 .min_w(0.0)
-                .gap(3.0)
+                .gap(2.0)
                 .child(
                     text(title.into())
                         .font(theme::CARD_TITLE)
@@ -1112,8 +1119,7 @@ fn pill(
         .center_y()
         .fill(t.control)
         .border(1.0, t.control_border)
-        .border_layout()
-        .shadow(1.0, 4.0, theme::shadow(t).alpha(0.35));
+        .border_layout();
     let mut button = if enabled {
         crate::rune_fx::plastic(interactive(
             base.focusable(true)
@@ -1272,11 +1278,7 @@ fn segment_button(
         .fill(if selected { t.accent_soft } else { t.control })
         .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout()
-        .shadow(1.0, 4.0, if selected {
-            t.accent.alpha(if t.canvas.luminance() < 0.5 { 0.20 } else { 0.12 })
-        } else {
-            theme::shadow(t).alpha(0.30)
-        })
+        .shadow(1.0, 4.0, theme::shadow(t).alpha(if selected { 0.55 } else { 0.30 }))
         .hover(t.hover)
         .press(t.press)
         .hover_fill(if selected {
@@ -1304,21 +1306,22 @@ fn theme_swatch(
     key: &'static str,
     style: ThemeStyle,
     selected: bool,
+    compact: bool,
     t: &Tokens,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let mark = if selected {
-        el().size(18.0, 18.0)
-            .radius(9.0)
+        el().size(16.0, 16.0)
+            .radius(8.0)
             .center()
             .shrink()
             .fill(t.accent_soft)
             .border(1.0, t.accent_border)
             .border_layout()
-            .child(icon(&CHECK_ICON, 11.0).color(t.accent_text))
+            .child(icon(&CHECK_ICON, 10.0).color(t.accent_text))
     } else {
-        el().size(18.0, 18.0)
-            .radius(9.0)
+        el().size(16.0, 16.0)
+            .radius(8.0)
             .shrink()
             .fill(t.panel)
             .border(1.0, t.panel_border)
@@ -1336,27 +1339,14 @@ fn theme_swatch(
         .press_on_return()
         .focus_ring(2.0, 2.0, t.focus)
         .grow(1.0)
-        .min_w(118.0)
+        .min_w(106.0)
         .gap(7.0)
-        .padding(8.0)
+        .padding(7.0)
         .radius(14.0)
         .continuous_corners()
         .fill(if selected { t.accent_soft } else { t.panel.alpha(0.86) })
         .border(1.0, if selected { t.accent_border } else { t.panel_border })
         .border_layout()
-        .shadow(
-            if selected { 5.0 } else { 2.0 },
-            if selected { 16.0 } else { 8.0 },
-            if selected {
-                if t.canvas.luminance() < 0.5 {
-                    t.accent.alpha(0.34)
-                } else {
-                    t.accent.alpha(0.22)
-                }
-            } else {
-                theme::shadow(t).alpha(0.55)
-            },
-        )
         .hover(t.hover)
         .press(t.press)
         .hover_fill(if selected { t.accent_wash } else { t.control_strong })
@@ -1371,12 +1361,13 @@ fn theme_swatch(
                 .child(mini_theme_panel(true, style))
                 .child(mini_theme_panel(false, style)),
         )
-        .child(
+        .child(if compact {
+            // Compact widths drop the trailing check disc so the 5-up row keeps
+            // full theme names legible even with wider monospace faces.
             row()
                 .w_full()
                 .min_w(0.0)
                 .center_y()
-                .gap(6.0)
                 .child(
                     text(label)
                         .font(theme::CARD_TITLE)
@@ -1385,8 +1376,84 @@ fn theme_swatch(
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(mark),
-        )
+        } else {
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(4.0)
+                .child(
+                    text(label)
+                        .font(theme::CARD_TITLE)
+                        .color(if selected { t.accent_text } else { t.text })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(mark)
+        })
+}
+
+fn accent_swatch(
+    accent: AccentStyle,
+    selected: bool,
+    style: ThemeStyle,
+    dark: bool,
+    t: &Tokens,
+) -> El {
+    let preview = theme::tokens_with_accent(dark, style, accent);
+    let dot = el()
+        .size(20.0, 20.0)
+        .radius(10.0)
+        .shrink()
+        .center()
+        .fill(theme::accent_swatch(dark, accent))
+        .border(1.0, t.text.alpha(0.16))
+        .border_layout();
+    let dot = if selected {
+        dot.child(icon(&CHECK_ICON, 11.0).color(preview.on_accent))
+    } else {
+        dot
+    };
+    interactive(
+        row()
+            .key(format!("accent-{}", accent.key()))
+            .role("radio")
+            .label(format!("Acento {}", accent.label()))
+            .help(accent.description())
+            .checked(selected)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .grow(1.0)
+            .min_w(0.0)
+            .h(36.0)
+            .px(8.0)
+            .gap(6.0)
+            .radius(18.0)
+            .continuous_corners()
+            .center_y()
+            .fill(if selected { t.control_strong } else { t.panel })
+            .border(
+                1.0,
+                if selected {
+                    preview.accent_indicator
+                } else {
+                    t.panel_border
+                },
+            )
+            .border_layout()
+            .hover(t.hover)
+            .hover_fill(if selected { t.control_strong } else { t.control })
+            .press(t.press)
+            .on_press(move |state: &mut State| state.set_accent(accent))
+            .child(dot)
+            .child(
+                text(accent.label())
+                    .font(theme::TAB_LABEL)
+                    .color(if selected { t.text } else { t.text_secondary }),
+            ),
+    )
 }
 
 /// Live preview of the current theme: an animated Rune aurora field under a
@@ -1455,7 +1522,7 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
         .child(text("Explorar").font(theme::TAB_LABEL).color(t.on_accent)),
     );
     let sample_button = if s.experimental_metal {
-        rune_fx::metal_frame(sample_button, 10.0, false, t, animated)
+        rune_fx::metal_frame(sample_button, 10.0, false, t, false)
     } else {
         sample_button
     };
@@ -1518,7 +1585,7 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
     .size(286.0, 58.0);
 
     let glass_mark = if s.experimental_metal {
-        rune_fx::brand_orb(26.0, t, s.theme_style, animated)
+        rune_fx::brand_orb(26.0, t, s.theme_style, false)
     } else {
         el().size(26.0, 26.0)
             .radius(13.0)
@@ -1539,7 +1606,6 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
         .center_y()
         .radius(12.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.4).contrast(1.02))
         .fill(if s.experimental_glass {
             t.panel.alpha(0.70)
         } else {
@@ -1560,12 +1626,17 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
                         .color(t.text_secondary),
                 ),
         );
+    let glass_card = if s.experimental_glass {
+        glass_card.backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.35).contrast(1.02))
+    } else {
+        glass_card
+    };
 
     let headline = text("Tu barrio, a tu manera")
         .font(theme::PANEL_TITLE)
         .color(t.text);
     let headline = if s.experimental_wow {
-        rune_fx::holo_text(headline, t, animated, 0.8)
+        rune_fx::holo_text(headline, t, false, 0.8)
     } else {
         headline
     };
@@ -1574,7 +1645,7 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
         .inert()
         .w_full()
         .min_w(0.0)
-        .h(144.0)
+        .h(140.0)
         .radius(16.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
@@ -1590,8 +1661,8 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
                 .key("theme-preview-content")
                 .w_full()
                 .h_full()
-                .padding(16.0)
-                .gap(6.0)
+                .padding(12.0)
+                .gap(5.0)
                 .justify_center()
                 .child(
                     row()
@@ -1622,11 +1693,11 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
                 .child(row().pt(2.0).child(sample_field)),
         );
     let preview = if s.experimental_metal {
-        rune_fx::metal_frame(preview, 16.0, true, t, animated)
+        rune_fx::metal_frame(preview, 16.0, true, t, false)
     } else {
         preview
     };
-    preview.shadow(8.0, 22.0, theme::shadow(t))
+    preview
 }
 
 fn map_layer_key(layer: MapLayer) -> &'static str {
@@ -1877,9 +1948,10 @@ fn map_card(s: &State, t: &Tokens) -> El {
         ))
 }
 
-fn theme_card(s: &State, t: &Tokens) -> El {
+fn theme_card(s: &State, t: &Tokens, window_w: f32) -> El {
     let default_theme = s.theme_style == ThemeStyle::Mono
         && s.appearance == Appearance::System
+        && s.accent == AccentStyle::Terracota
         && !s.reduce_motion;
     let reset = pill(
         "settings-reset-theme",
@@ -1894,6 +1966,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
         |state: &mut State, tx: &mut rune::Tx| {
             state.set_theme_style(ThemeStyle::Mono);
             state.set_appearance(Appearance::System);
+            state.set_accent(AccentStyle::Terracota);
             state.reduce_motion = false;
             toasts::push(
                 state,
@@ -1972,28 +2045,64 @@ fn theme_card(s: &State, t: &Tokens) -> El {
     )
     .w(220.0);
 
-    let mut swatches = row()
+    // Six theme swatches: a single equal-width row when there is room, or a
+    // deliberate 3 x 2 grid on compact widths (never a lone wrapped card).
+    let theme_cols = if window_w >= 1120.0 { 6 } else { 3 };
+    let mut swatches = col()
         .key("theme-style-pills")
         .role("radiogroup")
         .label("Estilo de tema")
         .w_full()
-        .flex_wrap()
         .gap(8.0);
-    for style in ThemeStyle::ALL {
-        let key = match style {
-            ThemeStyle::Mono => "theme-mono",
-            ThemeStyle::Color => "theme-color",
-            ThemeStyle::Emerald => "theme-emerald",
-            ThemeStyle::Sunset => "theme-sunset",
-            ThemeStyle::Violet => "theme-violet",
-        };
-        swatches = swatches.child(theme_swatch(
-            key,
-            style,
-            s.theme_style == style,
-            t,
-            move |state: &mut State| state.set_theme_style(style),
-        ));
+    for chunk in ThemeStyle::ALL.chunks(theme_cols) {
+        let mut r = row().w_full().gap(8.0);
+        for &style in chunk {
+            let key = match style {
+                ThemeStyle::Mono => "theme-mono",
+                ThemeStyle::Color => "theme-color",
+                ThemeStyle::Emerald => "theme-emerald",
+                ThemeStyle::Sunset => "theme-sunset",
+                ThemeStyle::Violet => "theme-violet",
+                ThemeStyle::Cobalt => "theme-cobalt",
+            };
+            r = r.child(theme_swatch(
+                key,
+                style,
+                s.theme_style == style,
+                theme_cols == 6 && window_w < 1220.0,
+                t,
+                move |state: &mut State| state.set_theme_style(style),
+            ));
+        }
+        swatches = swatches.child(r);
+    }
+
+    let dark = t.canvas.luminance() < 0.5;
+    // Seven equal accent swatches: one row when roomy, otherwise a 4-column
+    // grid (4 + 3 with a trailing spacer) so columns stay aligned and nothing
+    // wraps alone or crops even with wide monospace fonts.
+    let accent_cols = if window_w >= 1240.0 { 7 } else { 4 };
+    let mut accent_swatches = col()
+        .key("accent-pills")
+        .role("radiogroup")
+        .label("Color de acento")
+        .w_full()
+        .gap(6.0);
+    for chunk in AccentStyle::ALL.chunks(accent_cols) {
+        let mut r = row().w_full().gap(6.0);
+        for &accent in chunk {
+            r = r.child(accent_swatch(
+                accent,
+                s.accent == accent,
+                s.theme_style,
+                dark,
+                t,
+            ));
+        }
+        for _ in chunk.len()..accent_cols {
+            r = r.child(el().grow(1.0).min_w(0.0));
+        }
+        accent_swatches = accent_swatches.child(r);
     }
 
     let font_button = interactive(
@@ -2069,7 +2178,30 @@ fn theme_card(s: &State, t: &Tokens) -> El {
             "theme-style-row",
             "Estilo",
             "Paleta de colores de la aplicación.",
-            col().w_full().gap(12.0).child(swatches).child(theme_preview(s, t)),
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(swatches)
+                .child(
+                    row()
+                        .key("accent-style-row")
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            text("Color de acento")
+                                .font(theme::CARD_TITLE)
+                                .color(t.text),
+                        )
+                        .child(
+                            text(s.accent.label())
+                                .font(theme::CAPTION)
+                                .color(t.text_secondary),
+                        ),
+                )
+                .child(accent_swatches)
+                .child(theme_preview(s, t)),
             t,
         ));
     if !default_theme {
@@ -2078,7 +2210,7 @@ fn theme_card(s: &State, t: &Tokens) -> El {
             .child(setting_row(
                 "settings-reset-theme-row",
                 "Restablecer tema",
-                "Vuelve a Monocromo, Sistema y movimiento normal.",
+                "Vuelve a Carbón, Terracota, Sistema y movimiento normal.",
                 reset,
                 t,
             ));
@@ -2284,15 +2416,15 @@ fn experimental_gallery(s: &State, t: &Tokens) -> El {
         ),
         (
             "settings-exp-preview-metal",
-            "Metal",
-            "Orbe líquido",
+            "Cálido",
+            "Marca plana",
             s.experimental_metal,
             2,
         ),
         (
             "settings-exp-preview-wow",
             "Wow",
-            "Cromo vivo",
+            "Sombra cálida",
             s.experimental_wow,
             3,
         ),
@@ -2356,13 +2488,8 @@ fn experimental_gallery(s: &State, t: &Tokens) -> El {
                             .center_y()
                             .justify_center()
                             .gap(5.0)
-                            .backdrop_blur(if active {
-                                rune::BackdropBlur::new(12.0).saturate(1.4).contrast(1.03)
-                            } else {
-                                rune::BackdropBlur::new(0.0)
-                            })
                             .fill(if active {
-                                t.panel.alpha(0.56)
+                                t.panel.alpha(0.70)
                             } else {
                                 t.panel.alpha(0.94)
                             })
@@ -2480,8 +2607,7 @@ fn experimental_gallery(s: &State, t: &Tokens) -> El {
             .radius(9.0)
             .center_y()
             .gap(4.0)
-            .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
-            .fill(t.panel.alpha(0.72))
+            .fill(t.panel.alpha(0.88))
             .border(1.0, t.panel_border)
             .border_layout()
             .child(
@@ -2568,7 +2694,7 @@ fn experimental_card(s: &State, t: &Tokens) -> El {
         .child(setting_row(
             "settings-exp-glass-row",
             "Cristal y desenfoque",
-            "Cristal esmerilado en portada, vista previa y superposiciones.",
+            "Vidrio esmerilado en portada, vista previa y superposiciones.",
             toggle(
                 "settings-exp-glass",
                 "Cristal y desenfoque",
@@ -2580,11 +2706,11 @@ fn experimental_card(s: &State, t: &Tokens) -> El {
         .child(hairline("settings-exp-divider-2", t))
         .child(setting_row(
             "settings-exp-metal-row",
-            "Metales líquidos",
-            "Sellos y marcos líquidos animados en acciones principales.",
+            "Cristal cálido",
+            "Superficies mate y marca plana con luz cálida, sin reflejos metálicos.",
             toggle(
                 "settings-exp-metal",
-                "Metales líquidos",
+                "Cristal cálido",
                 s.experimental_metal,
                 |state: &mut State| state.experimental_metal = !state.experimental_metal,
             ),
@@ -2593,11 +2719,11 @@ fn experimental_card(s: &State, t: &Tokens) -> El {
         .child(hairline("settings-exp-divider-3", t))
         .child(setting_row(
             "settings-exp-wow-row",
-            "Intensidad cinematográfica",
-            "Más drama y movimiento en auroras, orbes y acentos Rune.",
+            "Contraste editorial",
+            "Más profundidad y movimiento en auroras y acentos Rune.",
             toggle(
                 "settings-exp-wow",
-                "Intensidad cinematográfica",
+                "Contraste editorial",
                 s.experimental_wow,
                 |state: &mut State| state.experimental_wow = !state.experimental_wow,
             ),
@@ -2607,7 +2733,7 @@ fn experimental_card(s: &State, t: &Tokens) -> El {
         .child(setting_row(
             "settings-exp-reset-row",
             "Valores de exploración",
-            "Vuelve a aurora, cristal, metal e intensidad cinematográfica activos.",
+            "Vuelve a aurora, cristal cálido y contraste editorial activos.",
             reset,
             t,
         ))
@@ -2627,10 +2753,10 @@ fn developer_card(
             items.push("Cristal");
         }
         if s.experimental_metal {
-            items.push("Metal");
+            items.push("Cálido");
         }
         if s.experimental_wow {
-            items.push("Wow");
+            items.push("Contraste");
         }
         if items.is_empty() {
             "Clásico".to_string()
@@ -2736,6 +2862,14 @@ fn developer_card(
             t,
         ))
         .child(hairline("settings-dev-divider-5", t))
+        .child(setting_row(
+            "settings-dev-pacing-row",
+            "Ritmo de cuadros",
+            "Ambiente a 60 fps; scroll, navegación e interacción a la frecuencia de la pantalla (120 Hz en pantallas de 120 Hz); 15 Hz sin foco.",
+            setting_value("60 fps · 120 Hz · 15 Hz".to_string(), t),
+            t,
+        ))
+        .child(hairline("settings-dev-divider-6", t))
         .child(tokens)
 }
 

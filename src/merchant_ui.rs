@@ -434,15 +434,7 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
         })
         .border(1.0, if checked { t.accent_indicator } else { t.control_border })
         .border_layout()
-        .shadow(
-            1.0,
-            5.0,
-            if checked && !disabled {
-                t.accent.alpha(0.30)
-            } else {
-                theme::shadow(t).alpha(0.30)
-            },
-        );
+        .shadow(1.0, 5.0, theme::shadow(t).alpha(0.55));
     if checked {
         track = track.child(el().grow(1.0)).child(knob);
     } else {
@@ -580,7 +572,6 @@ pub fn modal_shell(
         .w(width)
         .max_w(640.0)
         .radius(crate::ui::DIALOG_RADIUS)
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
         .fill(t.panel.alpha(0.90))
         .border(1.0, t.panel_border)
         .border_layout()

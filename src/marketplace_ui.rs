@@ -14,9 +14,9 @@ use crate::theme::{self, Tokens};
 use crate::toasts::{self, ToastKind};
 use crate::view::interactive;
 
-pub const PRODUCT_CARD_H: f32 = 228.0;
+pub const PRODUCT_CARD_H: f32 = 238.0;
 pub const PRODUCT_CARD_W: f32 = 212.0;
-pub const PRODUCT_PHOTO_H: f32 = 124.0;
+pub const PRODUCT_PHOTO_H: f32 = 132.0;
 
 /// Replacing the fill keeps hover and press overlays from accumulating
 /// on a selected filter. The border changes without moving the label.
@@ -41,6 +41,30 @@ pub(crate) fn filter_row(t: &Tokens, selected: bool, idle: Color) -> El {
         .press_border(t.text)
 }
 
+/// High-contrast editorial chip: selected chips flip to warm cream in dark
+/// mode (charcoal in light) with canvas-coloured ink, matching the reference
+/// "Todas / Relevancia" pills. Non-selected chips rest on warm panel tones.
+fn chip_fills(t: &Tokens, selected: bool, idle: Color) -> [Color; 3] {
+    if selected {
+        [t.text, t.text, t.text_secondary]
+    } else {
+        [idle, t.control_strong, t.press]
+    }
+}
+
+pub(crate) fn chip_row(t: &Tokens, selected: bool, idle: Color) -> El {
+    let [rest, hover, press] = chip_fills(t, selected, idle);
+    row()
+        .center_y()
+        .fill(rest)
+        .border(1.0, if selected { t.text } else { t.panel_border })
+        .border_layout()
+        .hover_fill(hover)
+        .hover_border(if selected { t.text } else { t.text_secondary.alpha(0.65) })
+        .press_fill(press)
+        .press_border(if selected { t.text_secondary } else { t.text })
+}
+
 /// Home and Explore share the query and keyboard behavior. Keep their
 /// focus targets and scroll handling local to each surface.
 pub(crate) fn catalog_search(
@@ -54,37 +78,19 @@ pub(crate) fn catalog_search(
         .key(field_key)
         .grow(1.0)
         .min_w(0.0)
-        .h(40.0)
-        .radius(crate::ui::CONTROL_RADIUS)
+        .h(48.0)
+        .radius(16.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
-        .fill(if s.experimental_glass {
-            t.control.alpha(0.84)
-        } else {
-            t.control
-        })
-        .border(1.0, if s.experimental_glass {
-            t.control_border
-        } else {
-            t.panel_border
-        })
+        .fill(t.panel)
+        .border(1.0, t.control_border.alpha(0.34))
         .border_layout()
         .focus_within_ring(2.0, 0.0, t.focus)
         .focus_within_ring_except(clear_key)
-        .pl(7.0)
-        .pr(4.0)
-        .gap(9.0)
+        .pl(14.0)
+        .pr(6.0)
+        .gap(10.0)
         .center_y()
-        .child(
-            el().size(26.0, 26.0)
-                .shrink()
-                .radius(9.0)
-                .center()
-                .fill(t.accent_soft)
-                .border(1.0, t.accent_border.alpha(0.32))
-                .border_layout()
-                .child(icon(&SEARCH_ICON, 14.0).color(t.accent_text)),
-        )
+        .child(icon(&SEARCH_ICON, 18.0).color(t.text_secondary))
         .child(
             text_input(&s.search, theme::BODY)
                 .key(input_key)
@@ -95,7 +101,7 @@ pub(crate) fn catalog_search(
                 .grow(1.0)
                 .min_w(0.0)
                 .shrink()
-                .h(32.0)
+                .h(36.0)
                 .on_input_change(reset)
                 .on_submit(move |state: &mut State, tx: &mut Tx| {
                     let query = state.search.text.trim().to_owned();
@@ -108,14 +114,15 @@ pub(crate) fn catalog_search(
         field = field.child(interactive(
             el().key(clear_key)
                 .role("button")
-                .label("Limpiar búsqueda")
-                .help("Limpiar búsqueda")
+                .label("Limpiar b\u{00fa}squeda")
+                .help("Limpiar b\u{00fa}squeda")
                 .focusable(true)
                 .press_on_return()
                 .focus_ring(2.0, 2.0, t.focus)
-                .size(32.0, 32.0)
-                .radius(crate::ui::CONTROL_RADIUS)
+                .size(28.0, 28.0)
+                .radius(9.0)
                 .center()
+                .fill(t.control)
                 .hover(t.hover)
                 .press(t.press)
                 .on_press(move |state: &mut State, tx: &mut Tx| {
@@ -123,9 +130,44 @@ pub(crate) fn catalog_search(
                     reset(state, tx);
                     tx.focus(input_key, false);
                 })
-                .child(icon(&X_ICON, 14.0).color(t.text_secondary)),
+                .child(icon(&X_ICON, 13.0).color(t.text_secondary)),
         ));
     }
+    field = field
+        .child(
+            el().size(24.0, 24.0)
+                .shrink()
+                .radius(7.0)
+                .center()
+                .fill(t.control)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .child(text("/").font(theme::CHIP_SUB).color(t.text_secondary)),
+        )
+        .child(interactive(
+            el().key(format!("{field_key}-filters"))
+                .role("button")
+                .label("Abrir filtros")
+                .help("Abrir filtros del cat\u{00e1}logo")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, 2.0, t.focus)
+                .size(34.0, 34.0)
+                .radius(11.0)
+                .center()
+                .fill(t.control_strong)
+                .border(1.0, t.panel_border)
+                .border_layout()
+                .hover_fill(t.accent_soft)
+                .hover_border(t.accent_border.alpha(0.60))
+                .press(t.press)
+                .on_press(|state: &mut State, _tx: &mut Tx| {
+                    state.go_to(1);
+                    state.explore_filters_open = true;
+                    state.disclosure.narrow_filters = true;
+                })
+                .child(icon(&SLIDERS_ICON, 16.0).color(t.text)),
+        ));
     field
 }
 
@@ -215,9 +257,9 @@ pub(crate) fn product_caption(p: &Product, show_category: bool) -> String {
     }
 }
 
-/// Quiet product card: photo, name, business, price, optional options count.
-/// Keeps `fav-{idx}` and `quick-add-{idx}` controls; no repeated promo/options
-/// overlays on the photo.
+/// Editorial product card: inset 4:3 photo, matte surface, favourite heart,
+/// quick-add/options control on the photo, and price + options label below.
+/// Keeps the fav-{idx} and quick-add-{idx} controls.
 pub fn product_card(
     s: &State,
     idx: usize,
@@ -254,22 +296,12 @@ pub fn product_card(
             .radius(16.0)
             .continuous_corners()
             .center()
-            .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
-            .fill(if s.experimental_glass {
-                t.panel.alpha(0.74)
-            } else {
-                t.panel
-            })
-            .border(1.0, if favorite {
-                t.accent_border
-            } else {
-                t.panel_border
-            })
+            .fill(if favorite { t.accent } else { t.canvas.alpha(0.70) })
+            .border(1.0, if favorite { t.accent } else { t.text.alpha(0.16) })
             .border_layout()
-            .shadow(2.0, 6.0, theme::shadow(t).alpha(0.5))
-            .hover(t.hover)
-            .press(t.press)
-            .press_scale(0.9)
+            .hover_fill(if favorite { t.accent_hover } else { t.canvas.alpha(0.88) })
+            .press_fill(if favorite { t.accent_press } else { t.canvas.alpha(0.94) })
+            .press_scale(0.92)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
                 if state.toggle_favorite(idx) {
                     toasts::push(state, tx, "Guardado en favoritos", ToastKind::Success);
@@ -277,24 +309,33 @@ pub fn product_card(
                         state,
                         tx,
                         "Guardado en favoritos",
-                        format!("{fav_name} · {fav_business}"),
+                        format!("{fav_name} \u{00b7} {fav_business}"),
                         NoticeKind::Favorite,
                     );
                 } else {
                     toasts::push(state, tx, "Quitado de favoritos", ToastKind::Info);
                 }
             })
-            .child(icon(if favorite { &crate::icons::CHECK_ICON } else { &HEART_ICON }, 15.0).color(if favorite {
-                t.danger
-            } else {
-                t.text_secondary
-            })),
+            .child(
+                icon(&HEART_ICON, 15.0).color(if favorite { t.on_accent } else { t.text }),
+            ),
     );
 
     let quick_label = if has_options {
         format!("Elegir opciones de {}", p.name)
     } else {
         format!("Agregar {} al carrito", p.name)
+    };
+    let (qa_fill, qa_border, qa_hover, qa_press, qa_ink) = if has_options {
+        (
+            t.canvas.alpha(0.72),
+            t.text.alpha(0.16),
+            t.canvas.alpha(0.88),
+            t.canvas.alpha(0.94),
+            t.text,
+        )
+    } else {
+        (t.accent, t.accent, t.accent_hover, t.accent_press, t.on_accent)
     };
     let quick_add = interactive(
         el().key(format!("quick-add-{idx}"))
@@ -310,12 +351,11 @@ pub fn product_card(
             .radius(16.0)
             .continuous_corners()
             .center()
-            .fill(t.accent)
-            .border(1.0, t.accent_hover)
+            .fill(qa_fill)
+            .border(1.0, qa_border)
             .border_layout()
-            .shadow(3.0, 9.0, t.accent.alpha(if t.canvas.luminance() < 0.5 { 0.42 } else { 0.28 }))
-            .hover_fill(t.accent_hover)
-            .press_fill(t.accent_press)
+            .hover_fill(qa_hover)
+            .press_fill(qa_press)
             .press_scale(0.92)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
                 if has_options {
@@ -340,13 +380,13 @@ pub fn product_card(
             })
             .child(
                 icon(if has_options { &SLIDERS_ICON } else { &PLUS_ICON }, 15.0)
-                    .color(t.on_accent),
+                    .color(qa_ink),
             ),
     );
 
-    let mut card_label = format!("{} — {} — {}", p.name, p.business, price);
+    let mut card_label = format!("{} - {} - {}", p.name, p.business, price);
     if let Some(label) = &option_label {
-        card_label.push_str(&format!(" — {label}"));
+        card_label.push_str(&format!(" - {label}"));
     }
 
     let caption = if options.show_category {
@@ -354,17 +394,20 @@ pub fn product_card(
     } else if p.description.trim().is_empty() {
         p.category.clone()
     } else {
-        p.description.split_whitespace().take(18).collect::<Vec<_>>().join(" ")
+        p.description
+            .split_whitespace()
+            .take(18)
+            .collect::<Vec<_>>()
+            .join(" ")
     };
-    let mut meta = col()
+    let meta = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(11.0)
-        .pt(9.0)
+        .padding(12.0)
+        .pt(0.0)
+        .pb(10.0)
         .gap(2.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.panel_border)
-        .border_layout()
         .child(
             text(p.name.clone())
                 .font(theme::CARD_TITLE)
@@ -389,25 +432,63 @@ pub fn product_card(
         .child(text(price.clone()).font(theme::PRICE).color(t.text));
     if let Some(label) = option_label {
         price_row = price_row.child(
-            text(label)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
+            row()
+                .gap(1.0)
+                .center_y()
                 .shrink()
-                .truncate(),
-        );
-    } else {
-        price_row = price_row.child(
-            el().size(22.0, 22.0)
-                .shrink()
-                .radius(7.0)
-                .center()
-                .fill(t.accent_soft)
-                .border(1.0, t.accent_border.alpha(0.5))
-                .border_layout()
+                .child(
+                    text(label)
+                        .font(theme::CAPTION)
+                        .color(t.accent_text)
+                        .shrink()
+                        .truncate(),
+                )
                 .child(icon(&CHEVRON_RIGHT_ICON, 12.0).color(t.accent_text)),
         );
+    } else {
+        price_row = price_row.child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary));
     }
-    meta = meta.child(price_row);
+    let meta = meta.child(price_row);
+
+    let photo_inner = el()
+        .key(photo_key(options.key_prefix))
+        .w_full()
+        .h(PRODUCT_PHOTO_H)
+        .radius(10.0)
+        .continuous_corners()
+        .clip_rounded(10.0)
+        .fill(t.control_strong)
+        .child(image_el(photo.as_ref(), t))
+        .child(
+            el().inert()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(48.0)
+                .linear_gradient(
+                    std::f32::consts::PI,
+                    [
+                        (0.0, t.canvas.alpha(0.28)),
+                        (0.55, t.canvas.alpha(0.08)),
+                        (1.0, t.canvas.alpha(0.0)),
+                    ],
+                ),
+        )
+        .child(
+            el().inert()
+                .absolute(0.0, PRODUCT_PHOTO_H - 68.0)
+                .w_full()
+                .h(68.0)
+                .linear_gradient(
+                    0.0,
+                    [
+                        (0.0, t.canvas.alpha(0.42)),
+                        (0.55, t.canvas.alpha(0.12)),
+                        (1.0, t.canvas.alpha(0.0)),
+                    ],
+                ),
+        )
+        .child(heart)
+        .child(quick_add);
 
     let mut card = col()
         .key(format!("{}-{idx}", options.key_prefix))
@@ -419,44 +500,19 @@ pub fn product_card(
         .min_w(0.0)
         .h(PRODUCT_CARD_H)
         .radius(crate::ui::CARD_RADIUS)
-        .fill(t.control)
-        .border(1.0, t.panel_border)
+        .fill(t.panel)
+        .border(1.0, t.panel_border.alpha(0.62))
         .border_layout()
         .continuous_corners()
         .clip_rounded(crate::ui::CARD_RADIUS)
-        .shadow(3.0, 12.0, theme::shadow(t))
-        .hover_border(t.accent_border.alpha(0.7))
-        .hover(t.hover)
-        .hover_fill(t.control_strong)
+        .shadow(4.0, 16.0, theme::shadow(t).alpha(0.80))
+        .hover_border(t.accent_border.alpha(0.55))
+        .hover_fill(t.panel_alt)
         .press(t.press)
         .on_press(move |state: &mut State| {
             state.open_product(idx);
         })
-        .child(
-            el().key(photo_key(options.key_prefix))
-                .w_full()
-                .h(PRODUCT_PHOTO_H)
-                .corners([crate::ui::CARD_RADIUS, crate::ui::CARD_RADIUS, 0.0, 0.0])
-                .clip_rounded(crate::ui::CARD_RADIUS)
-                .child(image_el(photo.as_ref(), t))
-                .child(
-                    el().inert()
-                        .absolute(0.0, 0.0)
-                        .w_full()
-                        .h(46.0)
-                        .linear_gradient(
-                            1.57,
-                            [
-                                (0.0, t.panel.alpha(0.34)),
-                                (0.55, t.panel.alpha(0.10)),
-                                (1.0, t.panel.alpha(0.0)),
-                            ],
-                        ),
-                )
-                .child(photo_scrim(PRODUCT_PHOTO_H - 64.0, 64.0, t))
-                .child(heart)
-                .child(crate::rune_fx::plastic(quick_add)),
-        )
+        .child(el().w_full().padding(6.0).child(photo_inner))
         .child(meta);
     if options.fixed_width || !options.fill {
         card = card.w(PRODUCT_CARD_W);
@@ -475,8 +531,7 @@ pub fn availability_badge(key: String, open: bool, t: &Tokens) -> El {
         .center_y()
         .gap(4.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(10.0).saturate(1.2))
-        .fill(t.panel.alpha(0.82))
+        .fill(t.panel.alpha(0.94))
         .border(1.0, if open {
             t.success.alpha(0.55)
         } else {
@@ -531,10 +586,14 @@ pub fn business_card(
         ),
         None => format!("Ver {} — {rating} — {meta} · {dist} — {address}", b.name),
     };
-    let mut photo_el = el()
+    let mut photo_inner = el()
         .key("business-photo")
         .w_full()
         .h(110.0)
+        .radius(10.0)
+        .continuous_corners()
+        .clip_rounded(10.0)
+        .fill(t.control_strong)
         .child(image_el(photo.as_ref(), t))
         .child(
             el().inert()
@@ -542,10 +601,10 @@ pub fn business_card(
                 .w_full()
                 .h(42.0)
                 .linear_gradient(
-                    1.57,
+                    std::f32::consts::PI,
                     [
-                        (0.0, t.panel.alpha(0.32)),
-                        (1.0, t.panel.alpha(0.0)),
+                        (0.0, t.canvas.alpha(0.26)),
+                        (1.0, t.canvas.alpha(0.0)),
                     ],
                 ),
         )
@@ -559,24 +618,20 @@ pub fn business_card(
                 .radius(11.0)
                 .continuous_corners()
                 .center_y()
-                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
-                .fill(if s.experimental_glass {
-                    t.panel.alpha(0.74)
-                } else {
-                    t.panel
-                })
-                .border(1.0, t.control_border.alpha(0.65))
+                .fill(t.canvas.alpha(0.72))
+                .border(1.0, t.text.alpha(0.16))
                 .border_layout()
                 .child(
-                    text(dist).font(theme::CAPTION).color(t.accent_text),
+                    text(dist).font(theme::CAPTION).color(t.text),
                 ),
         );
     if let Some(open) = b.is_open {
-        photo_el = photo_el.child(
+        photo_inner = photo_inner.child(
             availability_badge(format!("business-status-{idx}"), open, t)
                 .pin(None, Some(8.0), Some(8.0), None),
         );
     }
+    let photo_el = el().w_full().padding(6.0).child(photo_inner);
 
     interactive(
         col()
@@ -589,14 +644,14 @@ pub fn business_card(
             .w(252.0)
             .radius(crate::ui::CARD_RADIUS)
             .continuous_corners()
-            .fill(t.control)
-            .border(1.0, t.panel_border)
+            .fill(t.panel)
+            .border(1.0, t.panel_border.alpha(0.62))
             .border_layout()
             .clip_rounded(crate::ui::CARD_RADIUS)
-            .shadow(3.0, 12.0, theme::shadow(t))
+            .shadow(4.0, 16.0, theme::shadow(t).alpha(0.80))
             .hover(t.hover)
-            .hover_border(t.accent_border.alpha(0.7))
-            .hover_fill(t.control_strong)
+            .hover_border(t.accent_border.alpha(0.55))
+            .hover_fill(t.panel_alt)
             .press(t.press)
             .on_press(move |state: &mut State| {
                 state.open_storefront(idx);

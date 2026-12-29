@@ -527,12 +527,11 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
             .radius(16.0)
             .continuous_corners()
             .center_y()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.01))
-            .fill(t.control.alpha(0.74))
-            .border(1.0, t.control_border.alpha(0.65))
+            .fill(t.control)
+            .border(1.0, t.panel_border)
             .border_layout()
-            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
+            .hover_fill(t.control_strong)
             .press(t.press)
             .on_press(move |state: &mut State, tx: &mut rune::Tx| {
                 state.flow = Some(Flow::default());
@@ -563,7 +562,6 @@ pub fn cart_button(s: &State, t: &Tokens) -> El {
                 .fill(t.accent)
                 .border(1.0, t.accent_hover)
                 .border_layout()
-                .shadow(2.0, 6.0, t.accent.alpha(0.45))
                 .child(
                     text(format!("{count}"))
                         .font(theme::CHIP_SUB)
@@ -596,12 +594,11 @@ fn close_button(key: &'static str, t: &Tokens) -> El {
             .radius(16.0)
             .continuous_corners()
             .center()
-            .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
-            .fill(t.control.alpha(0.78))
-            .border(1.0, t.control_border.alpha(0.65))
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
             .border_layout()
-            .shadow(1.0, 4.0, theme::shadow(t).alpha(0.42))
             .hover(t.hover)
+            .hover_fill(t.control_strong)
             .press(t.press)
             .child(icon(&X_ICON, 15.0).color(t.text)),
         t,
@@ -624,15 +621,7 @@ fn primary_button(label: &str, t: &Tokens) -> El {
             .border_layout()
             .hover_fill(t.accent_hover)
             .press_fill(t.accent_press)
-            .shadow(
-                2.0,
-                10.0,
-                if t.canvas.luminance() < 0.5 {
-                    t.accent.alpha(0.30)
-                } else {
-                    t.accent.alpha(0.20)
-                },
-            )
+            .shadow(2.0, 10.0, theme::shadow(t).alpha(0.75))
             .child(
                 text(label.to_string())
                     .font(theme::BUTTON)
@@ -657,15 +646,7 @@ fn primary_button_with(label: &str, ic: &'static Icon, after: bool, t: &Tokens) 
         .fill(t.accent)
         .border(1.0, t.accent_hover)
         .border_layout()
-        .shadow(
-            2.0,
-            10.0,
-            if t.canvas.luminance() < 0.5 {
-                t.accent.alpha(0.30)
-            } else {
-                t.accent.alpha(0.20)
-            },
-        )
+        .shadow(2.0, 10.0, theme::shadow(t).alpha(0.75))
         .hover_fill(t.accent_hover)
         .press_fill(t.accent_press);
     if after {
@@ -1039,6 +1020,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
         .gap(14.0)
+        .pb(28.0)
         .child(
             text(product.name.clone())
                 .key("product-name")
@@ -1454,7 +1436,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -1569,7 +1551,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -1611,7 +1593,7 @@ fn cart_step(s: &State, t: &Tokens) -> (El, El) {
             .scroll_edge_fade(16.0)
             .scroll_margin(16.0)
             .gap(10.0)
-            .pb(6.0);
+            .pb(32.0);
         for (idx, item) in s.cart.iter().enumerate() {
             let Some(product_idx) = item.resolved_index() else {
                 continue;
@@ -1939,7 +1921,7 @@ fn fulfillment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
         .gap(12.0)
-        .pb(6.0)
+        .pb(32.0)
         .child(segmented);
 
     if delivery_active {
@@ -2187,7 +2169,7 @@ fn payment_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
         .gap(12.0)
-        .pb(6.0)
+        .pb(32.0)
         .child(
             row()
                 .key("payment-pills")
@@ -2595,7 +2577,7 @@ fn review_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
         .gap(10.0)
-        .pb(6.0)
+        .pb(32.0)
         .child(
             text("Tu pedido se enviará al negocio al confirmar. El total lo calcula LUMON.")
                 .font(theme::CAPTION)
@@ -2929,6 +2911,7 @@ fn done_step(s: &State, flow: &Flow, t: &Tokens) -> (El, El) {
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
         .gap(10.0)
+        .pb(32.0)
         .child(
             col()
                 .key("done-hero")
@@ -3109,8 +3092,9 @@ pub fn orders_panel(s: &State, t: &Tokens) -> El {
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
         .scroll_margin(16.0)
+
         .gap(12.0)
-        .pb(4.0);
+        .pb(32.0);
     list = list.child(
         row()
             .key("orders-head")

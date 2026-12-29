@@ -1075,15 +1075,7 @@ fn primary_button(
             .on_press(move |state: &mut State| on_press(state))
             .child(text(label).font(theme::BUTTON).color(t.on_accent)),
     )
-    .shadow(
-        2.0,
-        10.0,
-        if t.canvas.luminance() < 0.5 {
-            t.accent.alpha(0.32)
-        } else {
-            t.accent.alpha(0.20)
-        },
-    );
+    .shadow(2.0, 10.0, theme::shadow(t).alpha(0.75));
     crate::rune_fx::plastic(button)
 }
 
@@ -1419,7 +1411,7 @@ fn brand_rail(s: &State, t: &Tokens) -> El {
         .font(TextStyle::new(22.0, 700.0).lh(25.0).tracking(0.3))
         .color(t.text);
     let wordmark = if s.experimental_wow {
-        crate::rune_fx::holo_text(wordmark, t, !s.reduce_motion, 0.7)
+        crate::rune_fx::holo_text(wordmark, t, false, 0.7)
     } else {
         wordmark
     };
@@ -1483,11 +1475,10 @@ fn brand_rail(s: &State, t: &Tokens) -> El {
         .padding(10.0)
         .radius(16.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.02))
         .fill(if s.experimental_glass {
-            t.panel.alpha(0.52)
+            t.panel.alpha(0.78)
         } else {
-            t.panel.alpha(0.88)
+            t.panel.alpha(0.92)
         })
         .border(1.0, t.control_border.alpha(0.55))
         .border_layout()
@@ -2257,7 +2248,7 @@ pub fn overlay(s: &State, t: &Tokens, window_h: f32) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }

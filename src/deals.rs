@@ -15,7 +15,7 @@ use crate::toasts;
 use crate::view::interactive;
 
 const PICK_CARD_W: f32 = 250.0;
-const PICK_CARD_H: f32 = 92.0;
+const PICK_CARD_H: f32 = 104.0;
 const PICK_THUMB: f32 = 56.0;
 const MAX_PICKS: usize = 6;
 const REORDER_CARD_W: f32 = 226.0;
@@ -291,18 +291,18 @@ fn offer_card(s: &State, pos: usize, offer: &crate::cloud::DiscoveryOffer, t: &T
             .press_on_return()
             .focus_ring(2.0, -2.0, t.focus)
             .w(296.0)
-            .h(96.0)
+            .h(108.0)
             .px(10.0)
             .py(10.0)
             .gap(10.0)
             .center_y()
             .radius(16.0)
-            .fill(t.control)
+            .fill(t.panel)
             .border(1.0, t.panel_border)
             .border_layout()
             .clip_rounded(16.0)
             .hover(t.hover)
-            .hover_fill(t.control_strong)
+            .hover_fill(t.panel_alt)
             .press(t.press)
             .on_press(move |state: &mut State| {
                 if let Some(idx) = biz_idx {
@@ -368,7 +368,13 @@ pub fn offer_section(s: &State, t: &Tokens, business_filter: Option<usize>) -> E
                 .center_y()
                 .justify_between()
                 .child(home::section_heading("", "Ofertas para ti", t))
-                .child(count_pill(count_label, t)),
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(crate::ui::rail_nav("offers-rail", t))
+                        .child(count_pill(count_label, t)),
+                ),
         )
         .child(strip)
 }
@@ -419,6 +425,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .center_y()
         .gap(8.0)
         .child(text(caption).font(theme::CAPTION).color(t.text_secondary))
+        .child(crate::ui::rail_nav("picks-row", t))
         .child(count_pill(count_label, t));
 
     let header = row()
@@ -429,13 +436,7 @@ pub fn picks_section(s: &State, t: &Tokens) -> El {
         .child(home::section_heading("", title, t))
         .child(header_right);
 
-    let mut strip = row()
-        .key("picks-row")
-        .w_full()
-        .gap(10.0)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0);
+    let mut strip = crate::ui::rail("picks-row").gap(10.0);
     for (idx, _) in scored {
         strip = strip.child(pick_card(s, idx, t));
     }
@@ -498,12 +499,12 @@ fn pick_card(s: &State, idx: usize, t: &Tokens) -> El {
             .gap(8.0)
             .radius(14.0)
             .center_y()
-            .fill(t.control)
+            .fill(t.panel)
             .border(1.0, t.panel_border)
             .border_layout()
             .clip_rounded(14.0)
             .hover(t.hover)
-            .hover_fill(t.control_strong)
+            .hover_fill(t.panel_alt)
             .press(t.press)
             .on_press(move |state: &mut State| {
                 state.open_product(idx);
@@ -561,13 +562,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
         return el().key("recent-section").hidden(true);
     }
     let count_label = product_count_label(items.len());
-    let mut strip = row()
-        .key("recent-row")
-        .w_full()
-        .gap(10.0)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0);
+    let mut strip = crate::ui::rail("recent-row").gap(10.0);
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
@@ -649,6 +644,7 @@ pub fn recent_section(s: &State, t: &Tokens) -> El {
                     row()
                         .center_y()
                         .gap(8.0)
+                        .child(crate::ui::rail_nav("recent-row", t))
                         .child(count_pill(count_label, t))
                         .child(interactive(
                             row()
@@ -739,13 +735,7 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
     }
 
     let count_label = product_count_label(items.len());
-    let mut strip = row()
-        .key("reorder-row")
-        .w_full()
-        .gap(10.0)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(28.0);
+    let mut strip = crate::ui::rail("reorder-row").gap(10.0);
     for &idx in &items {
         let product = &catalog::products()[idx];
         let price = home::format_price(product.price);
@@ -818,7 +808,13 @@ pub fn reorder_section(s: &State, t: &Tokens) -> El {
                 .center_y()
                 .justify_between()
                 .child(home::section_heading("", "Vuelve a pedir", t))
-                .child(count_pill(count_label, t)),
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(crate::ui::rail_nav("reorder-row", t))
+                        .child(count_pill(count_label, t)),
+                ),
         )
         .child(strip)
 }

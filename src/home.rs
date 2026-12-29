@@ -18,8 +18,7 @@
 
 
 use rune::{
-    Align, El, Icon, LineCap, LoopSpec, Path, ScrollSpec, Shape, SurfaceFit, Tx, canvas, col,
-    el, icon, row, text,
+    Align, El, Icon, LoopSpec, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text,
 };
 
 use crate::catalog::{self, Business, Product};
@@ -83,7 +82,8 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
             }
             false
         })
-        .gap(24.0);
+        .pb(32.0)
+        .gap(18.0);
 
     let content = if searching {
         // Search mode: the global query replaces the editorial sections and
@@ -490,14 +490,12 @@ fn hero_arrow(
             .radius(17.0)
             .continuous_corners()
             .center()
-            .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35))
-            .fill(t.panel.alpha(0.62))
-            .border(1.0, t.control_border.alpha(0.45))
+            .fill(t.canvas.alpha(0.58))
+            .border(1.0, t.text.alpha(0.14))
             .border_layout()
-            .shadow(2.0, 7.0, theme::shadow(t).alpha(0.5))
             .hover(t.hover)
             .press(t.press)
-            .hover_fill(t.control_strong)
+            .hover_fill(t.canvas.alpha(0.82))
             .on_press(on_press)
             .child(icon(glyph, 13.0).color(t.text)),
     )
@@ -549,7 +547,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
     let slide_idx = slide.slide_idx;
     let compact = s.active_order.is_some() && !s.chat_collapsed;
     let wide = !compact && width >= 900.0;
-    let height = if wide { 184.0 } else { HERO_H };
+    let height = if wide { 192.0 } else { HERO_H };
     let action_label = format!("{} · {} · {}", slide.action, slide.title, slide.fact);
 
     let cta = interactive(
@@ -571,6 +569,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .fill(t.accent)
             .border(1.0, t.accent)
             .border_layout()
+            .shadow(2.0, 10.0, theme::shadow(t).alpha(0.55))
             .hover_fill(t.accent_hover)
             .hover_border(t.accent_hover)
             .press_fill(t.accent_press)
@@ -578,11 +577,6 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .child(text(slide.action).font(theme::BUTTON).color(t.on_accent))
             .child(icon(&ARROW_RIGHT_ICON, 14.0).color(t.on_accent)),
     );
-    let cta = if s.experimental_metal {
-        rune_fx::metal_frame(cta, crate::ui::CONTROL_RADIUS, false, t, !s.reduce_motion)
-    } else {
-        cta
-    };
 
     let secondary = interactive(
         row()
@@ -597,17 +591,8 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .radius(10.0)
             .continuous_corners()
             .center_y()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
-            .fill(if s.experimental_glass {
-                t.panel.alpha(0.54)
-            } else {
-                t.panel.alpha(0.82)
-            })
-            .border(1.0, if s.experimental_glass {
-                t.control_border.alpha(0.8)
-            } else {
-                t.panel_border
-            })
+            .fill(t.control)
+            .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
             .hover_fill(t.control_strong)
@@ -641,27 +626,18 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 .key("hero-eyebrow")
                 .self_start()
                 .shrink()
-                .h(26.0)
-                .px(10.0)
-                .gap(6.0)
-                .radius(13.0)
-                .continuous_corners()
+                .h(24.0)
+                .gap(7.0)
                 .center_y()
-                .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
-                .fill(t.accent_soft)
-                .border(1.0, t.accent_border.alpha(0.42))
-                .border_layout()
-                .shadow(1.0, 4.0, theme::shadow(t).alpha(0.45))
                 .child(
                     el().size(6.0, 6.0)
                         .radius(3.0)
-                        .fill(t.accent_indicator)
-                        .shadow(0.0, 4.0, t.accent.alpha(0.5)),
+                        .fill(t.warning),
                 )
                 .child(
-                    text("Selección del barrio")
-                        .font(theme::CAPTION)
-                        .color(t.accent_text),
+                    text("SELECCIÓN DEL BARRIO")
+                        .font(theme::EYEBROW)
+                        .color(t.text_secondary),
                 ),
         );
     }
@@ -693,27 +669,18 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .absolute(12.0, height - 56.0)
+            .absolute(12.0, height - 50.0)
             .max_w((width * 0.44 - 120.0).max(100.0))
-            .h(44.0)
-            .px(12.0)
+            .h(38.0)
+            .px(13.0)
             .center_y()
-            .radius(crate::ui::CONTROL_RADIUS)
+            .radius(19.0)
             .continuous_corners()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.4).contrast(1.02))
-            .fill(t.panel.alpha(0.82))
-            .border(1.0, t.accent_border)
+            .fill(t.canvas.alpha(0.62))
+            .border(1.0, t.text.alpha(0.14))
             .border_layout()
-            .shadow(4.0, 12.0, theme::shadow(t))
-            .hover_fill(t.control_strong)
-            .press_fill(t.press)
-            .child(
-                el().size(7.0, 7.0)
-                    .radius(3.5)
-                    .shrink()
-                    .fill(t.accent_indicator)
-                    .shadow(0.0, 5.0, t.accent.alpha(0.55)),
-            )
+            .hover_fill(t.canvas.alpha(0.80))
+            .press_fill(t.canvas.alpha(0.88))
             .child(
                 text(slide.fact.clone())
                     .font(if wide && active == 0 { theme::PRICE_LG } else { theme::PRICE })
@@ -728,13 +695,8 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         .key("hero-pages")
         .center_y()
         .radius(14.0)
-        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.35))
-        .fill(if s.experimental_glass {
-            t.panel.alpha(0.74)
-        } else {
-            t.panel
-        })
-        .border(1.0, t.panel_border)
+        .fill(t.canvas.alpha(0.58))
+        .border(1.0, t.text.alpha(0.12))
         .border_layout();
     for i in 0..HERO_SLIDES {
         let on = i == active;
@@ -757,7 +719,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 .child(el().size(pill_w, 7.0).radius(3.5).fill(if on {
                     t.accent
                 } else {
-                    t.text_secondary
+                    t.text_secondary.alpha(0.65)
                 })),
         ));
     }
@@ -808,14 +770,13 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                         .gap(4.0)
                         .radius(13.0)
                         .center_y()
-                        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.3))
-                        .fill(t.panel.alpha(0.70))
-                        .border(1.0, t.panel_border)
+                        .fill(t.canvas.alpha(0.56))
+                        .border(1.0, t.text.alpha(0.12))
                         .border_layout()
                         .child(
                             text(format!("{:02}", active + 1))
                                 .font(theme::CHIP_SUB)
-                                .color(t.accent_text),
+                                .color(t.text),
                         )
                         .child(
                             text(format!("/ {:02}", HERO_SLIDES))
@@ -832,11 +793,11 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         .key("home-hero")
         .w_full()
         .h(height)
-        .radius(22.0)
+        .radius(24.0)
         .fill(t.panel)
-        .border(1.0, t.panel_border)
+        .border(1.0, t.panel_border.alpha(0.75))
         .border_layout()
-        .clip_rounded(22.0)
+        .clip_rounded(24.0)
         .on_key(
             |state: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| match ev.key {
                 rune::Key::Left => {
@@ -862,7 +823,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                     rune_fx::aurora_hue(t, s.theme_style),
                     t.panel,
                 ],
-                (if dark_surface { 0.70 } else { 0.50 }) * boost,
+                (if dark_surface { 0.46 } else { 0.30 }) * boost,
                 !s.reduce_motion,
             )
             .speed(if s.experimental_wow { 0.24 } else { 0.18 })
@@ -894,67 +855,16 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 [
                     (
                         0.0,
-                        t.panel.alpha(if dark_surface { 0.56 } else { 0.82 }),
+                        t.panel.alpha(if dark_surface { 0.62 } else { 0.86 }),
                     ),
                     (
                         0.52,
-                        t.panel.alpha(if dark_surface { 0.26 } else { 0.48 }),
+                        t.panel.alpha(if dark_surface { 0.32 } else { 0.56 }),
                     ),
                     (1.0, t.panel.alpha(0.0)),
                 ],
             ),
     );
-    // Faint topographic contours run under the copy and fade into the photo
-    // edge: a quiet Rune vector signature shared with the theme preview.
-    let contour_alpha = if dark_surface { 0.16 } else { 0.11 };
-    let contours = canvas(
-        Shape::new()
-            .stroke_path(
-                &Path::from_svg("M 0 122 C 86 58 152 154 228 96 C 300 40 368 96 438 66"),
-                1.3,
-                LineCap::Round,
-                t.accent_text.alpha(contour_alpha),
-            )
-            .stroke_path(
-                &Path::from_svg("M 0 144 C 92 96 156 176 232 118 C 304 62 372 116 438 88"),
-                1.0,
-                LineCap::Round,
-                t.accent_text.alpha(contour_alpha * 0.55),
-            )
-            .stroke_path(
-                &Path::from_svg("M 0 98 C 80 32 142 130 214 72 C 286 14 356 70 438 40"),
-                1.0,
-                LineCap::Round,
-                t.accent_text.alpha(contour_alpha * 0.65),
-            ),
-    )
-    .key("hero-contours")
-    .inert()
-    .absolute(204.0, 8.0)
-    .size(438.0, 168.0);
-    hero = hero.child(contours);
-    // Sparse glints drifting across the aurora side; held still with Reduce Motion.
-    let glints = [
-        ("hero-glint-0", 318.0, 26.0, 4.0, 7.5, 0.4, 0.30),
-        ("hero-glint-1", 466.0, 112.0, 3.0, 9.0, 1.7, 0.55),
-        ("hero-glint-2", 286.0, 128.0, 2.5, 8.2, 3.1, 0.42),
-        ("hero-glint-3", 512.0, 34.0, 2.5, 10.0, 2.2, 0.62),
-    ];
-    for (key, x, y, size, period, delay, low) in glints {
-        let glint = el()
-            .key(key)
-            .inert()
-            .absolute(x, y)
-            .size(size, size)
-            .radius(size * 0.5)
-            .fill(t.accent_text.alpha(0.80))
-            .shadow(0.0, 4.0, t.accent.alpha(0.55));
-        hero = hero.child(if s.reduce_motion {
-            glint
-        } else {
-            glint.looping(LoopSpec::opacity(period, delay, low, 0.95))
-        });
-    }
     hero = if compact {
         hero.child(copy).child(controls)
     } else {
@@ -977,25 +887,13 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                             ],
                         ),
                 )
-                .child(
-                    el().inert()
-                        .absolute(0.0, 0.0)
-                        .w(1.0)
-                        .h_full()
-                        .fill(t.accent_border.alpha(0.35)),
-                )
                 .child(photo_top_scrim(64.0, t))
                 .child(photo_scrim(height - 48.0, 48.0, t))
                 .child(card)
                 .child(controls),
         )
     };
-    let hero = if s.experimental_metal {
-        rune_fx::metal_frame(hero, 22.0, true, t, !s.reduce_motion)
-    } else {
-        hero
-    };
-    hero.shadow(8.0, 24.0, theme::shadow(t))
+    hero.shadow(8.0, 24.0, theme::shadow(t).alpha(0.80))
 }
 
 fn top_row(s: &State, t: &Tokens) -> El {
@@ -1039,9 +937,9 @@ fn top_row(s: &State, t: &Tokens) -> El {
             .child(
                 el().size(30.0, 30.0)
                     .radius(15.0)
-                    .fill(t.accent_soft)
+                    .fill(t.control_strong)
                     .center()
-                    .child(icon(&MAP_PIN_ICON, 15.0).color(t.accent_text)),
+                    .child(icon(&MAP_PIN_ICON, 15.0).color(t.text)),
             )
             .child(
                 col()
@@ -1090,7 +988,7 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
     let all_active = s.category == 0;
 
     let all_pill = interactive(
-        marketplace_ui::filter_row(t, all_active, t.control)
+        marketplace_ui::chip_row(t, all_active, t.panel)
             .key("cat-all")
             .role("button")
             .label("Todas las categorías")
@@ -1105,7 +1003,7 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
             .hover_group()
             .on_press(|state: &mut State| select_category(state, 0))
             .child(text("Todas").font(theme::TAB_LABEL).color(if all_active {
-                t.accent_text
+                t.canvas
             } else {
                 t.text
             })),
@@ -1124,6 +1022,7 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
             row()
                 .center_y()
                 .gap(8.0)
+                .child(crate::ui::rail_nav("categories", t))
                 .child(count_pill(hint, t))
                 .child(see_all_action(
                     "categories-see-all",
@@ -1142,7 +1041,7 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
     for (idx, info) in shortcuts.take(16) {
         let (name, count, first_idx) = (info.name.clone(), info.count, info.first_idx);
         let selected = s.category == idx + 1;
-        let fg = if selected { t.accent_text } else { t.text };
+        let fg = if selected { t.canvas } else { t.text };
         let thumb = image_el(s.photos.as_ref().and_then(|p| p.product(first_idx)).as_ref(), t);
         let count_label = match count {
             1 => "1 producto".to_string(),
@@ -1150,7 +1049,7 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
         };
         let aria = format!("{name}, {count_label}");
         strip = strip.child(crate::ui::rail_item(interactive(
-            marketplace_ui::filter_row(t, selected, t.control)
+            marketplace_ui::chip_row(t, selected, t.panel)
                 .key(format!("cat-{}", idx + 1))
                 .role("button")
                 .label(aria)
@@ -1180,12 +1079,12 @@ fn categories(s: &State, matches: &Matches, t: &Tokens) -> El {
                     text(count.to_string())
                         .font(theme::CHIP_SUB)
                         .color(if selected {
-                            t.accent_text
+                            t.canvas.alpha(0.70)
                         } else {
                             t.text_secondary
                         })
                         .group_color(if selected {
-                            t.accent_text
+                            t.canvas.alpha(0.70)
                         } else {
                             t.text
                         }),
@@ -1248,11 +1147,11 @@ fn see_all_action(
             .radius(16.0)
             .continuous_corners()
             .center_y()
-            .fill(t.control)
+            .fill(t.panel)
             .border(1.0, t.panel_border)
             .border_layout()
             .hover(t.hover)
-            .hover_fill(t.control_strong)
+            .hover_fill(t.panel_alt)
             .press(t.press)
             .on_press(on_press)
             .child(text(label).font(theme::TAB_LABEL).color(t.text))
@@ -1261,10 +1160,10 @@ fn see_all_action(
                     .radius(11.0)
                     .shrink()
                     .center()
-                    .fill(t.accent_soft)
-                    .border(1.0, t.accent_border.alpha(0.55))
+                    .fill(t.control_strong)
+                    .border(1.0, t.panel_border)
                     .border_layout()
-                    .child(icon(&ARROW_RIGHT_ICON, 12.0).color(t.accent_text)),
+                    .child(icon(&ARROW_RIGHT_ICON, 12.0).color(t.text)),
             ),
     )
 }
@@ -1398,7 +1297,7 @@ fn products_section(s: &State, matches: &Matches, t: &Tokens) -> El {
 fn sort_controls(s: &State, t: &Tokens) -> El {
     let fav_active = s.only_favorites;
     let fav_toggle = interactive(
-        marketplace_ui::filter_row(t, fav_active, t.control)
+        marketplace_ui::chip_row(t, fav_active, t.panel)
             .key("products-fav-filter")
             .role("button")
             .label("Solo favoritos")
@@ -1415,7 +1314,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 state.explore_limit = PAGE_SIZE;
             })
             .child(icon(&HEART_ICON, 12.0).color(if fav_active {
-                t.accent_text
+                t.canvas
             } else {
                 t.text_secondary
             }))
@@ -1423,7 +1322,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                 text("Favoritos")
                     .font(theme::TAB_LABEL)
                     .color(if fav_active {
-                        t.accent_text
+                        t.canvas
                     } else {
                         t.text_secondary
                     }),
@@ -1440,7 +1339,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
     for (idx, label) in ["Relevancia", "Precio ↑", "Precio ↓"].iter().enumerate() {
         let active = s.sort == idx;
         sort_pills = sort_pills.child(interactive(
-            marketplace_ui::filter_row(t, active, t.control)
+            marketplace_ui::chip_row(t, active, t.panel)
                 .key(format!("sort-{idx}"))
                 .role("button")
                 .label(*label)
@@ -1461,7 +1360,7 @@ fn sort_controls(s: &State, t: &Tokens) -> El {
                     text(*label)
                         .font(theme::TAB_LABEL)
                         .color(if active {
-                            t.accent_text
+                            t.canvas
                         } else {
                             t.text_secondary
                         }),
@@ -1545,11 +1444,16 @@ fn businesses(s: &State, t: &Tokens) -> El {
                 .gap(8.0)
                 .flex_wrap()
                 .child(section_heading("DESCUBRE", title, t))
-                .child(row().center_y().gap(8.0).child(count_pill(count, t)).child(
-                    see_all_action("businesses-see-all", "Ver todos", t, |state, tx| {
-                        explore::Picker::Businesses.open(state, tx);
-                    }),
-                )),
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(crate::ui::rail_nav("business-grid", t))
+                        .child(count_pill(count, t))
+                        .child(see_all_action("businesses-see-all", "Ver todos", t, |state, tx| {
+                            explore::Picker::Businesses.open(state, tx);
+                        })),
+                ),
         )
         .child(body)
 }
@@ -1600,7 +1504,13 @@ fn search_businesses(s: &State, matched_products: &[(usize, f32)], t: &Tokens) -
                     .justify_between()
                     .gap(8.0)
                     .child(section_heading("DESCUBRE", "Negocios", t))
-                    .child(count_pill(count, t)),
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(8.0)
+                            .child(crate::ui::rail_nav("business-grid", t))
+                            .child(count_pill(count, t)),
+                    ),
             )
             .child(business_strip(s, &visible, t)),
     )
@@ -1635,6 +1545,7 @@ pub fn favorites_panel(s: &State, t: &Tokens, width: f32) -> El {
         .w_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .pb(32.0)
         .gap(12.0)
         .child(
             row()

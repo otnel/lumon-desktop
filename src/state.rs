@@ -97,6 +97,8 @@ pub struct State {
     /// Theme axes: monochrome is the main look, Color is the extra option.
     pub theme_style: theme::ThemeStyle,
     pub appearance: theme::Appearance,
+    /// Persisted accent colour for buttons, indicators, badges and focus.
+    pub accent: theme::AccentStyle,
     /// Basemap layer, auto-fit detail, follow mode and trail refresh interval.
     pub map_layer: map_tiles::MapLayer,
     pub map_detail: map_tiles::MapDetail,
@@ -236,6 +238,7 @@ impl Default for State {
             toasts: Vec::new(),
             theme_style: theme::ThemeStyle::default(),
             appearance: theme::Appearance::default(),
+            accent: theme::AccentStyle::default(),
             map_layer: map_tiles::MapLayer::default(),
             map_detail: map_tiles::MapDetail::default(),
             map_auto_fit: true,
@@ -507,6 +510,11 @@ impl State {
     /// Switches the appearance axis without restarting or masking the shell.
     pub fn set_appearance(&mut self, appearance: theme::Appearance) {
         self.appearance = appearance;
+    }
+
+    /// Switches the accent colour without restarting or masking the shell.
+    pub fn set_accent(&mut self, accent: theme::AccentStyle) {
+        self.accent = accent;
     }
 }
 

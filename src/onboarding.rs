@@ -5,7 +5,7 @@
 //! pick applies immediately without leaving the dialog.
 
 use rune::{
-    El, Icon, LineCap, LoopSpec, Path, Shape, canvas, col, el, icon, row, text,
+    El, Icon, LineCap, Path, Shape, canvas, col, el, icon, row, text,
 };
 
 use crate::State;
@@ -80,6 +80,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             ThemeStyle::Emerald => "onb-emerald",
             ThemeStyle::Sunset => "onb-sunset",
             ThemeStyle::Violet => "onb-violet",
+            ThemeStyle::Cobalt => "onb-cobalt",
         };
         theme_pills = theme_pills.child(theme_option_pill(
             key,
@@ -216,7 +217,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             ),
     ));
     let start = if s.experimental_metal {
-        crate::rune_fx::metal_frame(start, crate::ui::CONTROL_RADIUS, false, t, !s.reduce_motion)
+        crate::rune_fx::metal_frame(start, crate::ui::CONTROL_RADIUS, false, t, false)
     } else {
         start
     };
@@ -281,7 +282,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .w_full()
         .h_full()
         .center()
-        .backdrop_blur(rune::BackdropBlur::new(16.0))
+        .backdrop_blur(rune::BackdropBlur::new(10.0))
         .fill(t.scrim)
         .child(dialog)
 }
@@ -331,41 +332,6 @@ fn hero_band(
             2.35,
             [(0.0, t.accent.alpha(0.18)), (0.45, t.panel), (1.0, t.panel)],
         )
-        .inert();
-
-    let glow = el()
-        .key("onb-glow")
-        .absolute_frac(-0.04, -0.96)
-        .size(340.0, 340.0)
-        .radius(170.0)
-        .radial_gradient(
-            [0.42, 0.5],
-            170.0,
-            [
-                (0.0, t.accent.alpha(0.34)),
-                (0.55, t.accent.alpha(0.10)),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        )
-        .inert();
-
-    let sheen = el()
-        .key("onb-sheen")
-        .absolute_frac(-0.10, -0.85)
-        .size(260.0, 260.0)
-        .radius(130.0)
-        .conic_gradient(
-            [0.5, 0.5],
-            0.0,
-            [
-                (0.0, t.accent.alpha(0.0)),
-                (0.22, t.accent.alpha(0.16)),
-                (0.42, t.accent.alpha(0.0)),
-                (0.75, t.accent.alpha(0.09)),
-                (1.0, t.accent.alpha(0.0)),
-            ],
-        )
-        .looping(LoopSpec::conic_angle(18.0))
         .inert();
 
     // Panel-tone veil under the copy: opaque across the left copy column,
@@ -434,7 +400,7 @@ fn hero_band(
         .font(theme::PRODUCT_TITLE)
         .color(t.text);
     let heading = if wow {
-        rune_fx::holo_text(heading, t, animate, 0.65)
+        rune_fx::holo_text(heading, t, false, 0.65)
     } else {
         heading
     };
@@ -480,13 +446,12 @@ fn hero_band(
         .gap(7.0)
         .radius(15.0)
         .center_y()
-        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
-        .fill(t.panel.alpha(0.58))
+        .fill(t.panel.alpha(0.82))
         .border(1.0, t.control_border.alpha(0.42))
         .border_layout()
         .shadow(2.0, 8.0, theme::shadow(t).alpha(0.55))
         .child(if metal {
-            rune_fx::brand_orb(18.0, t, style, animate)
+            rune_fx::brand_orb(18.0, t, style, false)
         } else {
             el().size(18.0, 18.0)
                 .center()
@@ -507,8 +472,6 @@ fn hero_band(
         .clip_rounded(24.0)
         .child(aurora)
         .child(wash)
-        .child(glow)
-        .child(sheen)
         .child(veil)
         .child(right_wash)
         .child(contours)
@@ -670,15 +633,7 @@ fn theme_option_pill(
             ),
     );
     if selected {
-        pill.shadow(
-            1.0,
-            6.0,
-            if t.canvas.luminance() < 0.5 {
-                t.accent.alpha(0.26)
-            } else {
-                t.accent.alpha(0.14)
-            },
-        )
+        pill.shadow(1.0, 6.0, theme::shadow(t).alpha(0.70))
     } else {
         pill
     }

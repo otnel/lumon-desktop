@@ -78,16 +78,85 @@ pub fn disclosure(
     )
 }
 
-/// Nudge horizontal rails toward the nearest card after a short scroll.
-/// Proximity allows free scrolling within oversized cards.
+/// Horizontal strip of cards/pills. A discrete mouse wheel translates to
+/// horizontal scroll natively (`scroll_x_wheel`), a precise trackpad gesture
+/// is translated in `on_wheel`, and mouse drag scrolls too, so every strip is
+/// reachable even without a visible scrollbar.
 pub fn rail(key: &'static str) -> El {
     row()
         .key(key)
         .w_full()
         .scroll_x()
         .scroll_x_wheel(true)
+        .scroll_mouse_drag(true)
         .scroll_snap_type(rune::ScrollSnapType::x_proximity())
         .scroll_edge_fade(24.0)
+        .on_wheel(move |_state: &mut State, e: rune::WheelEvent, tx: &mut rune::Tx| -> bool {
+            if e.dx == 0.0 && e.dy == 0.0 {
+                return false;
+            }
+            // Wheel (discrete or precise) and horizontal swipes both drive the
+            // strip: vertical wheel becomes horizontal scroll instead of being
+            // swallowed by the enclosing page.
+            let delta = if e.dx != 0.0 {
+                -f64::from(e.dx)
+            } else {
+                -f64::from(e.dy)
+            };
+            tx.scroll_by_f64(key, Some(delta), None);
+            true
+        })
+}
+
+/// Accessible previous/next controls for a horizontal rail, placed in its
+/// section header. Each button scrolls the named viewport by one comfortable
+/// page (~two cards) and is keyboard/pointer operable like any button.
+pub fn rail_nav(rail_key: &'static str, t: &Tokens) -> El {
+    let button = |suffix: &'static str,
+                  label: &'static str,
+                  glyph: &'static rune::Icon,
+                  delta: f64| {
+        interactive(
+            el().key(format!("{rail_key}-nav-{suffix}"))
+                .role("button")
+                .label(label)
+                .help(label)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(1.5, 1.0, t.focus)
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .continuous_corners()
+                .center()
+                .fill(rune::Color::TRANSPARENT)
+                .border(1.0, t.panel_border.alpha(0.55))
+                .border_layout()
+                .hover(t.hover)
+                .hover_fill(t.control)
+                .press(t.press)
+                .on_press(move |_state: &mut State, tx: &mut rune::Tx| {
+                    tx.scroll_by_f64(rail_key, Some(delta), None);
+                })
+                .child(icon(glyph, 14.0).color(t.text_secondary)),
+        )
+    };
+    row()
+        .key(format!("{rail_key}-nav"))
+        .shrink()
+        .center_y()
+        .gap(4.0)
+        .child(button(
+            "prev",
+            "Desplazar a la izquierda",
+            &crate::icons::CHEVRON_LEFT_ICON,
+            -420.0,
+        ))
+        .child(button(
+            "next",
+            "Desplazar a la derecha",
+            &crate::icons::CHEVRON_RIGHT_ICON,
+            420.0,
+        ))
 }
 
 pub fn rail_item(item: El) -> El {
@@ -101,9 +170,9 @@ pub fn grid_width(available: f32, minimum: f32) -> f32 {
     ((available + gap) / columns - gap).floor().max(1.0)
 }
 
-pub const CARD_RADIUS: f32 = 16.0;
-pub const POPOVER_RADIUS: f32 = 18.0;
-pub const DIALOG_RADIUS: f32 = 24.0;
+pub const CARD_RADIUS: f32 = 18.0;
+pub const POPOVER_RADIUS: f32 = 20.0;
+pub const DIALOG_RADIUS: f32 = 26.0;
 pub const CONTROL_RADIUS: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,20 +319,11 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             .press_fill(press_fill)
             .on_press(on_press),
     );
-    // Every primary action carries a soft accent halo; tonal buttons keep an
-    // ambient shadow so they read as real surfaced controls, not flat boxes.
+    // Ambient warm shadow only; no coloured glow or specular halo.
     button = match tone {
-        ButtonTone::Primary => button.shadow(
-            2.0,
-            10.0,
-            if t.canvas.luminance() < 0.5 {
-                t.accent.alpha(0.22)
-            } else {
-                t.accent.alpha(0.14)
-            },
-        ),
+        ButtonTone::Primary => button.shadow(2.0, 10.0, theme::shadow(t).alpha(0.80)),
         ButtonTone::Secondary | ButtonTone::Danger => {
-            button.shadow(1.0, 4.0, theme::shadow(t))
+            button.shadow(1.0, 4.0, theme::shadow(t).alpha(0.65))
         }
         ButtonTone::Quiet => button,
     };
@@ -435,14 +495,17 @@ pub fn quiet_action(
             .gap(4.0)
             .radius(10.0)
             .center_y()
-            .fill(t.canvas)
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
             .hover(t.hover)
+            .hover_fill(t.panel_alt)
             .press(t.press)
             .on_press(on_press)
             .child(
                 text(label)
                     .font(theme::TAB_LABEL)
-                    .color(t.text_secondary),
+                    .color(t.text),
             )
             .child(
                 rune::icon(&crate::icons::CHEVRON_RIGHT_ICON, 13.0)

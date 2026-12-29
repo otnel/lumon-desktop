@@ -1378,13 +1378,31 @@ impl DiscoveryView {
 
     pub(crate) fn active_filters(self, s: &State, t: &Tokens, show_clear: bool) -> El {
         let home = self == Self::Home;
+        let key = if home {
+            "home-active-filters"
+        } else {
+            "explore-active-filters"
+        };
         let mut chips = row()
-            .key(if home { "home-active-filters" } else { "explore-active-filters" })
+            .key(key)
             .grow(1.0)
             .min_w(0.0)
             .scroll_x()
             .scroll_x_wheel(true)
+            .scroll_mouse_drag(true)
             .scroll_edge_fade(10.0)
+            .on_wheel(move |_state: &mut State, e: rune::WheelEvent, tx: &mut rune::Tx| -> bool {
+                if e.dx == 0.0 && e.dy == 0.0 {
+                    return false;
+                }
+                let delta = if e.dx != 0.0 {
+                    -f64::from(e.dx)
+                } else {
+                    -f64::from(e.dy)
+                };
+                tx.scroll_by_f64(key, Some(delta), None);
+                true
+            })
             .gap(6.0);
 
         if s.category != 0 {
@@ -1598,6 +1616,7 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
+        .pb(32.0)
         .gap(10.0);
 
     if visible.is_empty() {

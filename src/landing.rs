@@ -10,7 +10,7 @@
 
 use rune::tok::motion;
 use rune::{
-    BackdropBlur, Beat, Curve, Easing, El, Icon, LineCap, Live, LoopSpec, Path, Sequence, Shape,
+    Beat, Curve, Easing, El, Icon, LineCap, Live, LoopSpec, Path, Sequence, Shape,
     SurfaceFit, TextStyle, canvas, col, el, icon, row, text,
 };
 
@@ -231,7 +231,6 @@ fn field_far(m: &LandingMotion, t: &Tokens) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .live_offset(m.far.smooth(motion::SMOOTH))
         .sequence(Sequence::new(INTRO_FIELD));
     for (index, &(x, y, size, alpha)) in RINGS.iter().enumerate() {
         layer = layer.child(
@@ -240,7 +239,8 @@ fn field_far(m: &LandingMotion, t: &Tokens) -> El {
                 .absolute_frac(x, y)
                 .size(size, size)
                 .radius(size * 0.5)
-                .border(2.0, t.text.alpha(alpha)),
+                .border(2.0, t.text.alpha(alpha))
+                .live_offset(m.far.smooth(motion::SMOOTH)),
         );
     }
     for (index, &(x, y, size, alpha, period, delay)) in DOTS.iter().enumerate() {
@@ -250,7 +250,8 @@ fn field_far(m: &LandingMotion, t: &Tokens) -> El {
             .absolute_frac(x, y)
             .size(size, size)
             .radius(size * 0.5)
-            .fill(t.accent_text.alpha(alpha));
+            .fill(t.accent_text.alpha(alpha))
+            .live_offset(m.far.smooth(motion::SMOOTH));
         if period > 0.0 {
             dot = dot.looping(LoopSpec::opacity(period, delay, alpha * 0.45, alpha));
         }
@@ -267,7 +268,6 @@ fn field_mid(m: &LandingMotion, t: &Tokens) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .live_offset(m.mid.smooth(motion::SMOOTH))
         .sequence(Sequence::new(INTRO_FIELD).delay(0.08));
     for (index, &(x, y, size, angle, alpha, period, delay)) in BEACONS.iter().enumerate() {
         layer = layer.child(
@@ -277,6 +277,7 @@ fn field_mid(m: &LandingMotion, t: &Tokens) -> El {
                 .absolute_frac(x, y)
                 .color(t.text.alpha(alpha))
                 .rotate(angle)
+                .live_offset(m.mid.smooth(motion::SMOOTH))
                 .looping(LoopSpec {
                     delay,
                     ..LoopSpec::rotation(period)
@@ -291,6 +292,7 @@ fn field_mid(m: &LandingMotion, t: &Tokens) -> El {
                 .absolute_frac(x, y)
                 .color(t.accent_text.alpha(alpha))
                 .rotate(angle)
+                .live_offset(m.mid.smooth(motion::SMOOTH))
                 .looping(LoopSpec {
                     delay,
                     ..LoopSpec::rotation(period)
@@ -376,8 +378,7 @@ fn pill_button(
         );
     if !primary && glass {
         button = button
-            .backdrop_blur(BackdropBlur::new(18.0).saturate(1.5).contrast(1.03))
-            .linear_gradient(
+                .linear_gradient(
                 0.0,
                 [
                     (0.0, t.text.alpha(0.10)),
@@ -526,8 +527,12 @@ pub fn overlay(
                 (0.42, glow_hue.alpha(if dark { 0.11 } else { 0.06 })),
                 (1.0, glow_hue.alpha(0.0)),
             ],
-        )
-        .looping(LoopSpec::opacity(16.0, 0.0, 0.88, 1.0));
+        );
+    let glow = if reduced_motion {
+        glow
+    } else {
+        glow.looping(LoopSpec::opacity(16.0, 0.0, 0.88, 1.0))
+    };
 
     let warm_glow = el()
         .key("landing-glow-warm")
@@ -543,10 +548,14 @@ pub fn overlay(
                 (0.5, warm_hue.alpha(if dark { 0.05 } else { 0.04 })),
                 (1.0, warm_hue.alpha(0.0)),
             ],
-        )
-        .looping(LoopSpec::opacity(21.0, 1.5, 0.82, 1.0));
+        );
+    let warm_glow = if reduced_motion {
+        warm_glow
+    } else {
+        warm_glow.looping(LoopSpec::opacity(21.0, 1.5, 0.82, 1.0))
+    };
 
-    let mut atmosphere = el()
+    let atmosphere = el()
         .key("landing-atmosphere")
         .inert()
         .absolute(0.0, 0.0)
@@ -556,9 +565,6 @@ pub fn overlay(
         .child(aurora)
         .child(glow)
         .child(warm_glow);
-    if !reduced_motion {
-        atmosphere = atmosphere.live_offset(motion_state.glow.smooth(motion::SMOOTH));
-    }
 
     let art_size = (window_w * 0.33).min(window_h * 0.56).clamp(280.0, 500.0);
     let art_left = window_w - art_size + art_size * 0.10;
@@ -589,39 +595,28 @@ pub fn overlay(
         .perspective(900.0)
         .rotate(0.055)
         .looping(LoopSpec::scale(9.0, 0.0, 1.0, 1.012));
-    if !reduced_motion {
-        coconut = coconut
-            .live_offset(motion_state.world.smooth(motion::SMOOTH))
-            .live_rotate_x(motion_state.tilt_x.smooth(motion::SMOOTH))
-            .live_rotate_y(motion_state.tilt_y.smooth(motion::SMOOTH));
-    }
     if let Some(photos) = s.photos.as_ref() {
-        let mut town = el()
+        let town = el()
             .key("landing-coconut-town")
             .inert()
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .pixels_fit(photos.landing_town().pixels(), SurfaceFit::Fit);
-        let mut base = el()
+        let base = el()
             .key("landing-coconut-base")
             .inert()
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .pixels_fit(photos.landing_base().pixels(), SurfaceFit::Fit);
-        let mut scooter = el()
+        let scooter = el()
             .key("landing-coconut-scooter")
             .inert()
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .pixels_fit(photos.landing_scooter().pixels(), SurfaceFit::Fit);
-        if !reduced_motion {
-            town = town.live_offset(motion_state.town.smooth(motion::SMOOTH));
-            base = base.live_offset(motion_state.base.smooth(motion::SMOOTH));
-            scooter = scooter.live_offset(motion_state.scooter.smooth(motion::SMOOTH));
-        }
         let rider = el()
             .key("landing-scooter-rider")
             .inert()
@@ -633,12 +628,21 @@ pub fn overlay(
         coconut = coconut.child(town).child(base).child(rider);
     }
 
-    let world = el()
+    let mut world = el()
         .key("landing-world")
         .inert()
         .absolute(art_left, art_top)
         .size(art_size, art_size)
-        .sequence(Sequence::new(INTRO_WORLD).delay(0.10))
+        .sequence(Sequence::new(INTRO_WORLD).delay(0.10));
+    if !reduced_motion {
+        // One composed live layer for the whole coconut world: pointer motion
+        // pans and tilts the art together without nested live transforms.
+        world = world
+            .live_offset(motion_state.world.smooth(motion::SMOOTH))
+            .live_rotate_x(motion_state.tilt_x.smooth(motion::SMOOTH))
+            .live_rotate_y(motion_state.tilt_y.smooth(motion::SMOOTH));
+    }
+    let world = world
         .child(halo)
         .child(coconut);
 
@@ -656,11 +660,6 @@ pub fn overlay(
     }
     .key("landing-orb")
     .sequence(Sequence::new(INTRO_TEXT));
-    let shadow = if dark {
-        t.canvas.alpha(0.55)
-    } else {
-        t.panel.alpha(0.65)
-    };
     let wordmark = text("LUMON")
         .key("landing-wordmark")
         .font(
@@ -669,18 +668,12 @@ pub fn overlay(
                 .tracking(-wordmark_pt * 0.045),
         )
         .color(t.text)
-        .text_shadow(
-            0.0,
-            wordmark_pt * 0.05,
-            (wordmark_pt * 0.16).min(32.0),
-            shadow.alpha(if dark { 0.90 } else { 0.50 }),
-        )
         .sequence(Sequence::new(INTRO_WORDMARK));
     let wordmark = if s.experimental_wow {
         rune_fx::holo_text(
             wordmark,
             t,
-            !reduced_motion,
+            false,
             if s.experimental_wow { 0.85 } else { 0.0 },
         )
     } else {
@@ -731,7 +724,7 @@ pub fn overlay(
         primary_action,
     );
     let primary_pill = if s.experimental_metal {
-        rune_fx::metal_frame(primary_pill, 29.0, true, t, !reduced_motion)
+        rune_fx::metal_frame(primary_pill, 29.0, true, t, false)
     } else {
         primary_pill
     };
@@ -771,7 +764,7 @@ pub fn overlay(
     })
     .sequence(Sequence::new(INTRO_TEXT).delay(0.44));
 
-    // Thin orbital arcs frame the liquid-metal seal; the ring turns slowly
+    // Thin orbital arcs frame the flat Beacon mark; the ring turns slowly
     // unless Reduce Motion holds it at rest.
     let ring = canvas(
         Shape::new()
