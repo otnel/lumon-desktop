@@ -1394,7 +1394,7 @@ mod tests {
         assert!(rt.find("settings-font-option-1").is_some());
         press(&mut rt, "settings-font-option-1");
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.font_family, "Inter");
+        assert_eq!(rt.state.font_family, "OpenMono");
         assert!(!rt.state.font_picker_open);
         assert!(rt.find("settings-font-dialog").is_none());
 
@@ -1403,11 +1403,11 @@ mod tests {
         rt.update(|state, _| state.font_query.replace_text("fuente-que-no-existe"));
         rt.frame(1.0 / 60.0);
         assert!(rt.find("settings-font-empty").is_some());
-        rt.update(|state, _| state.font_query.replace_text("Space Grotesk"));
+        rt.update(|state, _| state.font_query.replace_text("Inter"));
         rt.frame(1.0 / 60.0);
         press(&mut rt, "settings-font-option-0");
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.font_family, "Space Grotesk");
+        assert_eq!(rt.state.font_family, "Inter");
 
         press(&mut rt, "settings-font-open");
         rt.frame(1.0 / 60.0);

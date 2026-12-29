@@ -234,8 +234,8 @@ Read before changing code or UI:
   component notes): selected controls are `accent_soft` + `accent_text` + 1 px
   `accent_border` hairline, never filled accent or accent-only border;
   unselected interactive controls use `control_border`; accent fill is for the
-  primary CTA, active progress and active indicators. Cards 14, dialogs 20,
-  controls 10; buttons 44/40/32; inputs 40. Opaque `on_accent` on accent fills;
+  primary CTA, active progress and active indicators. Cards 16, popovers 18,
+  panels 20, dialogs 24, controls 12; buttons 44/40/32; inputs 40. Opaque `on_accent` on accent fills;
   hierarchy from size and weight, not alpha. Use shared `src/ui.rs`,
   `src/marketplace_ui.rs` and `src/merchant_ui.rs` primitives instead of new
   one-off factories; map markers use one shared descriptor and legend.

@@ -349,7 +349,7 @@ no sample fleet in product builds.
   content pane showing the active section as a group title plus one rounded
   card of label/description rows with right-aligned controls and hairline
   dividers. Preferencias includes appearance, motion, **font picker**
-  (OpenMono default; searchable list of bundled + installed system fonts with
+  (Space Grotesk default; searchable list of bundled + installed system fonts with
   variant counts and a per-weight preview strip for the active family, applied
   instantly and persisted as `font_family`), and style; Mapa
   (layer, follow mode, initial detail, refresh interval, user location),
@@ -357,8 +357,9 @@ no sample fleet in product builds.
   status from the active adapter, applied on restart), Actualizaciones
   (current version, check, progress, auto-update toggle), Seguridad,
   perfil/sign-out, sesión (reset filters, clear cart, and explicit confirmation
-  dialogs for resetting preferences and clearing session data), atajos, and
-  datos/credits.
+  dialogs for resetting preferences and clearing session data), atajos,
+  datos/credits, Experimental (Rune Lab tiles + persisted layer toggles) and
+  Desarrollador (persisted developer HUD + token strip).
 - **Rendering:** Rune's CPU-first policy is used explicitly: the app opens on
   the CPU painter, hands over to a hardware GPU when available, and stays on
   the CPU on GPU-less Windows machines (no WARP-only handover). "Solo CPU"
@@ -403,7 +404,8 @@ no sample fleet in product builds.
 
 ### Themes and Quiet Interface
 
-- **Five themes:** **Monocromo** (default; strict monochrome dark and white),
+- **Five themes:** **Monocromo** (default; warm ink-and-paper dark and light
+  with near-neutral low-chroma warmth and champagne accents),
   **Ultramar** (`Color`, electric ultramarine on ink navy), **Esmeralda**
   (mint/emerald on forest), **Atardecer** (coral/terracotta on espresso) and
   **Violeta** (violet on aubergine), each with dark and light appearance
@@ -413,20 +415,22 @@ no sample fleet in product builds.
   `theme::contrast_tests`). All five are visible in Ajustes and onboarding, with
   a live Rune aurora/glass/vector theme preview.
 - **Rune Craft Layer:** five prewarmed Rune `ElementShader` WGSL passes in
-  `src/rune_fx.rs` + `src/fx/*.wgsl`: linear-light aurora with flowing silk
+  `src/rune_fx.rs` + `src/fx/*.wgsl`: soft linear-light aurora with flowing silk
   ribbons and grain (ambient shell, landing with `Live` pointer, onboarding,
-  hero, theme preview, Experimental lab), polished liquid-metal Beacon orbs,
-  a liquid-metal rim (`metal_frame`) around hero/primary actions, plastic gloss
-  on buttons/quick-add/keycaps, and chrome `holo_text` on brand/hero/preview/
-  lab lettering. `BackdropBlur` frosts modal scrims, glass popovers/dialogs/
-  cards, landing pills, toasts and preview chips; floating layers/cards/buttons
-  use soft ambient `theme::shadow(t)` and continuous corners; Rune vector
-  curves/contours/orbital arcs, pointer `Live` uniforms, glints, orbit and
-  status pulses complete the scene. Shared primitives in `src/ui.rs`,
-  `src/marketplace_ui.rs` and `src/merchant_ui.rs` carry icon caps, count
-  chips, layered medallion empty states, hover accent rails, glass favourite/
-  quick-add controls and token swatches. Shaders fall back to token fills/ink
-  and everything settles under Reduce Motion.
+  hero, theme preview, Experimental lab), satin liquid-metal Beacon orbs with a
+  warm halo, a subtle satin metal rim (`metal_frame`) around hero/primary
+  actions, plastic gloss on buttons/quick-add/keycaps, and restrained satin
+  `holo_text` on brand/hero/preview/lab lettering. `BackdropBlur` frosts modal
+  scrims, glass popovers/dialogs/cards, landing pills, toasts and preview chips;
+  floating layers/cards/buttons use softer ambient `theme::shadow(t)` and
+  generous continuous corners (cards 16, popovers 18, panels 20, dialogs 24,
+  controls 12) for a cozy, finished feel; Rune vector curves/contours/orbital
+  arcs, pointer `Live` uniforms, glints, orbit and status pulses complete the
+  scene. Shared primitives in `src/ui.rs`, `src/marketplace_ui.rs` and
+  `src/merchant_ui.rs` carry icon caps, count chips, layered medallion empty
+  states, hover accent rails, glass favourite/quick-add controls and token
+  swatches. Shaders fall back to token fills/ink and everything settles under
+  Reduce Motion.
 - **Ajustes → Experimental y Desarrollador:** Experimental ships a four-tile
   Rune Lab gallery (`settings-exp-preview-*`) and persisted layer switches for
   Campo aurora Rune, Cristal y desenfoque, Metales líquidos and Intensidad
@@ -435,11 +439,13 @@ no sample fleet in product builds.
   (theme/mode/GPU/active layers/measured frame p95, with an honest dash when no
   sample exists), version/renderer/theme/layer read-outs and a live token
   colour strip.
-- **Tipografía:** OpenMono (SIL OFL 1.1) is the default UI family with five
-  variants (Regular, Medium, SemiBold, Bold, ExtraBold). **Ajustes > Preferencias
-  > Fuente** opens a searchable picker with the bundled families (OpenMono,
-  Inter, Space Grotesk) and installed system fonts. Choosing a family applies it
-  immediately and persists `font_family` for the next launch.
+- **Tipografía:** Space Grotesk (SIL OFL 1.1) is the default UI family — a warm
+  geometric sans with a variable 300–700 weight range that gives the app a
+  cozier, finished voice; OpenMono (Regular, Medium, SemiBold, Bold, ExtraBold)
+  and Inter remain bundled. **Ajustes > Preferencias > Fuente** opens a
+  searchable picker with the bundled families (Space Grotesk, OpenMono, Inter)
+  and installed system fonts. Choosing a family applies it immediately and
+  persists `font_family` for the next launch.
 - **Quiet Interface:** one page title, one section title, hierarchy from size
   and weight, one accent action per region, selected controls using
   `accent_soft` + `accent_text` + `accent_border`, interactive boundaries

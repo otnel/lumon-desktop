@@ -305,10 +305,10 @@ fn hero_band(
         rune_fx::aurora(
             AuroraSpec::new(
                 [t.panel, t.hero_from, rune_fx::aurora_hue(t, style), t.hero_to],
-                0.84 * boost,
+                0.76 * boost,
                 animate,
             )
-            .speed(if wow { 0.38 } else { 0.28 })
+            .speed(if wow { 0.32 } else { 0.24 })
             .seed(1.7),
         )
     } else {
@@ -365,7 +365,7 @@ fn hero_band(
                 (1.0, t.accent.alpha(0.0)),
             ],
         )
-        .looping(LoopSpec::conic_angle(14.0))
+        .looping(LoopSpec::conic_angle(18.0))
         .inert();
 
     // Panel-tone veil under the copy: opaque across the left copy column,
@@ -480,9 +480,9 @@ fn hero_band(
         .gap(7.0)
         .radius(15.0)
         .center_y()
-        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.35).contrast(1.02))
-        .fill(t.panel.alpha(0.62))
-        .border(1.0, t.control_border.alpha(0.7))
+        .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35).contrast(1.02))
+        .fill(t.panel.alpha(0.58))
+        .border(1.0, t.control_border.alpha(0.42))
         .border_layout()
         .shadow(2.0, 8.0, theme::shadow(t).alpha(0.55))
         .child(if metal {
@@ -501,10 +501,10 @@ fn hero_band(
     row()
         .key("onb-hero")
         .w_full()
-        .h(124.0)
+        .h(126.0)
         .fill(t.panel)
-        .corners([22.0, 22.0, 0.0, 0.0])
-        .clip_rounded(22.0)
+        .corners([24.0, 24.0, 0.0, 0.0])
+        .clip_rounded(24.0)
         .child(aurora)
         .child(wash)
         .child(glow)
@@ -553,7 +553,7 @@ fn feature_row(
         .w_full()
         .padding(11.0)
         .gap(10.0)
-        .radius(14.0)
+        .radius(16.0)
         .continuous_corners()
         .fill(if t.canvas.luminance() < 0.5 {
             t.control.alpha(0.82)

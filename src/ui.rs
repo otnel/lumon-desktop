@@ -101,10 +101,10 @@ pub fn grid_width(available: f32, minimum: f32) -> f32 {
     ((available + gap) / columns - gap).floor().max(1.0)
 }
 
-pub const CARD_RADIUS: f32 = 14.0;
-pub const POPOVER_RADIUS: f32 = 16.0;
-pub const DIALOG_RADIUS: f32 = 20.0;
-pub const CONTROL_RADIUS: f32 = 10.0;
+pub const CARD_RADIUS: f32 = 16.0;
+pub const POPOVER_RADIUS: f32 = 18.0;
+pub const DIALOG_RADIUS: f32 = 24.0;
+pub const CONTROL_RADIUS: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonTone {
@@ -257,13 +257,13 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             2.0,
             10.0,
             if t.canvas.luminance() < 0.5 {
-                t.accent.alpha(0.30)
+                t.accent.alpha(0.22)
             } else {
-                t.accent.alpha(0.20)
+                t.accent.alpha(0.14)
             },
         ),
         ButtonTone::Secondary | ButtonTone::Danger => {
-            button.shadow(1.0, 4.0, theme::shadow(t).alpha(0.45))
+            button.shadow(1.0, 4.0, theme::shadow(t))
         }
         ButtonTone::Quiet => button,
     };

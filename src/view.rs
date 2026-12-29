@@ -180,9 +180,9 @@ const SIDEBAR_PAD: f32 = 10.0;
 const PANEL_PAD: f32 = 18.0;
 const PANEL_GAP: f32 = 10.0;
 const OUTER_PAD: f32 = 12.0;
-const PANEL_RADIUS: f32 = 18.0;
-const NAV_H: f32 = 36.0;
-const NAV_RADIUS: f32 = 10.0;
+const PANEL_RADIUS: f32 = 20.0;
+const NAV_H: f32 = 38.0;
+const NAV_RADIUS: f32 = 12.0;
 const NAV_INDICATOR_H: f32 = 14.0;
 
 /// Shared motion for controls: SNAPPY spring for colour/state, fast timed ease-out
@@ -299,10 +299,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         rune_fx::aurora_hue(&t, s.theme_style),
                         t.panel_alt,
                     ],
-                    (if dark { 0.60 } else { 0.44 }) * boost,
+                    (if dark { 0.44 } else { 0.32 }) * boost,
                     !s.reduce_motion,
                 )
-                .speed(if s.experimental_wow { 0.28 } else { 0.16 })
+                .speed(if s.experimental_wow { 0.24 } else { 0.14 })
                 .seed(0.8),
             )
             .key("app-aurora")
@@ -1045,22 +1045,18 @@ fn sidebar(s: &State, t: &Tokens, width: f32) -> El {
             .continuous_corners()
             .center_y()
             .fill(if active {
-                if s.experimental_glass {
-                    t.control_strong.alpha(0.78)
-                } else {
-                    t.control_strong
-                }
+                t.accent_soft
             } else {
                 rune::Color::TRANSPARENT
             })
             .border(1.0, if active {
-                t.accent_border
+                t.accent_border.alpha(0.55)
             } else {
                 rune::Color::TRANSPARENT
             })
             .border_layout()
             .hover(t.hover)
-            .hover_fill(if active { t.control_strong } else { t.control })
+            .hover_fill(if active { t.accent_wash } else { t.control })
             .press(t.press)
             .on_press(move |state: &mut State| {
                 // Leaving a business storefront never keeps the left panel
@@ -1299,6 +1295,22 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
                 (1.0, t.accent.alpha(0.0)),
             ],
         );
+    let dark = t.canvas.luminance() < 0.5;
+    let top_highlight = el()
+        .key("panel-highlight")
+        .inert()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h(1.0)
+        .linear_gradient(
+            0.0,
+            [
+                (0.0, t.panel_border.alpha(0.0)),
+                (0.22, if dark { t.text.alpha(0.10) } else { t.panel.alpha(0.90) }),
+                (0.78, if dark { t.text.alpha(0.06) } else { t.panel.alpha(0.70) }),
+                (1.0, t.panel_border.alpha(0.0)),
+            ],
+        );
     col()
         .key(key)
         .grow(1.0)
@@ -1311,10 +1323,11 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
-        .shadow(6.0, 18.0, theme::shadow(t))
+        .shadow(8.0, 24.0, theme::shadow(t))
         .padding(PANEL_PAD)
         .gap(12.0)
         .child(glow)
+        .child(top_highlight)
 }
 
 fn left_panel(s: &State, t: &Tokens, width: f32) -> El {

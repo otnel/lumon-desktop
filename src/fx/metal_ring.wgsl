@@ -17,11 +17,12 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let t = u_rune.time * rune_param(13u);
     let uv = in.uv;
 
-    let band = sin((uv.x * 1.6 + uv.y * 0.9) * 6.28318 + t * 1.6 + sin(uv.x * 7.0 + t * 0.7) * 0.9);
+    let band = sin((uv.x * 1.6 + uv.y * 0.9) * 6.28318 + t * 1.25 + sin(uv.x * 7.0 + t * 0.55) * 0.9);
     let sheen = 0.5 + 0.5 * band;
-    let base = mix(tint * 0.45, light, sheen * 0.85);
-    let sweep = pow(max(0.0, sin((uv.x * 0.9 - uv.y * 0.35) * 4.2 - t * 1.8)), 6.0);
-    let col = clamp(base + accent * (0.35 * sheen) + light * (sweep * 0.55 * flow), vec3<f32>(0.0), vec3<f32>(1.0));
+    let satin = sheen * sheen;
+    let base = mix(tint * 0.30, light, 0.16 + 0.62 * satin);
+    let sweep = pow(max(0.0, sin((uv.x * 0.9 - uv.y * 0.35) * 4.2 - t * 1.25)), 8.0);
+    let col = clamp(base + accent * (0.15 + 0.12 * sheen) + light * (sweep * 0.26 * flow), vec3<f32>(0.0), vec3<f32>(1.0));
 
     let mask = 1.0 - smoothstep(0.55, 0.97, src.a);
     let rgb = mix(src.rgb, col, mask);

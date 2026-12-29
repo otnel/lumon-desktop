@@ -1377,10 +1377,10 @@ fn brand_rail(s: &State, t: &Tokens) -> El {
                     crate::rune_fx::aurora_hue(t, s.theme_style),
                     t.panel,
                 ],
-                0.86 * boost,
+                0.72 * boost,
                 !s.reduce_motion,
             )
-            .speed(if s.experimental_wow { 0.36 } else { 0.26 })
+            .speed(if s.experimental_wow { 0.30 } else { 0.22 })
             .seed(3.4),
         )
     } else {
@@ -1481,7 +1481,7 @@ fn brand_rail(s: &State, t: &Tokens) -> El {
         .w_full()
         .gap(8.0)
         .padding(10.0)
-        .radius(14.0)
+        .radius(16.0)
         .continuous_corners()
         .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3).contrast(1.02))
         .fill(if s.experimental_glass {

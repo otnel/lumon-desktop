@@ -486,13 +486,13 @@ fn hero_arrow(
             .focusable(true)
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
-            .size(32.0, 32.0)
-            .radius(16.0)
+            .size(34.0, 34.0)
+            .radius(17.0)
             .continuous_corners()
             .center()
-            .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.35))
-            .fill(t.panel.alpha(0.66))
-            .border(1.0, t.control_border.alpha(0.75))
+            .backdrop_blur(rune::BackdropBlur::new(16.0).saturate(1.35))
+            .fill(t.panel.alpha(0.62))
+            .border(1.0, t.control_border.alpha(0.45))
             .border_layout()
             .shadow(2.0, 7.0, theme::shadow(t).alpha(0.5))
             .hover(t.hover)
@@ -641,23 +641,26 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                 .key("hero-eyebrow")
                 .self_start()
                 .shrink()
-                .h(22.0)
-                .px(8.0)
+                .h(26.0)
+                .px(10.0)
                 .gap(6.0)
-                .radius(11.0)
+                .radius(13.0)
+                .continuous_corners()
                 .center_y()
-                .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.2))
-                .fill(t.panel.alpha(0.52))
-                .border(1.0, t.accent_border.alpha(0.62))
+                .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.3))
+                .fill(t.accent_soft)
+                .border(1.0, t.accent_border.alpha(0.42))
                 .border_layout()
+                .shadow(1.0, 4.0, theme::shadow(t).alpha(0.45))
                 .child(
-                    el().size(5.0, 5.0)
-                        .radius(2.5)
-                        .fill(t.accent_indicator),
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(t.accent_indicator)
+                        .shadow(0.0, 4.0, t.accent.alpha(0.5)),
                 )
                 .child(
-                    text("DESTACADO CERCA DE TI")
-                        .font(theme::CHIP_SUB)
+                    text("Selección del barrio")
+                        .font(theme::CAPTION)
                         .color(t.accent_text),
                 ),
         );
@@ -829,11 +832,11 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         .key("home-hero")
         .w_full()
         .h(height)
-        .radius(18.0)
+        .radius(22.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .clip_rounded(18.0)
+        .clip_rounded(22.0)
         .on_key(
             |state: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| match ev.key {
                 rune::Key::Left => {
@@ -859,10 +862,10 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
                     rune_fx::aurora_hue(t, s.theme_style),
                     t.panel,
                 ],
-                (if dark_surface { 0.82 } else { 0.62 }) * boost,
+                (if dark_surface { 0.70 } else { 0.50 }) * boost,
                 !s.reduce_motion,
             )
-            .speed(if s.experimental_wow { 0.30 } else { 0.22 })
+            .speed(if s.experimental_wow { 0.24 } else { 0.18 })
             .seed(1.7),
         )
         .key("hero-aurora")
@@ -903,7 +906,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
     );
     // Faint topographic contours run under the copy and fade into the photo
     // edge: a quiet Rune vector signature shared with the theme preview.
-    let contour_alpha = if dark_surface { 0.20 } else { 0.14 };
+    let contour_alpha = if dark_surface { 0.16 } else { 0.11 };
     let contours = canvas(
         Shape::new()
             .stroke_path(
@@ -927,7 +930,7 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
     )
     .key("hero-contours")
     .inert()
-    .absolute(196.0, 6.0)
+    .absolute(204.0, 8.0)
     .size(438.0, 168.0);
     hero = hero.child(contours);
     // Sparse glints drifting across the aurora side; held still with Reduce Motion.
@@ -988,11 +991,11 @@ fn hero(s: &State, t: &Tokens, width: f32) -> El {
         )
     };
     let hero = if s.experimental_metal {
-        rune_fx::metal_frame(hero, 18.0, true, t, !s.reduce_motion)
+        rune_fx::metal_frame(hero, 22.0, true, t, !s.reduce_motion)
     } else {
         hero
     };
-    hero.shadow(6.0, 18.0, theme::shadow(t))
+    hero.shadow(8.0, 24.0, theme::shadow(t))
 }
 
 fn top_row(s: &State, t: &Tokens) -> El {

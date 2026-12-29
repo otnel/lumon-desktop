@@ -375,7 +375,7 @@ pub fn font_picker_dialog(s: &State, t: &Tokens, window_h: f32) -> El {
         Some(&REPEAT_ICON),
         ButtonTone::Secondary,
         ButtonSize::Compact,
-        default_active.then_some("Ya usas OpenMono"),
+        default_active.then_some("Ya usas la fuente predeterminada"),
         t,
         |state: &mut State, tx: &mut rune::Tx| {
             crate::fonts::apply(tx, crate::fonts::DEFAULT_FONT_FAMILY);
@@ -969,7 +969,7 @@ pub fn settings_page(
         .grow(1.0)
         .min_h(0.0)
         .fill(if s.experimental_aurora {
-            Color::TRANSPARENT
+            t.canvas.alpha(0.30)
         } else {
             t.canvas
         })
@@ -989,13 +989,13 @@ fn card(key: &'static str, t: &Tokens) -> El {
         .px(16.0)
         .py(4.0)
         .gap(0.0)
-        .radius(12.0)
+        .radius(14.0)
         .continuous_corners()
-        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.15))
-        .fill(t.panel.alpha(0.88))
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.15))
+        .fill(t.panel.alpha(0.90))
         .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(3.0, 10.0, theme::shadow(t))
+        .shadow(4.0, 14.0, theme::shadow(t))
 }
 
 fn hairline(key: &'static str, t: &Tokens) -> El {
@@ -1339,7 +1339,7 @@ fn theme_swatch(
         .min_w(118.0)
         .gap(7.0)
         .padding(8.0)
-        .radius(12.0)
+        .radius(14.0)
         .continuous_corners()
         .fill(if selected { t.accent_soft } else { t.panel.alpha(0.86) })
         .border(1.0, if selected { t.accent_border } else { t.panel_border })
@@ -1403,10 +1403,10 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
                     rune_fx::aurora_hue(t, s.theme_style),
                     t.canvas,
                 ],
-                0.92 * boost,
+                0.78 * boost,
                 animated,
             )
-            .speed(if s.experimental_wow { 0.34 } else { 0.22 })
+            .speed(if s.experimental_wow { 0.28 } else { 0.18 })
             .seed(2.1),
         )
     } else {
@@ -1574,13 +1574,13 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
         .inert()
         .w_full()
         .min_w(0.0)
-        .h(142.0)
-        .radius(14.0)
+        .h(144.0)
+        .radius(16.0)
         .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
-        .clip_rounded(14.0)
+        .clip_rounded(16.0)
         .child(aurora)
         .child(veil)
         .child(curve)
@@ -1622,11 +1622,11 @@ fn theme_preview(s: &State, t: &Tokens) -> El {
                 .child(row().pt(2.0).child(sample_field)),
         );
     let preview = if s.experimental_metal {
-        rune_fx::metal_frame(preview, 14.0, true, t, animated)
+        rune_fx::metal_frame(preview, 16.0, true, t, animated)
     } else {
         preview
     };
-    preview.shadow(8.0, 20.0, theme::shadow(t))
+    preview.shadow(8.0, 22.0, theme::shadow(t))
 }
 
 fn map_layer_key(layer: MapLayer) -> &'static str {
@@ -2499,9 +2499,9 @@ fn experimental_gallery(s: &State, t: &Tokens) -> El {
             .grow(1.0)
             .min_w(112.0)
             .h(110.0)
-            .radius(14.0)
+            .radius(16.0)
             .continuous_corners()
-            .clip_rounded(14.0)
+            .clip_rounded(16.0)
             .fill(t.canvas)
             .border(1.0, if active {
                 t.accent_border.alpha(0.8)

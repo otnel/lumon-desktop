@@ -1414,7 +1414,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .label("Ventana de producto")
         .w(780.0)
         .h(540.0)
-        .radius(20.0)
+        .radius(crate::ui::DIALOG_RADIUS)
         .fill(if s.experimental_glass {
             t.panel.alpha(0.90)
         } else {
@@ -1424,7 +1424,7 @@ pub fn product_modal(s: &State, t: &Tokens) -> El {
         .border_layout()
         .continuous_corners()
         .shadow(18.0, 44.0, theme::shadow(t))
-        .clip_rounded(20.0)
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, |state: &mut State, _tx| state.product_view = None)
         .on_escape(|state: &mut State, _tx| state.product_view = None)
         .child(photo_pane)
@@ -1537,7 +1537,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .label(title)
         .w(640.0)
         .h(560.0)
-        .radius(20.0)
+        .radius(crate::ui::DIALOG_RADIUS)
         .fill(if s.experimental_glass {
             t.panel.alpha(0.90)
         } else {
@@ -1547,7 +1547,7 @@ pub fn checkout_modal(s: &State, t: &Tokens) -> El {
         .border_layout()
         .continuous_corners()
         .shadow(18.0, 44.0, theme::shadow(t))
-        .clip_rounded(20.0)
+        .clip_rounded(crate::ui::DIALOG_RADIUS)
         .modal_tx(true, |state: &mut State, _tx| state.flow = None)
         .on_escape(|state: &mut State, _tx| state.flow = None)
         .child(header)

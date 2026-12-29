@@ -174,83 +174,86 @@ fn c(value: &str) -> Color {
 /// Soft ambient shadow tint for floating dialogs/popovers (the only shadow
 /// allowed on operational surfaces; data panels stay flat and tonal).
 pub fn shadow(t: &Tokens) -> Color {
-    let alpha = if t.canvas.luminance() < 0.5 { 0.55 } else { 0.18 };
+    let alpha = if t.canvas.luminance() < 0.5 { 0.40 } else { 0.14 };
     Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
 }
 
 pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
     match (style, dark) {
         (ThemeStyle::Mono, true,) => Tokens {
-            canvas: c("#060606"),
-            panel: c("#0E0E0E"),
-            panel_alt: c("#171717"),
-            panel_border: c("#2E2E2E"),
-            divider: c("#1D1D1D"),
-            control: c("#181818"),
-            control_strong: c("#242424"),
-            control_border: c("#696969"),
-            text: c("#F8F8F8"),
-            text_secondary: c("#B1B1B1"),
-            brand: c("#FFFFFF"),
-            hover: c("#F8F8F8").alpha(0.07),
-            press: c("#F8F8F8").alpha(0.12),
-            focus: c("#F2F2F2"),
-            accent: c("#F2F2F2"),
-            accent_hover: c("#FFFFFF"),
-            accent_press: c("#D4D4D4"),
-            accent_text: c("#F2F2F2"),
-            accent_soft: c("#F8F8F8").alpha(0.07),
-            accent_wash: c("#F8F8F8").alpha(0.1),
-            accent_border: c("#C4C4C4"),
-            accent_indicator: c("#F2F2F2"),
-            on_accent: c("#070707"),
-            hero_from: c("#191919"),
-            hero_to: c("#0E0E0E"),
-            success: c("#F8F8F8"),
-            success_soft: c("#F8F8F8").alpha(0.09),
-            warning: c("#DEDEDE"),
-            warning_soft: c("#F8F8F8").alpha(0.08),
-            danger: c("#EBEBEB"),
-            danger_soft: c("#F8F8F8").alpha(0.09),
-            info: c("#DEDEDE"),
-            info_soft: c("#F8F8F8").alpha(0.08),
-            scrim: c("#000000").alpha(0.68),
+            // Warm ink & paper monochrome: espresso charcoal, cream type and a
+            // champagne metal accent so the default theme reads cozy, not cold.
+            canvas: c("#0B0A09"),
+            panel: c("#141210"),
+            panel_alt: c("#1D1A17"),
+            panel_border: c("#332F2A"),
+            divider: c("#221F1B"),
+            control: c("#1A1714"),
+            control_strong: c("#282420"),
+            control_border: c("#827A6E"),
+            text: c("#FAF6EF"),
+            text_secondary: c("#C4BBAE"),
+            brand: c("#FFF9F0"),
+            hover: c("#FAF6EF").alpha(0.07),
+            press: c("#FAF6EF").alpha(0.12),
+            focus: c("#F2E9DA"),
+            accent: c("#F2E9DA"),
+            accent_hover: c("#FFF9F0"),
+            accent_press: c("#D9CFBE"),
+            accent_text: c("#F2E6D4"),
+            accent_soft: c("#FAF6EF").alpha(0.08),
+            accent_wash: c("#FAF6EF").alpha(0.12),
+            accent_border: c("#D9CCB8"),
+            accent_indicator: c("#F2E6D4"),
+            on_accent: c("#17130E"),
+            hero_from: c("#1E1A16"),
+            hero_to: c("#110F0D"),
+            success: c("#E8E3D8"),
+            success_soft: c("#FAF6EF").alpha(0.10),
+            warning: c("#E4DCCB"),
+            warning_soft: c("#FAF6EF").alpha(0.09),
+            danger: c("#ECDCD2"),
+            danger_soft: c("#FAF6EF").alpha(0.10),
+            info: c("#DED7CB"),
+            info_soft: c("#FAF6EF").alpha(0.08),
+            scrim: c("#060504").alpha(0.68),
         },
         (ThemeStyle::Mono, false,) => Tokens {
-            canvas: c("#F0F0F0"),
-            panel: c("#FFFFFF"),
-            panel_alt: c("#F9F9F9"),
-            panel_border: c("#D4D4D4"),
-            divider: c("#E4E4E4"),
-            control: c("#EDEDED"),
-            control_strong: c("#DEDEDE"),
-            control_border: c("#868686"),
-            text: c("#141414"),
-            text_secondary: c("#585858"),
-            brand: c("#141414"),
-            hover: c("#030303").alpha(0.045),
-            press: c("#030303").alpha(0.09),
-            focus: c("#141414"),
-            accent: c("#141414"),
-            accent_hover: c("#292929"),
-            accent_press: c("#060606"),
-            accent_text: c("#141414"),
-            accent_soft: c("#030303").alpha(0.07),
-            accent_wash: c("#030303").alpha(0.1),
-            accent_border: c("#636363"),
-            accent_indicator: c("#141414"),
-            on_accent: c("#FCFCFC"),
-            hero_from: c("#F5F5F5"),
-            hero_to: c("#FFFFFF"),
-            success: c("#141414"),
-            success_soft: c("#030303").alpha(0.07),
-            warning: c("#4D4D4D"),
-            warning_soft: c("#030303").alpha(0.07),
-            danger: c("#424242"),
-            danger_soft: c("#030303").alpha(0.08),
-            info: c("#4D4D4D"),
-            info_soft: c("#030303").alpha(0.07),
-            scrim: c("#030303").alpha(0.52),
+            // Warm paper monochrome for light appearance.
+            canvas: c("#F1EDE6"),
+            panel: c("#FFFDF8"),
+            panel_alt: c("#F8F4ED"),
+            panel_border: c("#D8D0C3"),
+            divider: c("#E6DED2"),
+            control: c("#F1ECE3"),
+            control_strong: c("#E7E0D4"),
+            control_border: c("#847B6D"),
+            text: c("#1E1A15"),
+            text_secondary: c("#5E564A"),
+            brand: c("#15110C"),
+            hover: c("#1E1A15").alpha(0.045),
+            press: c("#1E1A15").alpha(0.09),
+            focus: c("#1E1A15"),
+            accent: c("#1E1A15"),
+            accent_hover: c("#322B22"),
+            accent_press: c("#120F0B"),
+            accent_text: c("#2A241C"),
+            accent_soft: c("#1E1A15").alpha(0.07),
+            accent_wash: c("#1E1A15").alpha(0.10),
+            accent_border: c("#6E6558"),
+            accent_indicator: c("#2A241C"),
+            on_accent: c("#FFFDF8"),
+            hero_from: c("#F8F4ED"),
+            hero_to: c("#FFFDF8"),
+            success: c("#1E1A15"),
+            success_soft: c("#1E1A15").alpha(0.07),
+            warning: c("#4D4539"),
+            warning_soft: c("#1E1A15").alpha(0.07),
+            danger: c("#4E3B33"),
+            danger_soft: c("#1E1A15").alpha(0.08),
+            info: c("#494237"),
+            info_soft: c("#1E1A15").alpha(0.07),
+            scrim: c("#2A241C").alpha(0.52),
         },
         (ThemeStyle::Color, true,) => Tokens {
             canvas: c("#030610"),
@@ -771,10 +774,17 @@ mod contrast_tests {
             assert!(light.panel_alt.luminance() > light.control.luminance());
             assert!(light.control.luminance() > light.control_strong.luminance());
         }
-        // Chromatic themes tint their neutrals; Mono never introduces hue.
+        // Chromatic themes tint their neutrals clearly; Monochrome keeps only
+        // a quiet warm ink/paper cast (low chroma, never a colour identity).
+        let spread = |c: Color| {
+            (c.r - c.b).abs() + (c.g - c.b).abs() + (c.r - c.g).abs()
+        };
         let mono = tokens(true, ThemeStyle::Mono);
-        assert!((mono.panel.r - mono.panel.b).abs() < 1e-4);
-        assert!((mono.panel.g - mono.panel.b).abs() < 1e-4);
+        assert!(spread(mono.panel) < 0.005, "warm Mono stays near-neutral");
+        assert!(
+            spread(tokens(false, ThemeStyle::Mono).panel) < 0.16,
+            "warm light Mono keeps only its paper cast"
+        );
         for style in [
             ThemeStyle::Color,
             ThemeStyle::Emerald,
@@ -782,10 +792,10 @@ mod contrast_tests {
             ThemeStyle::Violet,
         ] {
             let t = tokens(true, style);
-            let spread = (t.panel.r - t.panel.b).abs()
-                + (t.panel.g - t.panel.b).abs()
-                + (t.panel.r - t.panel.g).abs();
-            assert!(spread > 0.002, "{style:?} surfaces should be theme-tinted");
+            assert!(
+                spread(t.panel) > 0.006,
+                "{style:?} surfaces should be theme-tinted"
+            );
         }
         let mut labels: Vec<&str> = ThemeStyle::ALL.iter().map(|s| s.label()).collect();
         labels.sort_unstable();

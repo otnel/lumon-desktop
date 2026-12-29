@@ -26,11 +26,17 @@ cached catalog.
 
 ## Visual identity
 
-- **Main theme is Monocromo**: dark ink canvas and white paper (`panel`); no
-  hue in any surface or semantic token. Palettes in `src/theme.rs` are
-  OKLCH-anchored with tinted neutral ladders; `theme::contrast_tests` enforces
-  AA text/status (>=4.5:1) and non-text (>=3:1) contrast across all surfaces,
-  soft tints, hover/pressed states and both appearances.
+- **Main theme is Monocromo**: warm ink-and-paper neutrals (low-chroma warm
+  cast, champagne accent, no secondary hue); light is warm paper, dark is warm
+  charcoal. Palettes in `src/theme.rs` are OKLCH-anchored with tinted neutral
+  ladders; `theme::contrast_tests` enforces AA text/status (>=4.5:1) and
+  non-text (>=3:1) contrast across all surfaces, soft tints, hover/pressed
+  states and both appearances.
+- **Typography**: Space Grotesk (bundled variable sans, 300-700) is the default
+  UI family for a cozy, finished voice; OpenMono and Inter remain bundled and
+  selectable in Ajustes → Preferencias → Fuente (persisted `font_family`).
+  Radii are generous: cards 16, popovers 18, panels 20, dialogs 24, controls 12;
+  shadows are soft ambient `theme::shadow(t)` (dark 0.40 / light 0.14).
 - **Additional color themes**: Ultramar (`Color`, electric ultramarine on
   ink navy), Esmeralda (mint/emerald on forest), Atardecer (coral/terracotta on
   espresso) and Violeta (violet on aubergine). All five exist in dark and light

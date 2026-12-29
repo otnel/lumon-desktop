@@ -159,9 +159,9 @@ impl LiquidMetalSpec {
             tint: Color::srgb_u8(0xE9, 0xEC, 0xF0),
             light: Color::srgb_u8(0xFF, 0xFF, 0xFF),
             accent,
-            flow: 0.55,
-            speed: 0.45,
-            contrast: 1.08,
+            flow: 0.44,
+            speed: 0.34,
+            contrast: 0.96,
             animate,
         }
     }
@@ -171,9 +171,9 @@ impl LiquidMetalSpec {
             tint: tokens.accent_text,
             light: tokens.text,
             accent: tokens.accent,
-            flow: 0.5,
-            speed: 0.45,
-            contrast: 1.08,
+            flow: 0.44,
+            speed: 0.34,
+            contrast: 0.96,
             animate,
         }
     }
@@ -245,8 +245,8 @@ pub fn metal_frame(inner: El, radius: f32, full_width: bool, t: &Tokens, animate
         .uniform_color(tint)
         .uniform_color(light)
         .uniform_color(accent)
-        .uniform_f32(0.85)
-        .uniform_f32(0.9);
+        .uniform_f32(0.62)
+        .uniform_f32(0.55);
     if animate {
         shader = shader.with_clock();
     }
@@ -270,14 +270,14 @@ pub fn holo_text(inner: El, t: &Tokens, animate: bool, shimmer: f32) -> El {
     let (deep, mid, spec) = if dark {
         (t.text_secondary, t.text, t.brand)
     } else {
-        (t.text_secondary, t.text, t.accent)
+        (t.text_secondary, t.text, t.accent_text)
     };
     let mut shader = ElementShader::new(holo_text_spec())
         .uniform_color(deep)
         .uniform_color(mid)
         .uniform_color(spec)
-        .uniform_f32(0.9)
-        .uniform_f32(shimmer.clamp(0.0, 1.0));
+        .uniform_f32(0.72)
+        .uniform_f32(shimmer.clamp(0.0, 1.0) * 0.75);
     if animate {
         shader = shader.with_clock();
     }
@@ -285,16 +285,17 @@ pub fn holo_text(inner: El, t: &Tokens, animate: bool, shimmer: f32) -> El {
 }
 
 pub fn brand_orb(size: f32, t: &Tokens, style: ThemeStyle, animate: bool) -> El {
+    let dark = t.canvas.luminance() < 0.5;
     let spec = if style == ThemeStyle::Mono {
         LiquidMetalSpec::chrome(t.accent_text, animate)
-    } else if t.canvas.luminance() < 0.5 {
+    } else if dark {
         LiquidMetalSpec {
             tint: t.accent_text,
             light: t.text,
             accent: t.accent,
-            flow: 0.5,
-            speed: 0.42,
-            contrast: 1.08,
+            flow: 0.44,
+            speed: 0.34,
+            contrast: 0.96,
             animate,
         }
     } else {
@@ -302,16 +303,27 @@ pub fn brand_orb(size: f32, t: &Tokens, style: ThemeStyle, animate: bool) -> El 
             tint: t.accent,
             light: t.panel,
             accent: t.accent_text,
-            flow: 0.5,
-            speed: 0.42,
-            contrast: 1.08,
+            flow: 0.44,
+            speed: 0.34,
+            contrast: 0.96,
             animate,
         }
     };
     el().inert()
         .size(size, size)
-        .shadow(4.0, 12.0, crate::theme::shadow(t))
-        .child(liquid_metal_orb(size, spec))
+        .child(
+            liquid_metal_orb(size, spec)
+                .shadow(
+                    0.0,
+                    (size * 0.32).max(6.0),
+                    if dark {
+                        t.accent.alpha(0.26)
+                    } else {
+                        t.accent.alpha(0.16)
+                    },
+                )
+                .shadow(2.0, 6.0, crate::theme::shadow(t)),
+        )
         .child(
             el().inert()
                 .absolute(0.0, 0.0)

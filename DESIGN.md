@@ -17,7 +17,7 @@ disagree, fix one in the same change.
 > 1 px `accent_border` hairline - never a filled accent block or accent-only
 > border. Unselected interactive controls use `control_border`. Accent fill
 > is reserved for the primary CTA, active progress and active indicators.
-> Geometry: cards 14, dialogs 20, controls 10; buttons 44 / 40 / 32; inputs 40.
+> Geometry: cards 16, popovers 18, panels 20, dialogs 24, controls 12; buttons 44 / 40 / 32; inputs 40.
 > Text on accent fills uses opaque `on_accent` at full opacity; hierarchy comes
 > from size and weight, not alpha. Soft ambient shadows on floating layers and
 > the Rune Craft Layer (section 14) are documented exceptions; data panels stay
@@ -64,7 +64,7 @@ view, fewer words, restrained accent, generous rhythm.
   pills/rows use `accent_soft` + `accent_text` + `accent_border` hairline;
   hover is colour-only and never an accent border. Unselected interactive
   controls use `control_border` (3:1 non-text contrast).
-- **Geometry:** panels 18, dialogs 20, popovers 16, cards 14, controls 10,
+- **Geometry:** panels 20, dialogs 24, popovers 18, cards 16, controls 12,
   chips pill; primary buttons 44, inputs/secondary 40, compact controls 32,
   titlebar controls 32 (titlebar height 40). Page gap 24, card pad 16,
   heading-content 10, grid gap 12. Outer surfaces and passive cards use
@@ -211,7 +211,7 @@ Semantic colours only for real status. Depth is tonal plus soft ambient shadows
 on floating layers; data panels stay flat and opaque. Rune Craft Layer rules
 live in section 14.
 
-## 3. Typography (OpenMono via Rune; selectable in Ajustes)
+## 3. Typography (Space Grotesk via Rune; selectable in Ajustes)
 
 | Style | Size / weight / line | Use |
 |---|---|---|
@@ -582,7 +582,7 @@ control, e.g. theme swatches). One section card is mounted at a time, keyed
    confirmation dialog (`settings-reset-dialog`) with Cancelar + destructive
    action; focus starts on Cancelar; Escape/outside click cancels; destructive
    action resets state, clears persisted prefs where applicable and shows an
-   info toast. Reset preferencias restores OpenMono immediately.
+   info toast. Reset preferencias restores Space Grotesk immediately.
 8. **Atajos** (`settings-shortcuts-card`): rows Buscar y comandos (Ctrl K),
    Cerrar ventanas (Esc), Navegar (Tab), Activar (Enter), each with one-line
    description and keycaps.
@@ -597,12 +597,12 @@ control, e.g. theme swatches). One section card is mounted at a time, keyed
 interfaz" + "Actual: {family}" + Cerrar (`settings-font-close`), autofocused
 search input `settings-font-search`, a current-font **variants strip**
 (`settings-font-variants`: one chip per weight rendered at that weight, e.g.
-OpenMono `Regular · Medium · SemiBold · Bold · ExtraBold`; caption notes the
+Space Grotesk `Light · Regular · Medium · SemiBold · Bold`; caption notes the
 weights are chosen automatically by each text style), scrollable list
 `settings-font-list`, and footer with match count + `settings-font-default`
-("Usar OpenMono", disabled at default). Each row `settings-font-option-N` is a
+("Usar Space Grotesk", disabled at default). Each row `settings-font-option-N` is a
 radio row showing the family name, right-side metadata ("Incluida · N
-variantes" for bundled OpenMono / Inter / Space Grotesk, or "Sistema · N
+variantes" for bundled Space Grotesk / OpenMono / Inter, or "Sistema · N
 variantes" / "Sistema · Mono · N variantes" for installed system families from
 `rune::text::installed_families()`), and a check on the active family. Rows are
 deduplicated case-insensitively, bundled families first, then installed fonts
@@ -610,9 +610,9 @@ sorted. Choosing a row calls
 `Tx::set_font_families(css_family(name), css_family(name))`, closes the modal,
 and persists `font_family=<hex>` in prefs; startup reads it before building
 Rune and passes the CSS-quoted family to both `AppSpec::families` slots so the
-first frame already uses it. Default is OpenMono (`DEFAULT_FONT_FAMILY`).
+first frame already uses it. Default is Space Grotesk (`DEFAULT_FONT_FAMILY`).
 "Restablecer preferencias" and the modal's default button restore
-OpenMono and apply it immediately; all available family weights are used
+Space Grotesk and apply it immediately; all available family weights are used
 automatically per text style (body Regular, labels Medium, titles
 SemiBold/Bold).
 
@@ -1107,8 +1107,9 @@ SemiBold/Bold).
 ## 14. Rune Craft Layer and effects (v0.4)
 
 Effects serve hierarchy and feedback, never decoration noise. Monochrome uses
-luminance only (its aurora hue uses `control_border` grey, not white, so dark
-silver stays calm); chromatic themes use their palette. Every Rune shader keeps
+a warm ink-and-paper near-neutral palette (low-chroma warm cast, champagne
+accents; its aurora hue uses `control_border`, not white, so dark silver stays
+calm); chromatic themes use their palette. Every Rune shader keeps
 an unshaded fallback and respects Reduce Motion; every animated element has a
 still resting pose. The layer is informed by Rune's own principles (`PLAN.md`:
 "feel is the product", animation never runs through view code, retained

@@ -28,11 +28,11 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     var col = mix(c0, c1, smoothstep(0.06, 0.52, grad));
     col = mix(col, c0, smoothstep(0.58, 0.98, grad) * 0.55);
 
-    let sweep = pow(max(0.0, sin((in.uv.x * 0.92 + in.uv.y * 0.30) * 3.6 - t * 1.35)), 10.0);
-    col = mix(col, c2, sweep * 0.72 * shimmer);
+    let sweep = pow(max(0.0, sin((in.uv.x * 0.92 + in.uv.y * 0.30) * 3.6 - t * 1.1)), 10.0);
+    col = mix(col, c2, sweep * 0.52 * shimmer);
 
-    let glint = pow(max(0.0, sin((in.uv.x * 1.34 - in.uv.y * 0.46) * 5.2 - t * 1.9)), 26.0);
-    col = clamp(col + vec3<f32>(glint * 0.30 * shimmer), vec3<f32>(0.0), vec3<f32>(1.0));
+    let glint = pow(max(0.0, sin((in.uv.x * 1.34 - in.uv.y * 0.46) * 5.2 - t * 1.6)), 26.0);
+    col = clamp(col + vec3<f32>(glint * 0.18 * shimmer), vec3<f32>(0.0), vec3<f32>(1.0));
 
     return rune_from_srgb(vec4<f32>(col, src.a));
 }

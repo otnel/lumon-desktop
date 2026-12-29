@@ -39,6 +39,14 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   Hero gains an eyebrow glass chip, vector contours, looping glints, slide
   counter, glass arrows/dots, photo edge blend and accent price dot; extra
   vector contours/right wash and orbital arcs enrich onboarding and landing.
+- **Cozy polish pass** - Space Grotesk (bundled variable sans, 300-700) is now
+  the default UI family (OpenMono and Inter stay selectable); Monocromo is
+  retuned to warm ink-and-paper darks and warm paper lights with champagne
+  accents while remaining near-neutral; shadows are softer, radii more generous
+  (cards 16, popovers 18, panels 20, dialogs 24, controls 12), ambient aurora
+  intensities are calmer, selected nav pills use accent-soft tint, and the
+  liquid-metal orb/rim, satin holo lettering, hero eyebrow copy ("Selección del
+  barrio") and glass surfaces are gentler and more finished.
 - **Ecosystem detail pass** - shared `ui.rs`/`marketplace_ui.rs`/`merchant_ui.rs`
   primitives carry icon caps, selected dots, circled chevrons, count chips,
   layered medallion empty states, hover accent rails, glass favourite buttons,

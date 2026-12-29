@@ -1,9 +1,10 @@
 //! Interface font selection.
 //!
-//! OpenMono (SIL OFL 1.1) is the default face for the whole window. The user can
-//! switch to any bundled or installed system family from Ajustes; the chosen
-//! family is persisted in `prefs.txt` and applied to both Rune family slots so
-//! labels, controls, body copy and monospace fragments all follow it.
+//! Space Grotesk (SIL OFL 1.1) is the default face for the whole window: a warm
+//! geometric sans that reads cozier and more finished than a terminal mono. The
+//! user can switch to any bundled or installed system family from Ajustes; the
+//! chosen family is persisted in `prefs.txt` and applied to both Rune family
+//! slots so labels, controls, body copy and monospace fragments all follow it.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -18,17 +19,17 @@ pub struct FontOption {
 }
 
 /// Default UI typeface bundled with LUMON Desktop.
-pub const DEFAULT_FONT_FAMILY: &str = "OpenMono";
+pub const DEFAULT_FONT_FAMILY: &str = "Space Grotesk";
 /// Matches the persistence sanitizer cap for family names.
 pub const FONT_FAMILY_MAX_CHARS: usize = 80;
 
 /// Families shipped or embedded with the app, offered before system fonts.
-/// Weights mirror the bundled files: OpenMono has five static faces, Inter has
-/// three inside Rune, and Space Grotesk's variable TTF spans 300-700.
+/// Weights mirror the bundled files: Space Grotesk's variable TTF spans
+/// 300-700, OpenMono has five static faces, and Inter has three inside Rune.
 const BUNDLED_FAMILIES: &[(&str, bool, &[u16])] = &[
+    ("Space Grotesk", false, &[300, 400, 500, 600, 700]),
     ("OpenMono", true, &[400, 500, 600, 700, 800]),
     ("Inter", false, &[400, 500, 600]),
-    ("Space Grotesk", false, &[300, 400, 500, 600, 700]),
 ];
 
 /// Human label for a CSS/OpenType weight.
@@ -105,10 +106,11 @@ mod tests {
 
     #[test]
     fn css_family_quotes_and_escapes_names() {
+        assert_eq!(css_family("Space Grotesk"), "\"Space Grotesk\"");
         assert_eq!(css_family("OpenMono"), "\"OpenMono\"");
         assert_eq!(css_family("  Segoe UI  "), "\"Segoe UI\"");
         assert_eq!(css_family("A\"B"), "\"A\\\"B\"");
-        assert_eq!(css_family("  "), "\"OpenMono\"");
+        assert_eq!(css_family("  "), "\"Space Grotesk\"");
     }
 
     #[test]
@@ -116,8 +118,9 @@ mod tests {
         let fonts = available_fonts();
         assert_eq!(fonts[0].name, DEFAULT_FONT_FAMILY);
         assert!(fonts[0].bundled);
-        assert_eq!(fonts[0].weights, vec![400, 500, 600, 700, 800]);
+        assert_eq!(fonts[0].weights, vec![300, 400, 500, 600, 700]);
         assert!(fonts.iter().any(|font| font.name == "Inter"));
+        assert!(fonts.iter().any(|font| font.name == "OpenMono"));
         let unique: HashSet<String> = fonts.iter().map(|f| f.name.to_lowercase()).collect();
         assert_eq!(unique.len(), fonts.len());
         assert_eq!(weight_label(400), "Regular");

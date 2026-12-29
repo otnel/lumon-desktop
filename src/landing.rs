@@ -486,10 +486,10 @@ pub fn overlay(
                     glow_hue,
                     t.panel_alt,
                 ],
-                (if dark { 0.74 } else { 0.62 }) * boost,
+                (if dark { 0.60 } else { 0.48 }) * boost,
                 !reduced_motion,
             )
-            .speed(if s.experimental_wow { 0.36 } else { 0.26 })
+            .speed(if s.experimental_wow { 0.30 } else { 0.22 })
             .seed(if dark { 1.0 } else { 2.4 }),
             &motion_state.pointer,
         )
