@@ -81,9 +81,10 @@ impl AuroraSpec {
 }
 
 /// Luminous hue used by aurora fields. Colour themes keep their vivid accent;
-/// Monochrome uses the mid-tone border grey so silver light stays elegant.
+/// neutral themes (Monochrome and Gray) use the mid-tone border grey so the
+/// light stays elegant and desaturated.
 pub fn aurora_hue(t: &Tokens, style: ThemeStyle) -> Color {
-    if style == ThemeStyle::Mono {
+    if matches!(style, ThemeStyle::Mono | ThemeStyle::Gray) {
         t.control_border
     } else {
         t.accent

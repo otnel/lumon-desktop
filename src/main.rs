@@ -24,6 +24,7 @@ mod icons;
 mod index;
 mod landing;
 mod location;
+mod map_home;
 mod map_cache;
 mod map_tiles;
 mod marketplace_ui;
@@ -386,12 +387,26 @@ fn apply_dev_visuals(s: &mut State) {
                 s.onboarding = false;
                 s.auth.open = false;
                 s.selected = 0;
+                s.home_catalog = false;
+            }
+            "catalog" | "home-catalog" => {
+                s.landing = false;
+                s.onboarding = false;
+                s.auth.open = false;
+                s.selected = 0;
+                s.home_catalog = true;
             }
             "settings" | "ajustes" => {
                 s.landing = false;
                 s.onboarding = false;
                 s.auth.open = false;
                 s.selected = 4;
+            }
+            "onboarding" => {
+                s.landing = false;
+                s.onboarding = true;
+                s.auth.open = false;
+                s.selected = 0;
             }
             "auth" | "signin" => {
                 s.landing = false;
@@ -448,6 +463,9 @@ fn apply_dev_visuals(s: &mut State) {
             "sunset" | "atardecer" | "terracota" => s.set_theme_style(theme::ThemeStyle::Sunset),
             "violet" | "violeta" | "cafe" | "café" => s.set_theme_style(theme::ThemeStyle::Violet),
             "cobalt" | "cobalto" | "azul" | "ultramar" | "blue" => s.set_theme_style(theme::ThemeStyle::Cobalt),
+            "gray" | "grey" | "gris" | "neutral" | "neutro" | "blanco" | "negro" | "byn" => {
+                s.set_theme_style(theme::ThemeStyle::Gray)
+            }
             _ => {}
         }
     }
@@ -840,7 +858,7 @@ mod tests {
         assert!(cats.iter().all(|(_, count, _)| *count > 0));
         assert_eq!(cats.iter().map(|(_, c, _)| *c).sum::<usize>(), catalog::products().len());
 
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env);
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env);
         rt.frame(0.0);
         assert_eq!(rt.state.category, 0);
         assert!(rt.find("cat-1").is_some());
@@ -891,7 +909,7 @@ mod tests {
             system_dark: true,
             scale: 1.0,
         };
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env);
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env);
         rt.frame(0.0);
         assert!(rt.find("panel-right").is_none(), "no chat without an active order");
         assert!(rt.find("composer").is_none());
@@ -899,7 +917,7 @@ mod tests {
 
         let busy = State {
             active_order: Some(ActiveOrder),
-            ..State::default()
+            ..catalog_state()
         };
         let mut rt = Runtime::new(busy, view::view, (1280.0, 800.0), env);
         rt.frame(0.0);
@@ -1041,7 +1059,7 @@ mod tests {
             system_dark: true,
             scale: 1.0,
         };
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env);
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env);
         rt.frame(0.0);
         assert_eq!(rt.state.role, Role::Cliente);
         assert!(rt.find("business-0").is_some(), "consumer marketplace on Cliente");
@@ -1085,6 +1103,14 @@ mod tests {
         assert!(rt.find("nav-4").is_some());
     }
 
+    /// Catalog-mode state for tests that exercise the classic Home feed.
+    fn catalog_state() -> State {
+        State {
+            home_catalog: true,
+            ..State::default()
+        }
+    }
+
     fn press(rt: &mut Runtime<State>, key: &str) {
         // `click` resolves the visible point inside ancestor clips, so pills inside
         // the home scroll can be pressed even when only partly in view.
@@ -1116,7 +1142,7 @@ mod tests {
 
     #[test]
     fn horizontal_rails_scroll_by_wheel_drag_and_arrow_controls() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         rt.set_wheel_glide(false);
         assert!(rt.find("categories-nav-prev").is_some());
@@ -1275,7 +1301,7 @@ mod tests {
 
     #[test]
     fn opening_a_product_records_it_in_recent() {
-        let mut state = State::default();
+        let mut state = catalog_state();
         state.open_product(3);
         assert_eq!(state.product_view.as_ref().map(|v| v.idx), Some(3));
         assert_eq!(state.recent.first().copied(), Some(3));
@@ -1345,7 +1371,7 @@ mod tests {
         let mut open = Runtime::new(
             State {
                 active_order: Some(ActiveOrder),
-                ..State::default()
+                ..catalog_state()
             },
             view::view,
             (1280.0, 800.0),
@@ -1356,7 +1382,7 @@ mod tests {
         assert!(open.find("hero-cta").is_some(), "CTA stays visible");
         assert!(open.find("hero-next").is_some(), "carousel arrows stay visible");
 
-        let mut plain = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut plain = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         plain.frame(0.0);
         assert!(plain.find("hero-photo").is_some(), "photo pane shown normally");
     }
@@ -1433,6 +1459,11 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
+        assert!(
+            rt.find("accent-terracota").is_none(),
+            "accent options live in the dropdown, not inline"
+        );
+        press(&mut rt, "settings-accent-dropdown");
         for key in [
             "accent-terracota",
             "accent-cobre",
@@ -1441,11 +1472,13 @@ mod tests {
             "accent-oliva",
             "accent-vino",
             "accent-cobalto",
+            "accent-gris",
         ] {
             assert!(rt.find(key).is_some(), "{key} rendered in Ajustes");
         }
         press(&mut rt, "accent-cobre");
         assert_eq!(rt.state.accent, theme::AccentStyle::Cobre);
+        press(&mut rt, "settings-accent-dropdown");
         press(&mut rt, "accent-cobalto");
         assert_eq!(rt.state.accent, theme::AccentStyle::Cobalt);
         rt.frame(1.0 / 60.0);
@@ -1454,6 +1487,13 @@ mod tests {
         let mut loaded = State::default();
         persistence::apply_text(&mut loaded, &encoded);
         assert_eq!(loaded.accent, theme::AccentStyle::Cobalt);
+        press(&mut rt, "settings-accent-dropdown");
+        press(&mut rt, "accent-gris");
+        assert_eq!(rt.state.accent, theme::AccentStyle::Gray);
+        assert_eq!(
+            theme::AccentStyle::from_key("gray"),
+            Some(theme::AccentStyle::Gray)
+        );
         let mut invalid = State {
             accent: theme::AccentStyle::Oliva,
             ..State::default()
@@ -1516,15 +1556,18 @@ mod tests {
         );
         rt.frame(0.0);
         assert!(rt.find("settings-scroll").is_some());
-        assert!(rt.find("theme-mono").is_some());
+        assert!(rt.find("settings-theme-dropdown").is_some());
+        assert!(rt.find("theme-mono").is_none());
         assert!(rt.find("appearance-dark").is_some());
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         assert_eq!(rt.state.appearance, theme::Appearance::System);
 
+        press(&mut rt, "settings-theme-dropdown");
         press(&mut rt, "theme-color");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Color);
         press(&mut rt, "appearance-dark");
         assert_eq!(rt.state.appearance, theme::Appearance::Dark);
+        press(&mut rt, "settings-theme-dropdown");
         press(&mut rt, "theme-mono");
         assert_eq!(rt.state.theme_style, theme::ThemeStyle::Mono);
         press(&mut rt, "appearance-light");
@@ -1792,34 +1835,34 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        for key in [
-            "theme-emerald",
-            "theme-sunset",
-            "theme-violet",
-            "theme-cobalt",
+        for (key, expected) in [
+            ("theme-emerald", theme::ThemeStyle::Emerald),
+            ("theme-sunset", theme::ThemeStyle::Sunset),
+            ("theme-violet", theme::ThemeStyle::Violet),
+            ("theme-cobalt", theme::ThemeStyle::Cobalt),
+            ("theme-gray", theme::ThemeStyle::Gray),
         ] {
-            assert!(rt.find(key).is_some(), "{key} swatch rendered");
+            press(&mut rt, "settings-theme-dropdown");
+            assert!(rt.find(key).is_some(), "{key} option rendered");
+            press(&mut rt, key);
+            assert_eq!(rt.state.theme_style, expected);
         }
-        press(&mut rt, "theme-emerald");
-        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Emerald);
-        press(&mut rt, "theme-sunset");
-        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Sunset);
-        press(&mut rt, "theme-violet");
-        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Violet);
-        press(&mut rt, "theme-cobalt");
-        assert_eq!(rt.state.theme_style, theme::ThemeStyle::Cobalt);
+        press(&mut rt, "settings-theme-dropdown");
+        assert!(rt.find("theme-mono").is_some());
+        assert!(rt.find("theme-gray").is_some());
         assert_eq!(theme::ThemeStyle::Mono.next(), theme::ThemeStyle::Color);
         assert_eq!(theme::ThemeStyle::Color.next(), theme::ThemeStyle::Emerald);
         assert_eq!(theme::ThemeStyle::Emerald.next(), theme::ThemeStyle::Sunset);
         assert_eq!(theme::ThemeStyle::Sunset.next(), theme::ThemeStyle::Violet);
         assert_eq!(theme::ThemeStyle::Violet.next(), theme::ThemeStyle::Cobalt);
-        assert_eq!(theme::ThemeStyle::Cobalt.next(), theme::ThemeStyle::Mono);
+        assert_eq!(theme::ThemeStyle::Cobalt.next(), theme::ThemeStyle::Gray);
+        assert_eq!(theme::ThemeStyle::Gray.next(), theme::ThemeStyle::Mono);
 
         let encoded = persistence::encode(&rt.state);
-        assert!(encoded.contains("theme_style=cobalt"));
+        assert!(encoded.contains("theme_style=gray"));
         let mut loaded = State::default();
         persistence::apply_text(&mut loaded, &encoded);
-        assert_eq!(loaded.theme_style, theme::ThemeStyle::Cobalt);
+        assert_eq!(loaded.theme_style, theme::ThemeStyle::Gray);
         for (alias, expected) in [
             ("theme_style=emerald", theme::ThemeStyle::Emerald),
             ("theme_style=atardecer", theme::ThemeStyle::Sunset),
@@ -1828,6 +1871,11 @@ mod tests {
             ("theme_style=cobalto", theme::ThemeStyle::Cobalt),
             ("theme_style=ultramar", theme::ThemeStyle::Cobalt),
             ("theme_style=azul", theme::ThemeStyle::Cobalt),
+            ("theme_style=gray", theme::ThemeStyle::Gray),
+            ("theme_style=gris", theme::ThemeStyle::Gray),
+            ("theme_style=neutral", theme::ThemeStyle::Gray),
+            ("theme_style=blanco", theme::ThemeStyle::Gray),
+            ("theme_style=negro", theme::ThemeStyle::Gray),
         ] {
             let mut state = State::default();
             persistence::apply_text(&mut state, alias);
@@ -2527,7 +2575,7 @@ mod tests {
 
     #[test]
     fn sort_pills_change_product_sort() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert_eq!(rt.state.sort, 0);
         scroll_home(&mut rt, -140.0);
@@ -2541,7 +2589,7 @@ mod tests {
 
     #[test]
     fn favorite_heart_toggles_product_favorite() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(!rt.state.favorites.contains(&0));
         assert!(rt.find("fav-0").is_some(), "favorite heart rendered");
@@ -2659,7 +2707,7 @@ mod tests {
         let state = State {
             active_order: Some(ActiveOrder),
             explore_limit: 48,
-            ..State::default()
+            ..catalog_state()
         };
         let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
         rt.frame(0.0);
@@ -2680,7 +2728,7 @@ mod tests {
     fn home_filter_changes_restart_explore_without_losing_the_layout() {
         let state = State {
             selected: 1,
-            ..State::default()
+            ..catalog_state()
         };
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
@@ -2705,7 +2753,7 @@ mod tests {
             favorites: vec![1, 12, 18, 42],
             explore_price: 2,
             explore_limit: 48,
-            ..State::default()
+            ..catalog_state()
         };
         let matches = state.results.products(&state);
         let categories = index::categories();
@@ -2742,7 +2790,7 @@ mod tests {
                 let mut state = State {
                     active_order: chat.then_some(ActiveOrder),
                     explore_filters_open: false,
-                    ..State::default()
+                    ..catalog_state()
                 };
                 state.disclosure.filters = [true; 5];
                 state.disclosure.explore_list = true;
@@ -2785,7 +2833,7 @@ mod tests {
             business_filter: Some(0),
             explore_price: 2,
             active_order: Some(ActiveOrder),
-            ..State::default()
+            ..catalog_state()
         };
         state.search.replace_text("producto");
         let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
@@ -2820,7 +2868,7 @@ mod tests {
                 lat: origin.lat,
                 lng: origin.lng,
             }),
-            ..State::default()
+            ..catalog_state()
         };
         state.search.replace_text("producto");
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
@@ -2855,7 +2903,7 @@ mod tests {
                 explore_limit: 48,
                 sort: 2,
                 only_favorites: true,
-                ..State::default()
+                ..catalog_state()
             };
             state.disclosure.explore_list = true;
             state.search.replace_text("nachos");
@@ -2942,7 +2990,7 @@ mod tests {
             explore_distance: 1,
             explore_limit: 48,
             sort: 1,
-            ..State::default()
+            ..catalog_state()
         };
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
@@ -3085,7 +3133,7 @@ mod tests {
 
     #[test]
     fn discovery_geometry_fits_the_minimum_window_in_all_themes() {
-        let mut rt = Runtime::new(State::default(), view::view, (960.0, 600.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (960.0, 600.0), env_dark());
         for &font in BUNDLED_FONTS {
             let _ = rt.add_static_font(font);
         }
@@ -3189,7 +3237,8 @@ mod tests {
             env_dark(),
         );
         rt.frame(0.0);
-        assert!(rt.find("theme-style-pills").is_some());
+        assert!(rt.find("settings-theme-dropdown").is_some());
+        assert!(rt.find("settings-accent-dropdown").is_some());
         assert!(rt.find("theme-preview").is_some());
         assert!(rt.find("theme-preview-aurora").is_some());
         assert!(rt.find("theme-preview-content").is_some());
@@ -3200,7 +3249,9 @@ mod tests {
             "theme-sunset",
             "theme-violet",
             "theme-cobalt",
+            "theme-gray",
         ] {
+            press(&mut rt, "settings-theme-dropdown");
             press(&mut rt, key);
             rt.frame(1.0 / 60.0);
             assert!(rt.find("theme-preview").is_some(), "preview stays mounted after {key}");
@@ -3591,7 +3642,9 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find("location-setup").is_none());
-        assert!(rt.find("home-scroll").is_some());
+        assert!(rt.find("home-map").is_some(), "the new map home is the main Cliente view");
+        assert!(rt.find("home-scroll").is_none());
+        assert_eq!(rt.state.home_map_center, None, "the map follows the saved location");
     }
 
     #[test]
@@ -3704,6 +3757,210 @@ mod tests {
             rt.state.user_location.as_ref().map(|l| l.label.as_str()),
             Some("Casa")
         );
+    }
+
+    #[test]
+    fn home_map_is_default_shows_products_inside_card_and_toggles_catalog() {
+        let mut rt = Runtime::new(
+            State {
+                user_location: Some(crate::location::UserLocation {
+                    label: "Centro".to_string(),
+                    lat: 9.99,
+                    lng: -83.03,
+                }),
+                ..State::default()
+            },
+            view::view,
+            (1280.0, 800.0),
+            env_dark(),
+        );
+        rt.frame(0.0);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("home-map").is_some(), "map home is the default Inicio");
+        assert!(rt.find("home-map-canvas").is_some());
+        assert!(rt.find("home-map-card").is_some());
+        assert!(rt.find("home-map-user-pin").is_some());
+        assert!(rt.find("home-map-location").is_some());
+        assert!(rt.find("home-map-businesses").is_some());
+        assert!(rt.find("home-scroll").is_none());
+
+        // The card can be minimized to a compact pill and reopened, keeping the
+        // full map free while collapsed.
+        rt.click("home-map-card-toggle");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.home_map_card_open);
+        assert!(rt.find("home-map-card").is_none());
+        assert!(rt.find("home-map-businesses").is_none());
+        assert!(rt.find("home-map-card-toggle").is_some());
+        rt.click("home-map-card-toggle");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.home_map_card_open);
+        assert!(rt.find("home-map-card").is_some());
+        assert!(rt.find("home-map-businesses").is_some());
+        // Every located fixture business is plotted and listed.
+        for idx in 0..crate::catalog::businesses().len() {
+            let b = &crate::catalog::businesses()[idx];
+            if crate::location::valid_coords(b.lat, b.lng) {
+                assert!(
+                    rt.find(&format!("home-map-marker-{idx}")).is_some(),
+                    "marker {idx} rendered"
+                );
+                assert!(
+                    rt.find(&format!("home-map-business-{idx}")).is_some(),
+                    "business row {idx} rendered"
+                );
+            }
+        }
+
+        // Clicking a business in the card shows its products inside the card.
+        rt.click("home-map-business-0");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.home_map_business, Some(0));
+        assert_eq!(
+            rt.state.business_view, None,
+            "map card keeps the map view instead of opening the storefront panel"
+        );
+        assert!(rt.find("home-map-detail").is_some());
+        assert!(rt.find("home-map-products").is_some());
+        assert!(rt.find("home-map-card-back").is_some());
+        let first_product = crate::index::business_products(0)[0];
+        assert!(
+            rt.find(&format!("home-map-product-{first_product}")).is_some(),
+            "products of the selected business render in the card"
+        );
+        rt.click("home-map-card-back");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.home_map_business, None);
+        assert!(rt.find("home-map-businesses").is_some());
+
+        // Product rows open the shared product window.
+        rt.click("home-map-business-0");
+        rt.frame(1.0 / 60.0);
+        rt.click(&format!("home-map-product-{first_product}"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.product_view.is_some());
+        rt.update(|state, _| state.product_view = None);
+        rt.frame(1.0 / 60.0);
+
+        // The catalog feed stays available through the Mapa / Catálogo toggle.
+        rt.click("home-view-catalog");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.home_catalog);
+        assert!(rt.find("home-scroll").is_some());
+        assert!(rt.find("home-map").is_none());
+        assert!(rt.find("home-view-map").is_some());
+        rt.click("home-view-map");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.home_catalog);
+        assert!(rt.find("home-map").is_some());
+        assert!(rt.find("home-scroll").is_none());
+    }
+
+    #[test]
+    fn home_map_centers_on_persisted_saved_location_and_locate_recenters() {
+        let state = State {
+            user_location: Some(crate::location::UserLocation {
+                label: "Tamarindo".to_string(),
+                lat: 10.294974,
+                lng: -85.831215,
+            }),
+            ..State::default()
+        };
+        assert_eq!(
+            crate::map_home::view_center(&state),
+            (10.294974, -85.831215),
+            "map home follows the saved user area"
+        );
+        let encoded = persistence::encode(&state);
+        let mut loaded = State::default();
+        persistence::apply_text(&mut loaded, &encoded);
+        assert_eq!(loaded.user_location, state.user_location);
+        assert_eq!(
+            crate::map_home::view_center(&loaded),
+            (10.294974, -85.831215),
+            "saved user area is restored after reload"
+        );
+
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        rt.click("home-map-zoom-in");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.home_map_zoom > crate::map_home::DEFAULT_ZOOM);
+        rt.click("home-map-zoom-out");
+        rt.frame(1.0 / 60.0);
+        // A manual pan/zoom moves the session camera; locate follows the saved area again.
+        rt.update(|state, _| {
+            state.home_map_center = Some((9.99, -83.03));
+            state.home_map_zoom = 12;
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(crate::map_home::view_center(&rt.state), (9.99, -83.03));
+        rt.click("home-map-locate");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.home_map_center, None);
+        assert_eq!(rt.state.home_map_zoom, crate::map_home::DEFAULT_ZOOM);
+        assert_eq!(
+            crate::map_home::view_center(&rt.state),
+            (10.294974, -85.831215)
+        );
+        // When the saved area has no businesses in view, "Ver todos" fits the
+        // located business bounds.
+        assert!(rt.find("home-map-fit").is_some());
+        rt.click("home-map-fit");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.home_map_center.is_some());
+        assert_eq!(rt.state.home_map_zoom, crate::map_home::DEFAULT_ZOOM);
+    }
+
+    #[test]
+    fn home_map_marker_opens_products_and_map_pans_and_zooms() {
+        let state = State {
+            user_location: Some(crate::location::UserLocation {
+                label: "Centro".to_string(),
+                lat: 9.99,
+                lng: -83.03,
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        // Markers sit at exact coordinates; nearby markers can overlap at this
+        // zoom, so click the topmost (last painted) fixture marker.
+        let last_marker = crate::catalog::businesses().len() - 1;
+        rt.click(&format!("home-map-marker-{last_marker}"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.home_map_business, Some(last_marker));
+        assert!(rt.find("home-map-detail").is_some());
+        assert!(rt.find("home-map-products").is_some());
+
+        let before = crate::map_home::view_zoom(&rt.state);
+        rt.click("home-map-zoom-in");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(crate::map_home::view_zoom(&rt.state), (before + 1).min(15));
+        rt.click("home-map-zoom-out");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(crate::map_home::view_zoom(&rt.state), before);
+
+        // Dragging on the exposed map pans the session camera away from the saved point.
+        let [x, y, w, h] = rt.presented("home-map-stage").expect("map stage").0;
+        let px = x + w * 0.82;
+        let py = y + h * 0.72;
+        rt.pointer_down(px, py);
+        rt.pointer_move(px - 90.0, py - 40.0);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(px - 90.0, py - 40.0);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.home_map_center.is_some(),
+            "drag stores the panned map camera"
+        );
+        let (lat, lng) = crate::map_home::view_center(&rt.state);
+        assert!((lat - 9.99).abs() > 0.0001 || (lng + 83.03).abs() > 0.0001);
     }
 
     #[test]
@@ -3831,7 +4088,7 @@ mod tests {
 
     #[test]
     fn home_renders_deals_picks_section() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("picks-section").is_some());
         assert!(rt.find("picks-row").is_some());
@@ -3915,7 +4172,7 @@ mod tests {
 
     #[test]
     fn hero_featured_card_opens_featured_product() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("hero-featured").is_some());
         press(&mut rt, "hero-featured");
@@ -3928,7 +4185,7 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 favorites: vec![0],
-                ..State::default()
+                ..catalog_state()
             },
             view::view,
             (1280.0, 800.0),
@@ -4016,7 +4273,7 @@ mod tests {
 
     #[test]
     fn business_card_opens_storefront_and_back_returns_home() {
-        let mut rt = Runtime::new(State::default(), view::view, (1280.0, 800.0), env_dark());
+        let mut rt = Runtime::new(catalog_state(), view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("business-0").is_some());
         assert!(rt.find("business-status-0").is_some());
@@ -4058,7 +4315,7 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 active_order: Some(ActiveOrder),
-                ..State::default()
+                ..catalog_state()
             },
             view::view,
             (1280.0, 800.0),
@@ -4198,7 +4455,7 @@ mod tests {
         );
         let mut state = State {
             selected: 1,
-            ..State::default()
+            ..catalog_state()
         };
         state.search.replace_text("cafe");
         state.cloud.catalog_search_active = Some("cafe".into());
@@ -4264,7 +4521,7 @@ mod tests {
 
     #[test]
     fn home_search_results_skip_empty_business_notice() {
-        let mut state = State::default();
+        let mut state = catalog_state();
         state.search.replace_text("nachos");
         let mut rt = Runtime::new(
             state,

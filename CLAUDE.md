@@ -4,7 +4,7 @@ Lumon Desktop is a standalone **source-available** Rust desktop app for LUMON
 (`github.com/otnel/lumon-desktop`), built with the Rune UI framework. Use is
 governed by the MIT `LICENSE` together with the usage restriction in `NOTICE.md`;
 it is **not OSI-approved open source** — never call it open-source. Windows is
-the supported first-class build/update path. Current version: **0.4.0**
+the supported first-class build/update path. Current version: **0.5.0**
 (version text is dynamic from `updater::current_version()`; official releases
 are published on GitHub Releases).
 
@@ -60,8 +60,10 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   dynamic version footer), floating panels, modal mounting, toasts, auth/update
   overlays. Pre-rotated B3 Beacon paths (canonical geometry rotated 180° about
   256,256; do not drop it).
-- `src/theme.rs` - `ThemeStyle` (Monocromo default, Ultramar `Color`,
-  Esmeralda, Atardecer, Violeta), `Appearance` (Sistema/Claro/Oscuro),
+- `src/theme.rs` - `ThemeStyle` (seven matte themes: Carbón `Mono` default,
+  Crema `Color`, Matcha `Emerald`, Terracota `Sunset`, Café `Violet`, Cobalto
+  `Cobalt`, Gris `Gray` neutral white/black/gray), `AccentStyle` (eight
+  accents incl. Gris), `Appearance` (Sistema/Claro/Oscuro),
   OKLCH-anchored `tokens(dark, style) -> Tokens`, `theme::shadow(t)` and the
   WCAG contrast matrix tests; type scale.
 - `src/rune_fx.rs`, `src/fx/*.wgsl` - Rune `ElementShader` Rune Craft Layer:
@@ -82,11 +84,18 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/marketplace_ui.rs` — shared product/business cards and cover photo
   (`product_card`, `business_card`, `ProductCardOptions`), used by Home,
   Explorar, storefronts, deals and favorites.
-- `src/home.rs` — Cliente marketplace home: compact bounded sections with
-  "Ver todos", 144 px hero carousel, global search mode with recent searches,
-  location trigger, category rail, "Para ti"/"Descubre productos" picks,
-  bounded product grid with sort/favorites/quick-add, nearby businesses sorted
-  by distance, Recientes, Favoritos panel, role landings.
+- `src/map_home.rs` — default Cliente Inicio map home: full-bleed interactive
+  tile map centered on the persisted user location, accent business markers at
+  each shop's real registered `lat`/`lng` (no placeholder fallback), saved-location pin, attribution/legend/zoom/
+  recenter, minimal floating card listing businesses and showing a business's
+  products inside the card (minimizable/expandable via `home-map-card-toggle`),
+  Mapa/Catálogo segmented toggle; catalog feed
+  (`home_catalog`) keeps a compact Mapa return button.
+- `src/home.rs` — Cliente catalog feed ("Catálogo" mode): compact bounded
+  sections with "Ver todos", 144 px hero carousel, global search mode with
+  recent searches, location trigger, category rail, "Para ti"/"Descubre
+  productos" picks, bounded product grid with sort/favorites/quick-add, nearby
+  businesses sorted by distance, Recientes, Favoritos panel, role landings.
 - `src/explore.rs` — Explorar workspace: collapsible filter column
   (hierarchical categories, searchable business selector, price and distance
   bands, sort), active-filter chips, honest counts and incremental
@@ -114,7 +123,10 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
 - `src/location.rs` — user-entered location (label + lat/lng, Nominatim
   geocode, Windows OS-permission device location), haversine distance, map
   panel with pins/layers/attribution/zoom controls, location modal (no
-  hardcoded zone presets).
+  hardcoded zone presets), and the clean two-stage location gate
+  (`setup_overlay`: centered address input -> full-window map with floating
+  liquid-glass address box; `apply_draft` resets the map-home camera/detail and
+  preserves the saved user location).
 - `src/map_tiles.rs` — `MapLayer` (Mínimo default, Oscuro, Calles, OpenStreetMap)
   + `MapDetail` (Amplia/Barrio/Cercana), attribution, per-layer max zoom,
   `TileView` Web Mercator projection and tile layer rendering with cached
@@ -207,8 +219,11 @@ that feel deliberate. Concrete rules live in `AGENTS.md` and `DESIGN.md`.
   numbered feature tiles, all five theme radios visible (Monocromo, Ultramar,
   Esmeralda, Atardecer, Violeta), appearance choices, plastic Esc/start
   materials and instant-apply footer hint.
-- `src/settings.rs` - Ajustes: Tema (five radio swatch cards, live Rune theme
-  preview with metal rim/glass chip/vector wave, appearance/motion), two
+- `src/settings.rs` - Ajustes: Tema and Color de acento dropdown buttons in the
+  Estilo block (`settings-theme-dropdown`, `settings-accent-dropdown`; anchored
+  `theme-dropdown-menu` / `accent-dropdown-menu` mounted at window root with
+  `settings-dropdown-dismiss` outside-click layer), live Rune theme preview,
+  appearance/motion, two
   columns (Actualizaciones + Perfil | Seguridad with Passkeys + Sesión with
   reset confirmations), Cifrado section (Fleet Node SQLCipher protection,
   status and actions via `fleet_node::*`), Mapa card (Estilo del mapa, Seguir a
@@ -346,7 +361,7 @@ fixture or live cached catalog; report any unrun check honestly.
 - Releases: push the release commit to `main`, wait for main CI, then push a
   `v*` tag matching `Cargo.toml`; `.github/workflows/release.yml` reuses the
   verified CI artifact, signs `manifest.json` into `manifest.sig`, and
-  publishes immutable GitHub Release assets. Current version is 0.4.0.
+  publishes immutable GitHub Release assets. Current version is 0.5.0.
 - **Docs, credits and asset exclusion**: public credits live in
   `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md` (referenced from Ajustes →
   Datos). Unverified project assets — catalog photos

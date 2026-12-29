@@ -45,8 +45,9 @@ pub const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 pub const CAPTION: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
 /// Visual style axis. `Mono` is the default Carbón system (warm charcoal and
-/// editorial cream); the remaining variants opt into a chromatic gastronomic
-/// palette: Crema (`Color`), Matcha, Terracota and Café.
+/// editorial cream); `Gray` is the neutral white/black/gray palette; the
+/// remaining variants opt into a chromatic gastronomic palette: Crema
+/// (`Color`), Matcha, Terracota and Café.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeStyle {
     #[default]
@@ -56,17 +57,19 @@ pub enum ThemeStyle {
     Sunset,
     Violet,
     Cobalt,
+    Gray,
 }
 
 impl ThemeStyle {
     /// Stable order used by pickers, tests and the command palette cycle.
-    pub const ALL: [ThemeStyle; 6] = [
+    pub const ALL: [ThemeStyle; 7] = [
         ThemeStyle::Mono,
         ThemeStyle::Color,
         ThemeStyle::Emerald,
         ThemeStyle::Sunset,
         ThemeStyle::Violet,
         ThemeStyle::Cobalt,
+        ThemeStyle::Gray,
     ];
 
     pub fn label(self) -> &'static str {
@@ -77,6 +80,7 @@ impl ThemeStyle {
             Self::Sunset => "Terracota",
             Self::Violet => "Café",
             Self::Cobalt => "Cobalto",
+            Self::Gray => "Gris",
         }
     }
 
@@ -89,6 +93,7 @@ impl ThemeStyle {
             Self::Sunset => "Arcilla y teja mate con acentos cálidos",
             Self::Violet => "Espresso, cacao y leche cremosa",
             Self::Cobalt => "Azul cobalto profundo sobre tinta marina",
+            Self::Gray => "Blanco, negro y grises neutros, sin tinte",
         }
     }
 
@@ -101,7 +106,8 @@ impl ThemeStyle {
             Self::Emerald => Self::Sunset,
             Self::Sunset => Self::Violet,
             Self::Violet => Self::Cobalt,
-            Self::Cobalt => Self::Mono,
+            Self::Cobalt => Self::Gray,
+            Self::Gray => Self::Mono,
         }
     }
 }
@@ -140,10 +146,11 @@ pub enum AccentStyle {
     Oliva,
     Vino,
     Cobalt,
+    Gray,
 }
 
 impl AccentStyle {
-    pub const ALL: [AccentStyle; 7] = [
+    pub const ALL: [AccentStyle; 8] = [
         AccentStyle::Terracota,
         AccentStyle::Cobre,
         AccentStyle::Cayena,
@@ -151,6 +158,7 @@ impl AccentStyle {
         AccentStyle::Oliva,
         AccentStyle::Vino,
         AccentStyle::Cobalt,
+        AccentStyle::Gray,
     ];
 
     pub fn label(self) -> &'static str {
@@ -162,6 +170,7 @@ impl AccentStyle {
             Self::Oliva => "Oliva",
             Self::Vino => "Vino",
             Self::Cobalt => "Cobalto",
+            Self::Gray => "Gris",
         }
     }
 
@@ -174,6 +183,7 @@ impl AccentStyle {
             Self::Oliva => "Verde oliva org\u{00e1}nico y bot\u{00e1}nico",
             Self::Vino => "Burdeos profundo con matiz c\u{00e1}lido",
             Self::Cobalt => "Azul cobalto profundo y luminoso",
+            Self::Gray => "Blanco, negro y grises neutros",
         }
     }
 
@@ -186,6 +196,7 @@ impl AccentStyle {
             Self::Oliva => "oliva",
             Self::Vino => "vino",
             Self::Cobalt => "cobalto",
+            Self::Gray => "gris",
         }
     }
 
@@ -198,6 +209,8 @@ impl AccentStyle {
             "oliva" | "verde" | "matcha" => Some(Self::Oliva),
             "vino" | "borgona" | "borgo\u{00f1}a" => Some(Self::Vino),
             "cobalto" | "cobalt" | "azul" | "ultramar" | "blue" => Some(Self::Cobalt),
+            "gris" | "gray" | "grey" | "neutral" | "neutro" | "blanco" | "negro"
+            | "monocromo" | "monochrome" => Some(Self::Gray),
             _ => None,
         }
     }
@@ -230,6 +243,8 @@ fn accent_spec(accent: AccentStyle, dark: bool) -> AccentSpec {
         (AccentStyle::Vino, false) => ["#8F2947", "#7E233E", "#6D1D34", "#7D203B", "#852440", "#8F2947", "#FFFFFF", "#8F2947"],
         (AccentStyle::Cobalt, true) => ["#3B6EEA", "#3364DF", "#2B57D0", "#C4D8FF", "#8FB2FF", "#7FA8FF", "#FFFFFF", "#A9C5FF"],
         (AccentStyle::Cobalt, false) => ["#2557C7", "#1E49AE", "#183C94", "#1D47A8", "#234EBA", "#2557C7", "#FFFFFF", "#2557C7"],
+        (AccentStyle::Gray, true) => ["#DCDCDC", "#EBEBEB", "#C8C8C8", "#F2F2F2", "#C8C8C8", "#F5F5F5", "#111111", "#E6E6E6"],
+        (AccentStyle::Gray, false) => ["#171717", "#000000", "#2E2E2E", "#1F1F1F", "#4A4A4A", "#171717", "#FFFFFF", "#262626"],
     };
     AccentSpec {
         accent: c(spec[0]),
@@ -442,9 +457,89 @@ fn light_tokens(surfaces: [&str; 10]) -> Tokens {
     }
 }
 
-/// Warm matte editorial food-market palettes (Carbón, Crema, Matcha,
-/// Terracota, Café). Surface order: canvas, panel, panel_alt, control,
-/// control_strong, panel_border, divider, control_border, hero_from, hero_to.
+/// Neutral white/black/gray palette: white paper and gray steps in light,
+/// black and charcoal gray steps in dark. Uses neutral ink and the Gray accent
+/// as its base; the user's accent selection still overrides via
+/// [`tokens_with_accent`].
+fn neutral_tokens(dark: bool) -> Tokens {
+    let spec = accent_spec(AccentStyle::Gray, dark);
+    let (canvas, panel, panel_alt, control, control_strong, panel_border, divider, control_border, hero_from, hero_to) = if dark {
+        (
+            c("#0A0A0A"), c("#141414"), c("#1A1A1A"), c("#171717"), c("#252525"), c("#303030"),
+            c("#252525"), c("#8C8C8C"), c("#262626"), c("#101010"),
+        )
+    } else {
+        (
+            c("#F2F2F2"), c("#FFFFFF"), c("#FAFAFA"), c("#EAEAEA"), c("#DDDDDD"), c("#D8D8D8"),
+            c("#E6E6E6"), c("#6E6E6E"), c("#E6E6E6"), c("#FFFFFF"),
+        )
+    };
+    let text = if dark { c("#FAFAFA") } else { c("#0F0F0F") };
+    let text_secondary = if dark { c("#A8A8A8") } else { c("#4F4F4F") };
+    let (success, warning, danger, info) = if dark {
+        (
+            c("#B4DFA5"), c("#F8C66F"), c("#FFB0A4"), c("#B9D8F5"),
+        )
+    } else {
+        (
+            c("#286133"), c("#754804"), c("#9C1D17"), c("#245078"),
+        )
+    };
+    Tokens {
+        canvas,
+        workspace: canvas.mix(panel, 0.55),
+        panel,
+        panel_alt,
+        panel_border,
+        divider,
+        control,
+        control_strong,
+        control_border,
+        text,
+        text_secondary,
+        brand: text,
+        hover: if dark {
+            c("#FFFFFF").alpha(0.055)
+        } else {
+            c("#000000").alpha(0.045)
+        },
+        press: if dark {
+            c("#FFFFFF").alpha(0.10)
+        } else {
+            c("#000000").alpha(0.09)
+        },
+        focus: spec.focus,
+        accent: spec.accent,
+        accent_hover: spec.accent_hover,
+        accent_press: spec.accent_press,
+        accent_text: spec.accent_text,
+        accent_soft: spec.accent.alpha(if dark { 0.16 } else { 0.12 }),
+        accent_wash: spec.accent.alpha(if dark { 0.09 } else { 0.08 }),
+        accent_border: spec.accent_border,
+        accent_indicator: spec.accent_indicator,
+        on_accent: spec.on_accent,
+        hero_from,
+        hero_to,
+        success,
+        success_soft: success.alpha(0.10),
+        warning,
+        warning_soft: warning.alpha(0.10),
+        danger,
+        danger_soft: danger.alpha(0.10),
+        info,
+        info_soft: info.alpha(0.10),
+        scrim: if dark {
+            c("#000000").alpha(0.72)
+        } else {
+            c("#000000").alpha(0.40)
+        },
+    }
+}
+
+/// Warm matte editorial palettes plus the neutral Gray theme: Carbón, Crema,
+/// Matcha, Terracota, Café, Cobalto and Gris. Surface order: canvas, panel,
+/// panel_alt, control, control_strong, panel_border, divider, control_border,
+/// hero_from, hero_to.
 pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
     match (style, dark) {
         (ThemeStyle::Mono, true) => dark_tokens([
@@ -495,6 +590,7 @@ pub fn tokens(dark: bool, style: ThemeStyle) -> Tokens {
             "#F0F4FA", "#FFFFFF", "#F8FAFD", "#EAF0F8", "#DEE7F3", "#D7E0EC", "#E3EAF3", "#74869C",
             "#DDE9F8", "#FAFCFF",
         ]),
+        (ThemeStyle::Gray, _) => neutral_tokens(dark),
     }
 }
 

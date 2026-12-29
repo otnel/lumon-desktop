@@ -275,7 +275,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .pl(if s.sidebar_open { 0.0 } else { OUTER_PAD })
             .pr(OUTER_PAD)
             .pb(OUTER_PAD)
-            .child(left_panel(s, &t, content_width));
+            .child(left_panel(
+                s,
+                &t,
+                content_width,
+                panel_width,
+                window_h - TITLEBAR_H - OUTER_PAD,
+            ));
         if chat_open {
             panels = panels.child(chat::panel(s, &t));
         }
@@ -331,6 +337,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root
         .child(titlebar(s, &t, insets.leading, insets.trailing))
         .child(workspace);
+    // Ajustes theme/accent dropdowns: transparent outside-click catcher and an
+    // anchored option menu at the window root so the settings scroll cannot clip it.
+    if settings_open && (s.theme_menu_open || s.accent_menu_open) {
+        root = root.child(crate::settings::dropdown_dismiss_layer(&t));
+        root = root.child(crate::settings::dropdown_menu(s, &t));
+    }
     // Modal mounting order (bottom → top): Cliente commerce/location flows,
     // order tracking, command palette, onboarding, notifications, toasts last.
     // Cliente commerce/location modals only exist in the Cliente shell.
@@ -1291,7 +1303,13 @@ pub(crate) fn panel_shell(key: &'static str, t: &Tokens) -> El {
         .gap(12.0)
 }
 
-fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
+fn left_panel(
+    s: &State,
+    t: &Tokens,
+    width: f32,
+    panel_width: f32,
+    panel_height: f32,
+) -> El {
     // A Cliente business storefront takes over the left panel while the
     // sidebar keeps its current selection; the storefront's own back control
     // clears `business_view` to return to the underlying section.
@@ -1328,6 +1346,9 @@ fn left_panel(s: &State, t: &Tokens, width: f32) -> El {
             6 => crate::agency_ops::administration_panel(s, t),
             _ => crate::agency::dashboard_panel(s, t),
         };
+    }
+    if s.role == Role::Cliente && s.selected == 0 && !s.home_catalog {
+        return crate::map_home::panel(s, t, panel_width, panel_height);
     }
     if s.selected == 0 {
         return match s.role {

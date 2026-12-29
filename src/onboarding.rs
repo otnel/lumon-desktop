@@ -70,9 +70,11 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
         .key("onb-theme-pills")
         .role("radiogroup")
         .label("Tema")
+        .grow(1.0)
+        .min_w(0.0)
         .center_y()
         .flex_wrap()
-        .gap(5.0);
+        .gap(4.0);
     for style in ThemeStyle::ALL {
         let key = match style {
             ThemeStyle::Mono => "onb-mono",
@@ -81,6 +83,7 @@ pub fn overlay(s: &State, t: &Tokens) -> El {
             ThemeStyle::Sunset => "onb-sunset",
             ThemeStyle::Violet => "onb-violet",
             ThemeStyle::Cobalt => "onb-cobalt",
+            ThemeStyle::Gray => "onb-gray",
         };
         theme_pills = theme_pills.child(theme_option_pill(
             key,
@@ -586,8 +589,8 @@ fn theme_option_pill(
     let dark = theme::tokens(true, style);
     let light = theme::tokens(false, style);
     let swatch = el()
-        .size(16.0, 16.0)
-        .radius(8.0)
+        .size(14.0, 14.0)
+        .radius(7.0)
         .linear_gradient(
             2.4,
             [
@@ -612,8 +615,8 @@ fn theme_option_pill(
             .press_on_return()
             .focus_ring(2.0, 2.0, t.focus)
             .h(30.0)
-            .px(9.0)
-            .gap(6.0)
+            .px(6.0)
+            .gap(5.0)
             .radius(15.0)
             .continuous_corners()
             .center_y()

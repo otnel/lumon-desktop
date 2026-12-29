@@ -1845,6 +1845,10 @@ pub fn ensure_map(s: &mut State) {
         (lat, lng, zoom)
     } else if s.role == Role::CourierAdmin {
         crate::agency::map_view(s)
+    } else if crate::map_home::is_map_home(s) {
+        let zoom = crate::map_home::view_zoom(s);
+        let (lat, lng) = crate::map_home::view_center(s);
+        (lat, lng, zoom)
     } else {
         let max_z = s.map_layer.max_display_zoom();
         let zoom = if s.role == Role::Negocio {
@@ -2185,6 +2189,24 @@ fn friendly_trpc_error(status: u16, body: &Value) -> String {
         }
         _ if !raw.is_empty() && raw.contains(' ') => raw,
         _ => "No se pudo completar la solicitud del pedido. Intenta de nuevo.".to_string(),
+    }
+}
+
+/// Real map coordinates from a public business card, or `(0, 0)` when the
+/// API omits/invalidates them. Never substitutes a placeholder shop location.
+fn business_card_coords(card: &Value) -> (f32, f32) {
+    let Some(lat) = card.get("lat").and_then(Value::as_f64) else {
+        return (0.0, 0.0);
+    };
+    let Some(lng) = card.get("lng").and_then(Value::as_f64) else {
+        return (0.0, 0.0);
+    };
+    let lat = lat as f32;
+    let lng = lng as f32;
+    if crate::location::valid_coords(lat, lng) {
+        (lat, lng)
+    } else {
+        (0.0, 0.0)
     }
 }
 
@@ -3235,8 +3257,8 @@ fn fetch_catalog_search_page(
                 rating: seller_rating,
                 rating_count: 0,
                 address: "Costa Rica".to_string(),
-                lat: 9.9907,
-                lng: -83.0359,
+                lat: 0.0,
+                lng: 0.0,
                 image_url: logo_url.clone(),
                 is_open: None,
             });
@@ -3471,8 +3493,10 @@ fn fetch_live_catalog(
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32;
         let is_open = card.get("isOpen").and_then(Value::as_bool);
-        let lat = card.get("lat").and_then(Value::as_f64).unwrap_or(9.9907) as f32;
-        let lng = card.get("lng").and_then(Value::as_f64).unwrap_or(-83.0359) as f32;
+        // Public map coordinates come from the business card. Never invent a
+        // placeholder point when the API omits them: (0, 0) marks "no location"
+        // and is skipped by the map instead of clustering every shop at a fake spot.
+        let (lat, lng) = business_card_coords(card);
         pending_businesses.push(LiveBusinessCard {
             id: id.to_string(),
             name: name.to_string(),
@@ -5592,6 +5616,20 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn business_card_coords_use_real_api_location_and_never_a_placeholder() {
+        assert_eq!(
+            business_card_coords(&json!({ "lat": 9.9932252, "lng": -83.0324246 })),
+            (9.9932252, -83.0324246)
+        );
+        assert_eq!(business_card_coords(&json!({ "name": "Sin coordenadas" })), (0.0, 0.0));
+        assert_eq!(business_card_coords(&json!({ "lat": 9.9 })), (0.0, 0.0));
+        assert_eq!(
+            business_card_coords(&json!({ "lat": 0.0, "lng": 0.0 })),
+            (0.0, 0.0)
+        );
+    }
 
     #[test]
     fn stale_catalog_generation_is_ignored_and_next_cursor_is_kept() {

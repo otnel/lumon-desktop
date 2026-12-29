@@ -164,6 +164,13 @@ pub fn apply_draft(state: &mut State) -> bool {
         lat: lat.unwrap(),
         lng: lng.unwrap(),
     });
+    // The map-home viewport follows the saved user location again and closes
+    // any business detail card left open for the previous area.
+    state.home_map_center = None;
+    state.home_map_zoom = crate::map_home::DEFAULT_ZOOM;
+    state.home_map_drag_start = None;
+    state.home_map_business = None;
+    state.home_map_card_open = true;
     state.location_draft.error = None;
     state.location_modal = false;
     state.location_setup = false;

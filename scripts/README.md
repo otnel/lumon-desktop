@@ -1,9 +1,26 @@
 # Scripts
 
 Utility scripts and headless automation inputs for Lumon Desktop. Current
-version: `0.3.1` (root `Cargo.toml`); official releases are published on GitHub
+version: `0.5.0` (root `Cargo.toml`); official releases are published on GitHub
 Releases. See [`docs/RELEASING.md`](../docs/RELEASING.md) and
 [`docs/BUILDING.md`](../docs/BUILDING.md).
+
+## `bump_version.mjs`
+
+Updates the release version from the root `Cargo.toml` consistently across
+`Cargo.lock` (workspace packages), current-version references in docs, skills
+and both skill mirrors, and verifies the top `CHANGELOG.md` section.
+
+```sh
+node scripts/bump_version.mjs --check                 # validate consistency
+node scripts/bump_version.mjs patch                   # 0.5.0 -> 0.5.1
+node scripts/bump_version.mjs minor                   # 0.5.0 -> 0.6.0
+node scripts/bump_version.mjs --version 0.6.0 --dry-run
+```
+
+Write the new changelog section (`## [X.Y.Z] - YYYY-MM-DD`) before bumping;
+the script refuses to guess release notes. It never rewrites historical
+releases.
 
 ## `perf-scroll.json`
 
@@ -84,10 +101,10 @@ never paste a real key into shared shell history):
 ```powershell
 $env:UPDATE_SIGNING_KEY = "<base64-key>"
 node scripts/release_manifest.mjs build `
-  --version 0.3.1 --tag v0.3.1 `
+  --version 0.5.0 --tag v0.5.0 `
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe `
   --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe `
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.1 `
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.5.0 `
   --out dist/update
 ```
 
@@ -95,15 +112,15 @@ The same command as a POSIX shell one-liner:
 
 ```sh
 UPDATE_SIGNING_KEY=<base64-key> node scripts/release_manifest.mjs build \
-  --version 0.3.1 --tag v0.3.1 \
+  --version 0.5.0 --tag v0.5.0 \
   --desktop dist/lumon-desktop.exe --fleet-node dist/fleet-node.exe \
   --runtime dist/lumon-runtime.exe --shell dist/lumon-shell.exe \
-  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.3.1 \
+  --base-url https://github.com/otnel/lumon-desktop/releases/download/v0.5.0 \
   --out dist/update
 ```
 
 The version must match `Cargo.toml` exactly (tag without the `v`); the examples
-above use the current `0.3.1` version. The tag workflow verifies this before
+above use the current `0.5.0` version. The tag workflow verifies this before
 building.
 
 `node scripts/release_manifest.mjs keygen` prints a new `UPDATE_PUBLIC_KEY_HEX` and

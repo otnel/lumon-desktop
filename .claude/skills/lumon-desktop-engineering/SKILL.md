@@ -17,7 +17,7 @@ description: Build, extend, and test the LUMON Desktop Rust app built with Rune 
   release ~0.6 ms CPU/frame vs ~27 ms in an unoptimized debug build.
 - **Source-available, not open source**: MIT `LICENSE` + Anthropic/Claude usage
   restriction in `NOTICE.md`. Never call the project open-source.
-- Current version: `0.4.0` (no `v*` release tag or GitHub Release yet); `updater::current_version()`
+- Current version: `0.5.0`; official releases are published on GitHub Releases; `updater::current_version()`
   reads the crate version and drives all version copy.
 
 ## Commands
@@ -58,25 +58,29 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   `panel_border` hairline + soft shadow), panels, modal mounting, auth/update
   overlays, toasts; resolves tokens with
   `theme::tokens_with_accent(dark, s.theme_style, s.accent)`.
-- `src/theme.rs` - `ThemeStyle` (six matte palettes: `Mono` = **Carbón**
+- `src/theme.rs` - `ThemeStyle` (seven matte palettes: `Mono` = **Carbón**
   default, `Color` = **Crema**, `Emerald` = **Matcha**, `Sunset` =
-  **Terracota**, `Violet` = **Café**, `Cobalt` = **Cobalto** cobalt blue;
-  keys `theme-mono|color|emerald|sunset|violet|cobalt`, `ALL` order and
-  `next()` cycle Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt -> Mono;
+  **Terracota**, `Violet` = **Café**, `Cobalt` = **Cobalto** cobalt blue,
+  `Gray` = **Gris** neutral white/black/gray with `neutral_tokens`;
+  keys `theme-mono|color|emerald|sunset|violet|cobalt|gray`, `ALL` order and
+  `next()` cycle Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt -> Gray -> Mono;
   aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`, `cafe`,
-  `cobalt`/`cobalto`/`azul`/`ultramar` accepted in palette/env/persistence),
-  `AccentStyle` (seven curated accents: **Terracota** default, **Cobre**,
-  **Cayena**, **Azafrán**, **Oliva**, **Vino**, **Cobalto**; keys
-  `terracota|cobre|cayena|azafran|oliva|vino|cobalto` + aliases; dark/light
+  `cobalt`/`cobalto`/`azul`/`ultramar`, `gris`/`gray`/`neutral`/`blanco`/`negro`
+  accepted in palette/env/persistence),
+  `AccentStyle` (eight curated accents: **Terracota** default, **Cobre**,
+  **Cayena**, **Azafrán**, **Oliva**, **Vino**, **Cobalto**, **Gris**; keys
+  `terracota|cobre|cayena|azafran|oliva|vino|cobalto|gris` + aliases; dark/light
   accent/ink pairs: Terracota `#CC4A12`/`#C2410C` white, Cobre
   `#B06131`/`#A65324` white, Cayena `#CE443A`/`#B3261E` white, Azafrán
   `#E0A12E` dark ink `#241503` / `#855600` white, Oliva `#7E9B4E` dark ink
   `#12170A` / `#4F6B2A` white, Vino `#C0486C`/`#8F2947` white, Cobalto
-  `#3B6EEA`/`#2557C7` white; each supplies accent, hover, press, accent_text,
+  `#3B6EEA`/`#2557C7` white, Gris `#DCDCDC` dark ink `#111111` / `#171717` white;
+  each supplies accent, hover, press, accent_text,
   accent_soft/wash
   (16%/9% dark, 12%/8% light), accent_border, accent_indicator, on_accent,
   focus), `Appearance` (Sistema/Claro/Oscuro). `tokens(dark, style)` stays the
-  default Terracota palette; `tokens_with_accent(dark, style, accent)` is used
+  default Terracota palette (Gray uses its neutral ink and Gray base accent);
+  `tokens_with_accent(dark, style, accent)` is used
   by `view::view`; `accent_swatch(dark, accent)` feeds pickers. OKLCH-anchored
   warm matte tokens include `workspace = canvas.mix(panel, 0.55)` for the subtly
   differentiated workspace panel while the sidebar stays transparent over the
@@ -127,7 +131,27 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   Enter submits, sliders filter button opening Explorar filters), opaque `panel` cards radius
   18 with inset 6 px / radius 10 photos, 32 px heart and quick-add/options
   circles.
-- `src/home.rs` — Cliente marketplace home: search mode, hero (wide 192 /
+- `src/map_home.rs` - default Cliente Inicio map home: full-bleed cover tile map
+  centered on the persisted user location (`home-map`, `home-map-stage`,
+  `home-map-canvas`), pan/zoom (session-only `home_map_center/zoom/drag_start`,
+  default 13, clamp 9..layer max, wheel + `home-map-zoom-in/-out`, recenter
+  `home-map-locate`), accent business markers at each shop's exact registered
+  `lat`/`lng` from the public business card (no placeholder/fan-out;
+  `business_marker_style`, `home-map-marker-{idx}`), saved-location pin
+  (`home-map-user-pin`), attribution + compact-aware legend, top-right location
+  pill (`home-map-location`), minimal floating card (`home-map-card`): distance
+  sorted business list (`home-map-businesses`, rows `home-map-business-{idx}`,
+  `home-map-fit` when none visible) -> products inside the card
+  (`home-map-detail`, `home-map-products`, product rows `home-map-product-{idx}`
+  open the product window, back `home-map-card-back`, `Transition::none()`),
+  `home-map-card-toggle` minimizing the card to a compact `Negocios · N` pill
+  and reopening it (`home_map_card_open`),
+  and top-left segmented Mapa/Catálogo toggle (`home-view-toggle`,
+  `home-view-map`, `home-view-catalog`; catalog feed uses compact
+  `catalog_map_button` with `home-view-map` in its top row). Card scrollers keep
+  32 px bottom padding.
+- `src/home.rs` - Cliente catalog feed ("Catálogo" mode, `home_catalog`): search
+  mode, hero (wide 192 /
   compact 144, 50/50 copy+photo, reduced warm aurora under veil, amber dot +
   "SELECCIÓN DEL BARRIO", DISPLAY 38/40, accent "Ver producto →" CTA defaulting
   to Terracota, `canvas` 62% translucent price chip, circular glass
@@ -168,7 +192,9 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   `apply_draft`; `setup_overlay` is mounted by `view.rs` when
   `location_setup && !onboarding && !auth.open && !landing`. Launch landing
   auto-entry lives in `src/landing.rs` (`step_auto_entry` /
-  `advance_auto_entry`, `LANDING_AUTO_ENTER_SECS = 1.15`).
+  `advance_auto_entry`, `LANDING_AUTO_ENTER_SECS = 1.15`). The saved
+  `location=` preference centers the map home; `apply_draft` resets the
+  session map camera and card detail.
 - `src/map_tiles.rs` — `MapLayer` (Mínimo default, Oscuro, Calles,
   OpenStreetMap), `MapDetail` (Amplia/Barrio/Cercana), attribution, max zoom,
   `TileView` projection + tile layer with parent/child fallback.
@@ -228,12 +254,15 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
 - `src/settings.rs` - Ajustes: flat full-width layout (no 820 px cap, no drop
   shadows on cards/swatches/preview/pills; crisp 1 px hairlines so nothing is
   clipped by the scroll viewport); page pt/pb 12, rows py 9, blocks py 8;
-  responsive theme grid (six across >= 1120 px, 3 x 2 below, keys
-  `theme-mono|color|emerald|sunset|violet|cobalt`; compact 6-up row hides the
-  check disc below 1220 px for monospace faces) and accent grid (seven across
-  >= 1240 px, 4 + 3 with trailing spacer below; keys
-  `accent-terracota|cobre|cayena|azafran|oliva|vino|cobalto`) with
-  theme/appearance-adapted `accent_swatch` dots; preview 140 px; live
+  Estilo block uses two compact dropdown rows instead of inline grids:
+  `settings-theme-dropdown` and `settings-accent-dropdown` (closed by default)
+  open window-root anchored menus (`theme-dropdown-menu` /
+  `accent-dropdown-menu`) via `State::theme_menu_open` / `accent_menu_open`;
+  `view.rs` mounts them with a transparent `settings-dropdown-dismiss` layer
+  while settings is open. Option keys stay `theme-mono|color|emerald|sunset|
+  violet|cobalt|gray` and `accent-terracota|cobre|cayena|azafran|oliva|vino|
+  cobalto|gris`; selecting applies live and closes the menu; reset theme and
+  menu flags on navigation/back. Preview 140 px; live
   `theme-preview` with reduced warm aurora + token controls reflecting the
   selected accent + flat brand, glass chip blur gated by `experimental_glass`,
   opaque panel cards, 32 px bottom padding; Tema, Updates, Perfil, Seguridad
@@ -251,8 +280,9 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
   motion (and Space Grotesk/defaults).
 - `src/onboarding.rs` - first-run overlay: reduced warm Rune aurora band +
   right wash/vector contours with no radial glow or conic sheen, flat brand
-  mark, matte craft chip, numbered feature tiles, all six theme radios visible
-  (Carbón/Crema/Matcha/Terracota/Café) and appearance radios, warm matte
+  mark, matte craft chip, numbered feature tiles, all seven theme radios visible
+  (Carbón/Crema/Matcha/Terracota/Café/Cobalto/Gris; keys `onb-mono|color|
+  emerald|sunset|violet|cobalt|gray`) and appearance radios, warm matte
   keycaps, matte accent start button.
 - `src/toasts.rs` — `push(state, tx, text, kind)`, `poll`, `view`.
 - `src/icons.rs` — Lucide-geometry stroke icons + LUMON B3 Beacon.
@@ -268,16 +298,17 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
 - Keys (`El::key`) are stable identifiers used by tests (`product-{idx}`,
   `business-{idx}`, `cat-{n}`, `nav-{n}`, `quick-add-{idx}`, `fav-{idx}`,
   `settings-map-*`, `agency-*`). Theme option keys
-  `theme-mono|color|emerald|sunset|violet` and onboarding keys stay stable.
+  `theme-mono|color|emerald|sunset|violet|cobalt|gray` and onboarding keys stay stable.
 - Overlays use `.modal_tx(true, dismiss)` so only outside clicks dismiss;
   never `on_background_press` on the scrim.
 - Map settings live in `State` (`map_layer`, `map_detail`, `map_auto_fit`,
   `map_sync_secs`, `map_advanced_open`) and persist via `persistence.rs`.
 - Accent state lives in `State.accent` (`theme::AccentStyle`, default
   Terracota), changed via `State::set_accent`; persistence writes
-  `accent=<key>`; Ajustes keys `accent-terracota`, `accent-cobre`,
-  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino` inside
-  radiogroup `accent-pills`; reset theme/preferences restore Terracota.
+  `accent=<key>`; Ajustes menu option keys `accent-terracota`, `accent-cobre`,
+  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino`,
+  `accent-cobalto`, `accent-gris` inside `accent-dropdown-menu`; reset
+  theme/preferences restore Terracota.
   Selection updates all accent-dependent controls and `theme-preview`
   instantly. Keep `AccentStyle` keys, labels and aliases stable.
 - Experimental layers live in `State` (`experimental_aurora`, `experimental_glass`,
@@ -335,8 +366,9 @@ valid verification path. Scenes used by tests: `chat`, `courier`,
    tracking), no coloured accent glow shadows on buttons, cart badge, toggles,
    selected chips or theme swatches, and no metallic/gamer styling. Service
    accent tokens only through `theme::tokens_with_accent(dark, style, accent)`
-   (`State.accent`; default `tokens` stays Terracota); keep all six
-   `AccentStyle` accents WCAG-validated across themes/appearances. Do not
+   (`State.accent`; default `tokens` stays Terracota, Gray theme uses neutral
+   ink + Gray base accent); keep all eight `AccentStyle` accents WCAG-validated
+   across all seven themes/appearances. Do not
    reintroduce metal/holo/plastic/liquid-metal shaders; only the `aurora` and
    location-gate `liquid_glass` shaders are active/prewarmed. `BackdropBlur`
    stays limited to modal scrims (sigma 10), the theme-preview/lab glass tile

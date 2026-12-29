@@ -1,6 +1,6 @@
 ---
 name: lumon-desktop-design
-description: Design and review LUMON Desktop UI with the project's Quiet Interface visual direction, warm matte editorial food-marketplace styling, six themes (Carbón default, Crema, Matcha, Terracota, Café, Cobalto), seven user-selectable accents, token system, card anatomy, map layers, and 60 fps ambient + display-refresh Rune micro-interactions. Use before changing any screen, component, spacing, colour, typography, or motion.
+description: Design and review LUMON Desktop UI with the project's Quiet Interface visual direction, warm matte editorial food-marketplace styling, seven themes (Carbón default, Crema, Matcha, Terracota, Café, Cobalto, Gris), eight user-selectable accents, token system, card anatomy, map layers, and 60 fps ambient + display-refresh Rune micro-interactions. Use before changing any screen, component, spacing, colour, typography, or motion.
 ---
 
 # LUMON Desktop — design direction
@@ -26,15 +26,17 @@ cached catalog.
 
 ## Visual identity
 
-- **Six matte themes**, defaulting to the Terracota accent (user-selectable):
+- **Seven matte themes**, defaulting to the Terracota accent (user-selectable):
   **Carbón** (`Mono`, default; warm charcoal `#121110`, surface `#1B1918`,
   hover/active `#262321`, cream ink `#F5F2EB`; light paper `#F7F5F0` / `#FFFFFF`),
   **Crema** (`Color`), **Matcha** (`Emerald`), **Terracota** (`Sunset`),
-  **Café** (`Violet`) and **Cobalto** (`Cobalt`, deep matte cobalt blue). Keys
-  `theme-mono|color|emerald|sunset|violet|cobalt`; `ThemeStyle::ALL` order and
+  **Café** (`Violet`), **Cobalto** (`Cobalt`, deep matte cobalt blue) and
+  **Gris** (`Gray`, neutral white/black/gray surfaces and ink, no warm tint).
+  Keys `theme-mono|color|emerald|sunset|violet|cobalt|gray`; `ThemeStyle::ALL` order and
   `next()` cycle run Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt ->
-  Mono; aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`, `cafe`,
-  `cobalt`/`cobalto`/`azul`/`ultramar` are accepted in palette/env/persistence. Default accent
+  Gray -> Mono; aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`, `cafe`,
+  `cobalt`/`cobalto`/`azul`/`ultramar`, `gris`/`gray`/`neutral`/`blanco`/`negro`
+  are accepted in palette/env/persistence. Default accent
   Terracota: dark `#CC4A12` hover `#C7440D` press `#B83B09`; light `#C2410C`
   hover `#A8360A` press `#8F2D07`; `on_accent` white. Semantic soft tokens use
   10% alpha; warning amber, success sage/olive, danger warm red, info warm blue.
@@ -43,29 +45,33 @@ cached catalog.
   enforces AA text/status (>=4.5:1) and non-text (>=3:1) contrast across all
   surfaces, soft tints, hover/pressed states and both appearances (thresholds
   unchanged).
-- **Accent customization:** `theme::AccentStyle` provides seven curated accents,
+- **Accent customization:** `theme::AccentStyle` provides eight curated accents,
   all validated by
   `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`
-  across six themes × dark/light: **Terracota** (default; `terracota`; dark
+  across seven themes × dark/light: **Terracota** (default; `terracota`; dark
   `#CC4A12` / light `#C2410C`, white ink), **Cobre** (`cobre`; `#B06131` /
   `#A65324`, white ink), **Cayena** (`cayena`; `#CE443A` / `#B3261E`, white
   ink), **Azafrán** (`azafran`; dark `#E0A12E` with ink `#241503` / light
   `#855600`, white ink), **Oliva** (`oliva`; dark `#7E9B4E` with ink `#12170A` /
   light `#4F6B2A`, white ink), **Vino** (`vino`; `#C0486C` / `#8F2947`,
-  white ink) and **Cobalto** (`cobalto`; `#3B6EEA` / `#2557C7`, white ink;
-  cobalt blue). Each supplies accent, hover, press, accent_text, accent_soft/wash
+  white ink), **Cobalto** (`cobalto`; `#3B6EEA` / `#2557C7`, white ink;
+  cobalt blue) and **Gris** (`gris`; dark `#DCDCDC` with `#111111` ink / light
+  `#171717` with white ink). Each supplies accent, hover, press, accent_text, accent_soft/wash
   (16%/9% dark, 12%/8% light), accent_border, accent_indicator, on_accent and
-  focus. `theme::tokens(dark, style)` stays the default Terracota palette;
+  focus. `theme::tokens(dark, style)` stays the default Terracota palette (Gray
+  uses neutral ink + Gray base accent);
   `theme::tokens_with_accent(dark, style, accent)` drives `view::view`;
   `theme::accent_swatch(dark, accent)` feeds pickers. `State.accent` defaults
   Terracota; `State::set_accent` updates buttons, indicators, cart count,
   badges, focus and theme preview instantly. Persistence uses `accent=<key>`
-  (`AccentStyle::key()`/`from_key()` with aliases); palette offers `Usar acento
-  <label>` actions with keywords. Ajustes → Preferencias shows a "Color de
-  acento" row inside Estilo (`accent-style-row`, radiogroup `accent-pills`,
-  keys `accent-terracota|cobre|cayena|azafran|oliva|vino|cobalto`) with swatches
-  adapted to theme/appearance; "Restablecer tema" and Preferences reset restore
-  Terracota.
+  (`AccentStyle::key()`/`from_key()` with aliases incl. `gris`/`gray`/`neutral`/
+  `blanco`/`negro`); palette offers `Usar acento <label>` actions with keywords.
+  Ajustes → Preferencias uses a compact "Color de acento" dropdown button
+  (`settings-accent-dropdown`) inside Estilo opening the anchored
+  `accent-dropdown-menu` (option keys
+  `accent-terracota|cobre|cayena|azafran|oliva|vino|cobalto|gris`) with a
+  transparent outside-click dismiss layer; no inline accent swatches/grids.
+  "Restablecer tema" and Preferences reset restore Terracota.
 - **Typography**: Space Grotesk (bundled variable sans, 300-700) is the default
   UI family for a warm editorial voice; OpenMono and Inter remain bundled and
   selectable in Ajustes → Preferencias → Fuente (persisted `font_family`).
@@ -74,10 +80,11 @@ cached catalog.
   `CONTROL_RADIUS=12`, sidebar/panel `PANEL_RADIUS=22`); shadows are warm-black
   soft ambient `theme::shadow(t)` (dark alpha 0.44 / light 0.12).
 - **Additional themes**: Crema, Matcha, Terracota and Café are warm companion
-  palettes; Cobalto adds a deep matte cobalt-blue option alongside them (never
-  replacing the warm set). All six exist in dark and light appearance (Sistema /
-  Claro / Oscuro). Carbón is the default; all six are visible as radios in
-  Ajustes and onboarding, and the command palette offers direct named theme +
+  palettes; Cobalto adds a deep matte cobalt-blue option and Gris adds a neutral
+  white/black/gray option alongside them (never replacing the warm set). All
+  seven exist in dark and light appearance (Sistema / Claro / Oscuro). Carbón
+  is the default; all seven are visible as radios in onboarding (Ajustes uses
+  the Tema dropdown), and the command palette offers direct named theme +
   appearance + accent actions.
 - **Warm matte materials:** metallic/gamer effects are gone from visible UI.
   Two Rune `ElementShader`s are active/prewarmed (`rune_fx::shader_specs()`
@@ -135,7 +142,7 @@ cached catalog.
    theme-tinted BEACON SVG + wordmark + current theme label: "Desktop · {theme}"),
    diverging hairline, nav pills with 26 px icon tiles, profile chip bottom-left
    and dynamic version line ("Hecho para Limón y el mundo", from
-   `updater::current_version()`, currently 0.4.0) stay in the same order and
+   `updater::current_version()`, currently 0.5.0) stay in the same order and
    positions - only finish changes. Sidebar is transparent over the root
    canvas/aurora (same tone as the rest of the shell; no fill, no right
    divider). Active pill is `control_strong` + 3 px `accent_indicator` rail at
@@ -207,6 +214,32 @@ Each profile has its own home and content. Role-specific data only.
   accent fill (default Terracota), on_accent 14/600, warm ambient shadow only
   (no gloss/halo/accent glow). **Secondary**: control fill + hairline border.
   **Option pill**: h 32, radius 16, selected `accent_soft` + `accent_text`.
+- **Map home (Cliente Inicio default):** full-bleed tile map panel (`home-map`,
+  radius 22, no padding) centered on the saved user location (`location=`
+  persisted; session pan/zoom, default zoom 13). Business markers are accent
+  fill + `panel` rim (`business_marker_style`, 30 px, selected 38 px) at each
+  shop's exact registered `lat`/`lng` (never a placeholder point; keys
+  `home-map-marker-{idx}`); saved
+  location pin 22 px `panel` + 2 px accent border + 8 px accent core
+  (`home-map-user-pin`); bottom-left attribution; bottom-right legend (compact
+  swatches under 660 px); round zoom buttons (`home-map-zoom-in`/`-out`);
+  recenter (`home-map-locate`); top-right location pill (`home-map-location`).
+  Floating minimal card (`home-map-card`, left 16 / top 70, w 292..360,
+  h 220..520, radius 20, opaque `panel`, hairline, ambient shadow): list of
+  located businesses sorted by distance (`home-map-businesses`, 60 px rows
+  `home-map-business-{idx}` with 42 px thumb/name/meta/chevron; `home-map-fit`
+  "Ver todos" when no marker is visible in the uncovered map);
+  `home-map-card-toggle` (28 px round Minus in list/detail headers) minimizes
+  the card to a compact 40 px `Negocios · N` pill at left 16/top 70 and reopens
+  it; clicking a row
+  or marker swaps inside the card to that business's products
+  (`home-map-detail`, `home-map-products`, 56 px rows `home-map-product-{idx}`
+  open the product window, back `home-map-card-back`, never a storefront
+  takeover, `Transition::none()` so no ghosting). Top-left `home-view-toggle`
+  segmented Mapa/Catálogo (`home-view-map`, `home-view-catalog`, active
+  `accent_soft` + `accent_text` + hairline); the catalog feed keeps
+  `home-scroll` and a compact top-row Mapa button (`home-view-map`). Both card
+  scrollers keep 32 px bottom padding.
 - **Hero**: Home featured banner wide 192 px (compact 144 px), 50/50 split copy
   left / photo right preserved, no contours/glints/divider/metal rim; reduced
   warm aurora under panel veil; amber dot + "SELECCIÓN DEL BARRIO" eyebrow;
@@ -228,8 +261,10 @@ Each profile has its own home and content. Role-specific data only.
   caption and Ajustes → Datos.
 - Location is user-entered (label + lat/lng, Nominatim, Windows Geolocator);
   the location modal map is interactive for every role (drag pan, wheel / +/-
-  zoom, click pick with placeholder + optional reverse geocode); no hardcoded
-  zone presets, zone pills, pulsing zone rings or map shimmer.
+  zoom, click pick with placeholder + optional reverse geocode); the Cliente
+  Inicio map home is interactive too (drag pan, wheel / +/- zoom 9..layer max,
+  clickable business markers and card) and centered on the saved user location;
+  no hardcoded zone presets, zone pills, pulsing zone rings or map shimmer.
 - **Location gate (signed-in, no saved location):** launch shows the branded
   landing; a restored session auto-enters after 1.15 s. The gate shows first
   only a centered address input on the plain canvas (no LUMON/art); Enter or
@@ -309,22 +344,22 @@ tracking +1.3 (uppercase, limited to existing overlines).
   scrolls with 32 px bottom padding.
   The right content fills the remaining width (no 820 px cap; header, group and
   cards reach the trailing 28 px padding); page pt/pb 12, setting rows py 9,
-  blocks py 8; flat cards/swatches/preview/pills have hairlines and NO drop
-  shadow (crisp edges, nothing clipped by the scroll viewport); six themes use
-  one row >= 1120 px or 3 x 2 below (min 106 px; check disc omitted in the
-  compact 6-up row below 1220 px so full names fit monospace fonts); seven
-  accent pills are 36 px equal-width (20 px dots): seven across >= 1240 px,
-  else a 4-column grid (4 + 3 with trailing spacer); preview 140 px.
-  Tema card: five theme radio cards `theme-mono`, `theme-color`,
-  `theme-emerald`, `theme-sunset`, `theme-violet` showing **Carbón, Crema,
-  Matcha, Terracota, Café** with dark/light mini-previews and taglines; inside
-  the Estilo block a "Color de acento" row (`accent-style-row`, radiogroup
-  `accent-pills`) with six accent radios (`accent-terracota`, `accent-cobre`,
-  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino`) whose
-  swatches adapt to theme/appearance; live `theme-preview` uses reduced warm
-  Rune aurora, token-coloured sample controls reflecting the selected accent,
-  the flat brand mark (no metal rim) and a glass chip that only blurs when
-  `experimental_glass` is on; Apariencia; Movimiento; Fuente.
+  blocks py 8; flat cards/preview/pills have hairlines and NO drop
+  shadow (crisp edges, nothing clipped by the scroll viewport).
+  Tema card: Estilo block (`theme-style-row`) with two compact dropdown rows
+  instead of inline swatch grids: `settings-theme-dropdown` (dark/light mini
+  swatch pair + current theme + chevron) opening the window-root anchored
+  `theme-dropdown-menu` (`theme-mono`, `theme-color`, `theme-emerald`,
+  `theme-sunset`, `theme-violet`, `theme-cobalt`, `theme-gray`; labels **Carbón,
+  Crema, Matcha, Terracota, Café, Cobalto, Gris**; 42 px rows with swatch,
+  label, description, check), and `settings-accent-dropdown` (18 px dot +
+  current accent + chevron) opening `accent-dropdown-menu` (38 px rows;
+  `accent-terracota|cobre|cayena|azafran|oliva|vino|cobalto|gris`); a
+  transparent `settings-dropdown-dismiss` layer closes the open menu on outside
+  click; live `theme-preview` (140 px) below uses reduced warm Rune aurora,
+  token-coloured sample controls reflecting the selected accent, the flat brand
+  mark (no metal rim) and a glass chip that only blurs when `experimental_glass`
+  is on; Apariencia; Movimiento; Fuente.
   Two columns (Actualizaciones + Perfil | Seguridad with Passkeys + Sesión);
   Mapa card (Estilo del mapa; for Courier admin: Seguir a los couriers / Mover
   libremente + “Más opciones del mapa” revealing Vista inicial and Actualizar
@@ -344,8 +379,8 @@ tracking +1.3 (uppercase, limited to existing overlines).
   live token colour strip `settings-dev-tokens`). Reset
   preferences/session use a 440 px confirmation dialog with Cancelar focused
   first; reset restores Carbón, Terracota accent, Sistema and motion.
-- **Onboarding**: all six theme radios visible at once (Carbón, Crema, Matcha,
-  Terracota, Café) with colourway dots and reduced warm Rune aurora band +
+- **Onboarding**: all seven theme radios visible at once (Carbón, Crema, Matcha,
+  Terracota, Café, Cobalto, Gris) with colourway dots and reduced warm Rune aurora band +
   right wash/vector contours (no radial glow or conic sheen), flat brand mark,
   matte `onb-craft-chip` theme chip, numbered feature tiles (Cerca de ti, Pedidos
   de esta sesión, Hecho para teclado with warm matte keycaps), Apariencia
@@ -368,8 +403,8 @@ cargo test
 
 Named scenes and synthetic catalog/merchant/Fleet fixtures are `#[cfg(test)]`
 only; production/dev binaries have no built-in scenes or demo catalog. UI
-checks drive Rune `Runtime` tests through `cargo test` across all six themes,
-both appearances and all seven accents. The legacy perf script needs a catalog fixture or live
+checks drive Rune `Runtime` tests through `cargo test` across all seven themes,
+both appearances and all eight accents. The legacy perf script needs a catalog fixture or live
 cached catalog; report any performance check not run honestly. No mock data, no
 fake counts, no dead buttons, honest empty/loading/error/stale states. Original
 project brand assets (B3 Beacon mark and app icons) are under MIT `LICENSE` +

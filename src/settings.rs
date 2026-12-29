@@ -5,8 +5,8 @@
 //! separated by hairlines (like a preferences page).
 
 use rune::{
-    Align, Color, El, Icon, LineCap, Path, ScrollSpec, Shape, TextStyle, canvas, col, el, icon,
-    row, text, text_input,
+    Align, Color, El, Icon, LineCap, Path, ScrollSpec, Shape, Side, TextStyle, canvas, col, el,
+    icon, row, text, text_input,
 };
 
 use crate::State;
@@ -655,6 +655,8 @@ fn settings_back_button(t: &Tokens) -> El {
                 state.selected = 0;
                 state.left_tab = 0;
                 state.business_view = None;
+                state.theme_menu_open = false;
+                state.accent_menu_open = false;
                 state.font_picker_open = false;
                 state.font_query.replace_text("");
                 state.settings_query.replace_text("");
@@ -1456,6 +1458,301 @@ fn accent_swatch(
     )
 }
 
+fn theme_option_key(style: ThemeStyle) -> &'static str {
+    match style {
+        ThemeStyle::Mono => "theme-mono",
+        ThemeStyle::Color => "theme-color",
+        ThemeStyle::Emerald => "theme-emerald",
+        ThemeStyle::Sunset => "theme-sunset",
+        ThemeStyle::Violet => "theme-violet",
+        ThemeStyle::Cobalt => "theme-cobalt",
+        ThemeStyle::Gray => "theme-gray",
+    }
+}
+
+/// Small dark/light preview pair shown inside the theme dropdown menu.
+fn theme_menu_swatch(style: ThemeStyle) -> El {
+    let dark = theme::tokens(true, style);
+    let light = theme::tokens(false, style);
+    row()
+        .gap(3.0)
+        .shrink()
+        .child(
+            el().size(16.0, 18.0)
+                .radius(4.0)
+                .center()
+                .fill(dark.canvas)
+                .border(1.0, dark.panel_border)
+                .border_layout()
+                .child(el().size(5.0, 5.0).radius(2.5).fill(dark.accent)),
+        )
+        .child(
+            el().size(16.0, 18.0)
+                .radius(4.0)
+                .center()
+                .fill(light.canvas)
+                .border(1.0, light.panel_border)
+                .border_layout()
+                .child(el().size(5.0, 5.0).radius(2.5).fill(light.accent)),
+        )
+}
+
+fn theme_dropdown_button(s: &State, t: &Tokens) -> El {
+    let open = s.theme_menu_open;
+    interactive(
+        row()
+            .key("settings-theme-dropdown")
+            .role("button")
+            .label(format!("Elegir tema, actual: {}", s.theme_style.label()))
+            .help("Abrir selector de tema")
+            .has_popup(rune::HasPopup::Menu)
+            .controls("theme-dropdown-menu")
+            .expanded(open)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w(232.0)
+            .h(36.0)
+            .px(10.0)
+            .gap(8.0)
+            .radius(crate::ui::CONTROL_RADIUS)
+            .center_y()
+            .justify_between()
+            .fill(if open { t.control_strong } else { t.control })
+            .border(1.0, if open { t.accent_border } else { t.control_border })
+            .border_layout()
+            .hover(t.hover)
+            .hover_fill(t.control_strong)
+            .press(t.press)
+            .on_press(|state: &mut State| {
+                state.theme_menu_open = !state.theme_menu_open;
+                state.accent_menu_open = false;
+            })
+            .child(
+                row()
+                    .gap(8.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .child(theme_menu_swatch(s.theme_style))
+                    .child(
+                        text(s.theme_style.label())
+                            .font(theme::TAB_LABEL)
+                            .color(t.text)
+                            .truncate(),
+                    ),
+            )
+            .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary)),
+    )
+}
+
+fn accent_dropdown_button(s: &State, t: &Tokens) -> El {
+    let open = s.accent_menu_open;
+    let dark = t.canvas.luminance() < 0.5;
+    interactive(
+        row()
+            .key("settings-accent-dropdown")
+            .role("button")
+            .label(format!("Elegir color de acento, actual: {}", s.accent.label()))
+            .help("Abrir selector de color de acento")
+            .has_popup(rune::HasPopup::Menu)
+            .controls("accent-dropdown-menu")
+            .expanded(open)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .w(232.0)
+            .h(36.0)
+            .px(10.0)
+            .gap(8.0)
+            .radius(crate::ui::CONTROL_RADIUS)
+            .center_y()
+            .justify_between()
+            .fill(if open { t.control_strong } else { t.control })
+            .border(1.0, if open { t.accent_border } else { t.control_border })
+            .border_layout()
+            .hover(t.hover)
+            .hover_fill(t.control_strong)
+            .press(t.press)
+            .on_press(|state: &mut State| {
+                state.accent_menu_open = !state.accent_menu_open;
+                state.theme_menu_open = false;
+            })
+            .child(
+                row()
+                    .gap(8.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .child(
+                        el().size(18.0, 18.0)
+                            .radius(9.0)
+                            .shrink()
+                            .fill(theme::accent_swatch(dark, s.accent))
+                            .border(1.0, t.text.alpha(0.16))
+                            .border_layout(),
+                    )
+                    .child(
+                        text(s.accent.label())
+                            .font(theme::TAB_LABEL)
+                            .color(t.text)
+                            .truncate(),
+                    ),
+            )
+            .child(icon(&CHEVRON_DOWN_ICON, 14.0).color(t.text_secondary)),
+    )
+}
+
+/// Transparent outside-click catcher mounted under the open theme/accent menu.
+pub(crate) fn dropdown_dismiss_layer(t: &Tokens) -> El {
+    el().key("settings-dropdown-dismiss")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(t.canvas.alpha(0.001))
+        .on_press(|state: &mut State| {
+            state.theme_menu_open = false;
+            state.accent_menu_open = false;
+        })
+}
+
+/// Anchored list popover for the open theme or accent dropdown.
+pub(crate) fn dropdown_menu(s: &State, t: &Tokens) -> El {
+    if s.theme_menu_open {
+        let mut menu = col()
+            .key("theme-dropdown-menu")
+            .role("menu")
+            .label("Elegir tema")
+            .anchored("settings-theme-dropdown", Side::Bottom, Align::End, 6.0)
+            .w(292.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(16.0)
+            .continuous_corners()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .shadow(10.0, 28.0, theme::shadow(t).alpha(0.55));
+        for style in ThemeStyle::ALL {
+            let selected = s.theme_style == style;
+            let key = theme_option_key(style);
+            let label = style.label();
+            menu = menu.child(interactive(
+                row()
+                    .key(key)
+                    .role("menuitemradio")
+                    .label(format!("Tema {label}"))
+                    .help(style.description())
+                    .checked(selected)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .w_full()
+                    .h(42.0)
+                    .px(8.0)
+                    .gap(9.0)
+                    .radius(10.0)
+                    .center_y()
+                    .fill(if selected { t.accent_soft } else { t.panel })
+                    .border(1.0, if selected { t.accent_border } else { t.panel })
+                    .border_layout()
+                    .hover(t.hover)
+                    .hover_fill(if selected { t.accent_wash } else { t.hover })
+                    .press(t.press)
+                    .on_press(move |state: &mut State| {
+                        state.set_theme_style(style);
+                        state.theme_menu_open = false;
+                        state.accent_menu_open = false;
+                    })
+                    .child(theme_menu_swatch(style))
+                    .child(
+                        text(label.to_string())
+                            .font(theme::TAB_LABEL)
+                            .color(if selected { t.accent_text } else { t.text })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .child(if selected {
+                        icon(&CHECK_ICON, 14.0).color(t.accent_text)
+                    } else {
+                        el().size(14.0, 14.0)
+                    }),
+            ));
+        }
+        menu
+    } else {
+        let dark = t.canvas.luminance() < 0.5;
+        let mut menu = col()
+            .key("accent-dropdown-menu")
+            .role("menu")
+            .label("Elegir color de acento")
+            .anchored("settings-accent-dropdown", Side::Bottom, Align::End, 6.0)
+            .w(252.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(16.0)
+            .continuous_corners()
+            .fill(t.panel)
+            .border(1.0, t.panel_border)
+            .border_layout()
+            .shadow(10.0, 28.0, theme::shadow(t).alpha(0.55));
+        for accent in AccentStyle::ALL {
+            let selected = s.accent == accent;
+            let key = format!("accent-{}", accent.key());
+            let label = accent.label();
+            menu = menu.child(interactive(
+                row()
+                    .key(key)
+                    .role("menuitemradio")
+                    .label(format!("Acento {label}"))
+                    .help(accent.description())
+                    .checked(selected)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, 2.0, t.focus)
+                    .w_full()
+                    .h(38.0)
+                    .px(8.0)
+                    .gap(9.0)
+                    .radius(10.0)
+                    .center_y()
+                    .fill(if selected { t.accent_soft } else { t.panel })
+                    .border(1.0, if selected { t.accent_border } else { t.panel })
+                    .border_layout()
+                    .hover(t.hover)
+                    .hover_fill(if selected { t.accent_wash } else { t.hover })
+                    .press(t.press)
+                    .on_press(move |state: &mut State| {
+                        state.set_accent(accent);
+                        state.theme_menu_open = false;
+                        state.accent_menu_open = false;
+                    })
+                    .child(
+                        el().size(18.0, 18.0)
+                            .radius(9.0)
+                            .shrink()
+                            .fill(theme::accent_swatch(dark, accent))
+                            .border(1.0, t.text.alpha(0.16))
+                            .border_layout(),
+                    )
+                    .child(
+                        text(label.to_string())
+                            .font(theme::TAB_LABEL)
+                            .color(if selected { t.accent_text } else { t.text })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .child(if selected {
+                        icon(&CHECK_ICON, 14.0).color(t.accent_text)
+                    } else {
+                        el().size(14.0, 14.0)
+                    }),
+            ));
+        }
+        menu
+    }
+}
+
 /// Live preview of the current theme: an animated Rune aurora field under a
 /// panel veil, with real token-coloured sample controls. Purely visual.
 fn theme_preview(s: &State, t: &Tokens) -> El {
@@ -1948,7 +2245,7 @@ fn map_card(s: &State, t: &Tokens) -> El {
         ))
 }
 
-fn theme_card(s: &State, t: &Tokens, window_w: f32) -> El {
+fn theme_card(s: &State, t: &Tokens, _window_w: f32) -> El {
     let default_theme = s.theme_style == ThemeStyle::Mono
         && s.appearance == Appearance::System
         && s.accent == AccentStyle::Terracota
@@ -2045,65 +2342,30 @@ fn theme_card(s: &State, t: &Tokens, window_w: f32) -> El {
     )
     .w(220.0);
 
-    // Six theme swatches: a single equal-width row when there is room, or a
-    // deliberate 3 x 2 grid on compact widths (never a lone wrapped card).
-    let theme_cols = if window_w >= 1120.0 { 6 } else { 3 };
-    let mut swatches = col()
-        .key("theme-style-pills")
-        .role("radiogroup")
-        .label("Estilo de tema")
+    // Theme and accent are compact dropdown buttons; option lists open as
+    // anchored menus (mounted at the window root by view.rs) with stable
+    // `theme-*` / `accent-*` option keys.
+    let theme_dropdown = theme_dropdown_button(s, t);
+    let accent_dropdown = accent_dropdown_button(s, t);
+    let style_controls = col()
         .w_full()
-        .gap(8.0);
-    for chunk in ThemeStyle::ALL.chunks(theme_cols) {
-        let mut r = row().w_full().gap(8.0);
-        for &style in chunk {
-            let key = match style {
-                ThemeStyle::Mono => "theme-mono",
-                ThemeStyle::Color => "theme-color",
-                ThemeStyle::Emerald => "theme-emerald",
-                ThemeStyle::Sunset => "theme-sunset",
-                ThemeStyle::Violet => "theme-violet",
-                ThemeStyle::Cobalt => "theme-cobalt",
-            };
-            r = r.child(theme_swatch(
-                key,
-                style,
-                s.theme_style == style,
-                theme_cols == 6 && window_w < 1220.0,
-                t,
-                move |state: &mut State| state.set_theme_style(style),
-            ));
-        }
-        swatches = swatches.child(r);
-    }
-
-    let dark = t.canvas.luminance() < 0.5;
-    // Seven equal accent swatches: one row when roomy, otherwise a 4-column
-    // grid (4 + 3 with a trailing spacer) so columns stay aligned and nothing
-    // wraps alone or crops even with wide monospace fonts.
-    let accent_cols = if window_w >= 1240.0 { 7 } else { 4 };
-    let mut accent_swatches = col()
-        .key("accent-pills")
-        .role("radiogroup")
-        .label("Color de acento")
-        .w_full()
-        .gap(6.0);
-    for chunk in AccentStyle::ALL.chunks(accent_cols) {
-        let mut r = row().w_full().gap(6.0);
-        for &accent in chunk {
-            r = r.child(accent_swatch(
-                accent,
-                s.accent == accent,
-                s.theme_style,
-                dark,
-                t,
-            ));
-        }
-        for _ in chunk.len()..accent_cols {
-            r = r.child(el().grow(1.0).min_w(0.0));
-        }
-        accent_swatches = accent_swatches.child(r);
-    }
+        .min_w(0.0)
+        .gap(0.0)
+        .child(setting_row(
+            "settings-theme-row",
+            "Tema",
+            "Elige el estilo de color de la interfaz.",
+            theme_dropdown,
+            t,
+        ))
+        .child(hairline("settings-theme-divider-accent", t))
+        .child(setting_row(
+            "settings-accent-row",
+            "Color de acento",
+            "Acento de botones, selección e indicadores.",
+            accent_dropdown,
+            t,
+        ));
 
     let font_button = interactive(
         row()
@@ -2181,26 +2443,7 @@ fn theme_card(s: &State, t: &Tokens, window_w: f32) -> El {
             col()
                 .w_full()
                 .gap(8.0)
-                .child(swatches)
-                .child(
-                    row()
-                        .key("accent-style-row")
-                        .w_full()
-                        .center_y()
-                        .justify_between()
-                        .gap(8.0)
-                        .child(
-                            text("Color de acento")
-                                .font(theme::CARD_TITLE)
-                                .color(t.text),
-                        )
-                        .child(
-                            text(s.accent.label())
-                                .font(theme::CAPTION)
-                                .color(t.text_secondary),
-                        ),
-                )
-                .child(accent_swatches)
+                .child(style_controls)
                 .child(theme_preview(s, t)),
             t,
         ));

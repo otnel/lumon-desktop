@@ -17,7 +17,7 @@ no webview and no JavaScript runtime.
   [`lumon-desktop.exe`](https://github.com/otnel/lumon-desktop/releases/latest/download/lumon-desktop.exe)
   from the [latest GitHub Release](https://github.com/otnel/lumon-desktop/releases/latest).
   The executable includes the Fleet Node sidecar.
-- **Current version:** `0.4.0` (root `Cargo.toml`); release notes are in
+- **Current version:** `0.5.0` (root `Cargo.toml`); release notes are in
   [`CHANGELOG.md`](CHANGELOG.md) and [`docs/RELEASING.md`](docs/RELEASING.md).
 - **Supported platform:** Windows x64 (Windows 10/11, MSVC toolchain). Linux
   and macOS builds are not supported release targets.
@@ -136,12 +136,22 @@ with its own navigation, home, and content. Profile data never mixes.
 
 ### Cliente marketplace
 
-- **Inicio:** compact, bounded discovery home with a hero, global search and
-  location pill, catalog-derived categories (only non-empty ones), "Para ti"
-  picks derived from favorites and orders, "Vuelve a pedir", the session-local
-  "Vistos recientemente" strip (max 8, hidden when empty), distance-sorted
-  nearby businesses, a bounded product grid with sort, favorites, and
-  quick-add, each section handing off to Explorar or a storefront.
+- **Inicio (map home, default):** full-bleed live tile map centered on the
+  user's saved location (persisted `location=` area), with every located
+  business plotted at its real registered `lat`/`lng` as an accent marker and a
+  minimal floating card listing businesses sorted by distance (minimizable to a
+  compact reopen pill and back). Clicking a
+  business in the card or on the map shows its products inside the card;
+  product rows open the shared product window. A Mapa / Catálogo toggle keeps
+  the classic discovery feed one click away (with a Mapa button to return).
+  The card, legend, attribution, zoom and recenter controls overlay the map.
+- **Catálogo (classic feed):** compact, bounded discovery home with a hero,
+  global search and location pill, catalog-derived categories (only non-empty
+  ones), "Para ti" picks derived from favorites and orders, "Vuelve a pedir",
+  the session-local "Vistos recientemente" strip (max 8, hidden when empty),
+  distance-sorted nearby businesses, a bounded product grid with sort,
+  favorites, and quick-add, each section handing off to Explorar or a
+  storefront.
 - **Global search:** accent-folded scored ranking (`name` → name prefix → word
   prefix → contains → category → business → sector) backed by a shared catalog
   index. Inicio and Explorar share product counts, filters and ordering.
@@ -417,53 +427,60 @@ no sample fleet in product builds.
 
 ### Themes and Quiet Interface
 
-- **Six matte themes:** **Carbón** (`Mono`, default; warm charcoal
+- **Seven matte themes:** **Carbón** (`Mono`, default; warm charcoal
   `#121110`, surface `#1B1918`, hover/active `#262321`, cream ink `#F5F2EB`;
   light paper `#F7F5F0` / `#FFFFFF`), **Crema** (`Color`), **Matcha**
-  (`Emerald`), **Terracota** (`Sunset`), **Café** (`Violet`) and **Cobalto** (`Cobalt`, deep
-  matte cobalt blue), each with dark
+  (`Emerald`), **Terracota** (`Sunset`), **Café** (`Violet`), **Cobalto** (`Cobalt`, deep
+  matte cobalt blue) and **Gris** (`Gray`, neutral white/black/gray surfaces
+  and ink, no warm tint), each with dark
   and light appearance (**Apariencia**: Sistema / Claro / Oscuro). Stable enum
-  variants, option keys (`theme-mono|color|emerald|sunset|violet|cobalt`),
+  variants, option keys (`theme-mono|color|emerald|sunset|violet|cobalt|gray`),
   `ThemeStyle::ALL` order runs Mono -> Color -> Emerald -> Sunset -> Violet ->
-  Cobalt and `next()` cycles through all six; aliases `carbon`, `crema`, `matcha`,
-  `oliva`, `terracota`, `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar` are accepted
+  Cobalt -> Gray and `next()` cycles through all seven; aliases `carbon`, `crema`, `matcha`,
+  `oliva`, `terracota`, `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar`,
+  `gris`/`gray`/`neutral`/`blanco`/`negro` are accepted
   in the command palette, env and persistence (legacy `ultramar` now resolves to
-  Cobalto). All six default to the **Terracota**
+  Cobalto). All seven default to the **Terracota**
   accent (dark `#CC4A12`, hover `#C7440D`, press `#B83B09`; light `#C2410C`,
   `#A8360A`, `#8F2D07`; white `on_accent`), with warm semantic status palette
   (amber warning, sage/olive success, warm red danger, warm blue info; 10%
   alpha soft tints) and secondary text `#B8AFA4` dark / `#645B53` light.
   Palettes are OKLCH-anchored with warm tinted neutral ladders, >=4.5:1
   text/status contrast and >=3:1 focus/control boundaries across every
-  toast/surface/tint combination (enforced by `theme::contrast_tests`). All six
-  are visible in Ajustes and onboarding, with a live reduced warm Rune aurora
-  theme preview.
-- **Accent customization:** `theme::AccentStyle` adds seven curated accents,
+  toast/surface/tint combination (enforced by `theme::contrast_tests`). All seven
+  are visible as radios in onboarding; Ajustes selects them from a compact
+  **Tema** dropdown button, with a live reduced warm Rune aurora theme preview.
+- **Accent customization:** `theme::AccentStyle` adds eight curated accents,
   all validated by
   `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`
-  across all six themes × dark/light: **Terracota** (default; `terracota`;
+  across all seven themes × dark/light: **Terracota** (default; `terracota`;
   dark `#CC4A12` / light `#C2410C`; white ink), **Cobre** (`cobre`; `#B06131` /
   `#A65324`; white ink), **Cayena** (`cayena`; `#CE443A` / `#B3261E`; white
   ink), **Azafrán** (`azafran`; dark `#E0A12E` with dark ink `#241503` / light
   `#855600` with white ink), **Oliva** (`oliva`; dark `#7E9B4E` with dark ink
   `#12170A` / light `#4F6B2A` with white ink), **Vino** (`vino`; `#C0486C` /
-  `#8F2947`; white ink) and **Cobalto** (`cobalto`; `#3B6EEA` / `#2557C7`; white
-  ink; cobalt blue). Each supplies `accent`, hover/press, `accent_text`,
+  `#8F2947`; white ink), **Cobalto** (`cobalto`; `#3B6EEA` / `#2557C7`; white
+  ink; cobalt blue) and **Gris** (`gris`; dark `#DCDCDC` with `#111111` ink /
+  light `#171717` with white ink; neutral black/white/gray). Each supplies `accent`, hover/press, `accent_text`,
   `accent_soft`/`accent_wash` (16%/9% dark, 12%/8% light), `accent_border`,
   `accent_indicator`, `on_accent` and `focus`. `theme::tokens(dark, style)`
-  stays the default Terracota palette; `theme::tokens_with_accent(dark, style,
+  stays the default Terracota palette (Gray uses its neutral ink and Gray base
+  accent); `theme::tokens_with_accent(dark, style,
   accent)` drives `view::view`; `theme::accent_swatch(dark, accent)` feeds
   pickers. `State.accent` (default Terracota) and `State::set_accent` update
   all buttons, indicators, cart count, badges, focus and theme preview
   instantly; persistence stores `accent=<key>` (`AccentStyle::key()`/`from_key()`
   with aliases), and the command palette exposes `Usar acento <label>` actions
-  with keywords. Ajustes → Preferencias includes a "Color de acento" row in the
-  Estilo block (`accent-pills`; keys `accent-terracota`, `accent-cobre`,
-  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino`,
-  `accent-cobalto`) whose swatches adapt to theme/appearance; six themes render
-  as one row at >=1120 px or 3x2 below, and seven accents as one row at
-  >=1240 px or a 4-column grid (4+3 with trailing spacer) below. Flat settings
-  cards/swatches/pills use hairlines and no drop shadow. "Restablecer tema" and Preferences reset
+  with keywords. Ajustes → Preferencias uses compact **Tema** and **Color de
+  acento** dropdown buttons (`settings-theme-dropdown`,
+  `settings-accent-dropdown`) inside the Estilo block. Each opens an anchored
+  menu at the window root (`theme-dropdown-menu`, `accent-dropdown-menu`) with
+  option keys `theme-mono`, `theme-color`, `theme-emerald`, `theme-sunset`,
+  `theme-violet`, `theme-cobalt`, `theme-gray` and `accent-terracota`,
+  `accent-cobre`, `accent-cayena`, `accent-azafran`, `accent-oliva`,
+  `accent-vino`, `accent-cobalto`, `accent-gris`; clicking outside
+  (`settings-dropdown-dismiss`) closes the menu. Flat settings
+  cards/controls use hairlines and no drop shadow. "Restablecer tema" and Preferences reset
   restore Terracota.
 - **Frame pacing + reachable rails:** ambient animation is capped at 60 fps
   (`AMBIENT_FPS = 60.0`, unfocused 15 Hz) while Rune steered pacing keeps
@@ -766,8 +783,8 @@ beside `lumon-desktop.exe`; see [`fleet/README.md`](fleet/README.md) and
 
 ## Release and updates
 
-`Cargo.toml` is the version source. Current version: `0.4.0`; official releases
-(`v0.3.3`, `v0.3.2`, `v0.3.1`, `v0.3.0`, `v0.2.2`, `v0.2.1`, `v0.2.0`) are published on GitHub Releases.
+`Cargo.toml` is the version source. Current version: `0.5.0`; official releases
+(`v0.4.0`, `v0.3.3`, `v0.3.2`, `v0.3.1`, `v0.3.0`, `v0.2.2`, `v0.2.1`, `v0.2.0`) are published on GitHub Releases.
 Publishing a release:
 
 1. Bump `version` in `Cargo.toml` and `Cargo.lock`, update the changelog and
@@ -775,7 +792,7 @@ Publishing a release:
 2. Push `main` and wait for the `main` CI run for that exact commit to pass and
    upload its `windows-release-assets` artifact.
 3. Push a tag matching the crate version, e.g.
-   `git tag v0.4.0 && git push origin v0.4.0`.
+   `git tag v0.5.0 && git push origin v0.5.0`.
 
 `.github/workflows/release.yml` verifies the tag matches `Cargo.toml`, checks
 the legal/asset release gates, downloads the verified same-commit `main` CI
@@ -841,7 +858,8 @@ See [`ASSETS.md`](ASSETS.md), [`assets/README.md`](assets/README.md), and
 
 | Path | Responsibility |
 |---|---|
-| `src/home.rs` | Cliente home, categories, products, businesses, favoritos |
+| `src/map_home.rs` | Cliente Inicio map home: full-bleed business map, markers, floating card (businesses/products), Mapa/Catálogo toggle |
+| `src/home.rs` | Cliente catalog feed, categories, products, businesses, favoritos |
 | `src/explore.rs` | Explorar: filter column, active chips, incremental load-more |
 | `src/index.rs` | Shared catalog indexes, accent-folded search, geo distances |
 | `src/storefront.rs` | Business storefronts: banner, search, categories, products |

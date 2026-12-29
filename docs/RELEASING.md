@@ -7,8 +7,8 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2` and `v0.3.3` releases
-are published on GitHub Releases, and the root `Cargo.toml` is `0.4.0`. The
+**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3` and `v0.4.0` releases
+are published on GitHub Releases, and the root `Cargo.toml` is `0.5.0`. The
 release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
@@ -100,17 +100,23 @@ gh release create "$GITHUB_REF_NAME" \
 The release workflow refuses to publish if `PRIVACY.md`, `SECURITY.md`, or
 `TERMS.md` contain placeholder markers, or if [`ASSETS.md`](../ASSETS.md) still
 lists any **Excluded** asset. Review the supported-versions table in
-`SECURITY.md` (it currently lists `0.2.x`) against the version you are about to
+`SECURITY.md` (it currently lists `0.5.x`) against the version you are about to
 tag, and complete the asset-clearance and third-party review described in
 [LICENSING.md](LICENSING.md), [BRAND_AND_ASSETS.md](BRAND_AND_ASSETS.md), and
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Version and tag rules
 
-1. **`Cargo.toml` is the single version source.** Bump `version` in the root
-   `[package]` and `[workspace.package]` (both currently `0.4.0`) and commit the
-   root `Cargo.lock` if it changes. The Fleet crates inherit the workspace
-   version.
+1. **`Cargo.toml` is the single version source.** After writing the new
+   `## [X.Y.Z] - YYYY-MM-DD` changelog section, run
+   `node scripts/bump_version.mjs minor` (or `patch`/`major`/`--version X.Y.Z`):
+   it updates `version` in the root `[package]` and `[workspace.package]` (both
+   currently `0.5.0`), refreshes the workspace package entries in `Cargo.lock`,
+   updates the
+   current-version strings in docs/skills and keeps both skill mirrors
+   byte-identical. Run `node scripts/bump_version.mjs --check` to validate the
+   result; it never rewrites historical releases. The Fleet crates inherit the
+   workspace version.
 2. **The tag must match the crate version exactly**, without the leading `v`.
    For `Cargo.toml` version `X.Y.Z`, push tag `vX.Y.Z`. The workflow's
    **Verify tag matches Cargo version** step checks both `[package].version`
@@ -349,6 +355,8 @@ Before creating the first or any subsequent `v*` tag:
 
 - [ ] The working tree is clean and reviewed; no secrets, tokens, private
       keys, personal paths, or private infrastructure references were added.
+- [ ] `node scripts/bump_version.mjs --check` passes and both skill mirrors
+      are byte-identical.
 - [ ] The six legal release documents exist and are non-empty (`LICENSE`,
       `NOTICE.md`, `ACKNOWLEDGEMENTS.md`, `THIRD_PARTY_NOTICES.md`,
       `PRIVACY.md`, `SECURITY.md`); the workflow stages and attaches them.
@@ -389,8 +397,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2` and `v0.3.3` releases are
-  published on GitHub Releases; the current root version is `0.4.0`.
+- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3` and `v0.4.0` releases are
+  published on GitHub Releases; the current root version is `0.5.0`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

@@ -553,6 +553,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             ThemeStyle::Sunset => &["tema", "terracota", "atardecer", "coral", "naranja", "arcilla"],
             ThemeStyle::Violet => &["tema", "cafe", "café", "violeta", "cafetería", "espresso", "cacao", "morado"],
             ThemeStyle::Cobalt => &["tema", "cobalto", "cobalt", "azul", "ultramar", "marino"],
+            ThemeStyle::Gray => &["tema", "gris", "gray", "blanco", "negro", "neutral", "neutro", "monocromo"],
         };
         add_candidate(
             &mut action_candidates,
@@ -569,7 +570,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
         &mut action_candidates,
         keyword_score(
             &theme_label,
-            &["tema", "color", "siguiente", "paleta", "carbón", "crema", "terracota", "matcha", "café", "cobalto", "cobalt", "azul"],
+            &["tema", "color", "siguiente", "paleta", "carbón", "crema", "terracota", "matcha", "café", "cobalto", "cobalt", "azul", "gris", "blanco", "negro"],
             &query,
         ),
         &PALETTE_ICON,
@@ -609,7 +610,7 @@ pub fn command_palette(s: &State, t: &Tokens) -> El {
             &mut action_candidates,
             keyword_score(
                 &label,
-                &["acento", "color", "naranja", "cobre", "rojo", "azafran", "oliva", "vino", "cobalto", "cobalt", "azul"],
+                &["acento", "color", "naranja", "cobre", "rojo", "azafran", "oliva", "vino", "cobalto", "cobalt", "azul", "gris", "blanco", "negro"],
                 &query,
             ),
             &PALETTE_ICON,

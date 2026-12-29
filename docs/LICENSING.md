@@ -71,21 +71,21 @@ license governs that component.
 
 ## Cargo metadata alignment
 
-### Current state (reviewed 2026-12-27)
+### Current state (reviewed 2026-12-29)
 
-- **Root [`Cargo.toml`](../Cargo.toml):** the package sets version `0.4.0`,
+- **Root [`Cargo.toml`](../Cargo.toml):** the package sets version `0.5.0`,
   `publish = false`, `repository = "https://github.com/otnel/lumon-desktop"`,
   `readme = "README.md"`, and `license-file = "LICENSE"`. No bare SPDX
   `license` token is set, because the LICENSE carries the additional NOTICE
   restriction.
 - **Workspace [`Cargo.toml`](../Cargo.toml):** `[workspace.package]` sets the
-  shared Fleet crate version `0.4.0`, `edition = "2021"`,
+  shared Fleet crate version `0.5.0`, `edition = "2021"`,
   `license-file = "LICENSE"`, `publish = false`, and `repository =
   "https://github.com/otnel/lumon-desktop"`. All four Fleet crates inherit
   these workspace fields; `fleet-transport` also sets `publish = false`
   explicitly. The desktop package sets `edition = "2024"` directly.
 - **Lockfile:** the single root `Cargo.lock` contains package names, versions
-  (`0.4.0` for the desktop and Fleet crates), checksums, and dependency edges,
+  (`0.5.0` for the desktop and Fleet crates), checksums, and dependency edges,
   but no license text.
 - **README:** the License section states source-available, MIT plus the
   `NOTICE.md` restriction.

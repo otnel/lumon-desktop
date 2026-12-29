@@ -8,6 +8,102 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- **Cliente Inicio map home** - the default Cliente home is now a full-bleed
+  interactive tile map (`src/map_home.rs`, `home-map`) centered on the saved
+  user location, with every located business plotted at its real registered
+  `lat`/`lng` (`home-map-marker-{idx}`; missing coordinates are never replaced
+  by placeholders or fanned offsets) and a minimal opaque floating card
+  (`home-map-card`) listing businesses sorted by real distance/status. Clicking
+  a row or marker shows that business's products inside the card
+  (`home-map-detail`, `home-map-products`; product rows open the shared product
+  window), with zoom/recenter/fit controls (`home-map-fit`), saved-location pin
+  and attribution. The card header's `home-map-card-toggle` minimizes it to a
+  compact `Negocios · N` pill (`home_map_card_open`) and reopens it preserving
+  list/detail state. The classic catalog feed stays available through the
+  Mapa/Catálogo toggle (`home-view-toggle`, `home-view-map`,
+  `home-view-catalog`); the disk catalog cache version was bumped to 3 so old
+  placeholder coordinates are discarded.
+- **Launch auto-entry and two-stage location gate** - every launch opens the
+  branded landing; restored signed-in sessions auto-enter after
+  `LANDING_AUTO_ENTER_SECS = 1.15`. Accounts without a saved location get the
+  clean location gate: centered address input first, then a full-window
+  interactive map with a floating liquid-glass address box
+  (`rune_fx::liquid_glass_surface`, `BackdropBlur`, `src/fx/liquid_glass.wgsl`;
+  still under Reduce Motion), resolved-address confirm row, map-click autosave,
+  and saved locations skip the gate.
+- **Gris theme, Gris accent and dropdown theming** - added the neutral
+  white/black/gray **Gris** theme (`ThemeStyle::Gray`, `theme-gray`, `onb-gray`;
+  `neutral_tokens` with no warm tint) and **Gris** accent (`AccentStyle::Gray`,
+  key `gris`; dark `#DCDCDC` with `#111111` ink, light `#171717` with white
+  ink), aliases `gris`/`gray`/`neutral`/`blanco`/`negro` in
+  palette/env/persistence, and full WCAG validation for seven themes × eight
+  accents. Ajustes → Preferencias replaces the inline theme cards/accent pills
+  with compact dropdown buttons (`settings-theme-dropdown`,
+  `settings-accent-dropdown`) and window-root anchored menus
+  (`theme-dropdown-menu`, `accent-dropdown-menu`) with stable `theme-*` /
+  `accent-*` keys, outside-click dismissal (`settings-dropdown-dismiss`) and
+  seven theme radios in onboarding.
+- **Custom accent colors** - `theme::AccentStyle` adds eight curated accents:
+  Terracota (default), Cobre, Cayena, Azafrán, Oliva, Vino, Cobalto and Gris,
+  each with dark/light accent, hover/press, accent_text, accent_soft/wash
+  (16%/9% dark, 12%/8% light), accent_border, accent_indicator, on_accent and
+  focus tokens validated across all themes and appearances by
+  `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`.
+  `State.accent`/`set_accent` update buttons, indicators, cart count, badges,
+  focus and theme preview instantly; preferences persist `accent=<key>` and the
+  command palette offers `Usar acento <label>` actions. "Restablecer tema" and
+  Preferences reset restore Terracota.
+- **60 fps ambient + 120 Hz interaction pacing and reachable horizontal rails** -
+  ambient animation is capped at 60 fps (`AMBIENT_FPS = 60.0`), unfocused
+  windows at 15 Hz (`UNFOCUSED_FPS = 15.0`), and Rune steering lifts
+  pointer/wheel/key interaction to display refresh; the developer HUD reports
+  live drawn fps. Every horizontal rail translates wheel/trackpad gestures,
+  supports mouse drag and exposes header prev/next buttons (`ui::rail_nav`).
+- **Performance pass for 60–120 Hz interaction** - `BackdropBlur` is reserved
+  for modal scrims (sigma 10), the theme-preview glass chip/lab crystal tile and
+  the location-gate address box; repeated cards, hearts, badges, titlebar
+  controls, search fields, popovers, notifications, toasts, settings cards and
+  HUD use fast surfaces, and product quick-add drops its per-card shader pass.
+
+### Changed
+
+- **Warm matte editorial food-marketplace redesign** - replaced the metallic
+  styling with seven matte palettes: **Carbón** (default `Mono`; warm charcoal
+  `#121110`, surface `#1B1918`, hover/active `#262321`, cream ink `#F5F2EB`;
+  light paper `#F7F5F0`/`#FFFFFF`), **Crema** (`Color`), **Matcha**
+  (`Emerald`), **Terracota** (`Sunset`), **Café** (`Violet`), **Cobalto**
+  (`Cobalt`, deep matte cobalt blue) and **Gris** (`Gray`, neutral
+  white/black/gray with no warm tint); keys
+  `theme-mono|color|emerald|sunset|violet|cobalt|gray`, `ThemeStyle::ALL`
+  order and `next()` cycle Mono -> Color -> Emerald -> Sunset -> Violet ->
+  Cobalt -> Gray -> Mono. Only the reduced warm `aurora` and location-gate
+  `liquid_glass` shaders are active/prewarmed; `metal_frame`, `holo_text` and
+  `plastic` are passthroughs, liquid-metal orb/spec code is removed and the
+  flat BEACON SVG is the brand mark. Opaque matte surfaces with 1 px hairlines,
+  soft warm-black `theme::shadow(t)`, radii cards 18 / popovers 20 / panels 22
+  / dialogs 26 / controls 12, transparent sidebar over the canvas/aurora with
+  `control_strong` active pill + 3 px `accent_indicator` rail, differentiated
+  `panel_shell` workspace surface, 212×238 product cards with inset 6 px
+  radius-10 photos, flat titlebar capsules/keycaps, shared `chip_row` selection
+  chips, 32 px bottom padding on product/cart/fulfillment/payment/review/done/
+  orders/tracking/settings scrollers and Explore single opaque view mounting.
+- **Flat chrome and warm matte polish** - removed accent-coloured glow shadows
+  from primary buttons, cart badge, toggles, selected chips and theme swatches;
+  titlebar Comandos/Avisos/Carrito capsules use flat opaque `control` fill +
+  `panel_border` hairline (no shadow) with a flat Ctrl K keycap; command palette
+  top line is a flat 1 px hairline; onboarding band has no radial glow or conic
+  sheen; landing wordmark has no text shadow and landing glow loops honor
+  Reduce Motion; theme preview `BackdropBlur` is gated by
+  `experimental_glass`; developer active-layer label for `experimental_wow` is
+  "Contraste". Offer cards are 108 px and pick cards 104 px with opaque
+  `panel`; storefront banner uses a warm-black scrim. Settings
+  cards/swatches/preview/pills are flat hairlines with no drop shadow, use the
+  full available width (no 820 px cap) with compact spacing.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
@@ -19,7 +115,7 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   alpha-composited soft tint; a full contrast test matrix (text, captions,
   accent_text, statuses, on_accent, focus and 3:1 interactive boundaries).
   Theme pickers are radio groups with full radiogroup semantics; onboarding
-  shows all six themes at once with dark/light colourway dots; the command
+  shows all five themes at once with dark/light colourway dots; the command
   palette offers direct named theme and Sistema/Claro/Oscuro appearance
   actions; Ajustes shows larger dark/light mini-window swatches, configurable
   taglines and a live `theme-preview` sample card. Focus/label/selection drift
@@ -50,7 +146,7 @@ restriction in `NOTICE.md`. It is not OSI-approved.
 - **Ecosystem detail pass** - shared `ui.rs`/`marketplace_ui.rs`/`merchant_ui.rs`
   primitives carry icon caps, selected dots, circled chevrons, count chips,
   layered medallion empty states, hover accent rails, glass favourite buttons,
-  quick-add, photo gloss/scrims, hairline meta dividers, metric value
+  plastic quick-add, photo gloss/scrims, haircut meta dividers, metric value
   rails, glossy switches and glass modal shells; titlebar controls, search
   fields, notifications, command palette, toasts, onboarding feature tiles,
   auth rail fact card, shop dialogs/buttons, settings nav/cards and update
@@ -63,139 +159,9 @@ restriction in `NOTICE.md`. It is not OSI-approved.
   theme/layer values and a live token colour strip). Experimental flags and
   `developer_hud` persist in the user config; debug-only `LUMON_DEV_*` visual
   overrides are ignored in release builds.
-- **60 fps ambient + 120 Hz interaction pacing and reachable horizontal rails** -
-  ambient animation is capped at 60 fps (`AMBIENT_FPS = 60.0`) with unfocused
-  windows at 15 Hz (`UNFOCUSED_FPS = 15.0`); Rune's steered pacing lifts the cap
-  for pointer, wheel, key and touch input so scrolling, navigation and direct
-  interaction follow the display refresh rate (120 Hz on 120 Hz panels, 60 Hz
-  on 60 Hz panels). The
-  developer HUD shows the measured live drawn-frame rate (`diagnostics::live_fps`,
-  honest `— fps` while idle/headless) and Ajustes → Desarrollador lists the
-  active `Ritmo de cuadros`. Every horizontal strip (categories, businesses,
-  offers, picks, recent, reorder, storefront categories and active filters) now
-  translates wheel/trackpad gestures to horizontal scroll, supports mouse drag
-  and has accessible header prev/next buttons (`ui::rail_nav`).
-- **Performance pass for 60–120 Hz interaction** - `BackdropBlur` is reserved for modal scrims
-  (sigma 10), the theme-preview glass chip and the lab crystal tile; repeated
-  cards, favourite hearts, badges, hero controls, titlebar buttons, search
-  fields, popovers, notifications, toasts, settings cards and the developer HUD
-  use fast translucent surfaces. Product quick-add drops its per-card shader
-  pass; large/primary metal rims and `holo_text` lettering are static satin
-  passes (no per-frame clock), leaving animation to aurora fields, orbs,
-  glints/orbit loops and status pulses.
 
 ### Changed
 
-- **Warm matte editorial food-marketplace redesign** - replaced the cool
-  metallic styling with six matte palettes: **Carbón**
-  (default, `Mono`; warm charcoal `#121110` / `#1B1918`, hover/active `#262321`,
-  cream ink `#F5F2EB`, light paper `#F7F5F0`/`#FFFFFF`), **Crema** (`Color`),
-  **Matcha** (`Emerald`), **Terracota** (`Sunset`), **Café** (`Violet`) and
-  **Cobalto** (`Cobalt`, deep matte cobalt blue ink surfaces added alongside the
-  five warm themes), with option keys
-  (`theme-mono|color|emerald|sunset|violet|cobalt`), `ThemeStyle::ALL` order and
-  `next()` cycle running Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt
-  -> Mono, and aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`,
-  `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar` in palette/env/persistence
-  (legacy `ultramar` now resolves to Cobalto). All themes default to the
-  Terracota accent/action (dark `#CC4A12`/hover `#C7440D`/press `#B83B09`;
-  light `#C2410C`/`#A8360A`/`#8F2D07`; white `on_accent`; seven accents are
-  user-selectable — see Custom accent colors below), 10% alpha semantic soft
-  tints, warm status colours and secondary text `#B8AFA4` dark / `#645B53`
-  light; the WCAG contrast matrix thresholds are unchanged and pass. Metallic/
-  gamer effects are gone from visible UI: `metal_frame`, `holo_text` and
-  `plastic` are passthroughs, `liquid_metal` orb/spec code is removed,
-  `brand_orb` is a flat theme-tinted BEACON SVG icon only, and two shaders are
-  active/prewarmed (`rune_fx::shader_specs()` returns two specs): the reduced
-  warm `aurora` and `liquid_glass` (only the location-gate floating address
-  box); legacy
-  `src/fx/{liquid_metal,metal_ring,holo_text,plastic}.wgsl` files remain unused
-  and are not compiled in. Surfaces are opaque matte with 1 px hairlines and
-  soft warm-black `theme::shadow(t)` (dark alpha 0.44 / light 0.12); radii are
-  cards 18, popovers 20, panels 22, dialogs 26, controls 12. Sidebar keeps its fixed
-  composition and stays transparent over the canvas/root aurora (same tone as
-  the surrounding shell, no fill or right divider), with `control_strong` active
-  pill + 3 px accent rail, flat SVG Beacon, neutral avatar and accent active
-  badge; workspace `panel_shell` uses the subtly differentiated opaque
-  `workspace` surface (`canvas.mix(panel, 0.55)`) + 1 px hairline + ambient
-  shadow; cards/controls remain opaque `panel`;
-  product/business cards are opaque `panel` with 6 px inset radius-10 photos,
-  32 px glass heart (accent fill when saved) and quick-add/options circle on
-  the photo, price + `accent_text` options/chevron meta below; cards are
-  212×238 with 132 px photos and shared `PRODUCT_CARD_H` for virtual layouts.
-  The Home hero is 192 px wide (144 compact) with a 50/50 copy/photo split,
-  reduced warm aurora under a veil, amber dot + "SELECCIÓN DEL BARRIO",
-  DISPLAY 38/40, default-Terracota accent "Ver producto →" CTA, warm
-  "Explorar" secondary, translucent `canvas` 62% price pill and glass-style
-  circular controls; search
-  is a 48 px flat matte panel with `/` keycap and sliders filter button
-  (Enter submits; filter opens Explorar filters). Quick chips use solid warm
-  cream/charcoal via `marketplace_ui::chip_row` with canvas ink while other
-  selected controls keep `accent_soft`; no coloured glow/halo on buttons/panels;
-  `BackdropBlur` is limited to modal scrims (sigma 10), the theme-preview/lab
-  glass tile and the location-gate floating address box. Home, Explore results,
-  Storefront, Favorites, Settings and
-  merchant scrollers gain 32 px bottom padding and Explore mounts one opaque
-  view per navigation. Ajustes → Experimental keeps the persisted
-  `experimental_*` / `settings-exp-*` keys with new labels "Cristal cálido"
-  (`settings-exp-metal-row`, "Superficies mate y marca plana con luz cálida,
-  sin reflejos metálicos"), "Contraste editorial" (`settings-exp-wow-row`, "Más
-  profundidad y movimiento en auroras y acentos Rune") and lab tiles "Cálido"/
-  "Marca plana" and "Wow"/"Sombra cálida"; Desarrollador shows layers "Cálido",
-  theme row, `Ritmo de cuadros` `60 fps · 120 Hz · 15 Hz` and live fps, HUD
-  persisted off by default. This bullet supersedes the metallic Rune Craft and
-  Monocromo details in the Added section above for the shipped 0.4.0 build.
-- **Launch auto-entry and two-stage location gate** - every launch (including a
-  restored signed-in session) opens the branded landing; signed-in sessions
-  auto-enter after `LANDING_AUTO_ENTER_SECS = 1.15` (`landing::step_auto_entry`).
-  Accounts without a saved location get a clean full-window gate: first only
-  the centered address input on the plain canvas; Enter/Buscar transitions
-  (opacity + subtle scale) to a full-window interactive map with a floating
-  glossy liquid-glass address box (`rune_fx::liquid_glass_surface`,
-  `BackdropBlur`, theme-tinted ripples/sheen/rim, still under Reduce Motion).
-  Resolved searches center/pin the map and show a confirm row (Enter in the
-  focused box or "Usar" applies; `LocationDraft::resolved_label` invalidates on
-  edit); map clicks pick and autosave; saved locations skip the gate.
-- **Custom accent colors** - `theme::AccentStyle` adds seven curated accents:
-  Terracota (default), Cobre, Cayena, Azafrán, Oliva, Vino and Cobalto (cobalt
-  blue; `#3B6EEA` dark / `#2557C7` light, white ink). Each supplies
-  dark/light accent, hover/press, accent_text, accent_soft/wash (16%/9% dark,
-  12%/8% light), accent_border, accent_indicator, on_accent and focus tokens,
-  all validated by
-  `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`
-  across every theme × appearance. `theme::tokens(dark, style)` stays the
-  default Terracota palette; `theme::tokens_with_accent(dark, style, accent)`
-  is used by `view::view`; `theme::accent_swatch(dark, accent)` feeds pickers.
-  `State.accent` (default Terracota) and `State::set_accent` update buttons,
-  indicators, cart count, badges, focus and theme preview instantly; prefs
-  persist `accent=<key>` (`AccentStyle::key()`/`from_key()` with aliases);
-  command palette offers `Usar acento <label>` actions with keywords. Ajustes →
-  Preferencias adds a "Color de acento" row inside the Estilo block
-  (`accent-style-row`, radiogroup `accent-pills`, keys `accent-terracota`,
-  `accent-cobre`, `accent-cayena`, `accent-azafran`, `accent-oliva`,
-  `accent-vino`, `accent-cobalto`) with theme/appearance-adaptive swatches; six
-  themes render one row at >= 1120 px or 3 x 2 below; seven accents render one
-  row at >= 1240 px or a 4-column grid (4 + 3 with trailing spacer) below; "Restablecer tema" and
-  the Preferences reset restore Terracota. Covered by
-  `settings_accent_picker_switches_persists_and_resets`,
-  `palette_sets_named_accent`, accent round-trip and contrast tests.
-- **Flat chrome and warm matte polish** - removed accent-coloured glow shadows
-  from primary buttons, cart badge, toggles, selected chips and theme swatches;
-  titlebar Comandos/Avisos/Carrito capsules are flat opaque `control` fill +
-  `panel_border` hairline (no shadow) with a flat Ctrl K keycap; command palette
-  top line is a flat 1 px hairline (no accent glow); onboarding band has no
-  radial glow or conic sheen; landing wordmark has no text shadow and landing
-  glow loops honor Reduce Motion; theme preview `BackdropBlur` is gated by
-  `experimental_glass`; the developer active-layer label for `experimental_wow`
-  is "Contraste" (view + settings). Offer cards are 108 px and pick cards
-  104 px with opaque `panel`; storefront banner uses a warm-black scrim; product,
-  cart, fulfillment, payment, review, done, orders and tracking scrollers gain
-  32 px bottom padding. Local dead storefront card constants removed. Landing
-  pointer motion uses only safe `Live` layers (aurora pointer uniform, per-icon
-  far/mid offsets, one composed coconut world pan/tilt) to eliminate GPU tile
-  cuts. Settings cards/swatches/preview/pills are flat hairlines with no drop
-  shadow, use the full available width (no 820 px cap), compact vertical spacing
-  and responsive grids so borders stay crisp in the scroll viewport.
 - **Faster startup and in-window shell updates** - the persistent shell now
   spawns the runtime before creating its window/Rune renderer and the runtime
   answers the handshake before initializing Rune/wgpu, so both bootstrap in

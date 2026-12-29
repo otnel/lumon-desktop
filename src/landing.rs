@@ -540,7 +540,7 @@ pub fn overlay(
     let glass = glass && s.experimental_glass;
     let boost = if s.experimental_wow { 1.30 } else { 1.0 };
     let glow_hue = rune_fx::aurora_hue(t, style);
-    let warm_hue = if style == ThemeStyle::Mono {
+    let warm_hue = if matches!(style, ThemeStyle::Mono | ThemeStyle::Gray) {
         t.text_secondary
     } else {
         t.accent_text
@@ -755,7 +755,7 @@ pub fn overlay(
                 .lh(30.0)
                 .tracking(-0.15),
         )
-        .color(if dark && style == ThemeStyle::Mono {
+        .color(if dark && matches!(style, ThemeStyle::Mono | ThemeStyle::Gray) {
             t.text
         } else {
             t.text_secondary
@@ -825,7 +825,7 @@ pub fn overlay(
     ))
     .key("landing-version")
     .font(TextStyle::new(13.0, 500.0).lh(18.0).tracking(0.05))
-    .color(if dark && style == ThemeStyle::Mono {
+    .color(if dark && matches!(style, ThemeStyle::Mono | ThemeStyle::Gray) {
         t.text
     } else {
         t.text_secondary

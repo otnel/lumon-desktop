@@ -67,6 +67,21 @@ pub struct State {
     pub business_filter: Option<usize>,
     /// User-entered location (label + coordinates). No hardcoded zones.
     pub user_location: Option<location::UserLocation>,
+    /// Cliente Inicio view: false = full-bleed business map (default),
+    /// true = catalog discovery (the classic Home feed).
+    pub home_catalog: bool,
+    /// Session-only Cliente map-home camera; `None` follows the saved location.
+    pub home_map_center: Option<(f32, f32)>,
+    pub home_map_zoom: u8,
+    pub home_map_drag_start: Option<(f32, f32)>,
+    /// Business whose products are shown inside the map-home card.
+    pub home_map_business: Option<usize>,
+    /// Whether the floating map-home card is expanded; false leaves a compact
+    /// reopen pill so the full map stays visible.
+    pub home_map_card_open: bool,
+    /// Session-only Ajustes dropdown menus for theme and accent color.
+    pub theme_menu_open: bool,
+    pub accent_menu_open: bool,
     /// Draft fields for the user location modal.
     pub location_draft: location::LocationDraft,
     pub location_modal: bool,
@@ -223,6 +238,14 @@ impl Default for State {
             category: 0,
             business_filter: None,
             user_location: None,
+            home_catalog: false,
+            home_map_center: None,
+            home_map_zoom: crate::map_home::DEFAULT_ZOOM,
+            home_map_drag_start: None,
+            home_map_business: None,
+            home_map_card_open: true,
+            theme_menu_open: false,
+            accent_menu_open: false,
             location_draft: location::LocationDraft::default(),
             location_modal: false,
             disclosure: Default::default(),
@@ -477,6 +500,10 @@ impl State {
     pub fn go_to(&mut self, section: usize) {
         self.selected = section;
         self.business_view = None;
+        self.home_map_business = None;
+        self.home_map_drag_start = None;
+        self.theme_menu_open = false;
+        self.accent_menu_open = false;
     }
 
     /// Switches the active left-panel tab.
@@ -496,6 +523,14 @@ impl State {
         self.selected = 0;
         self.left_tab = 0;
         self.business_view = None;
+        self.home_catalog = false;
+        self.home_map_center = None;
+        self.home_map_zoom = crate::map_home::DEFAULT_ZOOM;
+        self.home_map_drag_start = None;
+        self.home_map_business = None;
+        self.home_map_card_open = true;
+        self.theme_menu_open = false;
+        self.accent_menu_open = false;
         self.chat_collapsed = false;
         self.agency.role_view = agency_ops::FleetRole::Owner;
         agency_ops::close_all_modals(self);

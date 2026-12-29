@@ -961,6 +961,7 @@ fn top_row(s: &State, t: &Tokens) -> El {
         .gap(10.0)
         .center_y()
         .child(search)
+        .child(crate::map_home::catalog_map_button(t))
         .child(location_pill)
 }
 

@@ -482,6 +482,14 @@ fn apply_session(state: &mut State, session: Session) {
     state.selected = 0;
     state.left_tab = 0;
     state.business_view = None;
+    state.home_catalog = false;
+    state.home_map_center = None;
+    state.home_map_zoom = crate::map_home::DEFAULT_ZOOM;
+    state.home_map_drag_start = None;
+    state.home_map_business = None;
+    state.home_map_card_open = true;
+    state.theme_menu_open = false;
+    state.accent_menu_open = false;
     state.chat_collapsed = false;
 }
 
@@ -832,6 +840,14 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     state.selected = 0;
     state.left_tab = 0;
     state.business_view = None;
+    state.home_catalog = false;
+    state.home_map_center = None;
+    state.home_map_zoom = crate::map_home::DEFAULT_ZOOM;
+    state.home_map_drag_start = None;
+    state.home_map_business = None;
+    state.home_map_card_open = true;
+    state.theme_menu_open = false;
+    state.accent_menu_open = false;
     state.chat_collapsed = false;
     state.product_view = None;
     state.flow = None;

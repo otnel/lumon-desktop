@@ -16,14 +16,14 @@ Lumon Desktop is a native **Rust** desktop app built with
 [Rune](https://github.com/anomalyco/rune) (GPU-rendered Rust UI framework,
 no webview, no JavaScript). It implements the LUMON neighborhood marketplace
 for three separate profiles — Cliente (Inicio, Explorar, Pedidos, Favoritos,
-Ajustes), Courier admin and Negocio — with six warm matte gastronomic themes
-(Carbón default, Crema, Matcha, Terracota, Café, Cobalto), seven curated accent colors
+Ajustes), Courier admin and Negocio — with seven matte themes
+(Carbón default, Crema, Matcha, Terracota, Café, Cobalto, Gris), eight curated accent colors
 (Terracota default), the Quiet Interface design system, a API catalog + disk
 cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
-Current version is 0.4.0; official releases are published on GitHub Releases.
+Current version is 0.5.0; official releases are published on GitHub Releases.
 
 ## Module map (fast reference)
 
@@ -32,10 +32,11 @@ Current version is 0.4.0; official releases are published on GitHub Releases.
 - `src/view.rs` — titlebar, collapsible sidebar (nav, profile, dynamic version
   footer), floating panels, modal mounting, auth/update overlays, toasts.
 - `src/theme.rs` - `ThemeStyle` (Carbón default `Mono`, Crema `Color`, Matcha
-  `Emerald`, Terracota `Sunset`, Café `Violet`, Cobalto `Cobalt`; keys
-  `mono|color|emerald|sunset|violet|cobalt`; aliases `carbon`, `crema`, `matcha`,
-  `oliva`, `terracota`, `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar`),
-  `AccentStyle` (seven curated accents; Terracota default; keys/aliases),
+  `Emerald`, Terracota `Sunset`, Café `Violet`, Cobalto `Cobalt`, Gris `Gray`;
+  keys `mono|color|emerald|sunset|violet|cobalt|gray`; aliases `carbon`, `crema`,
+  `matcha`, `oliva`, `terracota`, `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar`,
+  `gris`/`gray`/`neutral`/`blanco`/`negro`), `AccentStyle` (eight curated
+  accents; Terracota default; keys/aliases incl. `gris`),
   `Appearance`, `tokens(dark, style)` (default Terracota) and
   `tokens_with_accent(dark, style, accent)` (used by `view::view`),
   `accent_swatch(dark, accent)`, OKLCH-anchored warm matte tokens,
@@ -63,9 +64,13 @@ Current version is 0.4.0; official releases are published on GitHub Releases.
   `PRODUCT_CARD_H=238`, `PRODUCT_PHOTO_H=132`), `chip_row` solid warm chips,
   `catalog_search` (48 px flat matte search with `/` keycap and filter button)
   and cover photo.
-- `src/home.rs`, `src/explore.rs`, `src/storefront.rs`, `src/deals.rs`,
-  `src/index.rs` — Cliente discovery: bounded home, search, filters,
-  storefront, picks/reorder/recent and the shared catalog index.
+- `src/map_home.rs`, `src/home.rs`, `src/explore.rs`, `src/storefront.rs`,
+  `src/deals.rs`, `src/index.rs` — Cliente discovery: the default full-bleed
+  business map home (`home-map`: saved-location centered tile map, business
+  markers, minimal floating card listing businesses and showing a business's
+  products inside the card), the classic catalog feed (`home_catalog` via the
+  Mapa/Catálogo toggle), search, filters, storefront, picks/reorder/recent and
+  the shared catalog index.
 - `src/shop.rs`, `src/tracking.rs` — product window, cart, checkout (fees
   ₡1.500 + ₡150, SINPE/cash, card disabled), orders panel, tracking modal.
 - `src/location.rs`, `src/map_tiles.rs`, `src/map_cache.rs` — user-entered
@@ -97,7 +102,7 @@ See `CLAUDE.md` for the detailed module and `State` map.
 
 Read before changing code or UI:
 
-1. `DESIGN.md` — the design direction (Quiet Interface, six themes, tokens,
+1. `DESIGN.md` — the design direction (Quiet Interface, seven themes, tokens,
    layout, cards, maps, motion, effects).
 2. `.agents/skills/lumon-desktop-design/SKILL.md` — UI/UX rules.
 3. `.agents/skills/lumon-desktop-engineering/SKILL.md` — Rune/Rust workflow.
@@ -131,6 +136,33 @@ Read before changing code or UI:
   enter the app. A saved location skips the gate; sign-out resets both stages.
   The floating box's liquid-glass shader clocks only when animated and not
   Reduce Motion.
+- **Cliente Inicio = map home**: the default Cliente Inicio view is a
+  full-bleed live map (`src/map_home.rs`, key `home-map`, 22 px radius clipped
+  to the workspace panel) centered on the saved user location (`user_location`,
+  persisted as `location=<hex>|lat|lng`, so the user's entered area survives
+  reloads); panning/zooming is session-only. Coordinates come from the public
+  business card `lat`/`lng` (the real registered shop point; missing/invalid
+  coordinates are never replaced by a placeholder). Every located business is
+  plotted at its exact point as an accent-filled marker (`home-map-marker-{idx}`,
+  shared `business_marker_style`; no fan-out). A minimal opaque floating card (`home-map-card`, radius 20,
+  opaque `panel`, hairline, warm ambient shadow) lists located businesses sorted
+  by distance with real metadata; clicking a business row
+  (`home-map-business-{idx}`) or marker opens its products inside the card
+  (`home-map-detail`, `home-map-products`, `home-map-card-back`; product rows
+  open the shared product window). `home-map-fit` recenters on all businesses
+  when the saved area has no marker in view. `home-map-card-toggle` minimizes
+  the card to a compact `Negocios · N` pill (`home_map_card_open = false`) and
+  reopens it, preserving the list/detail view; the overlay carries the Mapa/
+  Catálogo segmented toggle (`home-view-toggle`, `home-view-map`,
+  `home-view-catalog`); the classic catalog feed (`src/home.rs`,
+  `home-scroll`) remains available via Catálogo and has a compact Mapa button
+  (`home-view-map`). Also present: attribution (`home-map-attribution`), shared
+  marker legend (`home-map-legend`), zoom controls (`home-map-zoom-in`/
+  `-out`), recenter (`home-map-locate`), and location pill
+  (`home-map-location`, opens the location modal). Applying a new location
+  recenters/follows the saved point and clears the card detail; role/session
+  switches and sign-out reset the session camera/detail. Card scroll containers
+  keep 32 px bottom padding.
 - **Real data only**: everything shown comes from the live LUMON API catalog
   (and its on-disk cache) plus merchant-created local businesses/products in
   the runtime catalog (`src/catalog.rs`), catalog indexes in `src/index.rs`,
@@ -223,7 +255,7 @@ Read before changing code or UI:
   fallback. Map markers are the documented accent-fill colour exception via one
   shared descriptor + legend (§5 of `DESIGN.md`). No map shimmer, no hero glow,
   no zone ring.
-- **Signed updates only**: current version 0.4.0. The
+- **Signed updates only**: current version 0.5.0. The
   updater (`src/updater/`) checks GitHub Releases `manifest.json` +
   `manifest.sig`, verifies the embedded Ed25519 public key, then checks each
   artifact's SHA-256 and exact size before staging under
@@ -287,53 +319,60 @@ Read before changing code or UI:
   and weight, not alpha. Use shared `src/ui.rs`, `src/marketplace_ui.rs` and
   `src/merchant_ui.rs` primitives instead of new one-off factories; map markers
   use one shared descriptor and legend.
-- **Six warm matte themes**: `Mono` = **Carbón** (default; warm charcoal
+- **Seven matte themes**: `Mono` = **Carbón** (default; warm charcoal
   `#121110`, surface `#1B1918`, hover/active `#262321`, cream ink `#F5F2EB`;
   light paper `#F7F5F0`/`#FFFFFF`), `Color` = **Crema**, `Emerald` =
   **Matcha**, `Sunset` = **Terracota**, `Violet` = **Café**, `Cobalt` = **Cobalto**
-  (deep cobalt blue ink surfaces). Option keys
-  (`theme-mono|color|emerald|sunset|violet|cobalt`), enum variants and the
+  (deep cobalt blue ink surfaces), `Gray` = **Gris** (neutral white/black/gray
+  surfaces and ink, no warm tint). Option keys
+  (`theme-mono|color|emerald|sunset|violet|cobalt|gray`), enum variants and the
   `next()` cycle run Mono -> Color -> Emerald -> Sunset -> Violet -> Cobalt ->
-  Mono; aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`, `cafe`,
-  `cobalt`/`cobalto`/`azul`/`ultramar` work in palette/env/persistence (legacy
-  `ultramar` now resolves to Cobalto, not Crema). All six
-  support Sistema / Claro / Oscuro appearance, are visible as radios in Ajustes
-  and onboarding (all shown at once), and the palette offers direct named
-  theme + appearance actions. Semantic soft status tokens use 10% alpha;
-  warning amber, success sage/olive, danger warm red, info warm blue;
-  secondary text `#B8AFA4` dark / `#645B53` light; WCAG thresholds and contrast
-  matrix unchanged.
-- **Accent customization**: `theme::AccentStyle` adds seven curated accents,
+  Gray -> Mono; aliases `carbon`, `crema`, `matcha`, `oliva`, `terracota`,
+  `cafe`, `cobalt`/`cobalto`/`azul`/`ultramar`, `gris`/`gray`/`neutral`/
+  `blanco`/`negro` work in palette/env/persistence (legacy `ultramar` now
+  resolves to Cobalto, not Crema). All seven
+  support Sistema / Claro / Oscuro appearance; onboarding shows all seven as
+  radios at once, Ajustes selects them from the Tema dropdown (see below), and
+  the palette offers direct named theme + appearance actions. Semantic soft
+  status tokens use 10% alpha; warning amber, success sage/olive, danger warm
+  red, info warm blue; secondary text `#B8AFA4` dark / `#645B53` light; WCAG
+  thresholds and contrast matrix unchanged.
+- **Accent customization**: `theme::AccentStyle` adds eight curated accents,
   all WCAG-validated by
   `theme::contrast_tests::every_accent_meets_contrast_across_themes_and_appearances`
-  across all 6 themes × dark/light: **Terracota** (default; key `terracota`;
+  across all 7 themes × dark/light: **Terracota** (default; key `terracota`;
   dark accent `#CC4A12` / light `#C2410C`; white ink), **Cobre** (`cobre`;
   dark `#B06131` / light `#A65324`; white ink), **Cayena** (`cayena`; dark
   `#CE443A` / light `#B3261E`; white ink), **Azafrán** (`azafran`; dark
   `#E0A12E` with dark ink `#241503` / light `#855600` with white ink),
   **Oliva** (`oliva`; dark `#7E9B4E` with dark ink `#12170A` / light `#4F6B2A`
   with white ink), **Vino** (`vino`; dark `#C0486C` / light `#8F2947`;
-  white ink) and **Cobalto** (`cobalto`; dark `#3B6EEA` / light `#2557C7`;
-  white ink; cobalt blue). Each supplies accent, hover, press, accent_text,
+  white ink), **Cobalto** (`cobalto`; dark `#3B6EEA` / light `#2557C7`;
+  white ink; cobalt blue) and **Gris** (`gris`; dark `#DCDCDC` with `#111111`
+  ink / light `#171717` with white ink; neutral black/white/gray). Each supplies accent, hover, press, accent_text,
   accent_soft/wash (16%/9% dark, 12%/8% light), accent_border,
   accent_indicator, on_accent and focus. `theme::tokens(dark, style)` remains
-  the default Terracota palette; `theme::tokens_with_accent(dark, style, accent)`
+  the default Terracota palette (Gray uses its neutral ink and Gray base
+  accent); `theme::tokens_with_accent(dark, style, accent)`
   is used by `view::view`; `theme::accent_swatch(dark, accent)` feeds pickers.
   `State.accent` defaults to Terracota and `State::set_accent` updates all
   buttons, indicators, cart count, badges, focus and the theme preview
   instantly. Persistence writes `accent=<key>` (`AccentStyle::key()`/
   `from_key()` with aliases such as `terracotta`, `copper`, `rojo`, `tomate`,
-  `azafrán`, `ambar`, `verde`, `matcha`, `borgona`, `cobalt`/`azul`/`ultramar`);
-  the command palette offers
-  `Usar acento <label>` actions with keywords. Ajustes → Preferencias adds a
-  "Color de acento" row inside the Estilo block (row `accent-style-row`,
-  radiogroup `accent-pills`, keys `accent-terracota`, `accent-cobre`,
-  `accent-cayena`, `accent-azafran`, `accent-oliva`, `accent-vino`,
-  `accent-cobalto`). Six themes use one row at >=1120 px or 3x2 below; seven
-  accents use one row at >=1240 px or a 4-column grid (4+3, trailing filler)
-  below; theme swatches drop the check disc in the compact 6-up row with wider
-  monospace fonts. Swatches adapt to theme/appearance, and "Restablecer tema"
-  plus the Preferences reset restore Terracota (along with Carbón/Sistema).
+  `azafrán`, `ambar`, `verde`, `matcha`, `borgona`, `cobalt`/`azul`/`ultramar`,
+  `gris`/`gray`/`neutral`/`blanco`/`negro`); the command palette offers
+  `Usar acento <label>` actions with keywords. Ajustes → Preferencias uses
+  compact dropdown buttons inside the Estilo block instead of inline grids:
+  `settings-theme-dropdown` (mini dark/light swatch + current theme) and
+  `settings-accent-dropdown` (swatch dot + current accent), each opening a
+  window-root anchored menu (`theme-dropdown-menu` / `accent-dropdown-menu`)
+  with option keys `theme-mono`, `theme-color`, `theme-emerald`, `theme-sunset`,
+  `theme-violet`, `theme-cobalt`, `theme-gray` and `accent-terracota`,
+  `accent-cobre`, `accent-cayena`, `accent-azafran`, `accent-oliva`,
+  `accent-vino`, `accent-cobalto`, `accent-gris`; a transparent
+  `settings-dropdown-dismiss` layer closes the menu on outside click. The
+  dropdowns adapt to theme/appearance, and "Restablecer tema" plus the
+  Preferences reset restore Terracota (along with Carbón/Sistema).
 - **Marketplace surfaces**: Home hero (`src/home.rs`) is wide 192 px / compact
   144 px with the 50/50 copy-left/photo-right split preserved, no contours/
   glints/divider/metal rim, reduced warm aurora under a veil, amber dot +
@@ -429,8 +468,10 @@ Read before changing code or UI:
 - **Scroll and view state**: Home (`home-scroll`), Explore results, Storefront,
   Favorites, Settings, merchant pages, product window, cart/fulfillment/
   payment/review/done checkout steps, orders and tracking scrollers keep 32 px
-  bottom padding so bottom rows/prices are never cut off. Explore mounts one
-  opaque panel view per navigation (no ghosting of the previous view).
+  bottom padding so bottom rows/prices are never cut off. The map-home card
+  scrollers (`home-map-businesses`, `home-map-products`) keep 32 px bottom
+  padding too. Explore mounts one opaque panel view per navigation (no ghosting
+  of the previous view).
 - **Frame pacing**: `AMBIENT_FPS = 60.0` and `UNFOCUSED_FPS = 15.0` in
   `src/main.rs`; Rune steered pacing keeps scroll/navigation/pointer/key input
   at display rate (120 Hz on 120 Hz panels, 60 Hz on 60 Hz panels). Only the

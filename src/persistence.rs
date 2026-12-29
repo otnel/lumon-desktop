@@ -187,6 +187,7 @@ pub fn encode(s: &State) -> String {
         ThemeStyle::Sunset => "sunset",
         ThemeStyle::Violet => "violet",
         ThemeStyle::Cobalt => "cobalt",
+        ThemeStyle::Gray => "gray",
     };
     let appearance = match s.appearance {
         Appearance::System => "system",
@@ -457,6 +458,8 @@ pub(crate) fn apply_text(state: &mut State, text: &str) {
                 "emerald" | "esmeralda" | "verde" | "matcha" | "oliva" => state.theme_style = ThemeStyle::Emerald,
                 "sunset" | "atardecer" | "coral" | "terracota" => state.theme_style = ThemeStyle::Sunset,
                 "violet" | "violeta" | "purple" | "cafe" | "café" => state.theme_style = ThemeStyle::Violet,
+                "gray" | "grey" | "gris" | "neutral" | "neutro" | "blanco" | "negro"
+                | "blanco-y-negro" | "byn" => state.theme_style = ThemeStyle::Gray,
                 _ => {}
             },
             "appearance" => match lower.as_str() {

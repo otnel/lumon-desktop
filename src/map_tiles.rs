@@ -202,6 +202,21 @@ impl TileView {
         )
     }
 
+    /// Shift the viewport centre by a screen-pixel fraction of the rendered
+    /// map (used by interactive map-home dragging).
+    pub fn panned_center(
+        &self,
+        lat: f32,
+        lng: f32,
+        dx_frac: f32,
+        dy_frac: f32,
+    ) -> (f32, f32) {
+        let (cx, cy) = crate::location::focus_px(lat, lng, self.tile_z);
+        let wx = cx - dx_frac as f64 * self.world_w;
+        let wy = cy - dy_frac as f64 * self.world_h;
+        crate::location::lat_lng_from_px(wx, wy, self.tile_z)
+    }
+
     /// Inclusive tile range covering the viewport, clamped to world bounds.
     pub fn tile_bounds(&self) -> (i32, i32, i32, i32) {
         let max = 1i32 << self.tile_z;
