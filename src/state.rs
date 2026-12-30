@@ -517,6 +517,7 @@ impl State {
             return;
         }
         merchant::clear_workspace(self);
+        self.roster_query = TextEdit::default();
         self.disclosure = Default::default();
         explore::clear_browsing_session(self);
         self.role = role;

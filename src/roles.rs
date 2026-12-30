@@ -1,9 +1,8 @@
 //! Role-specific home panels — Negocio (merchant) and Courier admin.
 //!
-//! Both profiles are read-only operations consoles over the bundled catalog
-//! snapshot and the session-local orders placed from the Cliente profile. No
-//! invented stats: counts come from `catalog.rs` and `State::orders`, and
-//! empty states are shown honestly when there is nothing yet.
+//! Merchant views combine the account-owned local catalog with API orders and
+//! session orders. Courier admin views use Fleet Node data when connected.
+//! Empty and unavailable states stay explicit.
 
 use rune::{Align, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
@@ -11,11 +10,11 @@ use crate::State;
 use crate::catalog::{self, Business, Product};
 use crate::home::format_price;
 use crate::icons::{
-    ACTIVITY_ICON, BANKNOTE_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOCATE_ICON,
+    BANKNOTE_ICON, CHEVRON_RIGHT_ICON, CLOCK_ICON, CUSTOMERS_ICON, LOCATE_ICON,
     MAP_PIN_ICON, ORDERS_ICON, PRODUCTS_ICON, STAR_ICON, TAG_ICON, TRUCK_ICON,
 };
 use crate::location;
-use crate::merchant::{self, MerchantProduct};
+use crate::merchant::{self, MerchantProduct, ProductFilter};
 use crate::merchant_ui::{self, Metric, Tone};
 use crate::shop::{Fulfillment, PlacedOrder};
 use crate::theme::{self, Tokens};
@@ -48,7 +47,7 @@ fn format_rating(value: f32) -> String {
 
 fn business_orders(s: &State) -> Vec<&PlacedOrder> {
     s.orders.iter()
-        .filter(|order| order.items.iter().any(|item| merchant::owns_product(s, item.product_idx)))
+        .filter(|order| order.items.iter().any(|item| item.resolved_index().is_some_and(|idx| merchant::owns_product(s, idx))))
         .collect()
 }
 
@@ -265,85 +264,31 @@ fn meta_pill(glyph: &'static Icon, label: &str, fg: rune::Color, t: &Tokens) -> 
 // Negocio (merchant) panel
 // ---------------------------------------------------------------------------
 
-/// Negocio (merchant) home: business picker, banner, KPIs, catalog and orders.
-fn negocio_shortcuts(s: &State, t: &Tokens) -> El {
-    let shortcuts = [
-        (1usize, "Pedidos", &ORDERS_ICON),
-        (2, "Productos", &PRODUCTS_ICON),
-        (3, "Promociones", &TAG_ICON),
-        (5, "Horario", &CLOCK_ICON),
-        (6, "Ubicaciones", &MAP_PIN_ICON),
-        (7, "Equipo", &CUSTOMERS_ICON),
-        (8, "Analíticas", &ACTIVITY_ICON),
-    ];
-    let mut deck = col().key("negocio-shortcuts").w_full().gap(10.0);
-    for row_slice in [&shortcuts[..4], &shortcuts[4..]] {
-        let mut row_el = row().w_full().gap(10.0);
-        for (idx, label, glyph) in row_slice.iter().copied() {
-            let active = s.selected == idx;
-            row_el = row_el.child(interactive(
-                row()
-                    .key(format!("negocio-shortcut-{idx}"))
-                    .role("button")
-                    .label(label)
-                    .focusable(true)
-                    .press_on_return()
-                    .focus_ring(2.0, 2.0, t.focus)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h(58.0)
-                    .padding(12.0)
-                    .gap(9.0)
-                    .radius(14.0)
-                    .center_y()
-                    .fill(if active { t.accent_soft } else { t.control })
-                    .border(1.0, if active { t.accent_border } else { t.control_border })
-                    .border_layout()
-                    .hover(t.hover)
-                    .press(t.press)
-                    .on_press(move |state: &mut State| state.selected = idx)
-                    .child(icon(glyph, 17.0).color(if active {
-                        t.accent_text
-                    } else {
-                        t.text_secondary
-                    }))
-                    .child(
-                        text(label)
-                            .font(theme::CARD_TITLE)
-                            .color(t.text)
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            ));
-        }
-        deck = deck.child(row_el);
-    }
-    deck
-}
-
 /// Negocio -> Pedidos section.
-fn cloud_order_stage(status: &str) -> u8 {
+fn cloud_order_stage(status: &str) -> Option<u8> {
     match status {
-        "PENDING" => 0,
-        "ACCEPTED" | "PREPARING" => 1,
-        "READY" | "OUT_FOR_DELIVERY" => 2,
-        "COMPLETED" => 3,
-        _ => 0,
+        "PENDING" => Some(0),
+        "ACCEPTED" | "PREPARING" => Some(1),
+        "READY" | "OUT_FOR_DELIVERY" => Some(2),
+        "COMPLETED" => Some(3),
+        _ => None,
     }
 }
 
-fn cloud_order_status_label(status: &str) -> &'static str {
-    match status {
-        "PENDING" => "Pendiente",
+fn cloud_order_status_label(order: &crate::cloud::CloudOrderData) -> &'static str {
+    let pickup = order.fulfilment == "PICKUP";
+    match order.status.as_str() {
+        "PENDING" => "Nuevo",
         "ACCEPTED" => "Aceptado",
-        "PREPARING" => "Preparando",
-        "READY" => "Listo",
+        "PREPARING" => "En preparación",
+        "READY" if pickup => "Listo para retirar",
+        "READY" => "Listo para enviar",
         "OUT_FOR_DELIVERY" => "En camino",
+        "COMPLETED" if pickup => "Retirado",
         "COMPLETED" => "Entregado",
         "CANCELLED" => "Cancelado",
         "REJECTED" => "Rechazado",
-        _ => "Pendiente",
+        _ => "Sin confirmar",
     }
 }
 
@@ -351,142 +296,152 @@ fn cloud_order_tone(status: &str) -> Tone {
     match status {
         "COMPLETED" => Tone::Success,
         "CANCELLED" | "REJECTED" => Tone::Danger,
-        "PENDING" => Tone::Neutral,
-        _ => Tone::Accent,
+        "PENDING" => Tone::Warning,
+        "ACCEPTED" | "PREPARING" | "READY" | "OUT_FOR_DELIVERY" => Tone::Accent,
+        _ => Tone::Neutral,
     }
 }
 
-fn order_tabs(filter: usize, counts: [usize; 5], t: &Tokens) -> El {
-    let labels = ["Todos", "Nuevos", "Preparando", "Listos", "Entregados"];
-    let mut tabs = row()
-        .key("mbiz-order-tabs")
-        .w_full()
-        .flex_wrap()
-        .gap(8.0);
-    for (tab_idx, label) in labels.iter().enumerate() {
-        let active = filter == tab_idx;
-        tabs = tabs.child(interactive(
-            row()
-                .key(format!("mbiz-order-tab-{tab_idx}"))
-                .role("tab")
-                .label(*label)
-                .checked(active)
-                .focusable(true)
-                .press_on_return()
-                .focus_ring(2.0, 2.0, t.focus)
-                .h(38.0)
-                .px(14.0)
-                .gap(7.0)
-                .radius(14.0)
-                .center_y()
-                .fill(if active { t.accent_soft } else { t.control })
-                .border(1.0, if active { t.accent_border } else { t.control_border })
-                .border_layout()
-                .hover(t.hover)
-                .press(t.press)
-                .on_press(move |state: &mut State| state.merchant.order_filter = tab_idx)
-                .child(
-                    text(*label)
-                        .font(theme::CHIP_TITLE)
-                        .color(if active { t.accent_text } else { t.text }),
-                )
-                .child(
-                    text(counts[tab_idx].to_string())
-                        .font(theme::CHIP_SUB)
-                        .color(if active { t.accent_text } else { t.text_secondary }),
-                ),
-        ));
+fn select_orders(s: &mut State, filter: usize) {
+    s.merchant.order_filter = filter;
+    s.go_to(1);
+    if s.cloud.uses_cloud_orders() && !s.cloud.order_queues[filter].loaded {
+        crate::cloud::request_orders(s, filter, false);
     }
-    tabs
+}
+
+fn order_tabs(filter: usize, labels: &[&str], counts: Option<&[usize]>, t: &Tokens) -> El {
+    let choices = labels.iter().enumerate().map(|(i, label)| {
+        let label = counts.map_or_else(|| label.to_string(), |counts| format!("{label}  {}", counts[i]));
+        crate::ui::choice_pill(
+            format!("mbiz-order-tab-{i}"), label.clone(), label, filter == i, t,
+            move |s| select_orders(s, i),
+        )
+    }).collect();
+    crate::ui::choice_group("mbiz-order-tabs", "Filtrar pedidos por estado", true, choices)
+        .w_full().flex_wrap()
+}
+
+fn cloud_order_counts(s: &State) -> Option<[usize; crate::cloud::ORDER_FILTERS.len()]> {
+    if let Some(summary) = &s.cloud.order_counts {
+        return Some(summary.by_filter());
+    }
+    let all = &s.cloud.order_queues[0];
+    if all.cursor.is_some() || (!all.loaded && all.items.is_empty()) {
+        return None;
+    }
+    Some(crate::cloud::ORDER_FILTERS.map(|statuses| {
+        all.items.iter().filter(|o| statuses.is_empty() || statuses.contains(&o.status.as_str())).count()
+    }))
 }
 
 fn cloud_orders_panel(s: &State, t: &Tokens) -> El {
-    let filter = s.merchant.order_filter.min(4);
-    let all = &s.cloud.merchant_orders;
-    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
-    let businesses = catalog::businesses();
-    let business_name = businesses.get(idx).map_or("", |b| b.name.as_str());
-    let mut counts = [0usize; 5];
-    counts[0] = all.len();
-    for order in all {
-        let stage = cloud_order_stage(&order.status) as usize + 1;
-        if stage > 0 && stage < counts.len() {
-            counts[stage] += 1;
+    let filter = s.merchant.order_filter.min(crate::cloud::ORDER_FILTERS.len() - 1);
+    let online = s.cloud.enabled && s.cloud.token.is_some() && crate::cloud::owner_cloud_id(s).is_some();
+    let queue = &s.cloud.order_queues[if online { filter } else { 0 }];
+    let labels = ["Todos", "Nuevos", "En preparación", "Listos", "En camino", "Completados", "Cancelados o rechazados"];
+    let counts = cloud_order_counts(s);
+    let action = (online && !queue.loading).then(|| merchant_ui::button(
+        "mbiz-orders-refresh", "Actualizar", None, false, t,
+        move |s| { crate::cloud::request_orders(s, filter, false); },
+    ));
+    let mut content = merchant_ui::page_scroll("negocio-orders-scroll")
+        .on_scroll_tail_gap_if(260.0, move |state: &mut State, far| {
+            !far && state.merchant.order_filter == filter && !state.cloud.order_queues[filter].failed
+                && crate::cloud::request_orders(state, filter, true)
+        })
+        .child(merchant_ui::page_header(
+            "negocio-orders-header", "PEDIDOS", "Pedidos",
+            "Pedidos en línea · Solo consulta", action, t,
+        ))
+        .child(order_tabs(filter, &labels, counts.as_ref().map(|values| values.as_slice()), t));
+    let statuses = crate::cloud::ORDER_FILTERS[filter];
+    let mut list = col().key("mbiz-cloud-orders-list").w_full().gap(10.0);
+    let mut visible = 0;
+    for order in &queue.items {
+        if statuses.is_empty() || statuses.contains(&order.status.as_str()) {
+            list = list.child(cloud_order_card(order, t));
+            visible += 1;
         }
     }
-    let filtered: Vec<&crate::cloud::CloudOrderData> = all
-        .iter()
-        .filter(|order| filter == 0 || cloud_order_stage(&order.status) as usize + 1 == filter)
-        .collect();
-    let mut content = merchant_ui::page_scroll("negocio-orders-scroll").child(
-        merchant_ui::page_header(
-            "negocio-orders-header",
-            "PEDIDOS",
-            "Pedidos",
-            format!(
-                "{business_name} · {} {}",
-                all.len(),
-                if all.len() == 1 { "pedido" } else { "pedidos" }
-            ),
-            None,
-            t,
-        ),
-    );
-    content = content.child(
-        merchant_ui::surface("mbiz-order-tabs-card", t)
-            .padding(12.0)
-            .child(order_tabs(filter, counts, t)),
-    );
-    if filtered.is_empty() {
-        content = content.child(merchant_ui::empty_state(
-            "mbiz-orders-cloud-empty",
-            &ORDERS_ICON,
-            "Sin pedidos en esta etapa",
-            "Los pedidos en línea de tu negocio aparecerán aquí.",
-            None,
+    if visible > 0 {
+        content = content.child(list);
+    }
+    if queue.failed {
+        let more = queue.more;
+        content = content.child(merchant_ui::shortcut(
+            "mbiz-orders-retry", &crate::icons::ALERT_ICON,
+            if more { "No se pudieron cargar más pedidos" } else { "No se pudieron actualizar los pedidos" },
+            if visible > 0 { "Conservamos la lista anterior. Volver a intentar" } else { "Volver a intentar" },
+            Tone::Warning,
+            Some(|state| {
+                let filter = state.merchant.order_filter;
+                let more = state.cloud.order_queues[filter].more;
+                crate::cloud::request_orders(state, filter, more);
+            }),
             t,
         ));
-    } else {
-        let mut list = col().key("mbiz-cloud-orders-list").w_full().gap(12.0);
-        for order in filtered {
-            list = list.child(cloud_order_card(order, t));
-        }
-        content = content.child(list);
+    } else if queue.loading {
+        content = content.child(merchant_ui::info_note(
+            if queue.more { "Cargando más pedidos…" } else { "Actualizando pedidos…" }, t
+        ).key("mbiz-orders-loading"));
+    } else if queue.cursor.is_some() && online {
+        // A short page can leave the tail inside the threshold. Re-arm on the
+        // next page even if the viewport has not moved since the last fetch.
+        content = content.child(merchant_ui::button(
+            "mbiz-orders-more", "Ver más pedidos", None, false, t,
+            move |s| { crate::cloud::request_orders(s, filter, true); },
+        ).on_visible(move |state: &mut State, visible, _| {
+            if visible && state.merchant.order_filter == filter && !state.cloud.order_queues[filter].failed {
+                crate::cloud::request_orders(state, filter, true);
+            }
+        }));
+    } else if visible == 0 {
+        let reset = (filter != 0).then(|| merchant_ui::button(
+            "mbiz-orders-show-all", "Ver todos", None, false, t, |state| select_orders(state, 0),
+        ));
+        content = content.child(merchant_ui::empty_state(
+            "mbiz-orders-cloud-empty", &ORDERS_ICON,
+            if filter == 0 { "Aún no hay pedidos" } else { "Sin pedidos en esta etapa" },
+            if filter == 0 { "Aquí verás los pedidos que reciba tu negocio." } else { "Elige otra etapa para ver los demás pedidos." },
+            reset, t,
+        ));
     }
     panel_shell("panel-left", t).child(content)
 }
 
+fn order_progress(stage: u8, t: &Tokens) -> El {
+    let mut bar = row().w_full().gap(5.0);
+    for step in 0..4u8 {
+        bar = bar.child(
+            el().grow(1.0).min_w(0.0).h(4.0).radius(2.0)
+                .fill(if step <= stage { t.accent } else { t.control_strong }),
+        );
+    }
+    bar
+}
+
 fn cloud_order_card(order: &crate::cloud::CloudOrderData, t: &Tokens) -> El {
     let fulfilment = match order.fulfilment.as_str() {
-        "DELIVERY" => "Delivery",
-        "PICKUP" => "Recoger",
-        _ => &order.fulfilment,
+        "DELIVERY" => "Entrega a domicilio",
+        "PICKUP" => "Retiro en el negocio",
+        _ => "Entrega sin confirmar",
     };
     let payment = match order.payment.as_str() {
         "SINPE_MOVIL" => "SINPE Móvil",
         "CASH" => "Efectivo",
         "CARD" => "Tarjeta",
-        _ => &order.payment,
+        _ => "Pago sin confirmar",
     };
     let stage = cloud_order_stage(&order.status);
-    let mut bar = row().w_full().gap(5.0);
-    for step in 0..4u8 {
-        bar = bar.child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .h(4.0)
-                .radius(2.0)
-                .fill(if step <= stage { t.accent } else { t.control_strong }),
-        );
-    }
-    col()
+    let mut card = col()
         .key(format!("cloud-order-{}", order.reference))
         .w_full()
         .min_w(0.0)
         .padding(16.0)
         .gap(12.0)
-        .radius(16.0)
-        .fill(t.control)
+        .radius(crate::ui::CARD_RADIUS)
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
         .child(
@@ -517,7 +472,7 @@ fn cloud_order_card(order: &crate::cloud::CloudOrderData, t: &Tokens) -> El {
                         ),
                 )
                 .child(merchant_ui::badge(
-                    cloud_order_status_label(&order.status),
+                    cloud_order_status_label(order),
                     cloud_order_tone(&order.status),
                     t,
                 )),
@@ -529,8 +484,11 @@ fn cloud_order_card(order: &crate::cloud::CloudOrderData, t: &Tokens) -> El {
                 .wrap()
                 .max_lines(2),
         )
-        .child(bar)
-        .child(
+        ;
+    if let Some(stage) = stage {
+        card = card.child(order_progress(stage, t));
+    }
+    card.child(
             row()
                 .w_full()
                 .center_y()
@@ -553,7 +511,7 @@ fn cloud_order_card(order: &crate::cloud::CloudOrderData, t: &Tokens) -> El {
 }
 
 pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
-    if !s.cloud.merchant_orders.is_empty() {
+    if s.cloud.uses_cloud_orders() {
         return cloud_orders_panel(s, t);
     }
     let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
@@ -579,7 +537,7 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
             "PEDIDOS",
             "Pedidos",
             format!(
-                "{} · {} {}",
+                "{} · {} {} de esta sesión",
                 business.name,
                 all_orders.len(),
                 if all_orders.len() == 1 { "pedido" } else { "pedidos" }
@@ -588,13 +546,9 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
             t,
         ),
     );
-    content = content
-        
-        .child(
-            merchant_ui::surface("mbiz-order-tabs-card", t)
-                .padding(12.0)
-                .child(order_tabs(filter, counts, t)),
-        );
+    content = content.child(order_tabs(
+        filter, &["Todos", "Nuevos", "En preparación", "Listos o en camino", "Completados"], Some(&counts), t,
+    ));
     if filtered.is_empty() {
         content = content.child(merchant_ui::empty_state(
             "mbiz-orders-filtered-empty",
@@ -605,7 +559,7 @@ pub fn negocio_orders_panel(s: &State, t: &Tokens) -> El {
                 "Sin pedidos en esta etapa"
             },
             if all_orders.is_empty() {
-                "Cuando un Cliente haga un pedido de este negocio aparecerá aquí."
+                "Aquí verás los pedidos de este negocio durante esta sesión."
             } else {
                 "Prueba con otra etapa del pedido."
             },
@@ -630,20 +584,10 @@ fn compact_order_preview(
     tone: Tone,
     meta: String,
     total: i64,
-    stage: u8,
+    stage: Option<u8>,
     t: &Tokens,
 ) -> El {
-    let mut bar = row().w_full().gap(4.0);
-    for step in 0..4u8 {
-        bar = bar.child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .h(4.0)
-                .radius(2.0)
-                .fill(if step <= stage { t.accent } else { t.control_strong }),
-        );
-    }
-    col()
+    let mut preview = col()
         .key(key)
         .w_full()
         .min_w(0.0)
@@ -669,8 +613,11 @@ fn compact_order_preview(
                 )
                 .child(merchant_ui::badge(status_label, tone, t)),
         )
-        .child(bar)
-        .child(
+        ;
+    if let Some(step) = stage {
+        preview = preview.child(order_progress(step, t));
+    }
+    preview.child(
             row()
                 .w_full()
                 .center_y()
@@ -688,138 +635,90 @@ fn compact_order_preview(
         )
 }
 
-fn preview_product_card(s: &State, product: &MerchantProduct, t: &Tokens) -> El {
-    let idx = product.id;
-    let photo = s.photos.as_ref().and_then(|photos| photos.remote(&product.image_url));
-    row()
-        .key(format!("negocio-preview-product-{idx}"))
-        .w_full()
-        .min_w(0.0)
-        .h(72.0)
-        .padding(8.0)
-        .gap(10.0)
-        .radius(12.0)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .center_y()
-        .child(
-            el().size(48.0, 48.0)
-                .radius(10.0)
-                .clip_rounded(10.0)
-                .fill(t.control_strong)
-                .shrink()
-                .child(image_el(photo.as_ref(), t.control_strong)),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    text(product.name.clone())
-                        .font(theme::CHIP_TITLE)
-                        .color(t.text)
-                        .truncate(),
-                )
-                .child(
-                    text(format_price(product.price))
-                        .font(theme::PRICE)
-                        .color(t.text),
-                ),
-        )
+fn preview_product_card(s: &State, product: &MerchantProduct, online: bool, t: &Tokens) -> El {
+    let id = product.id;
+    let (label, tone) = match product.visibility() {
+        ProductFilter::Hidden => ("Oculto", Tone::Neutral),
+        ProductFilter::SoldOut => ("Agotado", Tone::Warning),
+        _ => ("Disponible", Tone::Success),
+    };
+    interactive(row()
+        .key(format!("negocio-preview-product-{id}"))
+        .role("button").label(format!("Editar {}. {label}", product.name))
+        .focusable(true).press_on_return().focus_ring(2.0, 2.0, t.focus)
+        .w_full().min_w(0.0).h(66.0).px(6.0).gap(10.0).center_y()
+        .radius(crate::ui::CONTROL_RADIUS)
+        .hover_fill(t.control).press_fill(t.press)
+        .on_press(move |s: &mut State| merchant::edit_product(s, id, online))
+        .child(merchant::product_thumbnail(s, product, t))
+        .child(col().grow(1.0).min_w(0.0).gap(3.0)
+            .child(text(product.name.clone()).font(theme::CARD_TITLE).color(t.text)
+                .truncate().help_when_truncated(product.name.clone()))
+            .child(text(format_price(product.price)).font(theme::CAPTION).color(t.text_secondary)))
+        .child(merchant_ui::badge(label, tone, t))
+        .child(icon(&CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary)))
 }
 
-fn panel_catalog_preview(
-    s: &State,
-    business_idx: usize,
-    local_products: &[&MerchantProduct],
-    t: &Tokens,
-) -> El {
-    let total = local_products.len();
-    let count = match total {
-        1 => "1 producto".to_string(),
-        n => format!("{n} productos"),
-    };
+fn panel_catalog_preview(s: &State, products: &[&MerchantProduct], online: bool, t: &Tokens) -> El {
     let mut card = merchant_ui::surface("negocio-catalog-preview", t).child(
         merchant_ui::section_bar(
-            "negocio-catalog-preview-header",
-            "Tu catálogo",
-            count,
+            "negocio-catalog-preview-header", "Productos",
+            String::new(),
             Some(merchant_ui::button(
-                "negocio-catalog-preview-action",
-                "Ver catálogo",
-                Some(&CHEVRON_RIGHT_ICON),
-                false,
-                t,
-                |state| state.selected = 2,
-            )),
-            t,
+                "negocio-catalog-preview-action", "Ver catálogo", Some(&CHEVRON_RIGHT_ICON), false, t,
+                |state| open_catalog(state, ProductFilter::All),
+            )), t,
         ),
     );
-    if total == 0 {
+    if online && s.cloud.store.failed {
+        card = card.child(merchant_ui::info_note("No se pudo actualizar el catálogo.", t));
+    } else if online && s.cloud.store.loading && products.is_empty() {
+        card = card.child(merchant_ui::info_note("Cargando productos…", t));
+    } else if products.is_empty() {
         card = card.child(merchant_ui::empty_state(
-            "negocio-catalog-preview-empty",
-            &PRODUCTS_ICON,
-            "Sin productos todavía",
-            "Agrega tu primer producto para empezar a vender.",
-            Some(merchant_ui::button(
-                "negocio-catalog-preview-add",
-                "Nuevo producto",
-                Some(&PRODUCTS_ICON),
-                true,
-                t,
-                move |state| merchant::open_new(state, business_idx),
-            )),
-            t,
+            "negocio-catalog-preview-empty", &PRODUCTS_ICON,
+            "Sin productos todavía", "Aquí podrás revisar precios y existencias.", None, t,
         ));
-    } else {
-        {
-            let mut grid = el()
-                .key("negocio-catalog-preview-grid")
-                .w_full()
-                .auto_fit_columns(170.0)
-                .gap(10.0);
-            for product in local_products.iter().take(4) {
-                grid = grid.child(preview_product_card(s, product, t));
-            }
-            card = card.child(grid);
+    }
+    if !products.is_empty() {
+        let mut list = col().key("negocio-catalog-preview-grid").w_full().gap(4.0);
+        for product in products.iter().take(4) {
+            list = list.child(preview_product_card(s, product, online, t));
         }
+        card = card.child(list);
     }
     card
 }
 
-fn panel_orders_preview(s: &State, t: &Tokens) -> El {
-    let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
-    let business = &catalog::businesses()[idx];
-    let local_orders = business_orders(s);
-    let cloud_orders = &s.cloud.merchant_orders;
-    let total = if cloud_orders.is_empty() {
+fn panel_orders_preview(s: &State, local_orders: &[&PlacedOrder], t: &Tokens) -> El {
+    let cloud_orders = &s.cloud.order_queues[0].items;
+    let total = if !s.cloud.uses_cloud_orders() {
         local_orders.len()
     } else {
         cloud_orders.len()
-    };
-    let count = match total {
-        1 => "1 pedido".to_string(),
-        n => format!("{n} pedidos"),
     };
     let mut card = merchant_ui::surface("negocio-orders-preview", t).child(
         merchant_ui::section_bar(
             "negocio-orders-preview-header",
             "Pedidos recientes",
-            count,
+            String::new(),
             Some(merchant_ui::button(
                 "negocio-orders-preview-action",
                 "Ver pedidos",
                 Some(&CHEVRON_RIGHT_ICON),
                 false,
                 t,
-                |state| state.selected = 1,
+                |state| select_orders(state, 0),
             )),
             t,
         ),
     );
-    if total == 0 {
+    if s.cloud.order_queues[0].failed {
+        card = card.child(merchant_ui::info_note("No se pudieron actualizar los pedidos.", t));
+    } else if s.cloud.order_queues[0].loading && total == 0 {
+        return card.child(merchant_ui::info_note("Buscando pedidos…", t));
+    }
+    if total == 0 && !s.cloud.order_queues[0].failed {
         card = card.child(merchant_ui::empty_state(
             "negocio-orders-preview-empty",
             &ORDERS_ICON,
@@ -828,13 +727,13 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
             None,
             t,
         ));
-    } else if !cloud_orders.is_empty() {
+    } else if s.cloud.uses_cloud_orders() {
         let mut list = col().key("negocio-cloud-orders-preview").w_full().gap(10.0);
         for order in cloud_orders.iter().take(3) {
             list = list.child(compact_order_preview(
                 format!("negocio-cloud-order-preview-{}", order.reference),
                 order.reference.clone(),
-                cloud_order_status_label(&order.status),
+                cloud_order_status_label(order),
                 cloud_order_tone(&order.status),
                 format!("{} art. · {}", order.item_count, order.headline),
                 order.total,
@@ -851,7 +750,7 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
                 .items
                 .iter()
                 .filter(|item| {
-                    merchant::owns_product(s, item.product_idx)
+                    item.resolved_index().is_some_and(|idx| merchant::owns_product(s, idx))
                 })
                 .map(|item| item.unit_price * item.qty as i64)
                 .sum();
@@ -862,7 +761,7 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
                 if stage >= 3 { Tone::Success } else { Tone::Accent },
                 format!("{} · {}", order.fulfillment.label(), order.payment.label()),
                 subtotal,
-                stage,
+                Some(stage),
                 t,
             ));
         }
@@ -871,109 +770,129 @@ fn panel_orders_preview(s: &State, t: &Tokens) -> El {
     card
 }
 
-fn merchant_categories<'a>(local: &[&'a MerchantProduct]) -> Vec<&'a str> {
-    let mut seen = std::collections::HashSet::new();
-    local.iter().map(|p| p.category.as_str()).filter(|&name| seen.insert(name)).collect()
+fn negocio_priority_panel(
+    s: &State, products: &[&MerchantProduct], pending: usize, online: bool, t: &Tokens,
+) -> Option<El> {
+    let mut tasks = Vec::new();
+    if pending > 0 {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-orders", &ORDERS_ICON,
+            if pending == 1 { "1 pedido nuevo".into() } else { format!("{pending} pedidos nuevos") },
+            "Revisar pedidos", Tone::Warning, Some(|state| select_orders(state, 1)), t,
+        ));
+    }
+    if merchant::business_paused(s) {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-paused", &CLOCK_ICON, "Pedidos pausados", "Revisar disponibilidad",
+            Tone::Warning, Some(|s| s.go_to(6)), t,
+        ));
+    }
+    let sold_out = products.iter().filter(|p| p.visibility() == ProductFilter::SoldOut).count();
+    if online && s.cloud.store.failed {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-catalog", &PRODUCTS_ICON, "Catálogo sin actualizar", "Volver a cargar",
+            Tone::Warning, Some(|s| { crate::cloud::store::request_page(s, s.cloud.store.more); }), t,
+        ));
+    } else if products.is_empty() && !(online && s.cloud.store.loading) {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-catalog", &PRODUCTS_ICON, "Agrega tu primer producto",
+            if online { "Puedes guardarlo oculto hasta que quieras publicarlo." }
+                else { "Solo aparecerá en el catálogo de este equipo." }, Tone::Accent, Some(|s| {
+                if let Some(idx) = merchant::owned_business_index(s) {
+                    s.disclosure.local_catalog = false;
+                    merchant::open_new(s, idx);
+                }
+            }), t,
+        ));
+    } else if sold_out > 0 {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-stock", &PRODUCTS_ICON,
+            if sold_out == 1 { "1 producto agotado".into() } else { format!("{sold_out} productos agotados") },
+            "Reponer existencias", Tone::Warning, Some(|s| open_catalog(s, ProductFilter::SoldOut)), t,
+        ));
+    } else if !products.is_empty() && products.iter().all(|p| p.visibility() == ProductFilter::Hidden)
+        && !(online && s.cloud.store.cursor.is_some()) {
+        tasks.push(merchant_ui::shortcut(
+            "negocio-priority-hidden", &PRODUCTS_ICON, "Todos tus productos están ocultos",
+            "Revisar visibilidad", Tone::Warning, Some(|s| open_catalog(s, ProductFilter::Hidden)), t,
+        ));
+    }
+    if tasks.is_empty() { return None; }
+    let mut line = row().key("negocio-priorities").w_full().flex_wrap().gap(10.0);
+    for task in tasks { line = line.child(task); }
+    Some(line)
 }
 
 pub fn negocio_panel(s: &State, t: &Tokens) -> El {
     let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
     let business = &catalog::businesses()[idx];
-    let local_products: Vec<&MerchantProduct> = s
-        .merchant
-        .products
-        .iter()
-        .filter(|p| p.business_idx == idx)
-        .collect();
-
-    let categories = merchant_categories(&local_products);
-
-    let orders = business_orders(s);
-    let rating_count = match business.rating_count {
+    let online = crate::cloud::owner_cloud_id(s).is_some();
+    let products = merchant::products_for(s, idx, online);
+    let available = products.iter().filter(|p| p.visibility() == ProductFilter::Available).count();
+    let orders = if s.cloud.uses_cloud_orders() { Vec::new() } else { business_orders(s) };
+    let queue = &s.cloud.order_queues[0];
+    let (total, pending, order_note) = if !s.cloud.uses_cloud_orders() {
+        (orders.len().to_string(), orders.iter().filter(|order| merchant::order_stage(s, &order.number) == 0).count(), "En esta sesión")
+    } else if queue.failed {
+        ("—".into(), 0, "Sin actualizar")
+    } else if let Some(counts) = cloud_order_counts(s) {
+        (counts[0].to_string(), counts[1], "En línea")
+    } else if queue.loading && !queue.loaded {
+        ("—".into(), 0, "Cargando…")
+    } else {
+        (queue.items.len().to_string(), queue.items.iter().filter(|o| o.status == "PENDING").count(), "Cargados")
+    };
+    let ratings = match business.rating_count {
         0 => "Sin reseñas".to_string(),
         1 => "1 reseña".to_string(),
         n => format!("{n} reseñas"),
     };
-    let rating_value = if business.rating_count == 0 {
-        "Nuevo".to_string()
-    } else {
-        format_rating(business.rating)
-    };
-
-    let cloud_orders = s.cloud.merchant_orders.len();
-    let displayed_orders = if cloud_orders > 0 {
-        cloud_orders
-    } else {
-        orders.len()
-    };
-    let orders_delta = if cloud_orders > 0 {
-        "En línea".to_string()
-    } else {
-        "En esta sesión".to_string()
-    };
-    let workspace = row()
-        .w_full()
-        .flex_wrap()
-        .items_start()
-        .gap(merchant_ui::GRID_GAP)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(310.0)
-                .child(panel_orders_preview(s, t)),
-        )
-        .child(
-            col()
-                .grow(1.3)
-                .min_w(340.0)
-                .child(panel_catalog_preview(s, idx, &local_products, t)),
-        );
-
-    let content = merchant_ui::page_scroll("negocio-scroll")
-        .child(business_banner(s, idx, business, t))
-        .child(merchant_ui::metric_grid(
-            "biz-kpis",
-            [
-                Metric {
-                    key: "biz-kpi-products",
-                    eyebrow: "PRODUCTOS",
-                    value: local_products.len().to_string(),
-                    detail: if local_products.is_empty() {
-                        "En el catálogo".to_string()
-                    } else {
-                        format!("{} locales", local_products.len())
-                    },
-                    icon: &PRODUCTS_ICON,
-                },
-                Metric {
-                    key: "biz-kpi-categories",
-                    eyebrow: "CATEGORÍAS",
-                    value: categories.len().to_string(),
-                    detail: "En este negocio".to_string(),
-                    icon: &TAG_ICON,
-                },
-                Metric {
-                    key: "biz-kpi-orders",
-                    eyebrow: "PEDIDOS",
-                    value: displayed_orders.to_string(),
-                    detail: orders_delta,
-                    icon: &ORDERS_ICON,
-                },
-                Metric {
-                    key: "biz-kpi-rating",
-                    eyebrow: "CALIFICACIÓN",
-                    value: rating_value,
-                    detail: rating_count,
-                    icon: &STAR_ICON,
-                },
-            ],
-            t,
-        ))
-        .child(workspace);
-    panel_shell("panel-left", t).child(content)
+    let rating = if business.rating_count == 0 { "Nuevo".into() } else { format_rating(business.rating) };
+    let catalog_unavailable = online && products.is_empty() && (s.cloud.store.loading || s.cloud.store.failed);
+    let loaded = online && s.cloud.store.cursor.is_some();
+    let catalog_note = if online && s.cloud.store.failed { "Sin actualizar" }
+        else if catalog_unavailable { "Cargando…" }
+        else if loaded { "Cargados" }
+        else if online { "En línea" } else { "En este equipo" };
+    let mut content = merchant_ui::page_scroll("negocio-scroll")
+        .child(business_banner(s, idx, business, !products.is_empty(), t));
+    if let Some(actions) = negocio_priority_panel(s, &products, pending, online, t) {
+        content = content.child(actions);
+    }
+    if !online && products.is_empty() && orders.is_empty() && !s.cloud.uses_cloud_orders() {
+        let start = merchant_ui::surface("negocio-start", t)
+            .child(merchant_ui::section_bar("negocio-start-header", "Prepara tu negocio", String::new(), None, t))
+            .child(merchant_ui::shortcut("negocio-start-hours", &CLOCK_ICON,
+                "Elige tu horario", "Indica a qué hora abres y qué días descansas.",
+                Tone::Neutral, Some(|s| s.go_to(5)), t))
+            .child(merchant_ui::shortcut("negocio-start-address", &MAP_PIN_ICON,
+                "Revisa el punto de retiro", "Comprueba la dirección que verán tus clientes.",
+                Tone::Neutral, Some(|s| s.go_to(6)), t));
+        return panel_shell("panel-left", t).child(content.child(start));
+    }
+    let summary = merchant_ui::summary(
+        "biz-kpis",
+        [
+            Metric { key: "biz-kpi-orders", eyebrow: "PEDIDOS", value: total,
+                detail: order_note.into(), icon: &ORDERS_ICON },
+            Metric { key: "biz-kpi-products", eyebrow: "PRODUCTOS",
+                value: if catalog_unavailable { "—".into() } else { products.len().to_string() },
+                detail: catalog_note.into(), icon: &PRODUCTS_ICON },
+            Metric { key: "biz-kpi-available", eyebrow: "DISPONIBLES",
+                value: if catalog_unavailable { "—".into() } else { available.to_string() },
+                detail: if loaded { "De los cargados" } else { "Con existencias" }.into(), icon: &TAG_ICON },
+            Metric { key: "biz-kpi-rating", eyebrow: "CALIFICACIÓN", value: rating,
+                detail: ratings, icon: &STAR_ICON },
+        ],
+        t,
+    );
+    let workspace = row().w_full().flex_wrap().items_start().gap(merchant_ui::GRID_GAP)
+        .child(col().grow(1.0).min_w(340.0).child(panel_orders_preview(s, &orders, t)))
+        .child(col().grow(1.0).min_w(330.0).child(panel_catalog_preview(s, &products, online, t)));
+    panel_shell("panel-left", t).child(content.child(summary).child(workspace))
 }
 
-fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
+fn business_banner(s: &State, idx: usize, b: &Business, has_products: bool, t: &Tokens) -> El {
     let photo = s.photos.as_ref().and_then(|photos| photos.business_large(idx));
     let address = if b.address.trim().is_empty() { &b.city } else { &b.address };
     let meta = format!("{} · {} min · {}", b.category, b.prep_minutes, address);
@@ -995,11 +914,11 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(3.0)
-        .child(merchant_ui::badge(
+        .child(row().child(merchant_ui::badge(
             if paused { "Pedidos pausados" } else { "Pedidos activos" },
             if paused { Tone::Warning } else { Tone::Success },
             t,
-        ))
+        )))
         .child(
             text(b.name.clone())
                 .font(theme::PRODUCT_TITLE)
@@ -1014,7 +933,7 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
                 .truncate()
                 .help_when_truncated(meta),
         );
-    let actions = row()
+    let mut actions = row()
         .key("biz-banner-overlay")
         .center_y()
         .gap(8.0)
@@ -1025,15 +944,16 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
             false,
             t,
             merchant::open_edit_business,
-        ))
-        .child(merchant_ui::button(
-            "biz-banner-orders",
-            "Ver pedidos",
-            None,
-            true,
-            t,
-            |state| state.selected = 1,
         ));
+    if has_products {
+        actions = actions.child(merchant_ui::button(
+            "biz-banner-add", "Nuevo producto", Some(&crate::icons::PLUS_ICON), true, t,
+            move |s| {
+                s.disclosure.local_catalog = false;
+                merchant::open_new(s, idx);
+            },
+        ));
+    }
     row()
         .key("biz-banner")
         .w_full()
@@ -1055,251 +975,179 @@ fn business_banner(s: &State, idx: usize, b: &Business, t: &Tokens) -> El {
 
 const MERCHANT_PAGE: usize = 24;
 
-fn catalog_section(
-    s: &State,
-    local: &[&MerchantProduct],
-    t: &Tokens,
-) -> El {
+fn open_catalog(s: &mut State, filter: ProductFilter) {
+    merchant::reset_product_filters(s);
+    s.disclosure.local_catalog = false;
+    s.disclosure.product_filter = filter;
+    s.go_to(2);
+}
+
+fn extend_products(s: &mut State, matches: usize) -> bool {
+    if s.role != crate::Role::Negocio || s.selected != 2 {
+        return false;
+    }
+    let query = crate::index::fold(s.disclosure.product_query.text.trim());
+    let page = s.disclosure.product_page.as_ref().filter(|(term, _)| *term == query)
+        .map_or(0, |(_, page)| *page);
+    if (page + 1) * MERCHANT_PAGE < matches {
+        s.disclosure.product_page = Some((query, page + 1));
+        return true;
+    }
+    merchant::online_catalog(s) && !s.cloud.store.failed && crate::cloud::store::request_page(s, true)
+}
+
+fn product_filters(s: &State, products: &[&MerchantProduct], t: &Tokens) -> El {
+    let filters = [
+        (ProductFilter::All, "Todos", "all"),
+        (ProductFilter::Available, "Disponibles", "available"),
+        (ProductFilter::SoldOut, "Agotados", "sold-out"),
+        (ProductFilter::Hidden, "Ocultos", "hidden"),
+    ];
+    let choices = filters.into_iter().map(|(filter, label, key)| {
+        let count = products.iter().filter(|p| filter == ProductFilter::All || p.visibility() == filter).count();
+        let copy = format!("{label}  {count}");
+        crate::ui::choice_pill(format!("merchant-filter-{key}"), copy.clone(), copy,
+            s.disclosure.product_filter == filter, t, move |state| {
+                state.disclosure.product_filter = filter;
+                state.disclosure.product_page = None;
+                merchant::cancel_delete(state);
+            })
+    }).collect();
+    crate::ui::choice_group("merchant-product-filters", "Filtrar productos", true, choices)
+        .w_full().flex_wrap()
+}
+
+fn catalog_section(s: &State, products: &[&MerchantProduct], t: &Tokens) -> (El, usize) {
+    let online = merchant::online_catalog(s);
     let query = crate::index::fold(s.disclosure.product_query.text.trim());
     let matches = |value: &str| query.is_empty() || crate::index::fold(value).contains(&query);
-    let local: Vec<_> = local
-        .iter()
-        .copied()
+    let results: Vec<_> = products.iter().copied()
         .filter(|p| matches(&p.name) || matches(&p.category) || matches(&p.sku))
         .collect();
-    let total = local.len();
-    let pages = total.div_ceil(MERCHANT_PAGE);
-    let page = s
-        .disclosure
-        .product_page
-        .as_ref()
-        .filter(|(term, _)| term == &query)
-        .map_or(0, |(_, page)| (*page).min(pages.saturating_sub(1)));
-    let start = page * MERCHANT_PAGE;
-    let mut header = row()
-        .key("mcatalog-header")
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .h(40.0)
-                .center_y()
-                .px(10.0)
-                .radius(crate::ui::CONTROL_RADIUS)
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .focus_within_ring(1.5, 0.0, t.focus)
-                .child(
-                    rune::text_input(&s.disclosure.product_query, theme::BODY)
-                        .key("merchant-product-search")
-                        .label("Buscar por producto, categoría o SKU")
-                        .placeholder("Buscar por producto, categoría o SKU", t.text_secondary)
-                        .color(t.text)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h(36.0)
-                        .align_y(Align::Center)
-                        .on_edit(|state: &mut State| &mut state.disclosure.product_query),
-                ),
-        );
-    if !query.is_empty() {
-        header = header.child(merchant_ui::button(
-            "merchant-clear-query",
-            "Limpiar",
-            None,
-            false,
-            t,
-            |state| {
-                state.disclosure.product_query.replace_text("");
-                state.disclosure.product_page = None;
+    let search = merchant_ui::list_search(
+        "merchant-product-search", "merchant-clear-query",
+        if online { "Buscar por nombre" } else { "Buscar por nombre, categoría o código" },
+        &s.disclosure.product_query, |state| &mut state.disclosure.product_query,
+        |state| {
+            state.disclosure.product_query.replace_text("");
+            state.disclosure.product_page = None;
+            merchant::cancel_delete(state);
+        }, t,
+    );
+    let mut body = col().key("mcatalog").w_full().gap(12.0)
+        .child(row().key("mcatalog-header").w_full().child(search))
+        .child(product_filters(s, &results, t));
+    let filter = s.disclosure.product_filter;
+    let filtered: Vec<_> = results.into_iter()
+        .filter(|p| filter == ProductFilter::All || p.visibility() == filter).collect();
+    let total = filtered.len();
+    let page = s.disclosure.product_page.as_ref().filter(|(term, _)| term == &query)
+        .map_or(0, |(_, page)| *page);
+    let shown = ((page + 1) * MERCHANT_PAGE).min(total);
+    let store = &s.cloud.store;
+    let more = online && store.cursor.is_some();
+    if total > 0 {
+        let mut rows = col().key("mcatalog-local").w_full().gap(9.0);
+        for product in filtered.iter().take(shown) {
+            rows = rows.child(merchant::product_row(s, product, online, t));
+        }
+        body = body.child(rows);
+    } else if !online || (!store.failed && !store.loading && !more) {
+        let empty = products.is_empty();
+        let action = (!empty).then(|| merchant_ui::button(
+            "merchant-clear-filters", "Ver todos los productos", None, false, t, merchant::reset_product_filters,
+        ));
+        body = body.child(merchant_ui::empty_state(
+            "mcatalog-empty", &PRODUCTS_ICON,
+            if empty { "Tu catálogo está vacío" } else { "Sin coincidencias" },
+            if empty { "Usa «Nuevo producto» para agregar el primero." }
+                else { "Prueba con otro nombre o cambia el filtro." },
+            action, t,
+        ));
+    }
+    if online && store.failed {
+        body = body.child(merchant_ui::shortcut(
+            "merchant-retry", &crate::icons::ALERT_ICON, "No pudimos cargar los productos",
+            "Volver a intentar", Tone::Warning, Some(|state| {
+                crate::cloud::store::request_page(state, state.cloud.store.more);
+            }), t,
+        ));
+    } else if online && store.loading {
+        body = body.child(merchant_ui::info_note("Cargando productos…", t).key("merchant-loading"));
+    } else if shown < total || more {
+        body = body.child(col().key(format!("merchant-tail-{page}-{}", products.len())).w_full().child(merchant_ui::button(
+            "merchant-next", "Ver más productos", None, false, t,
+            move |s| { extend_products(s, total); },
+        )).on_visible(move |s: &mut State, visible, _| {
+            if visible && shown == total {
+                extend_products(s, total);
+            }
+        }));
+    }
+    if page > 0 {
+        body = body.child(crate::ui::button_tx(
+            "merchant-prev", "Volver arriba", None, crate::ui::ButtonTone::Quiet,
+            crate::ui::ButtonSize::Compact, None, t, |_, tx| {
+                tx.scroll_to_instant("merchant-catalog-scroll", 0.0, 0.0);
             },
         ));
     }
-    let mut body = col().key("mcatalog").w_full().gap(12.0).child(header);
-    if total == 0 {
-        let (title, hint) = if query.is_empty() {
-            (
-                "Sin productos en el catálogo",
-                "Agrega tu primer producto para publicarlo en este negocio.",
-            )
-        } else {
-            (
-                "Sin coincidencias",
-                "Prueba con otro nombre o limpia la búsqueda.",
-            )
-        };
-        return body.child(merchant_ui::empty_state(
-            "mcatalog-empty",
-            &PRODUCTS_ICON,
-            title,
-            hint,
-            None,
-            t,
-        ));
-    }
-    if pages > 1 || !query.is_empty() {
-        let end = (start + MERCHANT_PAGE).min(total);
-        let mut controls = row().w_full().center_y().gap(8.0).child(
-            text(format!("{}–{end} de {total}", start + 1))
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .grow(1.0),
-        );
-        if page > 0 {
-            let term = query.clone();
-            controls = controls.child(merchant_ui::button(
-                "merchant-prev",
-                "Anterior",
-                None,
-                false,
-                t,
-                move |state| state.disclosure.product_page = Some((term.clone(), page - 1)),
-            ));
-        }
-        if end < total {
-            controls = controls.child(merchant_ui::button(
-                "merchant-next",
-                "Siguiente",
-                None,
-                false,
-                t,
-                move |state| state.disclosure.product_page = Some((query.clone(), page + 1)),
-            ));
-        }
-        body = body.child(controls);
-    }
-
-    let mut rows = col().key("mcatalog-local").w_full().gap(12.0);
-    for product in local.iter().skip(start).take(MERCHANT_PAGE) {
-        rows = rows.child(merchant::local_product_row(product, t));
-    }
-    if let Some(id) = s.merchant.pending_delete {
-        rows = rows.child(
-            row()
-                .key("merchant-delete-banner")
-                .w_full()
-                .padding(12.0)
-                .gap(10.0)
-                .center_y()
-                .radius(14.0)
-                .fill(t.control)
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .child(
-                    text("¿Eliminar este producto?")
-                        .font(theme::TAB_LABEL)
-                        .color(t.text)
-                        .grow(1.0),
-                )
-                .child(merchant_ui::button(
-                    format!("merchant-delete-confirm-{id}"),
-                    "Eliminar",
-                    None,
-                    false,
-                    t,
-                    move |state| merchant::confirm_delete(state, id),
-                ))
-                .child(merchant_ui::button(
-                    format!("merchant-delete-cancel-{id}"),
-                    "Cancelar",
-                    None,
-                    false,
-                    t,
-                    |state| merchant::cancel_delete(state),
-                )),
-        );
-    }
-    body.child(rows)
+    (body, total)
 }
 
-/// Negocio -> Productos section.
+/// Negocio -> Productos. Server products never enter the local catalog overlay.
 pub fn negocio_catalog_panel(s: &State, t: &Tokens) -> El {
     let Some(idx) = merchant::owned_business_index(s) else { return merchant::business_setup_panel(s, t); };
-    let business = &catalog::businesses()[idx];
-    let local: Vec<&MerchantProduct> = s
-        .merchant
-        .products
-        .iter()
-        .filter(|p| p.business_idx == idx)
-        .collect();
-
-    let categories = merchant_categories(&local);
-
+    let online = merchant::online_catalog(s);
+    let products = merchant::products_for(s, idx, online);
+    let (body, total) = catalog_section(s, &products, t);
     let mut content = merchant_ui::page_scroll("merchant-catalog-scroll")
+        .on_scroll_tail_gap_if(260.0, move |s: &mut State, far| !far && extend_products(s, total))
         .child(merchant_ui::page_header(
-            "merchant-catalog-header",
-            "CATÁLOGO",
-            "Productos",
-            format!(
-                "{} · {} productos · {} categorías",
-                business.name,
-                local.len(),
-                categories.len()
-            ),
-            Some(merchant::add_button("merchant-add-product-page", t, idx)),
-            t,
-        ))
-        ;
-
-    content = content.child(crate::ui::disclosure(
-        "merchant-toggle-categories",
-        "Gestionar categorías",
-        s.disclosure.categories,
-        t,
-        |state| state.disclosure.categories = !state.disclosure.categories,
-    ));
-    if s.disclosure.categories && !categories.is_empty() {
-        let mut category_chips = row()
-            .key("merchant-categories")
-            .w_full()
-            .flex_wrap()
-            .gap(8.0);
-        for &category in &categories {
-            category_chips = category_chips.child(
-                row()
-                    .h(28.0)
-                    .px(10.0)
-                    .radius(14.0)
-                    .center_y()
-                    .fill(t.panel)
-                    .border(1.0, t.panel_border)
-                    .border_layout()
-                    .child(
-                        text(category.to_owned())
-                            .font(theme::CHIP_SUB)
-                            .color(t.text_secondary),
-                    ),
-            );
+            "merchant-catalog-header", "CATÁLOGO", "Productos",
+            if online && s.cloud.store.cursor.is_some() {
+                format!("{} productos cargados · Los cambios se guardan en tu tienda.", products.len())
+            } else if online {
+                "Los cambios se guardan en tu tienda en línea.".into()
+            } else {
+                "Estos productos solo se guardan en este equipo.".into()
+            },
+            Some(merchant::add_button("merchant-add-product-page", t, idx)), t,
+        ));
+    let mut options = row().w_full().center_y().flex_wrap().gap(8.0);
+    if crate::cloud::owner_cloud_id(s).is_some() {
+        let choices = [(false, "En línea", "online"), (true, "En este equipo", "local")]
+            .into_iter().map(|(local, label, key)| {
+                crate::ui::choice_pill(format!("merchant-source-{key}"), label, label, local == !online, t,
+                    move |state| {
+                        state.disclosure.local_catalog = local;
+                        merchant::reset_product_filters(state);
+                    })
+            }).collect();
+        options = options.child(crate::ui::choice_group(
+            "merchant-sources", "Catálogo", true, choices,
+        )).child(el().grow(1.0));
+    }
+    if online {
+        if !s.cloud.store.loading {
+            options = options.child(merchant_ui::button("merchant-refresh", "Actualizar", None, false, t,
+                |state| {
+                    if crate::cloud::store::request_page(state, false) {
+                        state.disclosure.product_page = None;
+                    }
+                }));
         }
-        content = content.child(
-            merchant_ui::surface("merchant-categories-card", t)
-                .padding(14.0)
-                .gap(10.0)
-                .child(merchant_ui::section_bar(
-                    "merchant-categories-header",
-                    "Categorías del catálogo",
-                    format!("{}", categories.len()),
-                    None,
-                    t,
-                ))
-                .child(category_chips),
-        );
-    }
-    if s.disclosure.categories {
-        content = content.child(merchant::category_manager(s, idx, t));
-    }
-    if !local.is_empty() {
-        content = content.child(merchant_ui::info_note(
-            "Cliente puede comprar los productos disponibles en este dispositivo.",
-            t,
+    } else {
+        options = options.child(crate::ui::disclosure(
+            "merchant-toggle-categories", "Gestionar categorías", s.disclosure.categories, t,
+            |state| state.disclosure.categories = !state.disclosure.categories,
         ));
     }
-    content = content.child(catalog_section(s, &local, t));
-    panel_shell("panel-left", t).child(content)
+    content = content.child(options);
+    if !online && s.disclosure.categories {
+        content = content.child(merchant::category_manager(s, idx, t));
+    }
+    panel_shell("panel-left", t).child(content.child(body))
 }
 
 fn reviews_card(s: &State, business: &Business, t: &Tokens) -> El {

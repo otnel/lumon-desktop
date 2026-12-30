@@ -17,7 +17,7 @@ use crate::home::format_price;
 use crate::icons::{
     ACTIVITY_ICON, BANKNOTE_ICON, CHECK_ICON, CLOCK_ICON, CUSTOMERS_ICON, EDIT_ICON,
     MAP_PIN_ICON, ORDERS_ICON, PLUS_ICON, PRODUCTS_ICON, REPEAT_ICON, STAR_ICON, STORE_ICON,
-    TAG_ICON, TRASH_ICON, X_ICON,
+    TAG_ICON, TRASH_ICON,
 };
 use crate::location;
 use crate::merchant_ui::{self, Metric, Tone};
@@ -211,6 +211,27 @@ pub struct MerchantProduct {
     pub image_url: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProductFilter {
+    #[default]
+    All,
+    Available,
+    SoldOut,
+    Hidden,
+}
+
+impl MerchantProduct {
+    pub fn visibility(&self) -> ProductFilter {
+        if !self.available {
+            ProductFilter::Hidden
+        } else if self.track_stock && self.stock == 0 {
+            ProductFilter::SoldOut
+        } else {
+            ProductFilter::Available
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MerchantCategory {
     pub id: u32,
@@ -226,6 +247,7 @@ pub struct CategoryDraft {
 }
 
 pub struct ProductDraft {
+    pub online: Option<crate::cloud::store::Target>,
     pub editing: Option<u32>,
     pub business_idx: usize,
     pub name: TextEdit,
@@ -267,6 +289,7 @@ pub struct MerchantState {
     pub map_zoom: u8,
     pub map_pan: (f32, f32),
     pub map_drag_start: Option<(f64, f64)>,
+    pub finding_address: Option<String>,
     pub pending_delete: Option<u32>,
 }
 
@@ -305,6 +328,7 @@ impl Default for MerchantState {
             map_zoom: 15,
             map_pan: (0.0, 0.0),
             map_drag_start: None,
+            finding_address: None,
             pending_delete: None,
         }
     }
@@ -344,6 +368,7 @@ pub fn clear_workspace(state: &mut State) {
     state.merchant.category_draft = None;
     state.merchant.team_draft = None;
     state.merchant.order_filter = 0;
+    state.merchant.pending_delete = None;
 }
 
 /// Push the local merchant overlay into the runtime catalog. Cliente
@@ -355,15 +380,12 @@ pub fn sync_catalog(state: &mut State) {
         .local_businesses
         .iter()
         .map(|b| {
-            let lat = if b.lat.is_finite() && b.lat != 0.0 {
-                b.lat
+            let (lat, lng) = if b.lat.is_finite() && b.lng.is_finite()
+                && (-90.0..=90.0).contains(&b.lat) && (-180.0..=180.0).contains(&b.lng)
+            {
+                (b.lat, b.lng)
             } else {
-                9.9907
-            };
-            let lng = if b.lng.is_finite() && b.lng != 0.0 {
-                b.lng
-            } else {
-                -83.0359
+                (0.0, 0.0)
             };
             catalog::LocalBusinessInput {
                 name: b.name.clone(),
@@ -385,7 +407,7 @@ pub fn sync_catalog(state: &mut State) {
         .collect();
     let mut products: Vec<catalog::LocalProductInput> = Vec::new();
     for p in &state.merchant.products {
-        if !p.available || (p.track_stock && p.stock == 0) {
+        if p.visibility() != ProductFilter::Available {
             continue;
         }
         let business_base = catalog::business_base();
@@ -463,6 +485,9 @@ pub fn create_business(state: &mut State) {
     let Some(owner) = state.account.as_ref()
         .filter(|a| state.role == Role::Negocio && a.role == Role::Negocio && !a.email.trim().is_empty())
         .map(|a| a.email.clone()) else { return; };
+    if state.merchant.finding_address.is_some() || state.cloud.merchant_loading || state.cloud.merchant_failed {
+        return;
+    }
     if let Some(pos) = state.merchant.editing_business
         && owned_business_index(state) != Some(catalog::business_base() + pos) {
         return;
@@ -495,37 +520,11 @@ pub fn create_business(state: &mut State) {
             Some("La dirección admite hasta 100 caracteres.".to_string());
         return;
     }
-    let lat_text = state.merchant.business_draft.lat.text.trim().to_string();
-    let lng_text = state.merchant.business_draft.lng.text.trim().to_string();
-    let parse_coord = |raw: &str| -> Option<f32> {
-        let cleaned = raw.replace(',', ".");
-        cleaned.parse::<f32>().ok().filter(|v| v.is_finite())
+    let Some((lat, lng)) = location::business_point(state) else {
+        state.merchant.business_draft.error = Some("Busca la dirección o elige un punto en el mapa.".into());
+        return;
     };
-    let (lat, lng) = match (parse_coord(&lat_text), parse_coord(&lng_text)) {
-        (Some(lat), Some(lng)) => {
-            if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
-                state.merchant.business_draft.error =
-                    Some("La latitud debe estar entre -90 y 90 y la longitud entre -180 y 180.".to_string());
-                return;
-            }
-            (lat, lng)
-        }
-        _ if state.merchant.editing_business.is_some() => {
-            let pos = state.merchant.editing_business.unwrap_or(0);
-            let (lat, lng) = state
-                .merchant
-                .local_businesses
-                .get(pos)
-                .map(|b| (b.lat, b.lng))
-                .unwrap_or((0.0, 0.0));
-            (lat, lng)
-        }
-        _ => {
-            state.merchant.business_draft.error =
-                Some("Configura la ubicación del negocio: busca la dirección o ingresa latitud y longitud.".to_string());
-            return;
-        }
-    };
+    state.disclosure.business_coordinates = false;
     if let Some(pos) = state.merchant.editing_business {
         if let Some(business) = state.merchant.local_businesses.get_mut(pos) {
             business.name = name;
@@ -617,12 +616,14 @@ pub fn open_edit_business(state: &mut State) {
     };
     state.merchant.editing_business = Some(pos);
     state.merchant.business_edit_open = true;
-    state.merchant.map_center = Some((b.lat, b.lng));
+    state.merchant.map_center = location::valid_coords(b.lat, b.lng).then_some((b.lat, b.lng));
     state.merchant.map_zoom = 15;
     state.merchant.map_pan = (0.0, 0.0);
 }
 
 pub fn close_edit_business(state: &mut State) {
+    state.merchant.finding_address = None;
+    state.disclosure.business_coordinates = false;
     state.merchant.editing_business = None;
     state.merchant.business_edit_open = false;
     state.merchant.map_center = None;
@@ -648,6 +649,7 @@ pub fn toggle_business_paused(state: &mut State) {
     };
     if let Some(b) = state.merchant.local_businesses.get_mut(pos) {
         b.paused = !b.paused;
+        sync_catalog(state);
     }
 }
 
@@ -658,13 +660,38 @@ pub fn business_paused(state: &State) -> bool {
         .is_some_and(|b| b.paused)
 }
 
+pub fn reset_product_filters(s: &mut State) {
+    s.disclosure.product_query.replace_text("");
+    s.disclosure.product_page = None;
+    s.disclosure.product_filter = ProductFilter::All;
+    cancel_delete(s);
+}
+
+pub fn online_catalog(s: &State) -> bool {
+    !s.disclosure.local_catalog && crate::cloud::owner_cloud_id(s).is_some()
+}
+
+pub fn products_for(s: &State, owner: usize, online: bool) -> Vec<&MerchantProduct> {
+    if online {
+        s.cloud.store.items.iter().map(|row| &row.item)
+            .filter(|item| item.business_idx == owner).collect()
+    } else {
+        s.merchant.products.iter().filter(|item| item.business_idx == owner).collect()
+    }
+}
+
 pub fn open_new(state: &mut State, business_idx: usize) {
     if owned_business_index(state) != Some(business_idx) { return; }
+    state.disclosure.product_details = false;
+    cancel_delete(state);
     let category = state.merchant.products.iter()
         .find(|p| p.business_idx == business_idx)
         .map(|p| p.category.clone())
         .unwrap_or_else(|| "Varios".to_string());
+    let online = online_catalog(state);
     state.merchant.draft = Some(ProductDraft {
+        online: crate::cloud::owner_cloud_id(state).filter(|_| online)
+            .map(|id| crate::cloud::store::Target::new(id, None)),
         editing: None,
         business_idx,
         name: TextEdit::default(),
@@ -676,9 +703,21 @@ pub fn open_new(state: &mut State, business_idx: usize) {
         stock: TextEdit::new("0"),
         featured: false,
         image_url: TextEdit::default(),
-        available: true,
+        available: !online,
         error: None,
     });
+}
+
+pub fn edit_product(state: &mut State, id: u32, online: bool) {
+    if !online {
+        open_edit(state, id);
+        return;
+    }
+    let Some(business) = crate::cloud::owner_cloud_id(state) else { return };
+    let Some(record) = state.cloud.store.items.iter().find(|row| row.item.id == id) else { return };
+    let target = crate::cloud::store::Target::new(business, Some(record.id.clone()));
+    let item = record.item.clone();
+    edit_form(state, item, Some(target));
 }
 
 pub fn open_edit(state: &mut State, id: u32) {
@@ -686,8 +725,18 @@ pub fn open_edit(state: &mut State, id: u32) {
     let Some(product) = state.merchant.products.iter().find(|p| p.id == id && p.business_idx == owner).cloned() else {
         return;
     };
+    edit_form(state, product, None);
+}
+
+fn edit_form(state: &mut State, product: MerchantProduct, online: Option<crate::cloud::store::Target>) {
+    if owned_business_index(state) != Some(product.business_idx) {
+        return;
+    }
+    state.disclosure.product_details = false;
+    cancel_delete(state);
     state.merchant.draft = Some(ProductDraft {
-        editing: Some(id),
+        online,
+        editing: Some(product.id),
         business_idx: product.business_idx,
         name: TextEdit::new(product.name),
         description: TextEdit::new(product.description),
@@ -704,7 +753,9 @@ pub fn open_edit(state: &mut State, id: u32) {
 }
 
 pub fn close_form(state: &mut State) {
-    state.merchant.draft = None;
+    if !state.cloud.store.saving {
+        state.merchant.draft = None;
+    }
 }
 
 pub fn delete(state: &mut State, id: u32) {
@@ -736,6 +787,24 @@ pub fn toggle_available(state: &mut State, id: u32) {
     sync_catalog(state);
 }
 
+/// Accept plain integers and Costa Rican thousands separators without
+/// silently turning a negative quantity or decimal into a different amount.
+fn whole_number(input: &str) -> Option<i64> {
+    let mut groups = input.trim().split('.');
+    let first = groups.next()?;
+    if first.is_empty() || !first.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut value: i64 = first.parse().ok()?;
+    for group in groups {
+        if first.len() > 3 || group.len() != 3 || !group.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        value = value.checked_mul(1000)?.checked_add(group.parse().ok()?)?;
+    }
+    Some(value)
+}
+
 pub fn save(state: &mut State) {
     let Some(owner) = owned_business_index(state) else { return; };
     if !state.merchant.draft.as_ref().is_some_and(|draft| draft.business_idx == owner) { return; }
@@ -748,18 +817,15 @@ pub fn save(state: &mut State) {
         draft.error = Some("Ingresa el nombre del producto.".to_string());
         return;
     }
-    if name.chars().count() > 80 {
-        draft.error = Some("El nombre admite hasta 80 caracteres.".to_string());
+    let online = draft.online.is_some();
+    let name_limit = if online { 150 } else { 80 };
+    if name.chars().count() > name_limit {
+        draft.error = Some(format!("El nombre admite hasta {name_limit} caracteres."));
         return;
     }
-    let digits: String = draft
-        .price
-        .text
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .collect();
-    let Ok(price) = digits.parse::<i64>() else {
-        draft.error = Some("Ingresa un precio válido en colones.".to_string());
+    let input = draft.price.text.trim();
+    let Some(price) = whole_number(input.strip_prefix('₡').unwrap_or(input)) else {
+        draft.error = Some("Escribe el precio en colones enteros, por ejemplo 4500 o 4.500.".to_string());
         return;
     };
     if price <= 0 || price > 99_999_999 {
@@ -772,82 +838,72 @@ pub fn save(state: &mut State) {
     } else {
         category
     };
-    if category.chars().count() > 60 {
+    if !online && category.chars().count() > 60 {
         draft.error = Some("La categoría admite hasta 60 caracteres.".to_string());
         return;
     }
     let editing = draft.editing;
     let business_idx = draft.business_idx;
     let description = draft.description.text.trim().to_string();
-    if description.chars().count() > 400 {
-        draft.error = Some("La descripción admite hasta 400 caracteres.".to_string());
+    let description_limit = if online { 600 } else { 400 };
+    if description.chars().count() > description_limit {
+        state.disclosure.product_details = true;
+        draft.error = Some(format!("La descripción admite hasta {description_limit} caracteres."));
         return;
     }
-    if editing.is_none() && product_count >= 256 {
+    if !online && editing.is_none() && product_count >= 256 {
         draft.error = Some("El catálogo local alcanzó el máximo de 256 productos.".to_string());
         return;
     }
     let sku = draft.sku.text.trim().to_string();
-    if sku.chars().count() > 40 {
-        draft.error = Some("El SKU admite hasta 40 caracteres.".to_string());
+    let code_limit = if online { 60 } else { 40 };
+    if sku.chars().count() > code_limit {
+        state.disclosure.product_details = true;
+        draft.error = Some(format!("El código interno admite hasta {code_limit} caracteres."));
         return;
     }
-    let stock_digits: String = draft
-        .stock
-        .text
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .collect();
-    let stock = if stock_digits.is_empty() {
-        0
-    } else {
-        match stock_digits.parse::<u32>() {
-            Ok(v) if v <= 1_000_000 => v,
-            _ => {
-                draft.error = Some("El inventario debe estar entre 0 y 1.000.000.".to_string());
-                return;
-            }
+    let track_stock = draft.track_stock;
+    let stock = match whole_number(&draft.stock.text) {
+        Some(v @ 0..=1_000_000) => v as u32,
+        _ if !track_stock => 0,
+        _ => {
+            draft.error = Some("Escribe una cantidad entera entre 0 y 1.000.000.".into());
+            return;
         }
     };
-    let track_stock = draft.track_stock;
     let featured = draft.featured;
     let image_url = draft.image_url.text.trim().to_string();
-    if image_url.chars().count() > 500 {
-        draft.error = Some("La URL de imagen admite hasta 500 caracteres.".to_string());
+    if (!online && image_url.chars().count() > 500) || (!image_url.is_empty()
+        && !reqwest::Url::parse(&image_url).is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.has_host())) {
+        state.disclosure.product_details = true;
+        draft.error = Some("Usa un enlace completo para la foto o deja el campo vacío.".to_string());
         return;
     }
     let available = draft.available;
 
-    if let Some(id) = editing {
-        if let Some(product) = state.merchant.products.iter_mut().find(|p| p.id == id && p.business_idx == owner) {
-            product.name = name;
-            product.description = description;
-            product.category = category;
-            product.price = price;
-            product.available = available;
-            product.sku = sku;
-            product.track_stock = track_stock;
-            product.stock = stock;
-            product.featured = featured;
-            product.image_url = image_url;
+    let mut product = MerchantProduct {
+        id: editing.unwrap_or_default(), business_idx, name, description, category, price,
+        available, sku, track_stock, stock, featured, image_url,
+    };
+    if online {
+        if let Err(reason) = crate::cloud::store::save(state, product)
+            && let Some(form) = &mut state.merchant.draft {
+            form.error = Some(reason.into());
         }
+        return;
+    }
+    if let Some(id) = editing {
+        let Some(old) = state.merchant.products.iter_mut().find(|p| p.id == id && p.business_idx == owner) else {
+            draft.error = Some("El producto ya no está en este catálogo.".into());
+            return;
+        };
+        *old = product;
     } else {
         let id = state.merchant.next_id.max(1);
         state.merchant.next_id = id + 1;
-        state.merchant.products.push(MerchantProduct {
-            id,
-            business_idx,
-            name,
-            description,
-            category,
-            price,
-            available,
-            sku,
-            track_stock,
-            stock,
-            featured,
-            image_url,
-        });
+        product.id = id;
+        state.merchant.products.insert(0, product);
+        reset_product_filters(state);
     }
     state.merchant.draft = None;
     sync_catalog(state);
@@ -855,423 +911,209 @@ pub fn save(state: &mut State) {
 
 /// Modal product form for the selected merchant business.
 pub fn product_form(s: &State, t: &Tokens, window_h: f32) -> El {
-    let Some(draft) = s.merchant.draft.as_ref() else {
-        return col();
-    };
+    let Some(draft) = &s.merchant.draft else { return col() };
     let editing = draft.editing.is_some();
+    let online = draft.online.is_some();
     let title = if editing { "Editar producto" } else { "Nuevo producto" };
-
-    let availability = interactive(
-        row()
-            .key("merchant-product-available")
-            .role("switch")
-            .label("Disponible")
-            .checked(draft.available)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.focus)
-            .h(38.0)
-            .px(12.0)
-            .gap(8.0)
-            .radius(19.0)
-            .center_y()
-            .fill(if draft.available { t.accent_soft } else { t.control })
-            .border(
-                1.0,
-                if draft.available { t.accent_border } else { t.control_border },
-            )
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(|state: &mut State| {
-                if let Some(draft) = state.merchant.draft.as_mut() {
-                    draft.available = !draft.available;
-                }
-            })
-            .child(
-                el().size(18.0, 18.0)
-                    .radius(9.0)
-                    .center()
-                    .fill(if draft.available { t.accent } else { t.control_strong })
-                    .child(if draft.available {
-                        icon(&CHECK_ICON, 11.0).color(t.on_accent)
-                    } else {
-                        el()
-                    }),
-            )
-            .child(
-                text("Disponible para venta")
-                    .font(theme::TAB_LABEL)
-                    .color(t.text),
-            ),
+    let mut body = merchant_ui::modal_shell(
+        "merchant-product-form", if online { "Tienda en línea" } else { "En este equipo" },
+        title, &PRODUCTS_ICON, 568.0, "merchant-product-close", close_form, t,
+    ).gap(12.0);
+    if online && s.cloud.store.saving {
+        return modal_scrim("merchant-product-scrim", body.child(
+            merchant_ui::info_note("Guardando el producto en tu tienda…", t).key("merchant-product-saving"),
+        ), t);
+    }
+    let mut fields = col().w_full().gap(12.0).child(
+        row().w_full().gap(12.0)
+            .child(col().grow(1.0).min_w(0.0).child(merchant_ui::field(
+                "merchant-product-name", "Nombre del producto", "Ej. Café con leche",
+                &draft.name, |s| s.merchant.draft.as_mut().map(|d| &mut d.name), false, t,
+            )))
+            .child(col().w(158.0).child(merchant_ui::field(
+                "merchant-product-price", "Precio en colones", "Ej. 1.500",
+                &draft.price, |s| s.merchant.draft.as_mut().map(|d| &mut d.price), false, t,
+            ))),
     );
-
-    let close = merchant_ui::icon_button(
-        "merchant-product-close",
-        "Cerrar",
-        &X_ICON,
-        t,
-        close_form,
-    );
-    let cancel = merchant_ui::button(
-        "merchant-product-cancel",
-        "Cancelar",
-        None,
-        false,
-        t,
-        close_form,
-    );
-    let save_label = if editing { "Guardar producto" } else { "Crear producto" };
-    let save_button = crate::ui::button_tx(
-        "merchant-product-save", save_label, None, crate::ui::ButtonTone::Primary,
-        crate::ui::ButtonSize::Regular, None, t, |state, tx| {
-            save(state);
-            if state.merchant.draft.is_none() {
-                crate::toasts::push(state, tx, "Producto guardado", crate::toasts::ToastKind::Success);
-            }
+    if !online {
+        fields = fields.child(merchant_ui::field(
+            "merchant-product-category", "Categoría", "Ej. Bebidas",
+            &draft.category, |s| s.merchant.draft.as_mut().map(|d| &mut d.category), false, t,
+        ));
+    }
+    let sold_out = draft.track_stock && whole_number(&draft.stock.text) == Some(0);
+    let visibility = if !draft.available {
+        "Quedará oculto hasta que lo actives."
+    } else if sold_out {
+        "Está agotado. Agrega unidades para ofrecerlo."
+    } else if online {
+        "Se mostrará en tu tienda cuando guardes."
+    } else {
+        "Solo aparecerá en el catálogo de este equipo."
+    };
+    fields = fields.child(merchant_ui::toggle_row(
+        "merchant-product-available", "Mostrar a los clientes", visibility, draft.available, false, t,
+        |state| {
+            if let Some(d) = state.merchant.draft.as_mut() { d.available = !d.available; }
         },
-    ).default_button();
-
-    let mut body = col()
-        .key("merchant-product-form")
-        .role("dialog")
-        .label(title)
-        .w(560.0)
-        .max_w(600.0)
-        .radius(crate::ui::DIALOG_RADIUS)
-        .fill(t.panel)
-        .border(1.0, t.panel_border)
-        .border_layout()
-        .clip_rounded(crate::ui::DIALOG_RADIUS)
-        .modal_tx(true, |state: &mut State, _tx| close_form(state))
-        .on_escape(|state: &mut State, _tx| close_form(state))
-        .padding(22.0)
-        .gap(16.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .center_y()
-                        .gap(12.0)
-                        .child(merchant_ui::icon_tile(&PRODUCTS_ICON, 36.0, t))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(2.0)
-                                .child(
-                                    text(if editing { "CATÁLOGO" } else { "NUEVO" })
-                                        .font(theme::EYEBROW)
-                                        .color(t.text_secondary),
-                                )
-                                .child(
-                                    text(title)
-                                        .font(theme::SECTION_TITLE)
-                                        .color(t.text)
-                                        .truncate(),
-                                ),
-                        ),
-                )
-                .child(close),
-        );
-
+    )).child(merchant_ui::toggle_row(
+        "merchant-product-track-stock", "Controlar existencias",
+        "Al llegar a cero se marcará como agotado.", draft.track_stock, false, t, toggle_draft_track_stock,
+    ));
+    if draft.track_stock {
+        fields = fields.child(merchant_ui::field(
+            "merchant-product-stock", "Unidades disponibles", "Ej. 12",
+            &draft.stock, |s| s.merchant.draft.as_mut().map(|d| &mut d.stock), false, t,
+        ));
+    }
+    fields = fields.child(crate::ui::disclosure(
+        "merchant-product-details", if online && editing { "Descripción y foto" } else { "Descripción, foto y otros detalles" },
+        s.disclosure.product_details, t, |s| s.disclosure.product_details = !s.disclosure.product_details,
+    ));
+    if s.disclosure.product_details {
+        fields = fields.child(merchant_ui::field(
+            "merchant-product-description", "Descripción", "Ingredientes, medidas o detalles del producto",
+            &draft.description, |s| s.merchant.draft.as_mut().map(|d| &mut d.description), true, t,
+        )).child(merchant_ui::field(
+            "merchant-product-image", "Enlace de la foto", "https://…",
+            &draft.image_url, |s| s.merchant.draft.as_mut().map(|d| &mut d.image_url), false, t,
+        ));
+        if !online || !editing {
+            fields = fields.child(merchant_ui::field(
+                "merchant-product-sku", "Código interno (SKU)", "Ej. CAF-01",
+                &draft.sku, |s| s.merchant.draft.as_mut().map(|d| &mut d.sku), false, t,
+            )).child(merchant_ui::toggle_row(
+                "merchant-product-featured", "Destacar producto", "Marcar como destacado en tu catálogo.",
+                draft.featured, false, t, toggle_draft_featured,
+            ));
+        }
+    }
+    let inset = if draft.error.is_some() { 264.0 } else { 206.0 };
+    body = body.child(
+        col().key("merchant-product-fields").w_full()
+            .max_h((window_h - inset).clamp(120.0, 506.0)).min_h(0.0)
+            .scroll(ScrollSpec::default()).scroll_edge_fade(12.0)
+            .pr(6.0).pb(32.0).child(fields),
+    );
     if let Some(error) = &draft.error {
         body = body.child(merchant_ui::modal_error("merchant-product-error", error, t));
     }
-
-    let mut fields = col().w_full().gap(14.0).child(
-        text("Información")
-            .font(theme::EYEBROW)
-            .color(t.text_secondary),
+    let save_label = match (online, editing, draft.available) {
+        (true, false, true) => "Publicar producto",
+        (true, _, false) => "Guardar oculto",
+        (true, true, true) => "Guardar en la tienda",
+        (false, true, _) => "Guardar cambios",
+        (false, false, _) => "Crear producto",
+    };
+    let button = crate::ui::button_tx(
+        "merchant-product-save", save_label, None, crate::ui::ButtonTone::Primary,
+        crate::ui::ButtonSize::Regular, None, t, move |state, tx| {
+            save(state);
+            if state.merchant.draft.is_none() && !online {
+                if !editing {
+                    tx.scroll_to_instant("merchant-catalog-scroll", 0.0, 0.0);
+                }
+                crate::toasts::push(state, tx, "Producto guardado en este equipo", crate::toasts::ToastKind::Success);
+            }
+        },
     );
-    fields = fields
-        .child(merchant_ui::field(
-            "merchant-product-name",
-            "Nombre",
-            "Ej. Casado especial",
-            &draft.name,
-            |state| state.merchant.draft.as_mut().map(|d| &mut d.name),
-            false,
-            t,
-        ))
-        .child(merchant_ui::field(
-            "merchant-product-description",
-            "Descripción",
-            "Ingredientes, acompañantes o detalles",
-            &draft.description,
-            |state| state.merchant.draft.as_mut().map(|d| &mut d.description),
-            true,
-            t,
-        ))
-        .child(
-            text("Precio y categoría")
-                .font(theme::EYEBROW)
-                .color(t.text_secondary),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(10.0)
-                .child(
-                    col().grow(1.0).min_w(150.0).child(merchant_ui::field(
-                        "merchant-product-price",
-                        "Precio (₡)",
-                        "4000",
-                        &draft.price,
-                        |state| state.merchant.draft.as_mut().map(|d| &mut d.price),
-                        false,
-                        t,
-                    )),
-                )
-                .child(
-                    col().grow(1.0).min_w(150.0).child(merchant_ui::field(
-                        "merchant-product-category",
-                        "Categoría del negocio",
-                        "Ej. Casados",
-                        &draft.category,
-                        |state| state.merchant.draft.as_mut().map(|d| &mut d.category),
-                        false,
-                        t,
-                    )),
-                ),
-        )
-        .child(
-            text("Imagen")
-                .font(theme::EYEBROW)
-                .color(t.text_secondary),
-        )
-        .child(merchant_ui::field(
-            "merchant-product-image",
-            "URL de imagen (opcional)",
-            "https://...",
-            &draft.image_url,
-            |state| state.merchant.draft.as_mut().map(|d| &mut d.image_url),
-            false,
-            t,
-        ))
-        .child(
-            text("Inventario y visibilidad")
-                .font(theme::EYEBROW)
-                .color(t.text_secondary),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(10.0)
-                .child(
-                    col().grow(1.0).min_w(150.0).child(merchant_ui::field(
-                        "merchant-product-sku",
-                        "SKU (opcional)",
-                        "Ej. CAS-001",
-                        &draft.sku,
-                        |state| state.merchant.draft.as_mut().map(|d| &mut d.sku),
-                        false,
-                        t,
-                    )),
-                )
-                .child(
-                    col().grow(1.0).min_w(150.0).child(merchant_ui::field(
-                        "merchant-product-stock",
-                        "Inventario",
-                        "0",
-                        &draft.stock,
-                        |state| state.merchant.draft.as_mut().map(|d| &mut d.stock),
-                        false,
-                        t,
-                    )),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(availability)
-                .child(toggle_field(
-                    "merchant-product-featured",
-                    "Destacado",
-                    draft.featured,
-                    t,
-                    toggle_draft_featured,
-                ))
-                .child(toggle_field(
-                    "merchant-product-track-stock",
-                    "Controlar inventario",
-                    draft.track_stock,
-                    t,
-                    toggle_draft_track_stock,
-                )),
-        );
-
-    body = body
-        .child(
-            col()
-                .w_full()
-                .max_h((window_h - 228.0).min(500.0))
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .scroll_edge_fade(14.0)
-                .pr(4.0)
-                .child(fields),
-        )
-        .child(merchant_ui::divider(t))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_end()
-                .flex_wrap()
-                .gap(8.0)
-                .child(cancel)
-                .child(save_button),
-        );
-
-    row()
-        .key("merchant-product-scrim")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .center()
-        .backdrop_blur(rune::BackdropBlur::new(10.0))
-        .fill(t.scrim)
-        .child(body)
+    body = body.child(merchant_ui::divider(t)).child(
+        row().w_full().center_y().justify_end().gap(8.0)
+            .child(merchant_ui::button("merchant-product-cancel", "Cancelar", None, false, t, close_form))
+            .child(if online { button } else { button.default_button() }),
+    );
+    modal_scrim("merchant-product-scrim", body, t)
 }
 
-/// Local product management card.
-pub fn local_product_row(product: &MerchantProduct, t: &Tokens) -> El {
-    let id = product.id;
-    let available = product.available;
-    let sold_out = product.track_stock && product.stock == 0;
-    let tone = if !available {
-        Tone::Neutral
-    } else if sold_out {
-        Tone::Warning
+pub fn product_thumbnail(s: &State, product: &MerchantProduct, t: &Tokens) -> El {
+    let photo = s.photos.as_ref().and_then(|photos| photos.remote(&product.image_url));
+    let tile = el().size(48.0, 48.0).radius(10.0).clip_rounded(10.0)
+        .fill(t.control).center().shrink();
+    if let Some(photo) = photo {
+        tile.pixels_fit(photo.pixels(), SurfaceFit::Fill)
     } else {
-        Tone::Success
-    };
-    let status_label = if !available {
-        "Oculto"
-    } else if sold_out {
-        "Agotado"
-    } else {
-        "Disponible"
-    };
-    let mut meta = row()
-        .w_full()
-        .flex_wrap()
-        .center_y()
-        .gap(6.0)
-        .child(
-            text(format!(
-                "{} · {}",
-                product.category,
-                format_price(product.price)
-            ))
-            .font(theme::CHIP_SUB)
-            .color(t.text_secondary)
-            .truncate(),
-        );
-    if !product.sku.is_empty() {
-        meta = meta.child(merchant_ui::meta_chip(
-            &TAG_ICON,
-            format!("SKU {}", product.sku),
-            t,
-        ));
+        tile.child(icon(&PRODUCTS_ICON, 20.0).color(t.text_secondary))
     }
-    if product.track_stock {
-        meta = meta.child(merchant_ui::meta_chip(
-            &PRODUCTS_ICON,
-            format!("Stock {}", product.stock),
-            t,
-        ));
-    }
-    if product.featured {
-        meta = meta.child(merchant_ui::badge("Destacado", Tone::Accent, t));
-    }
+}
 
-    col()
+pub fn product_row(s: &State, product: &MerchantProduct, online: bool, t: &Tokens) -> El {
+    use crate::ui::{ButtonSize, ButtonTone, button, button_tx};
+    let id = product.id;
+    let deleting = !online && s.merchant.pending_delete == Some(id);
+    let frame = row()
         .key(format!("merchant-local-product-{id}"))
         .w_full()
-        .padding(14.0)
+        .min_h(78.0)
+        .padding(12.0)
         .gap(12.0)
-        .radius(16.0)
-        .fill(t.control)
+        .center_y()
+        .radius(crate::ui::CARD_RADIUS)
+        .continuous_corners()
+        .fill(t.panel)
         .border(1.0, t.panel_border)
-        .border_layout()
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.0)
+        .border_layout();
+    if deleting {
+        return frame.child(
+            row().key("merchant-delete-banner").w_full().center_y().gap(8.0)
+                .on_escape(|state: &mut State, _| cancel_delete(state))
                 .child(
-                    el().size(52.0, 52.0)
-                        .radius(12.0)
-                        .fill(t.accent_soft)
-                        .center()
-                        .shrink()
-                        .child(icon(&PRODUCTS_ICON, 20.0).color(t.accent_text)),
+                    col().grow(1.0).min_w(0.0).gap(3.0)
+                        .child(text(format!("¿Eliminar «{}»?", product.name))
+                            .font(theme::CARD_TITLE).color(t.text).wrap())
+                        .child(text("Se quitará de este equipo. Esta acción no se puede deshacer.")
+                            .font(theme::CAPTION).color(t.text_secondary).wrap()),
                 )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(3.0)
-                        .child(
-                            text(product.name.clone())
-                                .font(theme::CARD_TITLE)
-                                .color(t.text)
-                                .truncate(),
-                        )
-                        .child(meta),
-                )
-                .child(merchant_ui::badge(status_label, tone, t)),
-        )
-        .child(merchant_ui::divider(t))
+                .child(button(format!("merchant-delete-confirm-{id}"), "Eliminar", None,
+                    ButtonTone::Danger, ButtonSize::Regular, None, t, move |state| confirm_delete(state, id)))
+                .child(merchant_ui::button(format!("merchant-delete-cancel-{id}"), "Cancelar", None, false, t, cancel_delete))
+        );
+    }
+    let available = product.available;
+    let (status, tone) = match product.visibility() {
+        ProductFilter::Hidden => ("Oculto", Tone::Neutral),
+        ProductFilter::SoldOut => ("Agotado", Tone::Warning),
+        _ => ("Disponible", Tone::Success),
+    };
+    let mut meta = vec![format_price(product.price)];
+    if product.track_stock {
+        meta.push(match product.stock {
+            1 => "1 unidad".to_string(),
+            n => format!("{n} unidades"),
+        });
+    }
+    if !product.category.is_empty() { meta.push(product.category.clone()); }
+    if !product.sku.is_empty() { meta.push(product.sku.clone()); }
+    if product.featured { meta.push("Destacado".into()); }
+    let meta = meta.join(" · ");
+    let mut actions = row().center_y().gap(8.0).child(
+        button(format!("merchant-edit-{id}"),
+            if product.visibility() == ProductFilter::SoldOut { "Reponer" } else { "Editar" },
+            None, ButtonTone::Secondary, ButtonSize::Compact, None, t,
+            move |state| edit_product(state, id, online))
+            .label(format!("Editar {}", product.name)),
+    );
+    if !online {
+        let toggle = if available { "Ocultar" } else { "Mostrar" };
+        actions = actions
+            .child(button(format!("merchant-toggle-{id}"), toggle, None, ButtonTone::Quiet,
+                ButtonSize::Compact, None, t, move |state| toggle_available(state, id))
+                .label(format!("{toggle} {}", product.name)))
+            .child(button_tx(format!("merchant-delete-{id}"), "Eliminar", None, ButtonTone::Quiet,
+                ButtonSize::Compact, None, t, move |state, tx| {
+                    delete(state, id);
+                    tx.focus(format!("merchant-delete-cancel-{id}"), true);
+                }).label(format!("Eliminar {}", product.name)));
+    }
+    frame.child(product_thumbnail(s, product, t))
         .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(action_pill(
-                    format!("merchant-toggle-{id}"),
-                    if available { "Ocultar" } else { "Mostrar" },
-                    &EDIT_ICON,
-                    t,
-                    move |state| toggle_available(state, id),
-                ))
-                .child(action_pill(
-                    format!("merchant-edit-{id}"),
-                    "Editar",
-                    &EDIT_ICON,
-                    t,
-                    move |state| open_edit(state, id),
-                ))
-                .child(action_pill(
-                    format!("merchant-delete-{id}"),
-                    "Eliminar",
-                    &TRASH_ICON,
-                    t,
-                    move |state| delete(state, id),
-                )),
+            col().grow(1.0).min_w(0.0).gap(4.0)
+                .child(text(product.name.clone()).font(theme::CARD_TITLE).color(t.text)
+                    .truncate().help_when_truncated(product.name.clone()))
+                .child(text(meta.clone()).font(theme::CAPTION).color(t.text_secondary)
+                    .truncate().help_when_truncated(meta)),
         )
-}
-
-fn action_pill(
-    key: String,
-    label: &'static str,
-    glyph: &'static rune::Icon,
-    t: &Tokens,
-    on_press: impl Fn(&mut State) + 'static,
-) -> El {
-    merchant_ui::button(key, label, Some(glyph), false, t, on_press)
+        .child(merchant_ui::badge(status, tone, t))
+        .child(actions)
 }
 
 pub fn add_button(key: &'static str, t: &Tokens, business_idx: usize) -> El {
@@ -1745,233 +1587,97 @@ pub fn business_setup_panel(s: &State, t: &Tokens) -> El {
                 })), t,
         ));
     }
+    if s.cloud.merchant_loading || s.cloud.merchant_failed {
+        let failed = s.cloud.merchant_failed;
+        return panel_shell("panel-left", t).child(merchant_ui::empty_state(
+            "merchant-account-status", &STORE_ICON,
+            if failed { "No pudimos abrir tu negocio" } else { "Buscando tu negocio…" },
+            if failed { "Revisa tu conexión y vuelve a intentar." } else { "Estamos revisando los datos de tu cuenta." },
+            failed.then(|| merchant_ui::button(
+                "merchant-retry-account", "Volver a intentar", None, true, t, crate::cloud::request_merchant,
+            )), t,
+        ));
+    }
     let draft = &s.merchant.business_draft;
-
-    let field = |key: &'static str,
-                 label: &'static str,
-                 placeholder: &'static str,
-                 edit: &TextEdit,
-                 bind: fn(&mut State) -> Option<&mut TextEdit>| {
-        merchant_ui::field(key, label, placeholder, edit, bind, false, t)
-    };
-
     let identity = merchant_ui::surface("business-identity-card", t)
-        .gap(14.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.0)
-                .child(merchant_ui::icon_tile(&STORE_ICON, 36.0, t))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text("Identidad").font(theme::PANEL_TITLE).color(t.text))
-                        .child(
-                            text("Nombre, categoría y dirección visibles para el Cliente.")
-                                .font(theme::CHIP_SUB)
-                                .color(t.text_secondary)
-                                .wrap(),
-                        ),
-                ),
-        )
-        .child(field(
-            "business-name",
-            "Nombre del negocio",
-            "Ej. Soda La Marina",
-            &draft.name,
-            |state| Some(&mut state.merchant.business_draft.name),
+        .padding(16.0)
+        .child(merchant_ui::field(
+            "business-name", "Nombre del negocio", "Ej. Soda La Marina", &draft.name,
+            |s| Some(&mut s.merchant.business_draft.name), false, t,
         ))
-        .child(field(
-            "business-category",
-            "Categoría",
-            "Ej. Restaurantes",
-            &draft.category,
-            |state| Some(&mut state.merchant.business_draft.category),
+        .child(merchant_ui::field(
+            "business-category", "Categoría", "Ej. Panadería", &draft.category,
+            |s| Some(&mut s.merchant.business_draft.category), false, t,
         ))
-        .child(field(
-            "business-address",
-            "Dirección",
-            "Ej. Avenida 2, 150 m norte del parque",
-            &draft.address,
-            |state| Some(&mut state.merchant.business_draft.address),
+        .child(merchant_ui::field(
+            "business-address", "Dirección", "Calle, barrio o lugar de referencia", &draft.address,
+            |s| Some(&mut s.merchant.business_draft.address), false, t,
         ))
-        .child(merchant_ui::info_note(
-            "El Cliente podrá descubrir tu negocio y comprar tus productos desde el catálogo.",
-            t,
-        ));
-
-    let location_card = merchant_ui::surface("business-location-card", t)
-        .gap(14.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.0)
-                .child(merchant_ui::icon_tile(&MAP_PIN_ICON, 36.0, t))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text("Ubicación real")
-                                .font(theme::PANEL_TITLE)
-                                .color(t.text),
-                        )
-                        .child(
-                            text("Arrastra el mapa para moverte, usa Ctrl + scroll o +/− para el zoom y toca para fijar el punto.")
-                                .font(theme::CHIP_SUB)
-                                .color(t.text_secondary)
-                                .wrap(),
-                        ),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(10.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(140.0)
-                        .child(field(
-                            "business-lat",
-                            "Latitud",
-                            "9.9907",
-                            &draft.lat,
-                            |state| Some(&mut state.merchant.business_draft.lat),
-                        )),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(140.0)
-                        .child(field(
-                            "business-lng",
-                            "Longitud",
-                            "-83.0359",
-                            &draft.lng,
-                            |state| Some(&mut state.merchant.business_draft.lng),
-                        )),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .flex_wrap()
-                .gap(10.0)
-                .child(
-                    text("Busca la dirección o ingresa latitud/longitud.")
-                        .font(theme::CHIP_SUB)
-                        .color(t.text_secondary)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(160.0),
-                )
-                .child(op_button(
-                    "business-geocode".to_string(),
-                    "Buscar dirección",
-                    &MAP_PIN_ICON,
-                    false,
-                    t,
-                    |state| crate::cloud::geocode_business(state),
-                )),
-        )
-        .child(
-            el()
-                .w_full()
-                .radius(14.0)
-                .clip_rounded(14.0)
-                .child(location::map_panel(s, t, false)),
-        );
-
-    let submit = interactive(
-        row()
-            .key("business-create")
-            .role("button")
-            .label("Crear mi negocio")
-            .focusable(true)
-            .press_on_return()
-            .default_button()
-            .focus_ring(2.0, 2.0, t.focus)
-            .h(44.0)
-            .px(18.0)
-            .radius(22.0)
-            .center_y()
-            .shrink()
-            .fill(t.accent)
-            .border(1.0, t.accent)
-            .border_layout()
-            .hover_fill(t.accent_hover)
-            .hover_border(t.accent_hover)
-            .press_fill(t.accent_press)
-            .on_press(|state: &mut State| create_business(state))
-            .child(text("Crear mi negocio").font(theme::BUTTON).color(t.on_accent)),
-    );
-
-    let mut form = col()
-        .key("business-setup")
-        .w_full()
-        .max_w(980.0)
-        .gap(18.0)
+        .child(address_search(s, "business-geocode", t));
+    let mut form = col().key("business-setup").w_full().max_w(1080.0).gap(14.0)
         .child(merchant_ui::page_header(
-            "business-setup-header",
-            "PRIMEROS PASOS",
-            "Abre tu negocio en LUMON",
-            "Crea el negocio de tu cuenta para publicar tu catálogo. El Cliente podrá verlo y comprar tus productos.",
-            None,
-            t,
-        ));
-
+            "business-setup-header", "", "Configura tu negocio",
+            "Escribe los datos de tu negocio y elige el punto de retiro. Se guardarán en este equipo.", None, t,
+        ))
+        .child(
+            row().w_full().flex_wrap().items_start().gap(14.0)
+                .child(col().grow(1.0).min_w(266.0).child(identity))
+                .child(col().grow(1.15).min_w(290.0).child(
+                    merchant_ui::surface("business-location-card", t).padding(16.0)
+                        .child(text("Punto de retiro").font(theme::SECTION_TITLE).color(t.text))
+                        .child(text("Haz clic en el mapa para elegir o corregir la ubicación.")
+                            .font(theme::CAPTION).color(t.text_secondary).wrap())
+                        .child(location::map_panel(s, t, false))
+                        .child(coordinate_fields(s, t)),
+                )),
+        );
     if let Some(error) = &draft.error {
         form = form.child(merchant_ui::modal_error("business-setup-error", error, t));
     }
-
-    let columns = row()
-        .w_full()
-        .flex_wrap()
-        .items_start()
-        .gap(14.0)
-        .child(col().grow(1.0).min_w(300.0).child(identity))
-        .child(col().grow(1.15).min_w(360.0).child(location_card));
-
-    form = form.child(columns).child(
-        row()
-            .w_full()
-            .flex_wrap()
-            .center_y()
-            .justify_between()
-            .gap(12.0)
-            .child(
-                text("Puedes ajustar estos datos después desde Ubicaciones.")
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(180.0),
-            )
+    let submit = crate::ui::button(
+        "business-create", "Crear mi negocio", None, crate::ui::ButtonTone::Primary,
+        crate::ui::ButtonSize::Regular,
+        s.merchant.finding_address.is_some().then_some("Espera a que termine la búsqueda."),
+        t, create_business,
+    ).default_button();
+    form = form.child(
+        row().w_full().center_y().justify_between().gap(12.0)
+            .child(text("Podrás editar estos datos en Ubicaciones.")
+                .font(theme::CAPTION).color(t.text_secondary).wrap().grow(1.0).min_w(0.0))
             .child(submit),
     );
+    panel_shell("panel-left", t).child(page_scroll("business-setup-scroll").child(form))
+}
 
-    let scroll = col()
-        .key("business-setup-scroll")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(20.0)
-        .px(4.0)
-        .pt(4.0)
-        .pb(8.0)
-        .child(form);
+fn address_search(s: &State, key: &'static str, t: &Tokens) -> El {
+    let busy = s.merchant.finding_address.is_some();
+    crate::ui::button(
+        key, if busy { "Buscando…" } else { "Buscar en el mapa" }, Some(&MAP_PIN_ICON),
+        crate::ui::ButtonTone::Secondary, crate::ui::ButtonSize::Regular,
+        busy.then_some("Ya estamos buscando esta dirección."), t, crate::cloud::geocode_business,
+    )
+}
 
-    panel_shell("panel-left", t).child(scroll)
+fn coordinate_fields(s: &State, t: &Tokens) -> El {
+    let draft = &s.merchant.business_draft;
+    let mut body = col().w_full().gap(10.0).child(crate::ui::disclosure(
+        "business-coordinates", "Ingresar coordenadas", s.disclosure.business_coordinates, t,
+        |s| s.disclosure.business_coordinates = !s.disclosure.business_coordinates,
+    ));
+    if s.disclosure.business_coordinates {
+        body = body.child(
+            row().w_full().gap(10.0)
+                .child(col().grow(1.0).min_w(0.0).child(merchant_ui::field(
+                    "business-lat", "Latitud", "Ej. 9,98", &draft.lat,
+                    |s| Some(&mut s.merchant.business_draft.lat), false, t,
+                )))
+                .child(col().grow(1.0).min_w(0.0).child(merchant_ui::field(
+                    "business-lng", "Longitud", "Ej. -83,03", &draft.lng,
+                    |s| Some(&mut s.merchant.business_draft.lng), false, t,
+                ))),
+        );
+    }
+    body
 }
 
 fn op_button(
@@ -2670,8 +2376,8 @@ pub fn analytics_panel(s: &State, t: &Tokens) -> El {
         }
     }
     product_totals.sort_by(|a, b| b.2.cmp(&a.2));
-    let cloud_orders = s.cloud.merchant_orders.len();
-    let cloud_revenue: i64 = s.cloud.merchant_orders.iter().map(|o| o.total).sum();
+    let cloud_orders = s.cloud.order_queues[0].items.len();
+    let cloud_revenue: i64 = s.cloud.order_queues[0].items.iter().map(|o| o.total).sum();
     let (display_orders, display_revenue, display_avg) = if orders.is_empty() && cloud_orders > 0 {
         (
             cloud_orders,
@@ -2902,48 +2608,6 @@ fn toggle_draft_track_stock(state: &mut State) {
     if let Some(draft) = state.merchant.draft.as_mut() {
         draft.track_stock = !draft.track_stock;
     }
-}
-
-fn toggle_field(
-    key: &'static str,
-    label: &'static str,
-    checked: bool,
-    t: &Tokens,
-    on_press: fn(&mut State),
-) -> El {
-    interactive(
-        row()
-            .key(key)
-            .role("switch")
-            .label(label)
-            .checked(checked)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(2.0, 2.0, t.focus)
-            .h(38.0)
-            .px(12.0)
-            .gap(8.0)
-            .radius(19.0)
-            .center_y()
-            .fill(if checked { t.accent_soft } else { t.control })
-            .border(1.0, if checked { t.accent_border } else { t.control_border })
-            .border_layout()
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(move |state: &mut State| on_press(state))
-            .child(
-                el().size(18.0, 18.0)
-                    .radius(9.0)
-                    .center()
-                    .fill(if checked { t.accent } else { t.control_strong })
-                    .child(if checked {
-                        icon(&CHECK_ICON, 11.0).color(t.on_accent)
-                    } else {
-                        el()
-                    }),
-            )
-            .child(text(label).font(theme::TAB_LABEL).color(t.text)),
-    )
 }
 
 fn modal_error(key: &'static str, error: &str, t: &Tokens) -> El {

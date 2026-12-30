@@ -2779,7 +2779,11 @@ pub fn invites_panel(s: &State, t: &Tokens) -> El {
         "agency-invites-empty",
         &MAIL_ICON,
         "Sin servicio",
-        "Las invitaciones requieren Fleet Node. Un courier autenticado en la app Lumon móvil canjea el QR o código.",
+        if s.fleet.activating() {
+            "Estamos activando el servicio. En cuanto esté listo podrás invitar a tu equipo."
+        } else {
+            "Activa el servicio en Administración para crear una invitación con un código QR."
+        },
         Some(merchant_ui::button(
             "agency-invites-open-admin",
             "Abrir Administración",
@@ -3048,8 +3052,8 @@ fn node_invites_panel(s: &State, t: &Tokens) -> El {
     scroll = scroll.child(merchant_ui::page_header(
         "agency-invites-head",
         "INVITACIONES",
-        "Invitaciones del Fleet Node",
-        "Tokens de un solo uso emitidos por el nodo; el token y el QR solo viven en memoria.",
+        "Invitaciones",
+        "Cada invitación sirve para que una persona se una desde la app Lumon.",
         header_action,
         t,
     ));
@@ -3072,7 +3076,7 @@ fn node_invites_panel(s: &State, t: &Tokens) -> El {
     if !fleet.online() {
         scroll = scroll.child(keyed_info_note(
             "agency-invites-offline",
-            "Sin conexión en vivo con el Fleet Node. La lista mostrada es la última conocida; crear o revocar requiere conexión.",
+            "Sin conexión. Verás la última lista guardada hasta que se restablezca el servicio.",
             t,
         ));
     }
@@ -5699,27 +5703,21 @@ pub fn administration_panel(s: &State, t: &Tokens) -> El {
             t,
         ));
     }
-    if can_activate && can_manage_agency {
+    if s.fleet.activating() {
+        service_card = service_card.child(keyed_info_note(
+            "agency-service-starting",
+            "Estamos preparando el servicio. Puedes seguir usando la app.",
+            t,
+        ));
+    } else if can_activate && can_manage_agency && !s.agency.admin_security_key_missing {
         service_card = service_card.child(
-            row().w_full().justify_end().child(tx_button(
-                "agency-node-enable".to_string(),
-                if node {
-                    "Reintentar conexión"
-                } else {
-                    "Activar servicio"
-                },
+            row().w_full().justify_end().child(merchant_ui::button(
+                "agency-node-enable",
+                if node { "Reintentar conexión" } else { "Activar servicio" },
                 Some(&ACTIVITY_ICON),
                 true,
                 t,
-                |state, tx| match crate::fleet_node::activate_local(state) {
-                    Ok(()) => toasts::push(
-                        state,
-                        tx,
-                        "Activando el servicio…",
-                        ToastKind::Info,
-                    ),
-                    Err(message) => toasts::push(state, tx, message, ToastKind::Error),
-                },
+                fleet_node::activate_local,
             )),
         );
     } else if can_diag {

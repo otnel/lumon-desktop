@@ -1600,8 +1600,31 @@ fn active_chip(
     )
 }
 
+/// Reveal cached matches first. Fetch only at the loaded boundary, keeping
+/// the scroll anchor and avoiding a new request for each wheel event.
+pub(crate) fn extend_results(state: &mut State, available: usize) -> bool {
+    if state.explore_limit < available {
+        state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
+        return true;
+    }
+    if !state.cloud.enabled {
+        return false;
+    }
+    let loading = state.cloud.catalog_search_loading || state.cloud.catalog_page_loading;
+    if loading {
+        return false;
+    }
+    crate::cloud::request_next_catalog_page(state);
+    if state.cloud.catalog_search_loading || state.cloud.catalog_page_loading {
+        state.explore_limit = state.explore_limit.saturating_add(PAGE_SIZE);
+        return true;
+    }
+    false
+}
+
 fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
     let visible = &matches.visible;
+    let available = visible.len();
     let results = col()
         .key("explore-results")
         .grow(1.0)
@@ -1615,6 +1638,9 @@ fn results_pane(s: &State, t: &Tokens, matches: Rc<Matches>, width: f32) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .on_scroll_tail_gap_if(260.0, move |state: &mut State, far| {
+            !far && extend_results(state, available)
+        })
         .scroll_edge_fade(16.0)
         .pb(32.0)
         .gap(10.0);

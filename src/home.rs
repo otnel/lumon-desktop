@@ -68,6 +68,7 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
     }
     let searching = !s.search.text.trim().is_empty();
     let matched = s.results.products(s);
+    let available = matched.visible.len();
     let scroll = col()
         .key("home-scroll")
         .grow(1.0)
@@ -76,7 +77,10 @@ fn marketplace_home(s: &State, t: &Tokens, width: f32) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
-        .on_scroll_tail_gap_if(160.0, |state: &mut State, far| {
+        .on_scroll_tail_gap_if(260.0, move |state: &mut State, far| {
+            if !far && searching {
+                return explore::extend_results(state, available);
+            }
             if !far {
                 crate::cloud::request_next_catalog_page(state);
             }

@@ -224,6 +224,7 @@ pub enum FleetEvent {
 }
 
 pub struct FleetState {
+    pub(super) activation: Option<Receiver<Result<super::managed::ManagedConfig, String>>>,
     pub config: Option<FleetConfig>,
     pub config_error: Option<String>,
     pub status: FleetStatus,
@@ -289,6 +290,7 @@ impl Default for FleetState {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            activation: None,
             config: None,
             config_error: None,
             status: FleetStatus::Disabled,
@@ -343,6 +345,10 @@ impl Default for FleetState {
 }
 
 impl FleetState {
+    pub fn activating(&self) -> bool {
+        self.activation.is_some()
+    }
+
     /// True when the desktop is bound to a node configuration (valid or
     /// invalid). UI panels then use node/empty states instead of local data.
     pub fn configured(&self) -> bool {

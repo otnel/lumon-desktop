@@ -1941,6 +1941,34 @@ mod tests {
     }
 
     #[test]
+    fn merchant_home_priorities_open_relevant_sections() {
+        let mut state = State::default();
+        merchant_scene(&mut state, 0);
+        state.cloud.order_queues[0].items.push(cloud::CloudOrderData {
+            reference: "orden-prueba".into(),
+            status: "PENDING".into(),
+            headline: "Pedido de prueba".into(),
+            total: 1000,
+            item_count: 1,
+            fulfilment: "PICKUP".into(),
+            payment: "CASH".into(),
+        });
+        let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+        rt.frame(0.0);
+        assert!(rt.find("negocio-priorities").is_some());
+        assert!(rt.find("negocio-priority-orders").is_some());
+        assert!(rt.find("negocio-priority-catalog").is_some());
+        press(&mut rt, "negocio-priority-orders");
+        assert_eq!(rt.state.selected, 1);
+        press(&mut rt, "nav-0");
+        rt.update(|state, _| merchant::toggle_business_paused(state));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("negocio-priority-paused").is_some());
+        press(&mut rt, "negocio-priority-paused");
+        assert_eq!(rt.state.selected, 6);
+    }
+
+    #[test]
     fn courier_admin_role_renders_monitoring_panel() {
         let rt_state = State {
             role: Role::CourierAdmin,
@@ -4351,7 +4379,7 @@ mod tests {
     }
 
     #[test]
-    fn merchant_catalog_pages_and_finds_products_by_sku() {
+    fn merchant_catalog_extends_on_scroll_and_finds_products_by_sku() {
         let mut state = State::default();
         apply_scene("merchant-catalog", &mut state);
         for id in 1..=25 {
@@ -4373,10 +4401,13 @@ mod tests {
         let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
         rt.frame(0.0);
         assert!(rt.find("merchant-local-product-25").is_none());
-        press(&mut rt, "merchant-next");
+        rt.update(|_, tx| tx.scroll_to_instant("merchant-catalog-scroll", 0.0, 30_000.0));
+        for _ in 0..4 { rt.frame(1.0 / 60.0); }
         assert_eq!(rt.state.disclosure.product_page, Some((String::new(), 1)));
         assert!(rt.find("merchant-local-product-25").is_some());
-        press(&mut rt, "merchant-prev");
+        assert!(rt.find("merchant-local-product-1").is_some(), "earlier rows are retained");
+        rt.update(|_, tx| tx.scroll_to_instant("merchant-catalog-scroll", 0.0, 0.0));
+        for _ in 0..3 { rt.frame(1.0 / 60.0); }
         press(&mut rt, "merchant-product-search");
         rt.paste("sku-25");
         rt.frame(1.0 / 60.0);
@@ -4475,6 +4506,18 @@ mod tests {
         press(&mut rt, "home-search-more");
         assert_eq!(rt.state.explore_limit, 72);
         catalog::clear_live();
+    }
+
+    #[test]
+    fn explore_extends_the_results_when_scrolled_without_a_click() {
+        let mut state = State::default();
+        apply_scene("explore", &mut state);
+        let mut rt = Runtime::new(state, view::view, (960.0, 600.0), env_dark());
+        for _ in 0..3 { rt.frame(1.0 / 60.0); }
+        assert_eq!(rt.state.explore_limit, 24);
+        rt.update(|_, tx| tx.scroll_to_instant("explore-results-scroll", 0.0, 30_000.0));
+        for _ in 0..6 { rt.frame(1.0 / 60.0); }
+        assert_eq!(rt.state.explore_limit, 48);
     }
 
     #[test]
@@ -5924,6 +5967,9 @@ mod tests {
         assert!(rt.find("agency-priority-connection").is_some());
         assert!(rt.find("agency-priority-availability").is_some());
         assert!(rt.find("agency-priority-incidents").is_some());
+        press(&mut rt, "agency-priority-availability");
+        assert_eq!(rt.state.selected, 1);
+        press(&mut rt, "nav-0");
         press(&mut rt, "agency-priority-incidents");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, 4);
@@ -5960,8 +6006,10 @@ mod tests {
             "scrolling the virtual viewport mounts the last courier"
         );
 
-        rt.update(|state, _| state.roster_query.replace_text("00117"));
+        press(&mut rt, "agency-roster-search-input");
+        rt.paste("00117");
         rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.roster_query.text, "00117");
         assert!(rt.find("agency-node-courier-0").is_some());
         press(&mut rt, "agency-node-courier-0");
         rt.frame(1.0 / 60.0);

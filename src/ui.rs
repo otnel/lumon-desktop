@@ -17,6 +17,11 @@ pub struct Disclosure {
     /// Compact Explorar rows instead of the default photo grid.
     pub explore_list: bool,
     pub categories: bool,
+    pub roster_filter: crate::agency::RosterFilter,
+    pub product_filter: crate::merchant::ProductFilter,
+    pub local_catalog: bool,
+    pub business_coordinates: bool,
+    pub product_details: bool,
     pub product_query: rune::TextEdit,
     pub courier_query: rune::TextEdit,
     pub product_removal: Option<(usize, u32)>,
@@ -319,14 +324,9 @@ pub fn button_tx<K: Into<String> + rune::IntoMemoKey>(
             .press_fill(press_fill)
             .on_press(on_press),
     );
-    // Ambient warm shadow only; no coloured glow or specular halo.
-    button = match tone {
-        ButtonTone::Primary => button.shadow(2.0, 10.0, theme::shadow(t).alpha(0.80)),
-        ButtonTone::Secondary | ButtonTone::Danger => {
-            button.shadow(1.0, 4.0, theme::shadow(t).alpha(0.65))
-        }
-        ButtonTone::Quiet => button,
-    };
+    if tone == ButtonTone::Primary {
+        button = button.shadow(2.0, 8.0, theme::shadow(t));
+    }
     if tone != ButtonTone::Quiet {
         crate::rune_fx::plastic(button)
     } else {

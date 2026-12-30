@@ -23,6 +23,9 @@ use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 
+#[path = "cloud/store.rs"]
+pub(crate) mod store;
+
 use crate::Role;
 use crate::State;
 use crate::auth_validate;
@@ -107,9 +110,19 @@ pub enum CloudEvent {
     },
     MerchantData {
         business: Option<CloudBusinessData>,
-        products: Vec<CloudProductData>,
     },
-    MerchantOrders(Vec<CloudOrderData>),
+    Store(store::Event),
+    MerchantUnavailable,
+    MerchantOrders {
+        business_id: String,
+        filter: usize,
+        cursor: Option<String>,
+        page: Option<MerchantOrderPage>,
+    },
+    MerchantCounts {
+        business_id: String,
+        counts: Option<OrderCounts>,
+    },
     MerchantReviews(Vec<CloudReviewData>),
     RemoteImage {
         key: String,
@@ -120,9 +133,8 @@ pub enum CloudEvent {
         key: String,
     },
     GeocodeResult {
-        lat: f32,
-        lng: f32,
-        label: String,
+        query: String,
+        result: Result<(f32, f32), &'static str>,
     },
     UserGeocodeResult {
         lat: f32,
@@ -194,14 +206,24 @@ pub struct CloudTeamData {
     pub active: bool,
 }
 
-#[derive(Clone)]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MerchantOrderPage {
+    items: Vec<CloudOrderData>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CloudOrderData {
     pub reference: String,
     pub status: String,
     pub headline: String,
+    #[serde(rename = "totalMinor")]
     pub total: i64,
     pub item_count: u32,
     pub fulfilment: String,
+    #[serde(rename = "paymentMethod")]
     pub payment: String,
 }
 
@@ -210,19 +232,6 @@ pub struct CloudReviewData {
     pub author: String,
     pub rating: u32,
     pub comment: String,
-}
-
-pub struct CloudProductData {
-    pub name: String,
-    pub description: String,
-    pub price: i64,
-    pub category: String,
-    pub available: bool,
-    pub sku: String,
-    pub track_stock: bool,
-    pub stock: u32,
-    pub featured: bool,
-    pub image_url: String,
 }
 
 /// Discovery-only promotion cards shown inside commercial surfaces (never in
@@ -371,7 +380,12 @@ pub struct CloudState {
     pub personalization_loading: bool,
     pub recommendations: Vec<String>,
     pub merchant_loaded: bool,
-    pub merchant_orders: Vec<CloudOrderData>,
+    pub store: store::Catalog,
+    pub merchant_loading: bool,
+    pub merchant_failed: bool,
+    pub order_queues: [MerchantQueue; ORDER_FILTERS.len()],
+    pub order_counts: Option<OrderCounts>,
+    pub counts_loading: bool,
     pub merchant_reviews: Vec<CloudReviewData>,
     pub map_tile_key: Option<(String, i32, i32, i32, i32, u8)>,
     pub requested_tiles: HashSet<String>,
@@ -420,7 +434,12 @@ impl Default for CloudState {
             personalization_loading: false,
             recommendations: Vec::new(),
             merchant_loaded: false,
-            merchant_orders: Vec::new(),
+            store: Default::default(),
+            merchant_loading: false,
+            merchant_failed: false,
+            order_queues: Default::default(),
+            order_counts: None,
+            counts_loading: false,
             merchant_reviews: Vec::new(),
             map_tile_key: None,
             requested_tiles: HashSet::new(),
@@ -577,7 +596,12 @@ pub fn sign_out(state: &mut State) {
     // Retire the previous session's event queue, including in-flight merchant reads.
     (state.cloud.tx, state.cloud.rx) = mpsc::channel();
     state.cloud.merchant_loaded = false;
-    state.cloud.merchant_orders.clear();
+    state.cloud.store = Default::default();
+    state.cloud.merchant_loading = false;
+    state.cloud.merchant_failed = false;
+    state.cloud.order_queues = Default::default();
+    state.cloud.order_counts = None;
+    state.cloud.counts_loading = false;
     state.cloud.merchant_reviews.clear();
     state.cloud.requested_tiles.clear();
     state.cloud.map_tile_key = None;
@@ -1036,22 +1060,23 @@ fn catalog_image_urls(
     urls
 }
 
-fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEvent>) {
+fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEvent>) -> Result<(), ()> {
     let list = match trpc_query(client, base, Some(token), "business.myBusinesses", None) {
         Ok(v) => v,
-        Err(_) => return,
+        Err(_) => return Err(()),
     };
     let Some(members) = list.as_array() else {
-        return;
+        return Err(());
     };
     let Some(member) = members
         .iter()
         .find(|m| m.get("role").and_then(Value::as_str) == Some("OWNER"))
     else {
-        return;
+        send_event(tx, CloudEvent::MerchantData { business: None });
+        return Ok(());
     };
     let Some(business_id) = member.get("businessId").and_then(Value::as_str) else {
-        return;
+        return Err(());
     };
     let settings = trpc_query(
         client,
@@ -1068,7 +1093,7 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
         .unwrap_or("")
         .to_string();
     if name.is_empty() {
-        return;
+        return Err(());
     }
     let category = settings
         .get("categoryName")
@@ -1101,91 +1126,6 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
         .and_then(Value::as_u64)
         .unwrap_or(25)
         .clamp(5, 180) as u32;
-
-    let mut products = Vec::new();
-    if let Ok(page) = trpc_query(
-        client,
-        base,
-        Some(token),
-        "products.list",
-        Some(&json!({
-            "businessId": business_id,
-            "status": ["ACTIVE", "DRAFT"],
-            "limit": 50,
-            "sort": "newest",
-            "sortDirection": "desc"
-        })),
-    ) {
-        if let Some(items) = page.get("items").and_then(Value::as_array) {
-            for item in items {
-                if item.get("businessId").and_then(Value::as_str).is_some_and(|id| id != business_id) {
-                    continue;
-                }
-                let Some(title) = item.get("title").and_then(Value::as_str) else {
-                    continue;
-                };
-                let price = item.get("priceMinor").and_then(Value::as_i64).unwrap_or(0);
-                if price <= 0 {
-                    continue;
-                }
-                let status = item.get("status").and_then(Value::as_str).unwrap_or("DRAFT");
-                let hidden = item
-                    .get("hiddenFromPublic")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let availability = item.get("availability");
-                let in_stock = availability
-                    .and_then(|a| a.get("inStock"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                let enabled = availability
-                    .and_then(|a| a.get("enabled"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                let inventory = availability.and_then(|a| a.get("inventory"));
-                let track_stock = inventory
-                    .and_then(|i| i.get("trackInventory"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let stock = inventory
-                    .and_then(|i| i.get("stockQuantity"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    .min(1_000_000) as u32;
-                let featured = item
-                    .get("badges")
-                    .and_then(Value::as_array)
-                    .is_some_and(|badges| {
-                        badges.iter().any(|b| {
-                            matches!(
-                                b.get("type").and_then(Value::as_str),
-                                Some("popular") | Some("new")
-                            )
-                        })
-                    });
-                products.push(CloudProductData {
-                    name: title.to_string(),
-                    description: item
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    price,
-                    category: "Catálogo".to_string(),
-                    available: status == "ACTIVE" && !hidden && in_stock && enabled,
-                    sku: String::new(),
-                    track_stock,
-                    stock,
-                    featured,
-                    image_url: item
-                        .get("imageUrl")
-                        .and_then(Value::as_str)
-                        .and_then(|raw| media_url(base, raw))
-                        .unwrap_or_default(),
-                });
-            }
-        }
-    }
 
     let status = settings
         .get("status")
@@ -1343,61 +1283,7 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
     }
     send_event(tx, CloudEvent::MerchantReviews(reviews));
 
-    let mut orders = Vec::new();
-    if let Ok(page) = trpc_query(
-        client,
-        base,
-        Some(token),
-        "orders.queue",
-        Some(&json!({
-            "role": "BUSINESS",
-            "businessId": business_id,
-            "limit": 50,
-            "sort": "placedAt",
-            "sortDirection": "desc"
-        })),
-    ) {
-        if let Some(items) = page.get("items").and_then(Value::as_array) {
-            for item in items {
-                let Some(reference) = item.get("reference").and_then(Value::as_str) else {
-                    continue;
-                };
-                orders.push(CloudOrderData {
-                    reference: reference.to_string(),
-                    status: item
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("PENDING")
-                        .to_string(),
-                    headline: item
-                        .get("headline")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    total: item.get("totalMinor").and_then(Value::as_i64).unwrap_or(0),
-                    item_count: item.get("itemCount").and_then(Value::as_u64).unwrap_or(0) as u32,
-                    fulfilment: item
-                        .get("fulfilment")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    payment: item
-                        .get("paymentMethod")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                });
-            }
-        }
-    }
-    send_event(tx, CloudEvent::MerchantOrders(orders));
-
-    let mut all_urls: Vec<String> = image_urls.clone();
-    for p in &products {
-        if !p.image_url.is_empty() {
-            all_urls.push(p.image_url.clone());
-        }
-    }
+    let all_urls = image_urls.clone();
     send_event(
         tx,
         CloudEvent::MerchantData {
@@ -1419,10 +1305,10 @@ fn fetch_merchant(client: &Client, base: &str, token: &str, tx: &Sender<CloudEve
                 team,
                 image_urls,
             }),
-            products,
         },
     );
     download_images(client, base, Some(token), tx, &all_urls, 28);
+    Ok(())
 }
 
 /// Read the signed-in account's default saved address from the LUMON API and
@@ -1476,22 +1362,146 @@ fn request_saved_address(state: &mut State) {
     });
 }
 
-fn request_merchant(state: &mut State) {
-    if state.cloud.merchant_loaded {
+pub(crate) fn request_merchant(state: &mut State) {
+    if state.cloud.merchant_loading || (state.cloud.merchant_loaded && !state.cloud.merchant_failed) {
         return;
     }
-    let Some(token) = state.cloud.token.clone() else {
-        return;
-    };
+    let Some(token) = state.cloud.token.clone() else { return };
     let base = state.cloud.base_url.clone();
     let tx = state.cloud.tx.clone();
+    state.cloud.merchant_loading = true;
+    state.cloud.merchant_failed = false;
+    // Avoid implicit retries when unrelated public catalog events arrive.
     state.cloud.merchant_loaded = true;
     thread::spawn(move || {
-        let Ok(client) = http_client() else {
-            return;
-        };
-        fetch_merchant(&client, &base, &token, &tx);
+        if http_client().map_err(|_| ()).and_then(|client| fetch_merchant(&client, &base, &token, &tx)).is_err() {
+            send_event(&tx, CloudEvent::MerchantUnavailable);
+        }
     });
+}
+
+/// Each filter has its own server cursor. Scrolling a filtered list must not
+/// advance the unfiltered history, or scan every older page for one match.
+pub const ORDER_FILTERS: [&[&str]; 7] = [
+    &[],
+    &["PENDING"],
+    &["ACCEPTED", "PREPARING"],
+    &["READY"],
+    &["OUT_FOR_DELIVERY"],
+    &["COMPLETED"],
+    &["CANCELLED", "REJECTED"],
+];
+
+#[derive(serde::Deserialize)]
+pub struct OrderCounts {
+    new: usize,
+    preparing: usize,
+    ready: usize,
+    out: usize,
+    completed: usize,
+    cancelled: usize,
+    rejected: usize,
+}
+
+impl OrderCounts {
+    pub fn by_filter(&self) -> [usize; ORDER_FILTERS.len()] {
+        let closed = self.cancelled + self.rejected;
+        let total = self.new + self.preparing + self.ready + self.out + self.completed + closed;
+        [total, self.new, self.preparing, self.ready, self.out, self.completed, closed]
+    }
+}
+
+#[derive(Default)]
+pub struct MerchantQueue {
+    pub items: Vec<CloudOrderData>,
+    pub loading: bool,
+    pub failed: bool,
+    pub more: bool,
+    pub cursor: Option<String>,
+    pub loaded: bool,
+}
+
+impl CloudState {
+    pub fn uses_cloud_orders(&self) -> bool {
+        let all = &self.order_queues[0];
+        all.loaded || all.loading || all.failed || !all.items.is_empty()
+    }
+}
+
+pub(crate) fn owner_cloud_id(s: &State) -> Option<&str> {
+    let idx = crate::merchant::owned_business_index(s)?.checked_sub(crate::catalog::business_base())?;
+    s.merchant.local_businesses.get(idx)?.cloud_id.as_deref()
+}
+
+pub(crate) fn request_orders(s: &mut State, filter: usize, more: bool) -> bool {
+    let Some(queue) = s.cloud.order_queues.get(filter) else { return false };
+    if !s.cloud.enabled || s.role != Role::Negocio || queue.loading {
+        return false;
+    }
+    let Some(business_id) = owner_cloud_id(s).map(str::to_owned) else { return false };
+    let Some(token) = s.cloud.token.clone() else { return false };
+    let cursor = if more {
+        let Some(cursor) = queue.cursor.clone() else { return false };
+        Some(cursor)
+    } else {
+        None
+    };
+    let mut input = json!({
+        "role": "BUSINESS",
+        "businessId": business_id,
+        "limit": 50,
+        "sort": "placedAt",
+        "sortDirection": "desc"
+    });
+    if let Some(value) = &cursor {
+        input["cursor"] = json!(value);
+    }
+    if filter != 0 {
+        input["status"] = json!(ORDER_FILTERS[filter]);
+    }
+    let base = s.cloud.base_url.clone();
+    let tx = s.cloud.tx.clone();
+    let queue = &mut s.cloud.order_queues[filter];
+    queue.loading = true;
+    queue.more = more;
+    queue.failed = false;
+    let refresh_counts = !more && !s.cloud.counts_loading;
+    s.cloud.counts_loading |= refresh_counts;
+    thread::spawn(move || {
+        let page = http_client()
+            .and_then(|client| trpc_query(&client, &base, Some(&token), "orders.queue", Some(&input)))
+            .ok()
+            .and_then(|page| serde_json::from_value(page).ok());
+        send_event(&tx, CloudEvent::MerchantOrders {
+            business_id: business_id.clone(), filter, cursor, page
+        });
+        if refresh_counts {
+            let input = json!({ "businessId": business_id });
+            let counts = http_client()
+                .and_then(|client| trpc_query(&client, &base, Some(&token), "orders.queueSummary", Some(&input)))
+                .ok()
+                .and_then(|data| serde_json::from_value(data).ok());
+            send_event(&tx, CloudEvent::MerchantCounts { business_id, counts });
+        }
+    });
+    true
+}
+
+fn apply_orders(queue: &mut MerchantQueue, cursor: Option<String>, page: Option<MerchantOrderPage>) {
+    queue.loading = false;
+    let Some(page) = page else {
+        queue.failed = true;
+        return;
+    };
+    let orders = &mut queue.items;
+    if cursor.is_none() {
+        orders.clear();
+    }
+    let mut seen: HashSet<_> = orders.iter().map(|order| order.reference.clone()).collect();
+    orders.extend(page.items.into_iter().filter(|order| seen.insert(order.reference.clone())));
+    queue.loaded = true;
+    queue.failed = false;
+    queue.cursor = page.next_cursor.filter(|next| !next.is_empty() && Some(next) != cursor.as_ref());
 }
 
 fn request_live_catalog(state: &mut State) {
@@ -4566,65 +4576,46 @@ fn on_desktop_return(s: &mut State, url: &str) {
 
 /// Geocode the business address with OpenStreetMap Nominatim and update the draft.
 pub fn geocode_business(state: &mut State) {
+    if state.role != Role::Negocio || state.merchant.finding_address.is_some() {
+        return;
+    }
     let query = state.merchant.business_draft.address.text.trim().to_string();
     if query.is_empty() {
         state.merchant.business_draft.error =
-            Some("Ingresa la dirección del negocio antes de buscarla.".to_string());
+            Some("Escribe una dirección o elige un punto en el mapa.".to_string());
+        return;
+    }
+    if !state.cloud.enabled {
+        state.merchant.business_draft.error =
+            Some("La búsqueda requiere conexión. Puedes elegir el punto en el mapa.".into());
         return;
     }
     state.merchant.business_draft.error = None;
+    state.merchant.finding_address = Some(query.clone());
     let tx = state.cloud.tx.clone();
     thread::spawn(move || {
-        let Ok(client) = http_client() else {
-            send_event(&tx, CloudEvent::Toast("No se pudo iniciar el cliente HTTP.".to_string()));
-            return;
-        };
-        let url = format!(
-            "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cr&q={}",
-            percent_encode(&query)
-        );
-        let response = client
-            .get(&url)
-            .header(
-                "User-Agent",
-                "lumon-desktop/0.2 (https://github.com/otnel/lumon-desktop)",
-            )
-            .timeout(Duration::from_secs(15))
-            .send();
-        let Ok(response) = response else {
-            send_event(&tx, CloudEvent::Toast("Sin conexión para buscar la dirección.".to_string()));
-            return;
-        };
-        if !response.status().is_success() {
-            send_event(&tx, CloudEvent::Toast("No se pudo buscar la dirección.".to_string()));
-            return;
-        }
-        let Ok(body) = response.json::<Value>() else {
-            send_event(&tx, CloudEvent::Toast("Respuesta inválida del geocodificador.".to_string()));
-            return;
-        };
-        let first = body.as_array().and_then(|a| a.first());
-        let lat = first
-            .and_then(|v| v.get("lat"))
-            .and_then(Value::as_str)
-            .and_then(|v| v.parse::<f32>().ok());
-        let lng = first
-            .and_then(|v| v.get("lon"))
-            .and_then(Value::as_str)
-            .and_then(|v| v.parse::<f32>().ok());
-        let label = first
-            .and_then(|v| v.get("display_name"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        match (lat, lng) {
-            (Some(lat), Some(lng)) => send_event(&tx, CloudEvent::GeocodeResult { lat, lng, label }),
-            _ => send_event(
-                &tx,
-                CloudEvent::Toast("No encontramos esa dirección en Costa Rica.".to_string()),
-            ),
-        }
+        let result = find_business_address(&query);
+        send_event(&tx, CloudEvent::GeocodeResult { query, result });
     });
+}
+
+fn find_business_address(query: &str) -> Result<(f32, f32), &'static str> {
+    let offline = "No se pudo buscar la dirección. Revisa tu conexión o elige el punto en el mapa.";
+    let missing = "No encontramos la dirección. Agrega el barrio o elige el punto en el mapa.";
+    let url = format!(
+        "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cr&q={}",
+        percent_encode(query)
+    );
+    let body = http_client().map_err(|_| offline)?.get(url)
+        .header("User-Agent", concat!("lumon-desktop/", env!("CARGO_PKG_VERSION"), " (https://github.com/otnel/lumon-desktop)"))
+        .timeout(Duration::from_secs(15)).send()
+        .and_then(|response| response.error_for_status()?.json::<Value>())
+        .map_err(|_| offline)?;
+    let point = body.as_array().and_then(|items| items.first()).ok_or(missing)?;
+    let coord = |key: &str| point.get(key)?.as_str()?.parse::<f32>().ok();
+    let lat = coord("lat").ok_or(missing)?;
+    let lng = coord("lon").ok_or(missing)?;
+    crate::location::valid_coords(lat, lng).then_some((lat, lng)).ok_or(missing)
 }
 
 /// Geocode the user's address/place input with OpenStreetMap Nominatim and
@@ -5237,7 +5228,14 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 s.personalization.learning_enabled = learning_enabled;
                 s.cloud.recommendations = product_ids;
             }
-            CloudEvent::MerchantData { business, products } => {
+            CloudEvent::MerchantUnavailable => {
+                s.cloud.merchant_loading = false;
+                s.cloud.merchant_failed = true;
+            }
+            CloudEvent::Store(event) => store::apply(s, tx, event),
+            CloudEvent::MerchantData { business } => {
+                s.cloud.merchant_loading = false;
+                s.cloud.merchant_failed = false;
                 s.cloud.merchant_loaded = true;
                 let Some(email) = s.account.as_ref().filter(|a| a.role == Role::Negocio && s.role == Role::Negocio).map(|a| a.email.clone()) else {
                     continue;
@@ -5362,44 +5360,20 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                         });
                     }
                 }
-                let has_local = s
-                    .merchant
-                    .products
-                    .iter()
-                    .any(|p| p.business_idx == biz_idx);
-                if !has_local && !products.is_empty() {
-                    for p in products {
-                        let id = s.merchant.next_id.max(1);
-                        s.merchant.next_id = id + 1;
-                        s.merchant.products.push(crate::merchant::MerchantProduct {
-                            id,
-                            business_idx: biz_idx,
-                            name: p.name,
-                            description: p.description,
-                            category: p.category,
-                            price: p.price,
-                            available: p.available,
-                            sku: p.sku,
-                            track_stock: p.track_stock,
-                            stock: p.stock,
-                            featured: p.featured,
-                            image_url: p.image_url,
-                        });
-                    }
-                }
                 crate::merchant::sync_catalog(s);
-                if s.role == crate::Role::Negocio {
-                    s.selected = 0;
-                    crate::toasts::push(
-                        s,
-                        tx,
-                        "Negocio y catálogo cargados",
-                        crate::toasts::ToastKind::Success,
-                    );
+                store::request_page(s, false);
+                request_orders(s, 0, false);
+            }
+            CloudEvent::MerchantOrders { business_id, filter, cursor, page } => {
+                if owner_cloud_id(s) == Some(business_id.as_str()) {
+                    apply_orders(&mut s.cloud.order_queues[filter], cursor, page);
                 }
             }
-            CloudEvent::MerchantOrders(orders) => {
-                if s.account.as_ref().is_some_and(|a| a.role == Role::Negocio) { s.cloud.merchant_orders = orders; }
+            CloudEvent::MerchantCounts { business_id, counts } => {
+                if owner_cloud_id(s) == Some(business_id.as_str()) {
+                    s.cloud.counts_loading = false;
+                    s.cloud.order_counts = counts;
+                }
             }
             CloudEvent::MerchantReviews(reviews) => {
                 if s.account.as_ref().is_some_and(|a| a.role == Role::Negocio) { s.cloud.merchant_reviews = reviews; }
@@ -5551,29 +5525,26 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             CloudEvent::DeviceLocationError(message) => {
                 s.location_draft.error = Some(message);
             }
-            CloudEvent::GeocodeResult { lat, lng, label } => {
-                s.merchant
-                    .business_draft
-                    .lat
-                    .replace_text(format!("{lat:.6}"));
-                s.merchant
-                    .business_draft
-                    .lng
-                    .replace_text(format!("{lng:.6}"));
-                s.merchant.business_draft.error = None;
-                s.merchant.map_center = Some((lat, lng));
-                s.merchant.map_pan = (0.0, 0.0);
-                crate::cloud::ensure_map(s);
-                crate::toasts::push(
-                    s,
-                    tx,
-                    if label.is_empty() {
-                        "Ubicación encontrada".to_string()
-                    } else {
-                        format!("Ubicación: {}", label.split(',').take(2).collect::<Vec<_>>().join(","))
-                    },
-                    crate::toasts::ToastKind::Success,
-                );
+            CloudEvent::GeocodeResult { query, result } => {
+                if s.role != Role::Negocio || s.merchant.finding_address.as_ref() != Some(&query) {
+                    continue;
+                }
+                s.merchant.finding_address = None;
+                if s.merchant.business_draft.address.text.trim() != query {
+                    continue;
+                }
+                match result {
+                    Ok((lat, lng)) => {
+                        s.merchant.business_draft.lat.replace_text(format!("{lat:.6}"));
+                        s.merchant.business_draft.lng.replace_text(format!("{lng:.6}"));
+                        s.merchant.business_draft.error = None;
+                        s.merchant.map_center = Some((lat, lng));
+                        s.merchant.map_pan = (0.0, 0.0);
+                        ensure_map(s);
+                        crate::toasts::push(s, tx, "Revisa el punto en el mapa.", crate::toasts::ToastKind::Success);
+                    }
+                    Err(hint) => s.merchant.business_draft.error = Some(hint.into()),
+                }
             }
             CloudEvent::Toast(message) => {
                 crate::toasts::push(s, tx, message, crate::toasts::ToastKind::Info);
@@ -5607,7 +5578,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         changed = true;
     }
-    if s.cloud.busy {
+    if s.cloud.busy || s.merchant.finding_address.is_some() || s.cloud.merchant_loading || s.cloud.store.loading || s.cloud.store.saving || s.cloud.counts_loading || s.cloud.order_queues.iter().any(|queue| queue.loading) {
         tx.wake_after(Duration::from_millis(120));
     }
     changed

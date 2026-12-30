@@ -240,14 +240,15 @@ pub(crate) fn map_bounds_center() -> (f32, f32) {
 
 /// Real map focus point: business draft/business for Negocio, otherwise the
 /// user-entered location (or the raster center when empty).
+pub fn business_point(s: &State) -> Option<(f32, f32)> {
+    let lat = parse_coord(&s.merchant.business_draft.lat.text)?;
+    let lng = parse_coord(&s.merchant.business_draft.lng.text)?;
+    valid_coords(lat, lng).then_some((lat, lng))
+}
+
 pub fn map_focus(s: &State) -> (f32, f32) {
-    if let (Some(lat), Some(lng)) = (
-        parse_coord(&s.merchant.business_draft.lat.text),
-        parse_coord(&s.merchant.business_draft.lng.text),
-    ) {
-        if valid_coords(lat, lng) {
-            return (lat, lng);
-        }
+    if s.role == crate::Role::Negocio && let Some(point) = business_point(s) {
+        return point;
     }
     if s.role == crate::Role::Negocio
         && let Some(idx) = crate::merchant::owned_business_index(s)
@@ -544,6 +545,7 @@ fn business_map_drag(state: &mut State, d: &mut rune::Drag, _tx: &mut rune::Tx) 
                     .business_draft
                     .lng
                     .replace_text(format!("{lng:.6}"));
+                state.merchant.finding_address = None;
                 state.merchant.business_draft.error = None;
                 state.merchant.map_center = Some((view_lat, view_lng));
             }
@@ -742,6 +744,8 @@ fn map_panel_inner(s: &State, t: &Tokens, location_mode: bool) -> El {
 
     let pin_point = if location_mode {
         draft_pin.clone()
+    } else if business_draft {
+        business_point(s).map(|(lat, lng)| (lat, lng, focus_name.clone()))
     } else if focus_is_business {
         Some((focus_lat, focus_lng, focus_name.clone()))
     } else {
@@ -776,7 +780,7 @@ fn map_panel_inner(s: &State, t: &Tokens, location_mode: bool) -> El {
         "Arrastra · scroll para zoom · clic para fijar".to_string()
     } else if focus_is_business {
         if map_picking(s) {
-            "Toca el mapa para fijar tu negocio".to_string()
+            if business_point(s).is_some() { "Punto seleccionado" } else { "Elige un punto en el mapa" }.to_string()
         } else {
             "Ubicación real".to_string()
         }
@@ -819,9 +823,11 @@ fn map_panel_inner(s: &State, t: &Tokens, location_mode: bool) -> El {
                 .wrap(),
         )
         .child(
-            text(focus_name)
+            text(if business_draft { String::new() } else { focus_name })
                 .font(theme::CHIP_SUB)
-                .color(t.text_secondary),
+                .color(t.text_secondary)
+                .max_w(140.0)
+                .truncate(),
         );
 
     let mut map = map

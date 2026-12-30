@@ -836,6 +836,7 @@ pub fn sign_out_in(state: &mut State, store: &Store) {
     }
     state.account = None;
     state.role = Role::Cliente;
+    state.roster_query = Default::default();
     state.account_menu_open = false;
     state.selected = 0;
     state.left_tab = 0;

@@ -716,91 +716,99 @@ fn ensure_running(config: &ManagedConfig) -> Result<(), String> {
     wait_for_node(&config.base_url)
 }
 
-/// Start a managed node on app launch when a previous one-click setup exists.
-/// Returns true when a managed configuration was found (even if startup failed).
+/// Only check for an existing installation on launch. Network and sidecar
+/// startup can take tens of seconds and must not stall Rune's event loop.
 pub(super) fn start_on_launch(state: &mut State) -> bool {
-    let config = match load_managed_config() {
-        Ok(Some(config)) => config,
+    match load_managed_config() {
         Ok(None) => return false,
-        Err(message) => {
-            state.fleet.config_error = Some(message.clone());
-            state.fleet.status = FleetStatus::Error(message);
-            return true;
-        }
-    };
-    let mut config = match migrate_transport(config) {
-        Ok(config) => config,
-        Err(message) => {
-            state.fleet.config_error = Some(message.clone());
-            state.fleet.status = FleetStatus::Error(message);
-            return true;
-        }
-    };
-    if config.core_token.is_none() {
-        if let Some(cloud_token) = state.cloud.token.clone() {
-            if let Ok(token) = register_with_core(&cloud_token, &config.node_id, &config.agency_id) {
-                config.core_token = Some(token);
-                let _ = save_managed_config(&config);
-            }
-        }
-    }
-    if let Ok(None) = super::security::load_db_key() {
-        if super::security::db_looks_encrypted(Path::new(&config.db_path)) {
-            state.agency.admin_security_key_missing = true;
-            let message = "Windows ya no tiene la llave de estos datos.".to_string();
-            state.fleet.config_error = Some(message.clone());
-            state.fleet.status = FleetStatus::Error(message);
-            return true;
-        }
-    }
-    match ensure_running(&config).and_then(|_| connect_config(state, &config)) {
-        Ok(()) => {
-            state.agency.admin_security_key_missing = false;
-        }
-        Err(message) => {
-            if super::security::db_looks_encrypted(Path::new(&config.db_path))
-                && matches!(super::security::load_db_key(), Ok(None))
-            {
-                state.agency.admin_security_key_missing = true;
-            }
-            state.fleet.config_error = Some(message.clone());
-            state.fleet.status = FleetStatus::Error(message);
-        }
+        Ok(Some(config)) => begin_activation(state, Some(config)),
+        Err(message) => activation_failed(state, message),
     }
     true
 }
 
-/// User action: one click enables the local managed Fleet Node without env vars.
-pub fn activate_local(state: &mut State) -> Result<(), String> {
-    let result = activate_local_inner(state);
-    if let Err(message) = &result {
-        state.fleet.action_error = Some(message.clone());
-        state.fleet.last_error = Some(message.clone());
+pub fn activate_local(state: &mut State) {
+    if state.role != crate::Role::CourierAdmin
+        || !crate::agency_ops::can(state.agency.role_view, crate::agency_ops::FleetAction::ManageAgency)
+        || state.fleet.activating()
+        || state.fleet.config.is_some()
+        || state.agency.admin_security_pending
+    {
+        return;
     }
-    result
+    if !matches!(FleetConfig::from_env(), Ok(None)) {
+        state.fleet.action_error = Some("Revisa la configuración del servicio en Administración.".into());
+        return;
+    }
+    match load_managed_config() {
+        Ok(existing) => begin_activation(state, existing),
+        Err(message) => activation_failed(state, message),
+    }
 }
 
-fn activate_local_inner(state: &mut State) -> Result<(), String> {
-    if matches!(FleetConfig::from_env(), Ok(Some(_))) {
-        return Err("El Fleet Node ya está configurado por variables de entorno.".to_string());
+fn begin_activation(state: &mut State, existing: Option<ManagedConfig>) {
+    let token = state.cloud.token.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    state.fleet.activation = Some(receiver);
+    state.fleet.action_error = None;
+    state.fleet.config_error = None;
+    state.fleet.status = FleetStatus::Connecting;
+    std::thread::spawn(move || {
+        let _ = sender.send(prepare_service(existing, token.as_deref()));
+    });
+}
+
+fn prepare_service(
+    existing: Option<ManagedConfig>,
+    cloud_token: Option<&str>,
+) -> Result<ManagedConfig, String> {
+    if let Some(existing) = existing {
+        let mut config = migrate_transport(existing)?;
+        if config.core_token.is_none()
+            && let Some(token) = cloud_token
+            && let Ok(registered) = register_with_core(token, &config.node_id, &config.agency_id)
+        {
+            config.core_token = Some(registered);
+            let _ = save_managed_config(&config);
+        }
+        if super::security::db_looks_encrypted(Path::new(&config.db_path))
+            && super::security::load_db_key()?.is_none()
+        {
+            return Err("Windows ya no tiene la llave de estos datos.".into());
+        }
+        ensure_running(&config)?;
+        return Ok(config);
     }
-    let config = match load_managed_config()? {
-        Some(existing) => {
-            let existing = migrate_transport(existing)?;
-            ensure_running(&existing)?;
-            existing
-        }
-        None => {
-            let created = create_managed_config(state.cloud.token.as_deref())?;
-            let key = super::security::load_db_key()?;
-            spawn_node(&created, key.as_deref().map(String::as_str))?;
-            wait_for_node(&created.base_url)?;
-            save_managed_config(&created)?;
-            created
-        }
+    let config = create_managed_config(cloud_token)?;
+    let key = super::security::load_db_key()?;
+    spawn_node(&config, key.as_deref().map(String::as_str))?;
+    wait_for_node(&config.base_url)?;
+    save_managed_config(&config)?;
+    Ok(config)
+}
+
+fn activation_failed(state: &mut State, message: String) {
+    state.fleet.config_error = Some(message.clone());
+    state.fleet.status = FleetStatus::Error(message);
+}
+
+pub(super) fn poll_activation(state: &mut State) -> bool {
+    use std::sync::mpsc::TryRecvError;
+    let Some(receiver) = &state.fleet.activation else { return false };
+    let result = match receiver.try_recv() {
+        Err(TryRecvError::Empty) => return false,
+        Err(TryRecvError::Disconnected) => Err("Se interrumpió el inicio del servicio.".into()),
+        Ok(result) => result,
     };
-    connect_config(state, &config)?;
-    Ok(())
+    state.fleet.activation = None;
+    match result.and_then(|config| connect_config(state, &config)) {
+        Ok(()) => state.agency.admin_security_key_missing = false,
+        Err(message) => {
+            state.agency.admin_security_key_missing = message == "Windows ya no tiene la llave de estos datos.";
+            activation_failed(state, message);
+        }
+    }
+    true
 }
 
 #[cfg(test)]

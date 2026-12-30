@@ -188,7 +188,7 @@ pub fn protection_view(s: &State) -> ProtectionView {
     if matches!(FleetConfig::from_env(), Ok(Some(_))) {
         return ProtectionView::Hidden;
     }
-    if !s.fleet.configured() {
+    if !s.fleet.configured() || s.fleet.activating() {
         return ProtectionView::Hidden;
     }
     if s.agency.admin_security_pending {

@@ -935,9 +935,10 @@ SemiBold/Bold).
   public catalog entries/legacy business selections never grant access. Wired
   sections match the web/mobile merchant console: Panel, Pedidos, Productos,
   Promociones, Clientes, Horario, Ubicaciones, Equipo, Analíticas, Ajustes.
-  Panel: page header, 176 px hero banner (cover photo, scrim, status and Ver
-  pedidos / Editar negocio), 4+3 shortcut deck (`negocio-shortcut-*`), 4 KPI
-  tiles and responsive catalog/orders workspace split. Pedidos: stage tabs
+  Panel: business identity and status banner, a short `negocio-priorities`
+  list linking to pending orders, paused orders and an empty local catalog
+  only when those states apply, 4 KPI tiles and a responsive catalog/orders
+  workspace split. Pedidos: stage tabs
   (`mbiz-order-tab-*`), unified local/cloud order cards with meta chips,
   4-column stage stepper, line prices and `mbiz-order-advance-*` action.
   Productos: page header, catalog category card, local category manager
@@ -972,7 +973,9 @@ SemiBold/Bold).
   Incidentes (`nav-4`), Reportes (`nav-5`), Administración (`nav-6`) and Ajustes
   (`nav-7`). Panel (`agency-scroll`) shows only real Fleet Node metrics: 4 KPI
   tiles (Couriers vinculados, En turno, Ubicaciones vigentes, Incidentes
-  abiertos), a courier picker, then a **side-by-side map/detail layout**: map
+  abiertos), a priority row with permission-gated links from connection to
+  Administración and availability to Couriers, a courier picker, then a
+  **side-by-side map/detail layout**: map
   column (grow 1.6, min 440; "Couriers en el mapa" section bar with live/last
   signal counts, the live map, trail + markers + legend + attribution caption)
   beside the selected-courier detail column (grow 1, min 320; "Courier

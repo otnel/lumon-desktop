@@ -39,7 +39,7 @@ pub fn page_scroll(key: &'static str) -> El {
         .gap(PAGE_GAP)
         .px(4.0)
         .pt(4.0)
-        .pb(8.0)
+        .pb(32.0)
 }
 
 pub fn surface(key: &'static str, t: &Tokens) -> El {
@@ -51,15 +51,14 @@ pub fn surface(key: &'static str, t: &Tokens) -> El {
         .gap(12.0)
         .radius(CARD_RADIUS)
         .continuous_corners()
-        .fill(t.control)
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.35))
 }
 
 pub fn page_header(
     key: &'static str,
-    eyebrow: &'static str,
+    _eyebrow: &'static str,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     actions: Option<El>,
@@ -70,21 +69,7 @@ pub fn page_header(
     let mut left = col()
         .grow(1.0)
         .min_w(240.0)
-        .gap(3.0);
-    if !eyebrow.is_empty() {
-        left = left.child(
-            row()
-                .center_y()
-                .gap(6.0)
-                .child(el().size(4.0, 4.0).radius(2.0).fill(t.accent_indicator))
-                .child(
-                    text(eyebrow.to_uppercase())
-                        .font(theme::EYEBROW)
-                        .color(t.text_secondary),
-                ),
-        );
-    }
-    left = left
+        .gap(3.0)
         .child(
             text(title.clone())
                 .font(theme::PRODUCT_TITLE)
@@ -135,20 +120,13 @@ pub fn section_bar(
         .center_y()
         .gap(9.0)
         .child(
-            el().w(3.0)
-                .h(16.0)
-                .radius(1.5)
-                .shrink()
-                .fill(t.accent_indicator),
-        )
-        .child(
             text(title)
                 .font(theme::SECTION_TITLE)
                 .color(t.text)
                 .truncate(),
         );
     if !count.is_empty() {
-        left = left.child(crate::ui::count_text(count, t).shrink());
+        left = left.child(text(count).font(theme::CAPTION).color(t.text_secondary).truncate());
     }
     let mut bar = row()
         .key(key)
@@ -170,11 +148,10 @@ pub fn icon_tile(glyph: &'static Icon, size: f32, t: &Tokens) -> El {
         .continuous_corners()
         .center()
         .shrink()
-        .fill(t.accent_soft)
-        .border(1.0, t.accent_border.alpha(0.45))
+        .fill(t.control)
+        .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(1.0, 4.0, theme::shadow(t).alpha(0.35))
-        .child(icon(glyph, (size * 0.46).round()).color(t.accent_text))
+        .child(icon(glyph, (size * 0.46).round()).color(t.text_secondary))
 }
 
 pub fn badge_keyed(
@@ -258,6 +235,58 @@ pub fn divider(t: &Tokens) -> El {
     el().w_full().h(1.0).fill(t.divider)
 }
 
+/// A short, visible next step. Read-only states have no chevron or tab stop.
+pub fn shortcut(
+    key: &'static str,
+    glyph: &'static Icon,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    tone: Tone,
+    action: Option<fn(&mut State)>,
+    t: &Tokens,
+) -> El {
+    let title = title.into();
+    let detail = detail.into();
+    let ink = match tone {
+        Tone::Warning => t.warning,
+        Tone::Danger => t.danger,
+        Tone::Success => t.success,
+        Tone::Accent => t.accent_text,
+        Tone::Neutral => t.text_secondary,
+    };
+    let mut item = row()
+        .key(key)
+        .grow(1.0)
+        .min_w(200.0)
+        .min_h(62.0)
+        .px(12.0)
+        .py(9.0)
+        .center_y()
+        .gap(9.0)
+        .radius(crate::ui::CONTROL_RADIUS)
+        .fill(t.panel)
+        .border(1.0, if action.is_some() { t.control_border } else { t.panel_border })
+        .border_layout()
+        .child(icon(glyph, 18.0).color(ink).shrink())
+        .child(
+            col().grow(1.0).min_w(0.0).gap(2.0)
+                .child(text(title.clone()).font(theme::CARD_TITLE).color(t.text).wrap())
+                .child(text(detail.clone()).font(theme::CAPTION).color(t.text_secondary).wrap()),
+        );
+    if let Some(open) = action {
+        item = interactive(item.role("button")
+            .label(format!("{title}. {detail}"))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, 2.0, t.focus)
+            .hover_fill(t.control)
+            .press_fill(t.press)
+            .on_press(open)
+            .child(icon(&crate::icons::CHEVRON_RIGHT_ICON, 14.0).color(t.text_secondary).shrink()));
+    }
+    item
+}
+
 pub fn empty_state(
     key: &'static str,
     glyph: &'static Icon,
@@ -270,42 +299,25 @@ pub fn empty_state(
         .key(key)
         .w_full()
         .px(20.0)
-        .py(34.0)
+        .py(26.0)
         .center()
         .gap(8.0)
         .radius(CARD_RADIUS)
         .continuous_corners()
-        .fill(t.control)
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
-        .child(
-            el().size(60.0, 60.0)
-                .radius(19.0)
-                .continuous_corners()
-                .center()
-                .radial_gradient(
-                    [0.5, 0.4],
-                    42.0,
-                    [
-                        (0.0, t.accent_soft),
-                        (0.62, t.panel_alt),
-                        (1.0, t.control),
-                    ],
-                )
-                .border(1.0, t.panel_border)
-                .border_layout()
-                .shadow(3.0, 9.0, theme::shadow(t).alpha(0.5))
-                .child(icon(glyph, 24.0).color(t.accent_text)),
-        )
+        .child(icon_tile(glyph, 48.0, t))
         .child(
             text(title)
+                .wrap()
                 .font(theme::PANEL_TITLE)
                 .color(t.text)
                 .align(Align::Center),
         )
         .child(
             text(body)
-                .font(theme::CAPTION)
+                .font(theme::TAB_LABEL)
                 .color(t.text_secondary)
                 .max_w(400.0)
                 .wrap()
@@ -372,7 +384,7 @@ pub fn icon_button_state<K: Into<String> + rune::IntoMemoKey>(
         .center()
         .shrink()
         .fill(if disabled { t.control } else { t.panel })
-        .border(1.0, t.panel_border)
+        .border(1.0, t.control_border)
         .border_layout();
     if disabled {
         let mut out = base.disabled(true);
@@ -413,7 +425,7 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
         })
         .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(1.0, 3.0, theme::shadow(t).alpha(0.55));
+        .shadow(1.0, 3.0, theme::shadow(t));
     let mut track = row()
         .key(key)
         .role("switch")
@@ -433,8 +445,7 @@ pub fn toggle_switch<K: Into<String> + rune::IntoMemoKey>(
             t.control_strong
         })
         .border(1.0, if checked { t.accent_indicator } else { t.control_border })
-        .border_layout()
-        .shadow(1.0, 5.0, theme::shadow(t).alpha(0.55));
+        .border_layout();
     if checked {
         track = track.child(el().grow(1.0)).child(knob);
     } else {
@@ -513,6 +524,49 @@ pub fn toggle_row(
     row
 }
 
+/// Text-edit binding, keyboard focus and a consistent target for clearing either list.
+pub fn list_search(
+    key: &'static str,
+    clear_key: &'static str,
+    label: &'static str,
+    value: &TextEdit,
+    bind: fn(&mut State) -> &mut TextEdit,
+    clear: fn(&mut State),
+    t: &Tokens,
+) -> El {
+    let mut search = row()
+        .w_full()
+        .h(40.0)
+        .center_y()
+        .gap(8.0)
+        .px(10.0)
+        .radius(crate::ui::CONTROL_RADIUS)
+        .fill(t.panel)
+        .border(1.0, t.control_border)
+        .border_layout()
+        .focus_within_ring(1.5, 0.0, t.focus)
+        .child(icon(&crate::icons::SEARCH_ICON, 16.0).color(t.text_secondary))
+        .child(
+            text_input(value, theme::BODY)
+                .key(key)
+                .label(label)
+                .placeholder(label, t.text_secondary)
+                .single_line()
+                .color(t.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(36.0)
+                .align_y(Align::Center)
+                .on_edit(bind),
+        );
+    if !value.text.is_empty() {
+        search = search.child(icon_button(
+            clear_key, "Borrar búsqueda", &crate::icons::X_ICON, t, clear,
+        ));
+    }
+    search
+}
+
 pub fn field(
     key: &'static str,
     label: &'static str,
@@ -545,7 +599,7 @@ pub fn field(
                 .w_full()
                 .radius(crate::ui::CONTROL_RADIUS)
                 .fill(t.panel)
-                .border(1.0, t.panel_border)
+                .border(1.0, t.control_border)
                 .border_layout()
                 .focus_within_ring(1.5, 0.0, t.focus)
                 .px(14.0)
@@ -572,7 +626,7 @@ pub fn modal_shell(
         .w(width)
         .max_w(640.0)
         .radius(crate::ui::DIALOG_RADIUS)
-        .fill(t.panel.alpha(0.90))
+        .fill(t.panel)
         .border(1.0, t.panel_border)
         .border_layout()
         .continuous_corners()
@@ -603,7 +657,7 @@ pub fn modal_shell(
                                 .child(
                                     text(eyebrow)
                                         .font(theme::EYEBROW)
-                                        .color(t.accent_text)
+                                        .color(t.text_secondary)
                                         .truncate(),
                                 )
                                 .child(
@@ -709,6 +763,49 @@ pub struct Metric {
     pub icon: &'static Icon,
 }
 
+/// Dashboard totals use one horizontal row even at the 960 px minimum window.
+/// Keep long amounts in the adaptive metric grid on the reports pages.
+pub fn summary(key: &'static str, metrics: [Metric; 4], t: &Tokens) -> El {
+    let mut strip = row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .py(13.0)
+        .radius(CARD_RADIUS)
+        .continuous_corners()
+        .fill(t.panel)
+        .border(1.0, t.panel_border)
+        .border_layout();
+    for (i, metric) in metrics.into_iter().enumerate() {
+        if i > 0 {
+            strip = strip.child(el().w(1.0).h(52.0).fill(t.divider).shrink());
+        }
+        let label = sentence_case(metric.eyebrow);
+        strip = strip.child(
+            col()
+                .key(metric.key)
+                .grow(1.0)
+                .min_w(0.0)
+                .px(14.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(6.0)
+                        .center_y()
+                        .child(icon(metric.icon, 15.0).color(t.text_secondary))
+                        .child(text(label.clone()).font(theme::TAB_LABEL).color(t.text_secondary)
+                            .grow(1.0).min_w(0.0).truncate().help_when_truncated(label)),
+                )
+                .child(text(metric.value.clone()).font(theme::STAT).color(t.text)
+                    .truncate().help_when_truncated(metric.value))
+                .child(text(metric.detail.clone()).font(theme::CAPTION).color(t.text_secondary)
+                    .truncate().help_when_truncated(metric.detail)),
+        );
+    }
+    strip
+}
+
 pub fn metric_grid(key: &'static str, tiles: [Metric; 4], t: &Tokens) -> El {
     metric_grid_min(key, tiles, 230.0, t)
 }
@@ -742,7 +839,6 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
         .fill(t.control)
         .border(1.0, t.panel_border)
         .border_layout()
-        .shadow(2.0, 8.0, theme::shadow(t).alpha(0.35))
         .child(
             row()
                 .w_full()
@@ -763,13 +859,6 @@ fn metric_tile(metric: Metric, t: &Tokens) -> El {
             row()
                 .center_y()
                 .gap(7.0)
-                .child(
-                    el().w(3.0)
-                        .h(18.0)
-                        .radius(1.5)
-                        .shrink()
-                        .fill(t.accent_indicator),
-                )
                 .child(
                     text(metric.value)
                         .font(theme::STAT)

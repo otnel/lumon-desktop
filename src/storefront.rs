@@ -203,6 +203,7 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         )
         .child(products_body);
 
+    let count = visible.len();
     let mut content = col()
         .key("storefront-scroll")
         .grow(1.0)
@@ -211,6 +212,13 @@ pub fn panel(s: &State, t: &Tokens, biz_idx: usize, width: f32) -> El {
         .min_w(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
+        .on_scroll_tail_gap_if(260.0, move |state: &mut State, far| {
+            if far || state.business_view != Some(biz_idx) || state.storefront_limit >= count {
+                return false;
+            }
+            state.storefront_limit = state.storefront_limit.max(24).saturating_add(24);
+            true
+        })
         .pb(32.0)
         .gap(14.0)
         .child(toolbar(&zone_name, t))

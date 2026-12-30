@@ -789,7 +789,10 @@ pub(super) fn set_incident_error(s: &mut State, message: &str) {
 
 /// Drain Fleet Node worker events into `State`. Called from the app poll hook.
 pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
-    let mut changed = false;
+    let mut changed = super::managed::poll_activation(s);
+    if s.fleet.activating() {
+        tx.wake_after(Duration::from_millis(POLL_WAKE_MS));
+    }
     loop {
         let Ok(event) = s.fleet.rx.try_recv() else {
             break;

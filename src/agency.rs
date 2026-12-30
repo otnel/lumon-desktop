@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use rune::{Align, El, GrowthSpec, LoopSpec, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Align, El, GrowthSpec, LoopSpec, TextEdit, col, el, icon, row, text, text_input};
 
 use crate::State;
 use crate::agency_ops;
@@ -21,7 +21,7 @@ use crate::icons::{
 };
 use crate::location;
 use crate::merchant_ui;
-use crate::roles::{Kpi, empty_state, kpi_row, section_header};
+use crate::roles::empty_state;
 use crate::theme::{self, Tokens};
 use crate::view::{interactive, panel_shell};
 
@@ -206,6 +206,8 @@ pub fn bind_owner(state: &mut State, email: &str) {
         return;
     }
     let previous_owner = state.agency.owner.is_some();
+    state.roster_query = TextEdit::default();
+    state.disclosure.roster_filter = RosterFilter::All;
     let mut fresh = AgencyState::default();
     fresh.owner = Some(email.to_string());
     // Local database protection state is machine-level, not account data.
@@ -699,135 +701,79 @@ pub fn dashboard_panel(s: &State, t: &Tokens) -> El {
     if s.fleet.configured() {
         return node_dashboard_panel(s, t);
     }
-    service_unavailable_panel(
-        s,
-        t,
-        "agency-scroll",
-        "agency-empty",
-        "Sin servicio",
-        "Fleet Node desactivado",
-        "Activa el servicio para ver couriers, mapa y métricas en vivo.",
+    service_unavailable_panel(s, t, "agency-scroll", "agency-empty")
+}
+
+/// A first visit explains the whole path before asking the owner to activate.
+fn service_unavailable_panel(s: &State, t: &Tokens, scroll_key: &'static str, empty_key: &'static str) -> El {
+    use agency_ops::{FleetAction, can};
+    use merchant_ui::Tone;
+    let role = s.agency.role_view;
+    let manage = can(role, FleetAction::ManageAgency);
+    let starting = s.fleet.activating();
+    let mut actions = row().center_y().gap(8.0).child(node_status_badge(
+        "agency-node-head-badge".into(), &s.fleet, t,
+    ));
+    if manage {
+        actions = actions.child(pill_button(
+            "agency-rename-open".into(), "Renombrar", t, false, open_rename,
+        ));
+    }
+    let header = merchant_ui::page_header(
+        "agency-head", "", agency_display_name(s), if starting { "" } else { "Solo datos locales" },
+        Some(actions), t,
+    );
+    let mut card = merchant_ui::surface(empty_key, t)
+        .padding(22.0)
+        .gap(16.0)
+        .child(text("Conecta a tu equipo").font(theme::SECTION_TITLE).color(t.text));
+    for (n, (glyph, title, detail)) in [
+        (&ACTIVITY_ICON, "Activa el servicio", "Mantén esta computadora encendida y conectada a internet."),
+        (&crate::icons::MAIL_ICON, "Invita a cada courier", "Comparte un código de un solo uso para que se una desde la app Lumon."),
+        (&MAP_PIN_ICON, "Sigue los turnos en el mapa", "Verás la ubicación cuando el courier inicie su turno y comparta su posición."),
+    ].into_iter().enumerate() {
+        card = card.child(
+            row().w_full().center_y().gap(12.0)
+                .child(merchant_ui::icon_tile(glyph, 38.0, t))
+                .child(col().min_w(0.0).grow(1.0).gap(2.0)
+                    .child(text(format!("{}. {title}", n + 1)).font(theme::CARD_TITLE).color(t.text))
+                    .child(text(detail).font(theme::TAB_LABEL).color(t.text_secondary).wrap())),
+        );
+    }
+    if let Some(error) = &s.fleet.action_error {
+        card = card.child(merchant_ui::modal_error("agency-start-error", error, t));
+    }
+    let mut footer = row().w_full().center_y().flex_wrap().gap(10.0);
+    if starting {
+        footer = footer.child(merchant_ui::badge_keyed(
+            "agency-service-starting", "Activando el servicio…", Tone::Warning, t,
+        ).role("status"));
+    } else if manage {
+        footer = footer.child(merchant_ui::button(
+            "agency-node-enable", "Activar servicio", Some(&ACTIVITY_ICON), true, t,
+            fleet_node::activate_local,
+        ));
+    } else {
+        footer = footer.child(text("Solo el propietario puede activar el servicio.")
+            .font(theme::TAB_LABEL).color(t.text_secondary).wrap());
+    }
+    if can(role, FleetAction::RunDiagnostics) {
+        footer = footer.child(merchant_ui::button(
+            "agency-open-admin", "Abrir Administración", None, false, t, |state| state.go_to(6),
+        ));
+    }
+    panel_shell("panel-left", t).child(
+        merchant_ui::page_scroll(scroll_key)
+            .child(header)
+            .child(card.child(merchant_ui::divider(t)).child(footer)),
     )
 }
 
-/// Honest no-service shell used while the Fleet Node is not configured.
-fn service_unavailable_panel(
-    s: &State,
-    t: &Tokens,
-    scroll_key: &'static str,
-    empty_key: &'static str,
-    status: &'static str,
-    title: &'static str,
-    body: &'static str,
-) -> El {
-    let can_admin = agency_ops::can(
-        s.agency.role_view,
-        agency_ops::FleetAction::RunDiagnostics,
-    );
-    let can_manage_agency = agency_ops::can(
-        s.agency.role_view,
-        agency_ops::FleetAction::ManageAgency,
-    );
-    let mut actions = row().center_y().flex_wrap().gap(8.0);
-    if can_manage_agency {
-        actions = actions.child(pill_button(
-            "agency-node-enable".to_string(),
-            "Activar Fleet Node",
-            t,
-            true,
-            |state| {
-                let _ = crate::fleet_node::activate_local(state);
-            },
-        ));
-    }
-    if can_admin {
-        actions = actions.child(pill_button(
-            "agency-open-admin".to_string(),
-            "Abrir Administración",
-            t,
-            false,
-            |state| state.selected = 6,
-        ));
-    }
-    let action = (can_manage_agency || can_admin).then_some(actions);
-    let mut content = col()
-        .key(scroll_key)
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(16.0)
-        .gap(22.0)
-        .child(
-            row()
-                .key("agency-head")
-                .w_full()
-                .flex_wrap()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(s.agency.name.clone())
-                                .font(theme::PRODUCT_TITLE)
-                                .color(t.text)
-                                .wrap()
-                                .max_lines(2)
-                                .help_when_truncated(s.agency.name.clone()),
-                        ),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .center_y()
-                        .gap(8.0)
-                        .child(badge("Solo datos locales".to_string(), t))
-                        .child(badge(status.to_string(), t))
-                        .child(if can_manage_agency {
-                            pill_button(
-                                "agency-rename-open".to_string(),
-                                "Renombrar",
-                                t,
-                                false,
-                                open_rename,
-                            )
-                        } else {
-                            el().hidden(true)
-                        }),
-                ),
-        )
-        .child(empty_state(
-            empty_key,
-            &CUSTOMERS_ICON,
-            title,
-            body,
-            action,
-            t,
-        ));
-    if let Some(error) = &s.fleet.action_error {
-        content = content.child(crate::merchant_ui::info_note(error.clone(), t));
-    }
-    panel_shell("panel-left", t).child(content)
-}
-
-/// Couriers roster for the Courier admin "Couriers" section.
 pub fn couriers_panel(s: &State, t: &Tokens) -> El {
     if s.fleet.configured() {
         return node_couriers_panel(s, t);
     }
-    service_unavailable_panel(
-        s,
-        t,
-        "agency-roster-scroll",
-        "agency-roster-empty",
-        "Sin servicio",
-        "Couriers solo por invitación real",
-        "Un courier se agrega cuando canjea una invitación QR o código desde la app Lumon móvil. Sin alta manual ni datos de ejemplo.",
-    )
+    service_unavailable_panel(s, t, "agency-roster-scroll", "agency-roster-empty")
 }
 
 // ---------------------------------------------------------------------------
@@ -878,7 +824,7 @@ fn node_fix_copy(
     if courier.member.status != "active" {
         return (
             "Revocado",
-            "Membresía revocada en el Fleet Node.".to_string(),
+            "El acceso a la agencia fue revocado.".to_string(),
         );
     }
     match fix {
@@ -915,14 +861,14 @@ fn node_fix_copy(
                 } else {
                     "Última señal"
                 },
-                format!("{prefix} · hace {age} ({suffix})"),
+                format!("{prefix} · {age} ({suffix})"),
             )
         }
         CourierFix::None => {
             if courier.active_shift.is_some() {
                 ("Sin ubicación", "En turno sin posición registrada.".to_string())
             } else {
-                ("Fuera de turno", "Sin turno activo en el Fleet Node.".to_string())
+                ("Fuera de turno", "Sin turno activo.".to_string())
             }
         }
     }
@@ -941,26 +887,30 @@ fn node_empty_or_loading(
         FleetStatus::Error(_) => (
             "agency-node-error",
             &SHIELD_ICON,
-            "Sin conexión con el Fleet Node",
+            "No se pudo conectar con el servicio",
             "Revisa tu conexión e inténtalo de nuevo.",
             true,
         ),
         FleetStatus::Reconnecting => (
             "agency-node-loading",
             &LOADER_ICON,
-            "Reconectando con el Fleet Node",
+            "Recuperando la conexión",
             "Los datos pueden estar desactualizados.",
             false,
         ),
         _ => (
             "agency-node-loading",
             &LOADER_ICON,
-            "Conectando al Fleet Node",
-            "Esperando datos del nodo.",
+            "Iniciando el servicio",
+            "Estamos cargando los datos de tu equipo.",
             false,
         ),
     };
-    let action = if retry && can_check {
+    let action = if retry && can_check && s.fleet.config.is_none() {
+        Some(merchant_ui::button(
+            "agency-open-admin", "Abrir Administración", None, true, t, |state| state.go_to(6),
+        ))
+    } else if retry && can_check {
         Some(pill_button(
             "agency-node-retry".to_string(),
             "Reintentar",
@@ -1004,14 +954,15 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
     let fleet = &s.fleet;
     let online = fleet.online();
     let now = fleet.node_now_ms();
-    let total = fleet.couriers.len();
+    let mut on_shift = 0usize;
     let mut fresh = 0usize;
     let mut stale = 0usize;
-    for courier in &fleet.couriers {
+    for courier in fleet.couriers.iter().filter(|c| c.member.status == "active") {
+        on_shift += usize::from(courier.active_shift.is_some());
         match fleet_node::courier_fix(courier, now, online) {
             CourierFix::Live { .. } => fresh += 1,
-            CourierFix::Stale { .. } => stale += 1,
-            CourierFix::None => {}
+            CourierFix::Stale { .. } if fleet_node::courier_last_known(courier, now).is_some() => stale += 1,
+            _ => {}
         }
     }
     let can_view_map = agency_ops::can(
@@ -1041,7 +992,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
             open_rename,
         ));
     }
-    let mut content = merchant_ui::page_scroll("agency-scroll").child(
+    let mut content = merchant_ui::page_scroll("agency-scroll").gap(16.0).child(
         merchant_ui::page_header(
             "agency-head",
             "",
@@ -1090,19 +1041,12 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
         return panel_shell("panel-left", t).child(content.child(state_el));
     }
 
-    if !online {
-        content = content.child(merchant_ui::info_note(
-            "Sin conexión en vivo: las posiciones se muestran como última señal, nunca como actuales.",
-            t,
-        ));
-    }
-
     if fleet.couriers.is_empty() {
         let can_invite = agency_ops::can(
             s.agency.role_view,
             agency_ops::FleetAction::ManageInvites,
         );
-        let action = if can_invite {
+        let action = if can_invite && online {
             Some(pill_button(
                 "agency-node-invite-first".to_string(),
                 "Invitar courier",
@@ -1117,7 +1061,13 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
             "agency-node-empty-couriers",
             &CUSTOMERS_ICON,
             "Aún no hay couriers",
-            "Invita a tu primer courier con un QR o código de un solo uso.",
+            if !online {
+                "Sin conexión. Espera a que se actualice la lista."
+            } else if can_invite {
+                "Crea un código QR para que se una desde la app Lumon."
+            } else {
+                "El equipo aparecerá aquí al aceptar una invitación."
+            },
             action,
             t,
         ));
@@ -1129,13 +1079,13 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
         .map(|m| {
             (
                 m.couriers_total.to_string(),
-                format!("{} con acceso · {} revocados", m.couriers_active, m.couriers_revoked),
+                format!("{} con acceso", m.couriers_active),
             )
         })
-        .unwrap_or_else(|| ("—".to_string(), "Sin métricas del nodo".to_string()));
+        .unwrap_or_else(|| ("—".to_string(), "Sin datos".to_string()));
     let (shifts_value, shifts_delta) = metrics
         .map(|m| (m.active_shifts.to_string(), format!("{} finalizados", m.shifts_ended)))
-        .unwrap_or_else(|| ("—".to_string(), "Sin métricas del nodo".to_string()));
+        .unwrap_or_else(|| ("—".to_string(), "Sin datos".to_string()));
     let (incidents_value, incidents_delta) = metrics
         .map(|m| {
             (
@@ -1143,15 +1093,14 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
                 format!("{} en total", m.incidents_total),
             )
         })
-        .unwrap_or_else(|| ("—".to_string(), "Sin métricas del nodo".to_string()));
-    let locations_delta = if total == 0 {
-        "Sin couriers".to_string()
-    } else if stale == 0 {
-        format!("{} con última señal", total.saturating_sub(fresh) + stale)
+        .unwrap_or_else(|| ("—".to_string(), "Sin datos".to_string()));
+    let no_signal = on_shift.saturating_sub(fresh);
+    let locations_delta = if !online {
+        "Sin conexión".to_string()
     } else {
-        format!("{} con última señal · {} sin señal", stale, total.saturating_sub(fresh + stale))
+        format!("{no_signal} sin señal en turno")
     };
-    content = content.child(merchant_ui::metric_grid_min(
+    content = content.child(merchant_ui::summary(
         "agency-kpis",
         [
             merchant_ui::Metric {
@@ -1170,29 +1119,28 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
             },
             merchant_ui::Metric {
                 key: "agency-kpi-locations",
-                eyebrow: "Ubicaciones en vivo",
+                eyebrow: "En el mapa",
                 value: fresh.to_string(),
                 detail: locations_delta,
                 icon: &MAP_PIN_ICON,
             },
             merchant_ui::Metric {
                 key: "agency-kpi-incidents",
-                eyebrow: "Incidentes abiertos",
+                eyebrow: "Incidentes",
                 value: incidents_value,
                 detail: incidents_delta,
                 icon: &SHIELD_ICON,
             },
         ],
-        190.0,
         t,
     ));
-    content = content.child(node_priority_panel(s, t, online, fresh, stale));
+    content = content.child(node_priority_panel(s, t, on_shift, no_signal));
 
     if can_view_roster {
         content = content.child(node_courier_picker(s, t, now, online));
     }
 
-    let mut columns = row().w_full().flex_wrap().gap(22.0);
+    let mut columns = row().w_full().flex_wrap().gap(16.0);
     if can_view_map {
         columns = columns.child(
             col()
@@ -1203,7 +1151,7 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
                 .child(merchant_ui::section_bar(
                     "agency-map-header",
                     "Couriers en el mapa",
-                    format!("{fresh} en vivo · {stale} última señal"),
+                    format!("{fresh} en vivo · {stale} anteriores"),
                     None,
                     t,
                 ))
@@ -1246,115 +1194,99 @@ fn node_dashboard_panel(s: &State, t: &Tokens) -> El {
     panel_shell("panel-left", t).child(content)
 }
 
-fn node_priority_panel(s: &State, t: &Tokens, online: bool, fresh: usize, stale: usize) -> El {
-    let fleet = &s.fleet;
-    let active: Vec<_> = fleet
-        .couriers
-        .iter()
-        .filter(|courier| courier.member.status == "active")
-        .collect();
-    let active_count = active.len();
-    let on_shift = active
-        .iter()
-        .filter(|courier| courier.active_shift.is_some())
-        .count();
-    let can_incidents = agency_ops::can(
-        s.agency.role_view,
-        agency_ops::FleetAction::ViewIncidents,
-    );
-    let active_incidents: Vec<_> = agency_ops::sorted_node_incidents(&fleet.incidents)
-        .into_iter()
-        .filter(|incident| {
-            matches!(
-                incident.status.as_str(),
-                "open" | "acknowledged" | "in_progress"
-            )
-        })
-        .collect();
-    let high_priority = active_incidents
-        .iter()
-        .filter(|incident| matches!(incident.severity.as_str(), "critical" | "high"))
-        .count();
-    let connection = if online { "En vivo" } else { "Sin conexión" };
-    let connection_detail = if online {
-        format!("{fresh} con GPS en vivo · {stale} con última señal")
-    } else {
-        format!("Última sincronización · {fresh} en vivo · {stale} en espera")
-    };
-    let tile = |key: &'static str, label: &'static str, value: String, detail: String| {
-        col()
-            .key(key)
-            .grow(1.0)
-            .min_w(170.0)
-            .gap(1.0)
-            .padding(10.0)
-            .radius(12.0)
-            .fill(t.control)
-            .border(1.0, t.panel_border)
-            .border_layout()
-            .child(
-                text(label)
-                    .font(theme::CAPTION)
-                    .color(t.text_secondary),
-            )
-            .child(text(value).font(theme::CARD_TITLE).color(t.text))
-            .child(
-                text(detail)
-                    .font(theme::CHIP_SUB)
-                    .color(t.text_secondary)
-                    .wrap(),
-            )
-    };
-    let mut row_el = row()
-        .key("agency-priority")
-        .w_full()
-        .flex_wrap()
-        .gap(10.0)
-        .child(tile(
-            "agency-priority-connection",
-            "Conexión",
-            connection.to_string(),
-            connection_detail,
-        ))
-        .child(tile(
-            "agency-priority-availability",
-            "Disponibilidad",
-            format!("{on_shift}/{active_count}"),
-            format!("{on_shift} de {active_count} couriers en turno"),
-        ));
-    if can_incidents {
-        let incidents_tile = tile(
-            "agency-priority-incidents",
-            "Incidentes activos",
-            active_incidents.len().to_string(),
-            if active_incidents.is_empty() {
-                "Sin incidentes abiertos".to_string()
-            } else if high_priority > 0 {
-                format!("{high_priority} de alta prioridad · Ver incidentes")
-            } else {
-                "Ver incidentes".to_string()
-            },
+fn node_priority_panel(s: &State, t: &Tokens, on_shift: usize, no_signal: usize) -> El {
+    use agency_ops::{FleetAction, can};
+    use merchant_ui::{Tone, shortcut};
+    let role = s.agency.role_view;
+    let online = s.fleet.online();
+    let synced = s.fleet.last_sync_ms.map(|ms| fleet_node::relative_age_label(s.fleet.node_now_ms(), ms));
+    let mut actions = row().key("agency-priority").w_full().flex_wrap().gap(10.0);
+    let can_roster = can(role, FleetAction::ViewRoster);
+    actions = actions.child(if !online {
+        shortcut(
+            "agency-priority-connection", &ACTIVITY_ICON, "Sin conexión",
+            synced.map_or_else(|| "Datos sin actualizar".to_string(), |age| format!("Últimos datos {age}")),
+            Tone::Warning, if can(role, FleetAction::RunDiagnostics) {
+                Some(|state| state.go_to(6))
+            } else { None }, t,
         )
-        .role("button")
-        .label(format!(
-            "Ver incidentes: {} activos",
-            active_incidents.len()
-        ))
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, t.focus)
-        .hover(t.hover)
-        .press(t.press)
-        .on_press(|state: &mut State| state.selected = 4);
-        row_el = row_el.child(interactive(incidents_tile));
+    } else if no_signal > 0 {
+        shortcut(
+            "agency-priority-connection", &MAP_PIN_ICON, format!("{no_signal} sin señal"),
+            "En turno sin ubicación", Tone::Warning,
+            if can_roster { Some(|state| open_roster(state, RosterFilter::WithoutSignal)) } else { None }, t,
+        )
+    } else {
+        shortcut(
+            "agency-priority-connection", &ACTIVITY_ICON, "En línea",
+            synced.map_or_else(|| "Servicio conectado".to_string(), |age| format!("Actualizado {age}")),
+            Tone::Success, None, t,
+        )
+    });
+    if can_roster {
+        actions = actions.child(shortcut(
+            "agency-priority-availability", &CUSTOMERS_ICON, "Ver equipo",
+            if online { format!("{on_shift} en turno") } else { "Última lista disponible".into() },
+            Tone::Neutral, Some(|state| open_roster(state, RosterFilter::All)), t,
+        ));
     }
-    row_el
+    if can(role, FleetAction::ViewIncidents) {
+        let mut active = 0;
+        let mut urgent = 0;
+        for incident in &s.fleet.incidents {
+            if matches!(incident.status.as_str(), "open" | "acknowledged" | "in_progress") {
+                active += 1;
+                urgent += usize::from(matches!(incident.severity.as_str(), "critical" | "high"));
+            }
+        }
+        actions = actions.child(shortcut(
+            "agency-priority-incidents", &SHIELD_ICON, "Ver incidentes",
+            if urgent > 0 { format!("{urgent} de alta prioridad") }
+            else if active > 0 { format!("{active} por resolver") }
+            else { "Sin pendientes".to_string() },
+            if urgent > 0 { Tone::Danger } else { Tone::Neutral },
+            Some(|state| {
+                if can(state.agency.role_view, FleetAction::ViewIncidents) {
+                    agency_ops::set_incident_filter(state, agency_ops::IncidentFilter::All);
+                    state.go_to(4);
+                }
+            }), t,
+        ));
+    }
+    actions
 }
+
+fn select_courier(state: &mut State, member_id: &str) {
+    use agency_ops::{FleetAction, can};
+    if !can(state.agency.role_view, FleetAction::ViewRoster) {
+        return;
+    }
+    state.fleet.selected_member = Some(member_id.to_owned());
+    if can(state.agency.role_view, FleetAction::ViewFleetMap) {
+        let now = state.fleet.node_now_ms();
+        if let Some(courier) = state.fleet.selected_courier()
+            && courier.member.status == "active"
+            && let Some(point) = fleet_node::courier_last_known(courier, now)
+            && location::valid_coords(point.lat as f32, point.lng as f32)
+        {
+            state.agency.map_center = Some((point.lat as f32, point.lng as f32));
+            state.agency.map_drag_start = None;
+        }
+    }
+    state.go_to(0);
+}
+
 fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
     let fleet = &s.fleet;
     let selected = fleet.effective_selected_courier().map(|c| c.member.id.as_str());
     let mut options: Vec<El> = Vec::new();
-    for (idx, courier) in fleet.couriers.iter().enumerate() {
+    // Keep the selected courier reachable even when it is far down a large roster.
+    let selected_idx = fleet.effective_selected_index().unwrap_or(0);
+    let limit = 2;
+    for idx in (0..fleet.couriers.len().min(limit))
+        .map(|idx| if idx == limit - 1 && selected_idx >= limit { selected_idx } else { idx })
+    {
+        let courier = &fleet.couriers[idx];
         let fix = fleet_node::courier_fix(courier, now, online);
         let (short, _) = node_fix_copy(courier, fix, now);
         let label = fleet_node::courier_label(courier);
@@ -1370,7 +1302,7 @@ fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
                     .focusable(true)
                     .press_on_return()
                     .focus_ring(2.0, 2.0, t.focus)
-                    .h(34.0)
+                    .h(32.0).max_w(250.0)
                     .px(11.0)
                     .gap(6.0)
                     .radius(17.0)
@@ -1382,14 +1314,14 @@ fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
                     .press(t.press)
                     .hover_fill(if is_selected { t.accent_wash } else { t.control_strong })
                     .on_press(move |state: &mut State| {
-                        state.fleet.selected_member = Some(id.clone());
+                        select_courier(state, &id);
                     })
                     .child(el().size(7.0, 7.0).radius(3.5).fill(if is_selected {
                         t.accent
                     } else {
                         t.text_secondary
                     }))
-                    .child(text(label).font(theme::TAB_LABEL).color(t.text).truncate())
+                    .child(text(label.clone()).font(theme::TAB_LABEL).color(t.text).min_w(0.0).truncate().help_when_truncated(label))
                     .child(
                         text(short)
                             .font(theme::CHIP_SUB)
@@ -1398,12 +1330,16 @@ fn node_courier_picker(s: &State, t: &Tokens, now: i64, online: bool) -> El {
             ),
         );
     }
-    crate::ui::choice_group(
-        "agency-node-picker",
-        "Elegir courier",
-        true,
-        options,
-    )
+    let picker = crate::ui::choice_group("agency-node-picker", "Elegir courier", true, options)
+        .flex_wrap().min_w(0.0);
+    let mut strip = row().w_full().center_y().gap(8.0).flex_wrap().child(picker);
+    if fleet.couriers.len() > limit {
+        strip = strip.child(pill_button(
+            "agency-picker-all".into(), "Ver todos", t, false,
+            |state| open_roster(state, RosterFilter::All),
+        ));
+    }
+    strip
 }
 
 const AGENCY_MAP_MIN_ZOOM: u8 = 9;
@@ -1640,10 +1576,6 @@ fn node_marker(kind: NodeMarkerKind, t: &Tokens) -> NodeMarkerStyle {
             trail_alpha: 0.95,
         },
     }
-}
-
-fn select_courier(state: &mut State, member_id: &str) {
-    state.fleet.selected_member = Some(member_id.to_string());
 }
 
 fn node_label_offsets(x: f32, y: f32, selected: bool) -> (f32, f32) {
@@ -2083,7 +2015,7 @@ fn node_map_caption(s: &State, t: &Tokens, fresh: usize, _stale: usize) -> El {
     let status_copy = if fleet.online() {
         format!("En vivo · actualizado {last}")
     } else {
-        format!("Sin conexión · última sync {last}")
+        format!("Sin conexión · actualizado {last}")
     };
     let ghost_count = fleet
         .couriers
@@ -2371,9 +2303,54 @@ fn node_courier_detail(
         .child(detail)
 }
 
-const ROSTER_ROW_STRIDE: f32 = 204.0;
-const ROSTER_CARD_H: f32 = 194.0;
-const ROSTER_VIEWPORT_H: f32 = 440.0;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RosterFilter {
+    #[default]
+    All,
+    OnShift,
+    WithoutSignal,
+    OffShift,
+}
+
+fn open_roster(s: &mut State, filter: RosterFilter) {
+    if !agency_ops::can(s.agency.role_view, agency_ops::FleetAction::ViewRoster) {
+        return;
+    }
+    s.roster_query = TextEdit::default();
+    s.disclosure.roster_filter = filter;
+    s.go_to(1);
+}
+
+fn matches_courier(courier: &fleet_protocol::types::CourierSummary, query: &str, label: &str) -> bool {
+    query.is_empty()
+        || crate::index::fold(label).contains(query)
+        || crate::index::fold(&courier.member.id).contains(query)
+        || courier.member.profile.as_ref().is_some_and(|profile| {
+            [profile.vehicle_plate.as_deref(), profile.service_area.as_deref()]
+                .into_iter().flatten().any(|field| crate::index::fold(field).contains(query))
+        })
+}
+
+fn roster_filters(s: &State, t: &Tokens) -> El {
+    use RosterFilter::*;
+    let choices = [
+        ("all", "Todos", All),
+        ("shift", "En turno", OnShift),
+        ("signal", "Sin señal en turno", WithoutSignal),
+        ("off", "Fuera de turno", OffShift),
+    ];
+    let items = choices.into_iter().map(|(key, label, filter)| {
+        crate::ui::choice_pill(
+            format!("agency-roster-filter-{key}"), label, label, s.disclosure.roster_filter == filter,
+            t, move |state| state.disclosure.roster_filter = filter,
+        )
+    }).collect();
+    crate::ui::choice_group("agency-roster-filters", "Filtrar couriers", true, items)
+        .w_full().flex_wrap()
+}
+
+const ROSTER_ROW_STRIDE: f32 = 156.0;
+const ROSTER_CARD_H: f32 = ROSTER_ROW_STRIDE - 10.0;
 
 /// Active couriers matching the session search, ordered with on-shift and
 /// live-GPS couriers first so the virtual roster and map stay in sync.
@@ -2393,16 +2370,23 @@ fn node_roster_active_ids(state: &State) -> Vec<String> {
         .filter(|courier| courier.member.status == "active")
         .filter_map(|courier| {
             let label = fleet_node::courier_label(courier);
-            if !query.is_empty()
-                && !crate::index::fold(&label).contains(&query)
-                && !crate::index::fold(&courier.member.id).contains(&query)
-            {
+            if !matches_courier(courier, &query, &label) {
                 return None;
             }
             let live = matches!(
                 fleet_node::courier_fix(courier, now, online),
                 CourierFix::Live { .. }
             );
+            let shift = courier.active_shift.is_some();
+            let matches_filter = match state.disclosure.roster_filter {
+                RosterFilter::All => true,
+                RosterFilter::OnShift => shift,
+                RosterFilter::WithoutSignal => shift && !live,
+                RosterFilter::OffShift => !shift,
+            };
+            if !matches_filter {
+                return None;
+            }
             Some(Entry {
                 courier,
                 label,
@@ -2446,12 +2430,18 @@ fn node_active_courier_card(
         .is_some_and(|id| id == courier.member.id);
     let member_id = courier.member.id.clone();
     let remove_id = courier.member.id.clone();
-    let shift = match &courier.active_shift {
-        Some(shift) => format!(
-            "Turno activo desde {}",
-            fleet_node::format_node_timestamp(shift.started_at)
-        ),
-        None => "Sin turno activo".to_string(),
+    let shift = courier.active_shift.as_ref().map(|shift| {
+        format!("Turno iniciado {}", fleet_node::relative_age_label(now, shift.started_at))
+    }).unwrap_or_else(|| "Sin turno activo".into());
+    let location_available = agency_ops::can(state.agency.role_view, agency_ops::FleetAction::ViewFleetMap)
+        && fleet_node::courier_last_known(courier, now).is_some();
+    let action = if location_available { "Ver en el mapa" } else { "Ver detalle" };
+    let tone = if matches!(fix, CourierFix::Live { .. }) {
+        merchant_ui::Tone::Success
+    } else if courier.active_shift.is_some() {
+        merchant_ui::Tone::Warning
+    } else {
+        merchant_ui::Tone::Neutral
     };
     let courier_short = fleet_node::short_id(&courier.member.id);
     let mut identity = col()
@@ -2499,15 +2489,15 @@ fn node_active_courier_card(
         .h(ROSTER_CARD_H)
         .padding(12.0)
         .gap(6.0)
-        .radius(14.0)
-        .fill(if selected { t.accent_soft } else { t.control })
+        .radius(crate::ui::CARD_RADIUS)
+        .fill(if selected { t.accent_soft } else { t.panel })
         .border(1.0, if selected { t.accent_border } else { t.control_border })
         .border_layout();
     let select = interactive(
         row()
             .key(format!("agency-node-courier-{idx}"))
             .role("button")
-            .label(format!("Ver {label} en el mapa, {fix_short}"))
+            .label(format!("{action}, {label}, {fix_short}"))
             .checked(selected)
             .focusable(true)
             .press_on_return()
@@ -2518,8 +2508,7 @@ fn node_active_courier_card(
             .hover(t.hover)
             .press(t.press)
             .on_press(move |state: &mut State| {
-                state.fleet.selected_member = Some(member_id.clone());
-                state.selected = 0;
+                select_courier(state, &member_id);
             })
             .child(
                 el().size(38.0, 38.0)
@@ -2531,7 +2520,9 @@ fn node_active_courier_card(
                     .child(icon(&CUSTOMERS_ICON, 17.0).color(t.accent_text)),
             )
             .child(identity)
-            .child(badge(fix_short.to_string(), t)),
+            .child(merchant_ui::badge(fix_short, tone, t))
+            .child(text(action).font(theme::TAB_LABEL).color(t.accent_text))
+            .child(icon(&crate::icons::CHEVRON_RIGHT_ICON, 15.0).color(t.accent_text)),
     );
     card = card
         .child(select)
@@ -2543,33 +2534,24 @@ fn node_active_courier_card(
                 .wrap()
                 .help(fix_detail),
         )
-        .child(
-            text(shift.clone())
-                .font(theme::CHIP_SUB)
-                .color(t.text_secondary)
-                .truncate()
-                .help(shift),
-        );
+        ;
+    let mut footer = row().w_full().center_y().gap(8.0)
+        .child(text(shift).font(theme::CAPTION).color(t.text_secondary).grow(1.0).min_w(0.0).truncate());
     if can_manage {
-        card = card.child(
-            row()
-                .w_full()
-                .justify_end()
-                .child(crate::ui::button(
+        footer = footer.child(crate::ui::button(
                     format!("agency-node-remove-{idx}"),
                     "Revocar acceso",
                     Some(&X_ICON),
-                    crate::ui::ButtonTone::Danger,
+                    crate::ui::ButtonTone::Quiet,
                     crate::ui::ButtonSize::Compact,
-                    None,
+                    (!online).then_some("Se necesita conexión para revocar el acceso."),
                     t,
                     move |state: &mut State| {
                         agency_ops::open_confirm_remove_node_courier(state, &remove_id);
                     },
-                )),
-        );
+                ));
     }
-    card
+    card.child(footer)
 }
 
 fn node_couriers_panel(s: &State, t: &Tokens) -> El {
@@ -2601,17 +2583,17 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         s.agency.role_view,
         agency_ops::FleetAction::ManageCouriers,
     );
-    let mut header_actions = row().center_y().gap(8.0).child(node_status_badge(
+    let mut header_actions = row().flex_wrap().center_y().gap(8.0).child(node_status_badge(
         "agency-node-roster-badge".to_string(),
         &s.fleet,
         t,
     ));
-    if can_invite {
+    if can_invite && s.fleet.online() {
         header_actions = header_actions.child(pill_button(
             "agency-node-invite".to_string(),
             "Invitar courier",
             t,
-            false,
+            true,
             |state| agency_ops::open_invite(state),
         ));
     }
@@ -2647,7 +2629,7 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
             }),
         )
     } else if s.fleet.couriers.is_empty() {
-        let action = if can_invite {
+        let action = if can_invite && s.fleet.online() {
             Some(pill_button(
                 "agency-node-roster-invite-empty".to_string(),
                 "Nueva invitación",
@@ -2661,50 +2643,44 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
         empty_state(
             "agency-node-roster-empty",
             &CUSTOMERS_ICON,
-            "Sin couriers en el Fleet Node",
-            "Los couriers solo aparecen cuando inician sesión en la app Lumon móvil y canjean una invitación QR o código de un solo uso.",
+            "Aún no hay couriers",
+            "Tu equipo aparecerá aquí cuando acepte la invitación desde la app Lumon.",
             action,
             t,
         )
     } else {
-        let search = row()
-            .key("agency-roster-search")
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(icon(&CUSTOMERS_ICON, 15.0).color(t.text_secondary))
-            .child(
-                text_input(&s.roster_query, theme::BODY)
-                    .key("agency-roster-search-input")
-                    .w_full()
-                    .h(36.0)
-                    .px(10.0)
-                    .radius(crate::ui::CONTROL_RADIUS)
-                    .fill(t.control)
-                    .border(1.0, t.panel_border)
-                    .border_layout(),
-            );
-        let mut list = col()
+        let search = merchant_ui::list_search(
+            "agency-roster-search-input", "agency-roster-clear",
+            "Buscar por nombre, placa, zona o ID", &s.roster_query,
+            |state| &mut state.roster_query,
+            |state| state.roster_query = TextEdit::default(), t,
+        ).key("agency-roster-search");
+        let list = col()
             .key("agency-node-roster-list")
             .w_full()
+            .grow(1.0)
+            .min_h(0.0)
             .gap(10.0)
-            .child(search);
+            .child(search)
+            .child(roster_filters(s, t));
+        let mut viewport = merchant_ui::page_scroll("agency-node-roster-viewport").gap(10.0);
         let visible_ids: std::rc::Rc<Vec<String>> =
             std::rc::Rc::new(node_roster_active_ids(s));
         let active_total = visible_ids.len();
-        if active_total == 0 {
-            list = list.child(
-                row()
-                    .key("agency-roster-filter-empty")
-                    .w_full()
-                    .padding(12.0)
-                    .child(
-                        text("Sin couriers activos para esta búsqueda.")
-                            .font(theme::CAPTION)
-                            .color(t.text_secondary),
-                    ),
-            );
-        } else {
+        let query = crate::index::fold(s.roster_query.text.trim());
+        let revoked: Vec<_> = s.fleet.couriers.iter()
+            .filter(|courier| s.disclosure.roster_filter == RosterFilter::All
+                && courier.member.status != "active"
+                && matches_courier(courier, &query, &fleet_node::courier_label(courier)))
+            .collect();
+        if active_total == 0 && revoked.is_empty() {
+            viewport = viewport.child(merchant_ui::empty_state(
+                "agency-roster-filter-empty", &crate::icons::SEARCH_ICON, "Sin coincidencias",
+                "Prueba con otro nombre o cambia el filtro.",
+                Some(merchant_ui::button("agency-roster-reset", "Ver todo el equipo", None, false, t,
+                    |state| open_roster(state, RosterFilter::All))), t,
+            ));
+        } else if active_total > 0 {
             let key_ids = visible_ids.clone();
             let row_ids = visible_ids.clone();
             let tokens = *t;
@@ -2747,23 +2723,8 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                     },
                 )
                 .virtual_overscan(1.0, 0.5);
-            let viewport_h = (active_total as f32 * ROSTER_ROW_STRIDE).min(ROSTER_VIEWPORT_H);
-            list = list.child(
-                col()
-                    .key("agency-node-roster-viewport")
-                    .w_full()
-                    .h(viewport_h)
-                    .scroll(ScrollSpec::default())
-                    .scroll_edge_fade(16.0)
-                    .child(rows),
-            );
+            viewport = viewport.child(rows);
         }
-        let revoked: Vec<_> = s
-            .fleet
-            .couriers
-            .iter()
-            .filter(|courier| courier.member.status != "active")
-            .collect();
         for (idx, courier) in revoked.into_iter().enumerate() {
             let label = fleet_node::courier_label(courier);
             let shared = fleet_node::courier_shared_summary(courier);
@@ -2839,11 +2800,11 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                         .justify_end()
                         .child(crate::ui::button(
                             format!("agency-node-delete-revoked-{idx}"),
-                            "Eliminar del Fleet Node",
+                            "Eliminar registro",
                             Some(&TRASH_ICON),
                             crate::ui::ButtonTone::Danger,
                             crate::ui::ButtonSize::Compact,
-                            None,
+                            (!s.fleet.online()).then_some("Se necesita conexión para eliminar el registro."),
                             t,
                             move |state: &mut State| {
                                 agency_ops::open_confirm_delete_node_courier(
@@ -2854,67 +2815,27 @@ fn node_couriers_panel(s: &State, t: &Tokens) -> El {
                         )),
                 );
             }
-            list = list.child(card);
+            viewport = viewport.child(card);
         }
-        list
+        list.child(viewport)
     };
 
-    let mut roster_title = col()
-        .gap(1.0)
-        .child(
-            text("FLEET NODE")
-                .font(theme::EYEBROW)
-                .color(t.accent_text),
-        )
-        .child(
-            text(agency_display_name(s))
-                .font(theme::SECTION_TITLE)
-                .color(t.text)
-                .truncate(),
-        );
-    if let Some(id) = s.fleet.agency_id.clone() {
-        roster_title = roster_title.child(
-            text(id)
-                .font(theme::CAPTION)
-                .color(t.text_secondary)
-                .truncate(),
-        );
-    }
-    let mut content = col()
-        .key("agency-roster-scroll")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(16.0)
-        .gap(14.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(10.0)
-                .child(roster_title)
-                .child(header_actions),
-        )
-        .child(section_header(
-            "agency-roster-header",
-            "EQUIPO",
-            "Couriers del nodo",
-            count,
-            t,
-        ));
-    if can_view_roster && s.fleet.has_data() {
-        content = content
-            .child(crate::merchant_ui::info_note(
-                "Couriers reales del Fleet Node. Cada uno se vincula con una invitación QR o código de un solo uso desde su sesión autenticada en la app Lumon móvil; no hay alta manual.",
-                t,
-            ))
-            .child(body);
+    let mut content = if can_view_roster && s.fleet.has_data() && !s.fleet.couriers.is_empty() {
+        col().key("agency-roster-scroll").grow(1.0).w_full().min_h(0.0).px(4.0).pt(4.0)
     } else {
-        content = content.child(body);
+        merchant_ui::page_scroll("agency-roster-scroll")
+    }.gap(14.0)
+        .child(merchant_ui::page_header(
+            "agency-roster-header", "", "Couriers",
+            if can_view_roster && s.fleet.has_data() { count } else { String::new() },
+            Some(header_actions), t,
+        ));
+    if can_view_roster && s.fleet.has_data() && !s.fleet.online() {
+        content = content.child(merchant_ui::info_note(
+            "Sin conexión. Los turnos y las ubicaciones corresponden a la última actualización.", t,
+        ));
     }
+    content = content.child(body);
     panel_shell("panel-left", t).child(content)
 }
 
