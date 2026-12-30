@@ -23,7 +23,7 @@ cache, catalog search, "Para ti" picks, storefronts, product
 and checkout flow (delivery ₡1.500 + platform service fee ₡150), order
 tracking, temporary customer↔courier chat, notifications, first-run onboarding,
 user-entered location, tile-backed maps and local preference persistence.
-Current version is 0.5.0; official releases are published on GitHub Releases.
+Current version is 0.5.1; official releases are published on GitHub Releases.
 
 ## Module map (fast reference)
 
@@ -255,7 +255,7 @@ Read before changing code or UI:
   fallback. Map markers are the documented accent-fill colour exception via one
   shared descriptor + legend (§5 of `DESIGN.md`). No map shimmer, no hero glow,
   no zone ring.
-- **Signed updates only**: current version 0.5.0. The
+- **Signed updates only**: current version 0.5.1. The
   updater (`src/updater/`) checks GitHub Releases `manifest.json` +
   `manifest.sig`, verifies the embedded Ed25519 public key, then checks each
   artifact's SHA-256 and exact size before staging under

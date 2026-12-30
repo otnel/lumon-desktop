@@ -927,6 +927,16 @@ pub fn overlay(
         .child(world)
         .child(content)
         .child(drag);
+    if crate::host_mode::is_shell_hosted() {
+        // Window controls must live inside the modal trap; Rune blocks
+        // pointer input to siblings outside a full-window modal.
+        root = root.child(
+            row()
+                .key("landing-window-controls")
+                .pin(None, Some(8.0), Some(8.0), None)
+                .child(crate::view::window_controls_colored(t, t.text)),
+        );
+    }
     if !reduced_motion {
         root = root
             .on_pointer_move_local(

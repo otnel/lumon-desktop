@@ -53,7 +53,7 @@ a business, calm enough to live in all day.
   `AGENTS.md`, “Docs, credits and asset exclusion”).
 - Position: a native Rust + Rune window with no webview and no JavaScript; the
   UI must read as purpose-built software, never as a web template in a frame.
-- Current version is **0.5.0**. Version copy is
+- Current version is **0.5.1**. Version copy is
   dynamic from `updater::current_version()` (crate version), never hardcoded in
   views. Windows is the supported first-class path; automatic updates are
   Windows-only.
@@ -383,7 +383,7 @@ sentence case.
   neutral 32 px avatar disc + 9 px accent status dot, role label, account email
   when signed in, chevron) and the
   dynamic version line (`Hecho para Limón y el mundo`, from
-  `updater::current_version()`; currently `0.5.0`). Signed-in accounts open an
+  `updater::current_version()`; currently `0.5.1`). Signed-in accounts open an
   account popover with "Cerrar sesión"; pre-auth/headless scenes keep the
   profile cycle. Collapsing hides it instantly; panels expand.
 - **Panels**: radius 22 (`PANEL_RADIUS`), 1 px hairline, padding 18, gap 12;

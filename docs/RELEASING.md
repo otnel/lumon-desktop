@@ -7,8 +7,8 @@ public key, checks each artifact's SHA-256 and exact size, downloads into
 staging under `%LOCALAPPDATA%\Lumon`, and installs into versioned directories
 with startup rollback.
 
-**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3` and `v0.4.0` releases
-are published on GitHub Releases, and the root `Cargo.toml` is `0.5.0`. The
+**Current state:** official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3`, `v0.4.0` and `v0.5.0` releases
+are published on GitHub Releases, and the root `Cargo.toml` is `0.5.1`. The
 release workflow
 stages the desktop, Fleet Node, native shell and versioned runtime executables,
 signs `manifest.json`/`manifest.sig` (schema 1) and
@@ -111,7 +111,7 @@ tag, and complete the asset-clearance and third-party review described in
    `## [X.Y.Z] - YYYY-MM-DD` changelog section, run
    `node scripts/bump_version.mjs minor` (or `patch`/`major`/`--version X.Y.Z`):
    it updates `version` in the root `[package]` and `[workspace.package]` (both
-   currently `0.5.0`), refreshes the workspace package entries in `Cargo.lock`,
+   currently `0.5.1`), refreshes the workspace package entries in `Cargo.lock`,
    updates the
    current-version strings in docs/skills and keeps both skill mirrors
    byte-identical. Run `node scripts/bump_version.mjs --check` to validate the
@@ -397,8 +397,8 @@ Before creating the first or any subsequent `v*` tag:
 
 ## Current release state
 
-- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3` and `v0.4.0` releases are
-  published on GitHub Releases; the current root version is `0.5.0`.
+- Official `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.3.0`, `v0.3.1`, `v0.3.2`, `v0.3.3`, `v0.4.0` and `v0.5.0` releases are
+  published on GitHub Releases; the current root version is `0.5.1`.
 - Only Windows x64 is produced and accepted by the updater.
 - The workflow reuses the verified same-commit main CI artifact and keeps
   signing/publishing in a separate least-privilege Ubuntu job; it publishes the

@@ -1522,7 +1522,7 @@ pub fn setup_overlay(
         .pr(trailing_inset.max(12.0))
         .window_drag();
 
-    col()
+    let mut root = col()
         .key("location-setup")
         .role("dialog")
         .label("Elegir ubicación")
@@ -1538,7 +1538,18 @@ pub fn setup_overlay(
             Curve::tween(0.30, Easing::EASE_OUT),
         )
         .child(stage)
-        .child(drag)
+        .child(drag);
+    if crate::host_mode::is_shell_hosted() {
+        // Keep the caption controls inside the modal trap so Rune hit-testing
+        // accepts them over the full-window location gate.
+        root = root.child(
+            row()
+                .key("location-setup-window-controls")
+                .pin(None, Some(8.0), Some(8.0), None)
+                .child(crate::view::window_controls_colored(t, t.text)),
+        );
+    }
+    root
 }
 
 /// User-input location modal: map, address/place, lat/lng, geocode helper and

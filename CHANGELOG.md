@@ -8,6 +8,43 @@ Lumon Desktop is source-available software: the original source code and
 documentation are licensed under the MIT License together with the usage
 restriction in `NOTICE.md`. It is not OSI-approved.
 
+## [0.5.1] - 2026-12-30
+
+### Added
+
+- **Merchant online catalog** - online products are managed through the
+  authenticated cloud store (`src/cloud/store.rs`) with cursor pages, merges on
+  save, partial update payloads, image downloads and explicit saving/loading
+  feedback; the local online duplicate is removed and product filters
+  (All/Available/Sold out/Hidden) drive the console.
+- **Merchant order queues** - cloud merchant orders load per stage filter with
+  cursor pagination and order counts; stage labels stay pickup/delivery aware
+  and the Negocio/Courier home panels expose permission-aware priority links to
+  pending orders, paused catalog and connection/availability states.
+- **Paged discovery** - Home, Explore and Storefront extend results on scroll
+  with tail-gap pagination while retaining earlier rows.
+
+### Changed
+
+- **Simplified Negocio and Courier workflows** - removed the shortcut deck and
+  local duplicate catalog, simplified status headers/icon tiles and surfaced
+  managed Fleet Node activation progress across agency panels without blocking
+  the UI thread.
+- **Business location picking** - Negocio uses shared map/address point
+  selection (`location::business_point`) with clearer pin feedback and safe
+  zero-coordinate handling.
+
+### Fixed
+
+- **Window controls on landing and location gate** - caption controls
+  (`window-minimize`, `window-maximize`, `window-close`) now live inside the
+  Rune modal trap instead of as blocked siblings, so minimize, maximize and
+  close respond on the landing cover, location gate and main app; added a
+  regression test across all three shell-hosted views.
+- **Runtime cloud store module path** - `src/cloud.rs` resolves
+  `cloud/store.rs` explicitly so `lumon-runtime` and `lumon-shell` compile with
+  the shared merchant store.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

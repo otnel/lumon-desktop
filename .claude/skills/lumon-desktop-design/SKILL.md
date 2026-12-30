@@ -142,7 +142,7 @@ cached catalog.
    theme-tinted BEACON SVG + wordmark + current theme label: "Desktop · {theme}"),
    diverging hairline, nav pills with 26 px icon tiles, profile chip bottom-left
    and dynamic version line ("Hecho para Limón y el mundo", from
-   `updater::current_version()`, currently 0.5.0) stay in the same order and
+   `updater::current_version()`, currently 0.5.1) stay in the same order and
    positions - only finish changes. Sidebar is transparent over the root
    canvas/aurora (same tone as the rest of the shell; no fill, no right
    divider). Active pill is `control_strong` + 3 px `accent_indicator` rail at

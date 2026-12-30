@@ -17,7 +17,7 @@ description: Build, extend, and test the LUMON Desktop Rust app built with Rune 
   release ~0.6 ms CPU/frame vs ~27 ms in an unoptimized debug build.
 - **Source-available, not open source**: MIT `LICENSE` + Anthropic/Claude usage
   restriction in `NOTICE.md`. Never call the project open-source.
-- Current version: `0.5.0`; official releases are published on GitHub Releases; `updater::current_version()`
+- Current version: `0.5.1`; official releases are published on GitHub Releases; `updater::current_version()`
   reads the crate version and drives all version copy.
 
 ## Commands

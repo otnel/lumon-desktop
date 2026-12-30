@@ -6630,4 +6630,39 @@ mod tests {
         let saved = rt.state.user_location.expect("saved location");
         assert_eq!((saved.lat, saved.lng), picked);
     }
+
+    #[test]
+    fn shell_hosted_window_controls_emit_actions_on_landing_gate_and_app() {
+        use std::sync::{Arc, Mutex};
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&actions);
+        crate::host_mode::set_window_action_requester(move |action| {
+            sink.lock().unwrap().push(action);
+        });
+        crate::host_mode::set_shell_hosted_for_test(true);
+        for (label, landing, gate, controls_x) in [
+            ("landing", true, false, [1168.0, 1210.0, 1252.0]),
+            ("gate", false, true, [1168.0, 1210.0, 1252.0]),
+            ("app", false, false, [1164.0, 1206.0, 1248.0]),
+        ] {
+            let mut state = State::default();
+            state.landing = landing;
+            state.location_setup = gate;
+            state.auth.open = false;
+            let mut rt = Runtime::new(state, view::view, (1280.0, 800.0), env_dark());
+            rt.frame(0.0);
+            let y = if label == "app" { 20.0 } else { 22.0 };
+            let before = actions.lock().unwrap().len();
+            for x in controls_x {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+            }
+            let after = actions.lock().unwrap().len();
+            assert_eq!(after - before, 3, "controls should respond on {label}");
+        }
+        crate::host_mode::set_shell_hosted_for_test(false);
+        let recorded = actions.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 9, "actions={recorded:?}");
+    }
 }

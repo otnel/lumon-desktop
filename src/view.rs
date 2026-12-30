@@ -232,14 +232,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.theme_style,
                 dark,
             ));
-        if crate::host_mode::is_shell_hosted() {
-            layer = layer.child(
-                row()
-                    .key("landing-window-controls")
-                    .pin(None, Some(8.0), Some(8.0), None)
-                    .child(window_controls_colored(&t, t.text)),
-            );
-        }
         return layer.child(toasts::view(s, &t));
     }
     let sidebar_w = if s.sidebar_open {
@@ -433,21 +425,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // search and clickable map. Saving a location drops the flag and Rune's
     // presence transition fades the gate into the app underneath.
     if s.location_setup && !s.onboarding && !s.auth.open && !s.landing {
-        let mut gate = crate::location::setup_overlay(
+        let gate = crate::location::setup_overlay(
             s,
             &t,
             window_w,
             window_h,
             insets.trailing,
         );
-        if crate::host_mode::is_shell_hosted() {
-            gate = gate.child(
-                row()
-                    .key("location-setup-window-controls")
-                    .pin(None, Some(8.0), Some(8.0), None)
-                    .child(window_controls_colored(&t, t.text)),
-            );
-        }
         root = root.child(gate);
     }
     root = root.child(toasts::view(s, &t));
@@ -916,7 +900,7 @@ pub(crate) fn window_controls(t: &Tokens) -> El {
     window_controls_colored(t, t.text_secondary)
 }
 
-fn window_controls_colored(t: &Tokens, glyph_color: rune::Color) -> El {
+pub(crate) fn window_controls_colored(t: &Tokens, glyph_color: rune::Color) -> El {
     let button = |key: &'static str,
                   label: &'static str,
                   glyph: &'static rune::Icon,

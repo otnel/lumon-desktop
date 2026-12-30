@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static SHELL_HOSTED: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    static TEST_SHELL_HOSTED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 static UPDATE_REQUESTER: OnceLock<Mutex<Option<Box<dyn Fn() + Send + Sync>>>> = OnceLock::new();
 static CHECK_UPDATE_REQUESTER: OnceLock<Mutex<Option<Box<dyn Fn() + Send + Sync>>>> =
     OnceLock::new();
@@ -31,7 +35,18 @@ pub fn set_shell_hosted() {
 }
 
 pub fn is_shell_hosted() -> bool {
+    #[cfg(test)]
+    if let Some(value) = TEST_SHELL_HOSTED.with(|cell| cell.get()) {
+        return value;
+    }
     SHELL_HOSTED.load(Ordering::SeqCst)
+}
+
+/// Test-only thread-local override so shell-hosted UI tests don't leak the
+/// host flag into tests running in parallel.
+#[cfg(test)]
+pub fn set_shell_hosted_for_test(value: bool) {
+    TEST_SHELL_HOSTED.with(|cell| cell.set(Some(value)));
 }
 
 /// True only for snapshot/script/headless test runs, false in the shell-hosted runtime.
